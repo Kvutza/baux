@@ -13,6 +13,7 @@ baux.enn(
     scale_x: bool = False,
     index: Any = NeighborIndex.FLAT,
     storage: str | None = None,
+    work_dir: str | os.PathLike[str] | None = None,
     metric_learning: str = 'none',
     geometry: str = 'euclidean',
     local_k: int = 4,
@@ -23,7 +24,7 @@ baux.enn(
   }
   \p{Configure an ENN surrogate.}
   \p{Returns a \code{Transform}. \code{k}: neighbor count. \code{num_samples}: leave-one-out fitting sample budget; \code{None} disables that fitting setting. \code{scale_x}: input scaling.}
-  \p{\code{index}: a \code{NeighborIndex} or accepted driver name such as \code{"flat"}, \code{"usearch"}, \code{"metal"} or \code{"cuda"}. Hardware support depends on the build. \code{storage}: optional storage selection.}
+  \p{\code{index}: a \code{NeighborIndex} or accepted driver name such as \code{"flat"}, \code{"usearch"}, \code{"bpann_disk"}, \code{"metal"} or \code{"cuda"}. Hardware support depends on the build. \code{storage} and \code{work_dir}: optional storage mode and directory for disk-backed indices.}
   \p{\code{metric_learning}, \code{geometry}, \code{local_k}, \code{tied_dims}: input metric and grouping settings. \code{stiefel} and \code{affine}: optional output maps.}
   \p{When the incoming acquisition is random, this transform selects UCB, or Pareto selection if \code{num_samples=None}. An already selected non-random acquisition is preserved.}
   \<div>[class]{api-example}{\<p>[class]{example-label}{Example}
@@ -110,7 +111,7 @@ baux.lhd(num_init: int = 10, *, only: bool = False) -> Transform
   }
   \p{Set Latin-hypercube initialization.}
   \p{\code{num_init}: initial evaluation budget. Returns a \code{Transform}. With \code{only=True}, also disables the surrogate and trust region for LHD-only exploration.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L67)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L68)}
 }
 
 \<section>[id]{baux.sobol}[class]{api-entry}[data-symbol]{baux.sobol}[data-kind]{function}[data-module]{baux.transforms}{
@@ -125,7 +126,7 @@ baux.sobol(
   }
   \p{Use a scrambled Sobol candidate sampler.}
   \p{Returns a \code{Transform}. \code{num_candidates}: total candidate budget; \code{per_arm}: budget per requested arm. Omitted values preserve the current configuration. \code{num_pert} sets the perturbation count when supplied.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L115)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L113)}
 }
 
 \<section>[id]{baux.raasp}[class]{api-entry}[data-symbol]{baux.raasp}[data-kind]{function}[data-module]{baux.transforms}{
@@ -142,7 +143,7 @@ baux.raasp(
   \p{Use sparse coordinate perturbations for candidates.}
   \p{Returns a \code{Transform}. \code{num_pert}: expected perturbation count, capped by dimension; \code{num_candidates} and \code{per_arm} set candidate budgets. Omitted budgets preserve the current configuration.}
   \p{\code{driver} uses \code{RAASPDriver} from \code{baux.turbo.config.candidates}. The default is \code{RAASPDriver.ORIG}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L89)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L87)}
 }
 
 \<section>[id]{baux.uniform_pert}[class]{api-entry}[data-symbol]{baux.uniform_pert}[data-kind]{function}[data-module]{baux.transforms}{
@@ -157,7 +158,7 @@ baux.uniform_pert(
   }
   \p{Use uniform random candidate perturbations.}
   \p{Returns a \code{Transform}. \code{num_candidates}, \code{per_arm} and \code{num_pert} override the respective candidate settings when supplied. This configures candidate generation; acquisition chooses which candidates to evaluate.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L140)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L138)}
 }
 
 \<section>[id]{baux.regions}[class]{api-entry}[data-symbol]{baux.regions}[data-kind]{function}[data-module]{baux.transforms}{
@@ -239,7 +240,7 @@ baux.Transform(name: str, fn: Callable[[OptimizerConfig], OptimizerConfig])
   }
   \p{A composable optimizer configuration update.}
   \p{\code{Transform(name, fn)} wraps \code{fn(config) -> OptimizerConfig}. Combine stages with \code{a | b}; the left stage runs first. Call \code{pipe()} to apply it to the default configuration, or \code{pipe(config)} to modify an existing one.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L35)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L37)}
 }
 
 \<section>[id]{baux.chain}[class]{api-entry}[data-symbol]{baux.chain}[data-kind]{function}[data-module]{baux.transforms}{
@@ -251,5 +252,5 @@ baux.chain(
   }
   \p{Apply configuration stages from left to right.}
   \p{Returns an \code{OptimizerConfig}. A configuration passed among the stages replaces the accumulated configuration; subsequent transforms modify it. Pass the result to \code{init}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L57)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L58)}
 }

@@ -115,10 +115,12 @@ class Loop:
         if identity is None:
             if self._regional:
                 self.state, _ = import_observations(
-                    self.state, point[None, :], y, y_var=noise
+                    self.state, point[None, :], y, y_var=noise, return_mu=False
                 )
             else:
-                self.state, _ = tell(self.state, point[None, :], y, y_var=noise)
+                self.state, _ = tell(
+                    self.state, point[None, :], y, y_var=noise, return_mu=False
+                )
         else:
             self.state = complete(self.state, [identity], y, y_var=noise)
             self._issued.pop(point_key)

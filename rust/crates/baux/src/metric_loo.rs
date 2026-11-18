@@ -2,6 +2,8 @@
 //! 506e98c506eeb849cffbf53d9ddf3a3a799c6830. Leave-one-out ENN log-likelihood
 //! for a diagonal metric.
 
+use ndarray::ArrayView2;
+
 const EPS: f64 = 1e-9;
 const MIN_VAR: f64 = 1e-24;
 const SCALE_GRID: [f64; 13] = [
@@ -37,16 +39,30 @@ fn strided_moments(mat: &[f64], n: usize, cols: usize, col: usize) -> (f64, f64)
 fn neighbors(z: &[f64], a_scaled: &[f64], n: usize, d: usize, k: usize) -> (Vec<usize>, Vec<f64>) {
     let mut nbr = vec![0usize; n * k];
     let mut d2n = vec![0.0; n * k];
+    let mut row_a = vec![0.0; n];
+    let mut az = vec![0.0; n * d];
+    for r in 0..n {
+        let mut s = 0.0;
+        for j in 0..d {
+            let zj = z[r * d + j];
+            let azj = a_scaled[j] * zj;
+            az[r * d + j] = azj;
+            s += azj * zj;
+        }
+        row_a[r] = s;
+    }
+    let gram = ArrayView2::from_shape((n, d), az.as_slice())
+        .expect("az is n by d")
+        .dot(&ArrayView2::from_shape((n, d), z).expect("z is n by d").t());
     let mut dist = Vec::with_capacity(n - 1);
     for i in 0..n {
         dist.clear();
+        let row_i = row_a[i];
         for r in 0..n {
             if r == i {
                 continue;
             }
-            let distance = (0..d)
-                .map(|j| a_scaled[j] * (z[i * d + j] - z[r * d + j]).powi(2))
-                .sum();
+            let distance = (row_i + row_a[r] - 2.0 * gram[[i, r]]).max(0.0);
             dist.push((distance, r));
         }
         if k > 0 {
@@ -98,10 +114,12 @@ pub fn loo_loglik(x: &[f64], n: usize, d: usize, y: &[f64], m: usize, a: &[f64],
     }
     let kk = k.min(n - 1);
     let mut mean = vec![0.0; d];
+    let mut spr = vec![1.0; d];
     let mut inv_std = vec![1.0; d];
     for j in 0..d {
         let (mj, vj) = strided_moments(x, n, d, j);
         mean[j] = mj;
+        spr[j] = vj;
         inv_std[j] = 1.0 / vj.sqrt();
     }
     let mut z = vec![0.0; n * d];
@@ -110,7 +128,8 @@ pub fn loo_loglik(x: &[f64], n: usize, d: usize, y: &[f64], m: usize, a: &[f64],
             z[i * d + j] = (x[i * d + j] - mean[j]) * inv_std[j];
         }
     }
-    let (nbr, d2n) = neighbors(&z, a, n, d, kk);
+    let a_scaled: Vec<f64> = (0..d).map(|j| a[j] * spr[j]).collect();
+    let (nbr, d2n) = neighbors(&z, &a_scaled, n, d, kk);
     let mut total = 0.0;
     let mut yz = vec![0.0; n];
     for col in 0..m {
@@ -182,5 +201,29 @@ mod tests {
         assert!(loglik_good.is_finite());
         assert!(loglik_good > loglik_bad);
         assert!(loglik_uniform.is_finite());
+    }
+
+    #[test]
+    fn range_invariance() {
+        let n = 40;
+        let d = 2;
+        let mut x_unit = vec![0.0; n * d];
+        let mut x_wide = vec![0.0; n * d];
+        let mut y = vec![0.0; n];
+        for i in 0..n {
+            let t = i as f64 + 1.0;
+            let u0 = 0.5 + 0.5 * (t * 1.137).sin();
+            let u1 = 0.5 + 0.5 * (t * 2.293).cos();
+            x_unit[i * d] = u0;
+            x_unit[i * d + 1] = u1;
+            x_wide[i * d] = 0.01 * u0;
+            x_wide[i * d + 1] = 100.0 * u1;
+            y[i] = (u0 - 0.5) + (u1 - 0.5);
+        }
+        let ll_unit = super::loo_loglik(&x_unit, n, d, &y, 1, &[1.0, 1.0], 5);
+        let ll_equalized = super::loo_loglik(&x_wide, n, d, &y, 1, &[10_000.0, 0.0001], 5);
+        let ll_raw = super::loo_loglik(&x_wide, n, d, &y, 1, &[1.0, 1.0], 5);
+        assert!((ll_unit - ll_equalized).abs() < 1e-9);
+        assert!(ll_equalized > ll_raw);
     }
 }

@@ -221,6 +221,7 @@ def _submitpure(
     y_var: Any,
     *,
     imported: bool,
+    return_mu: bool = True,
 ) -> tuple[OptimizerState, np.ndarray]:
     x_arr = _coercedpoints(state, x)
     y_in = np.asarray(y, dtype=float)
@@ -239,7 +240,7 @@ def _submitpure(
     else:
         next_opt = state._opt.tell(obs_x, obs_y, seed=step_seed, y_var=obs_yvar)
     next_state = _snapshot(state, next_opt)
-    if not next_opt.has_surrogate():
+    if not return_mu or not next_opt.has_surrogate():
         return next_state, _readonly(y_in)
     try:
         mu = np.asarray(next_opt.posterior_mu(obs_x), dtype=float)
@@ -259,9 +260,10 @@ def tell(
     y: Any,
     *,
     y_var: Any = None,
+    return_mu: bool = True,
 ) -> tuple[OptimizerState, np.ndarray]:
     """Pure transition `(state, x, y) -> (next_state, fitted_mu)` leaving `state` untouched."""
-    return _submitpure(state, x, y, y_var, imported=False)
+    return _submitpure(state, x, y, y_var, imported=False, return_mu=return_mu)
 
 
 def import_observations(
@@ -270,9 +272,10 @@ def import_observations(
     y: Any,
     *,
     y_var: Any = None,
+    return_mu: bool = True,
 ) -> tuple[OptimizerState, np.ndarray]:
     """Pure transition adding external observations without completing a pending batch."""
-    return _submitpure(state, x, y, y_var, imported=True)
+    return _submitpure(state, x, y, y_var, imported=True, return_mu=return_mu)
 
 
 def complete(
@@ -365,7 +368,7 @@ def step(
         else batch.points
     )
     y = np.asarray(objective(arg), dtype=float)
-    s2, _ = tell(s1, batch, y)
+    s2, _ = tell(s1, batch, y, return_mu=False)
     return s2, _readonly(y)
 
 
@@ -413,7 +416,7 @@ def scan(
         except TypeError:
             y_val = eval_fn(t, batch.points)
         y_arr = np.asarray(y_val, dtype=float)
-        cur, _ = tell(s1, batch, y_arr)
+        cur, _ = tell(s1, batch, y_arr, return_mu=False)
         y_col = y_arr.reshape(len(batch), -1)[:, 0]
         if y_col.size > 0:
             y_max = float(np.max(y_col))

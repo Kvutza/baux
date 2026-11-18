@@ -84,6 +84,7 @@ baux.tell(
     y: Any,
     *,
     y_var: Any = None,
+    return_mu: bool = True,
 ) -> tuple[OptimizerState, np.ndarray]
   }
   \p{Record an evaluated batch and update the search.}
@@ -94,13 +95,14 @@ baux.tell(
       \li{\code{x}: An \code{AskBatch}, \code{(N, D)} coordinate array, one \code{(D,)} point, or parameters matching the state's \code{Space}.}
       \li{\code{y}: Objective values with one row per point. Larger is better. Multiple output columns require a compatible configuration.}
       \li{\code{y_var}: Optional nonnegative, finite observation variances with the same shape as \code{y}.}
+      \li{\code{return_mu}: When \code{False}, skip querying fitted means on \code{x} and echo \code{y} directly.}
     }}
     \<dt>{Returns}
-    \<dd>{\code{(next_state, fitted_mu)}. Without a surrogate, \code{fitted_mu} contains the submitted values.}
+    \<dd>{\code{(next_state, fitted_mu)}. Without a surrogate or when \code{return_mu=False}, \code{fitted_mu} contains the submitted values.}
     \<dt>{Notes}
     \<dd>{For regional search, this is the ordered, whole-batch path. An \code{AskBatch} supplies coordinates here; its ticket IDs are not validated. Use [\code{complete}](docs.html#baux.complete) for ticket-based or out-of-order completion.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L256)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L257)}
 }
 
 \<section>[id]{baux.step}[class]{api-entry}[data-symbol]{baux.step}[data-kind]{function}[data-module]{baux.functional}{
@@ -126,7 +128,7 @@ baux.step(
     \<dt>{Returns}
     \<dd>{\code{(next_state, y)} after proposing, evaluating and recording the batch.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L353)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L356)}
 }
 
 \<section>[id]{baux.complete}[class]{api-entry}[data-symbol]{baux.complete}[data-kind]{function}[data-module]{baux.functional}{
@@ -170,7 +172,7 @@ assert len(state.pending_ids or ()) == 0
 print(f"Async complete/cancel verified: obs={state.num_observations} best_y={state.best_y:.5f}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L278)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L281)}
 }
 
 \<section>[id]{baux.cancel}[class]{api-entry}[data-symbol]{baux.cancel}[data-kind]{function}[data-module]{baux.functional}{
@@ -193,7 +195,7 @@ baux.cancel(
     \<dt>{Notes}
     \<dd>{Cancellation changes optimizer bookkeeping. The caller must stop any external job.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L308)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L311)}
 }
 
 \<section>[id]{baux.restart_region}[class]{api-entry}[data-symbol]{baux.restart_region}[data-kind]{function}[data-module]{baux.functional}{
@@ -218,7 +220,7 @@ baux.restart_region(
     \<dt>{Notes}
     \<dd>{The caller owns external jobs and decides whether to cancel them.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L322)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L325)}
 }
 
 \<section>[id]{baux.import_observations}[class]{api-entry}[data-symbol]{baux.import_observations}[data-kind]{function}[data-module]{baux.functional}{
@@ -230,6 +232,7 @@ baux.import_observations(
     y: Any,
     *,
     y_var: Any = None,
+    return_mu: bool = True,
 ) -> tuple[OptimizerState, np.ndarray]
   }
   \p{Add measurements collected outside the current pending batch.}
@@ -238,13 +241,14 @@ baux.import_observations(
     \<dd>{\ul{
       \li{\code{state}: Current optimizer state.}
       \li{\code{x / y / y_var}: Coordinates, measurements and optional variances, using the same shapes as [\code{tell}](docs.html#baux.tell).}
+      \li{\code{return_mu}: When \code{False}, skip querying fitted means on \code{x} and echo \code{y} directly.}
     }}
     \<dt>{Returns}
     \<dd>{\code{(next_state, fitted_mu)} after adding the observations.}
     \<dt>{Notes}
     \<dd>{Does not complete pending tickets. Use for historical data or an explicitly chosen import of a late result.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L267)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L269)}
 }
 
 \<section>[id]{baux.posterior_mu}[class]{api-entry}[data-symbol]{baux.posterior_mu}[data-kind]{function}[data-module]{baux.functional}{
@@ -262,7 +266,7 @@ baux.posterior_mu(state: OptimizerState, x: Any) -> np.ndarray
     \<dt>{Returns}
     \<dd>{A read-only NumPy array of predicted means in the objective's units. Does not advance the optimizer.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L345)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L348)}
 }
 
 \<section>[id]{baux.OptimizerState}[class]{api-entry}[data-symbol]{baux.OptimizerState}[data-kind]{class}[data-module]{baux.functional}{

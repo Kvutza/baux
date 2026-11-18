@@ -1,9 +1,14 @@
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use deser::{Deserialize, Serialize};
 use ndarray::{Array2, ArrayView2};
+#[cfg(not(target_arch = "wasm32"))]
+use rayon::prelude::*;
 
 use crate::error::IndexError;
+use crate::scratch::ImLog;
 
 /// Algorithmic structure used for nearest-neighbor lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -187,10 +192,38 @@ pub(crate) fn unpack_search(
     (dist2s, indices)
 }
 
+#[derive(Clone, Copy, Debug)]
+struct HeapEntry(f64, u64);
+
+impl PartialEq for HeapEntry {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits() && self.1 == other.1
+    }
+}
+
+impl Eq for HeapEntry {}
+
+impl PartialOrd for HeapEntry {
+    #[inline(always)]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HeapEntry {
+    #[inline(always)]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.0
+            .total_cmp(&other.0)
+            .then_with(|| self.1.cmp(&other.1))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ExactBackend {
-    pub(crate) rows: Arc<Vec<f64>>,
-    pub(crate) keys: Arc<Vec<u64>>,
+    pub(crate) rows: ImLog,
+    pub(crate) keys: Option<Arc<Vec<u64>>>,
     pub(crate) num_dim: usize,
 }
 
@@ -202,28 +235,32 @@ impl ExactBackend {
                 got: train_scaled.ncols(),
             });
         }
-        let rows = train_scaled.iter().copied().collect::<Vec<_>>();
-        let keys = (0..train_scaled.nrows())
-            .map(|i| i as u64)
-            .collect::<Vec<_>>();
         Ok(Self {
-            rows: Arc::new(rows),
-            keys: Arc::new(keys),
+            rows: ImLog::from_array(train_scaled.to_owned()),
+            keys: None,
             num_dim,
         })
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.keys.len()
+        self.rows.nrows()
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.rows.is_empty()
     }
 
     pub(crate) fn memory_bytes(&self) -> usize {
-        self.rows.len().saturating_mul(std::mem::size_of::<f64>())
-            + self.keys.len().saturating_mul(std::mem::size_of::<u64>())
+        let row_bytes = self
+            .rows
+            .nrows()
+            .saturating_mul(self.num_dim)
+            .saturating_mul(std::mem::size_of::<f64>());
+        let key_bytes = self
+            .keys
+            .as_ref()
+            .map_or(0, |k| k.len().saturating_mul(std::mem::size_of::<u64>()));
+        row_bytes.saturating_add(key_bytes)
     }
 
     pub fn rebuild(mut self, train_scaled: &ArrayView2<f64>) -> Result<Self, IndexError> {
@@ -233,12 +270,8 @@ impl ExactBackend {
                 got: train_scaled.ncols(),
             });
         }
-        let rows = Arc::make_mut(&mut self.rows);
-        rows.clear();
-        rows.extend(train_scaled.iter().copied());
-        let keys = Arc::make_mut(&mut self.keys);
-        keys.clear();
-        keys.extend((0..train_scaled.nrows()).map(|i| i as u64));
+        self.rows = ImLog::from_array(train_scaled.to_owned());
+        self.keys = None;
         Ok(self)
     }
 
@@ -253,13 +286,81 @@ impl ExactBackend {
                 got: rows_scaled.ncols(),
             });
         }
-        if rows_scaled.nrows() == 0 {
+        let n_extra = rows_scaled.nrows();
+        if n_extra == 0 {
             return Ok(self);
         }
-        Arc::make_mut(&mut self.rows).extend(rows_scaled.iter().copied());
-        Arc::make_mut(&mut self.keys)
-            .extend((0..rows_scaled.nrows()).map(|i| start_key + i as u64));
+        let prev_len = self.rows.nrows();
+        if self.keys.is_none() && start_key != prev_len as u64 {
+            let mut explicit = Vec::with_capacity(prev_len + n_extra);
+            explicit.extend(0..prev_len as u64);
+            explicit.extend((0..n_extra).map(|i| start_key + i as u64));
+            self.keys = Some(Arc::new(explicit));
+        } else if let Some(ref mut explicit) = self.keys {
+            Arc::make_mut(explicit).extend((0..n_extra).map(|i| start_key + i as u64));
+        }
+        self.rows = self
+            .rows
+            .push_rows(rows_scaled)
+            .map_err(|e| IndexError::InvalidParameter(e.to_string()))?;
         Ok(self)
+    }
+
+    #[inline]
+    fn search_row(
+        &self,
+        query: &[f64],
+        k_eff: usize,
+        heap: &mut BinaryHeap<HeapEntry>,
+        out_dist: &mut [f64],
+        out_idx: &mut [i64],
+    ) {
+        if k_eff == 0 || self.rows.is_empty() {
+            return;
+        }
+        heap.clear();
+        let d = self.num_dim;
+        let explicit = self.keys.as_deref().map(Vec::as_slice);
+        if d == 0 {
+            for r in 0..self.rows.nrows() {
+                let key = explicit.map_or(r as u64, |ks| ks[r]);
+                let cand = HeapEntry(0.0, key);
+                if heap.len() < k_eff {
+                    heap.push(cand);
+                } else if let Some(&worst) = heap.peek()
+                    && cand < worst
+                {
+                    *heap.peek_mut().expect("non-empty heap") = cand;
+                }
+            }
+        } else {
+            for (chunk_start, chunk_view) in self.rows.iter_chunks() {
+                let slice = chunk_view.as_slice().expect("ImLog chunk is contiguous");
+                for (local_r, row) in slice.chunks_exact(d).enumerate() {
+                    let mut dist2 = 0.0_f64;
+                    for j in 0..d {
+                        let delta = row[j] - query[j];
+                        dist2 += delta * delta;
+                    }
+                    let global_r = chunk_start + local_r;
+                    let key = explicit.map_or(global_r as u64, |ks| ks[global_r]);
+                    let cand = HeapEntry(dist2, key);
+                    if heap.len() < k_eff {
+                        heap.push(cand);
+                    } else if let Some(&worst) = heap.peek()
+                        && cand < worst
+                    {
+                        *heap.peek_mut().expect("non-empty heap") = cand;
+                    }
+                }
+            }
+        }
+        let sorted = std::mem::take(heap).into_sorted_vec();
+        for (ki, entry) in sorted.iter().enumerate() {
+            out_dist[ki] = entry.0;
+            out_idx[ki] = entry.1 as i64;
+        }
+        heap.reserve(k_eff.saturating_sub(heap.capacity()));
     }
 
     pub fn search(
@@ -274,35 +375,63 @@ impl ExactBackend {
                 got: queries_scaled.ncols(),
             });
         }
-        let mut dist2s = Array2::zeros((queries_scaled.nrows(), k_eff));
-        let mut indices = Array2::zeros((queries_scaled.nrows(), k_eff));
-        for (qi, query) in queries_scaled.outer_iter().enumerate() {
-            let mut pairs = self
-                .rows
-                .chunks_exact(self.num_dim)
-                .zip(self.keys.iter().copied())
-                .map(|(row, key)| {
-                    let dist2 = row
-                        .iter()
-                        .zip(query.iter())
-                        .map(|(left, right)| {
-                            let delta = left - right;
-                            delta * delta
-                        })
-                        .sum::<f64>();
-                    (dist2, key)
-                })
-                .collect::<Vec<_>>();
-            pairs.sort_unstable_by(|left, right| {
-                left.0
-                    .total_cmp(&right.0)
-                    .then_with(|| left.1.cmp(&right.1))
-            });
-            for (ki, (dist2, key)) in pairs.into_iter().take(k_eff).enumerate() {
-                dist2s[[qi, ki]] = dist2;
-                indices[[qi, ki]] = key as i64;
+        let n_query = queries_scaled.nrows();
+        let n_train = self.len();
+        if n_query == 0 || k_eff == 0 || n_train == 0 {
+            let dist2s = Array2::zeros((n_query, k_eff));
+            let indices = Array2::zeros((n_query, k_eff));
+            return Ok(pad_k(dist2s, indices, search_k));
+        }
+
+        let q_std = queries_scaled.as_standard_layout();
+        let q_slice = q_std.as_slice().expect("standard layout queries");
+        let d = self.num_dim;
+        let mut flat_dist = vec![0.0_f64; n_query * k_eff];
+        let mut flat_idx = vec![0_i64; n_query * k_eff];
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let parallel =
+            n_query >= 4 && n_query.saturating_mul(n_train).saturating_mul(d.max(1)) >= 16_384;
+        #[cfg(target_arch = "wasm32")]
+        let parallel = false;
+
+        if parallel {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                flat_dist
+                    .par_chunks_mut(k_eff)
+                    .zip(flat_idx.par_chunks_mut(k_eff))
+                    .enumerate()
+                    .for_each_init(
+                        || BinaryHeap::with_capacity(k_eff),
+                        |heap, (qi, (d_out, i_out))| {
+                            let q_row = if d == 0 {
+                                &[][..]
+                            } else {
+                                &q_slice[qi * d..(qi + 1) * d]
+                            };
+                            self.search_row(q_row, k_eff, heap, d_out, i_out);
+                        },
+                    );
+            }
+        } else {
+            let mut heap = BinaryHeap::with_capacity(k_eff);
+            for qi in 0..n_query {
+                let q_row = if d == 0 {
+                    &[][..]
+                } else {
+                    &q_slice[qi * d..(qi + 1) * d]
+                };
+                let d_out = &mut flat_dist[qi * k_eff..(qi + 1) * k_eff];
+                let i_out = &mut flat_idx[qi * k_eff..(qi + 1) * k_eff];
+                self.search_row(q_row, k_eff, &mut heap, d_out, i_out);
             }
         }
+
+        let dist2s = Array2::from_shape_vec((n_query, k_eff), flat_dist)
+            .expect("flat_dist shape matches (n_query, k_eff)");
+        let indices = Array2::from_shape_vec((n_query, k_eff), flat_idx)
+            .expect("flat_idx shape matches (n_query, k_eff)");
         Ok(pad_k(dist2s, indices, search_k))
     }
 
@@ -314,5 +443,36 @@ impl ExactBackend {
     ) -> Result<((Array2<f64>, Array2<i64>), Option<crate::knn::KnnProfile>), IndexError> {
         let output = self.search(queries_scaled, k_eff, search_k)?;
         Ok((output, None))
+    }
+}
+
+#[cfg(test)]
+mod exact_tests {
+    use super::*;
+    use ndarray::Array2;
+
+    #[test]
+    fn cow_append() {
+        let base = Array2::from_shape_fn((300, 4), |(i, j)| (i * 4 + j) as f64 * 0.01);
+        let b0 = ExactBackend::new(4, &base.view()).unwrap();
+        let b1_clone = b0.clone();
+        let extra = Array2::from_shape_fn((20, 4), |(i, j)| (1000 + i * 4 + j) as f64 * 0.01);
+        let b1 = b1_clone.add(&extra.view(), 300).unwrap();
+        assert_eq!(b0.len(), 300);
+        assert_eq!(b1.len(), 320);
+        assert!(b0.rows.shares_slabs(&b1.rows));
+        assert!(b1.keys.is_none());
+    }
+
+    #[test]
+    fn custom_keys() {
+        let base = Array2::from_shape_vec((2, 2), vec![0.0, 0.0, 1.0, 1.0]).unwrap();
+        let b0 = ExactBackend::new(2, &base.view()).unwrap();
+        let extra = Array2::from_shape_vec((1, 2), vec![0.1, 0.1]).unwrap();
+        let b1 = b0.add(&extra.view(), 42).unwrap();
+        let q = Array2::from_shape_vec((1, 2), vec![0.05, 0.05]).unwrap();
+        let (_, idx) = b1.search(&q.view(), 2, 2).unwrap();
+        assert_eq!(idx[[0, 0]], 0);
+        assert_eq!(idx[[0, 1]], 42);
     }
 }

@@ -953,4 +953,38 @@ def test_metalmorbo():
         assert st.best_x is not None and st.best_y is not None
 
 
+def test_cpuevals(tmp_path):
+    from evals.python.eval_cpu import run_cpu
+
+    bounds = np.tile([-1.0, 1.0], (4, 1))
+    disk_cfg = baux.chain(
+        baux.raasp(4, num_candidates=32),
+        baux.enn(
+            k=3,
+            num_samples=8,
+            index="bpann_disk",
+            storage="disk",
+            work_dir=tmp_path / "disk_bo",
+        ),
+        baux.ucb(1.0),
+    )
+    s0 = baux.init(bounds, disk_cfg, seed=7)
+    s1, b1 = baux.ask(s0, 4)
+    y1 = -np.sum(b1.points**2, axis=1)
+    s2, echoed = baux.tell(s1, b1, y1, return_mu=False)
+    np.testing.assert_array_equal(echoed, y1)
+    assert not echoed.flags.writeable
+    assert s2.num_observations == 4
+
+    report = run_cpu(quick=True, seed=0)
+    assert report["fork_50d"]["unique_branch_ratio"] == 1.0
+    assert report["sphere_100d"]["wls_nrmse"] < report["sphere_100d"]["raw_nrmse"]
+    assert (
+        report["stream_12d"]["different_ranges_12d"]["bpann_disk_auto"][-1][
+            "learned_metric"
+        ]
+        is True
+    )
+
+
 test_manifold_evals = test_manifolds

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, cast
@@ -188,6 +189,7 @@ def enn(
     scale_x: bool = False,
     index: Any = NeighborIndex.FLAT,
     storage: str | None = None,
+    work_dir: str | os.PathLike[str] | None = None,
     metric_learning: str = "none",
     geometry: str = "euclidean",
     local_k: int = 4,
@@ -205,6 +207,7 @@ def enn(
             scale_x=scale_x,
             index_driver=drv,
             enn_storage=storage,
+            work_dir=work_dir,
             metric_learning=metric_learning,
             geometry=geometry,
             local_k=local_k,

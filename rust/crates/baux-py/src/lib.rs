@@ -49,7 +49,7 @@ pub use pymodule_wrappers::{
 };
 
 /// Main module, packaged by Bazel as `baux.baux_rust`.
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "baux_rust")]
 pub(crate) fn baux_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<py_program::PyProgram>()?;

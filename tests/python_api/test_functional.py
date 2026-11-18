@@ -1095,4 +1095,51 @@ def test_portfolio():
     assert hp.arms[1].num_observations == 20
 
 
+def test_threadsafety():
+    import threading
+
+    bounds = np.tile([-2.0, 2.0], (4, 1))
+    st = baux.init(bounds, baux.lhd(4) | baux.enn(k=3) | baux.ucb(1.0), seed=19)
+    st, batch = baux.ask(st, 6)
+    st, _ = baux.tell(st, batch, -np.sum(batch.points**2, axis=1))
+    st, b2 = baux.ask(st, 2)
+    st, _ = baux.tell(st, b2, -np.sum(b2.points**2, axis=1))
+    tel = st._opt.telemetry()
+    es = baux.enn_init(st.x_obs, st.y_obs)
+    params = baux.fit(es, k=3, seed=19)
+    rparams = baux._rust.ENNParams(3, 1.0, 0.1)
+    dev_post = None
+    try:
+        import torch
+
+        if torch.backends.mps.is_available():
+            esm = baux.enn_init(st.x_obs, st.y_obs, scale_x=False, device="metal")
+            q_mps = torch.zeros((3, 4), dtype=torch.float32, device="mps")
+            dev_post = esm.device_posterior(q_mps, params)
+    except ImportError:
+        pass
+    xq = np.zeros((3, 4), dtype=np.float64)
+    errs: list[BaseException] = []
+
+    def worker(tid: int) -> None:
+        try:
+            assert params.k_neighbors == 3 and rparams.k_neighbors == 3
+            assert tel.num_candidates >= 0
+            if dev_post is not None:
+                assert dev_post.mean.shape == (3, 1)
+                assert dev_post.se.dtype == "float32"
+            mu = baux.posterior_mu(st, xq + 0.05 * tid)
+            post = baux.posterior(es, xq + 0.05 * tid, params=params)
+            assert mu.shape[0] == 3 and post.mu.shape[0] == 3
+        except BaseException as exc:
+            errs.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(8)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert not errs
+
+
 test_manifold_evals = test_manifolds

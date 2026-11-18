@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 
 /// Production CUDA diagnostics embedded in the Python wheel.
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "cuda")]
 pub fn pymodule_cuda(m: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
@@ -14,7 +14,7 @@ pub fn pymodule_cuda(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Hypervolume calculation module
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "hypervolume")]
 pub fn pymodule_hypervolume(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crate::py_hypervolume::hypervolume_py, m)?)?;
@@ -22,7 +22,7 @@ pub fn pymodule_hypervolume(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Hash-based RNG module
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "hash")]
 pub fn pymodule_hash(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<crate::py_hash::PyKey>()?;
@@ -31,7 +31,7 @@ pub fn pymodule_hash(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Utility functions module
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "util")]
 pub fn pymodule_util(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crate::py_util::y_py, m)?)?;
@@ -44,7 +44,7 @@ pub fn pymodule_util(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// ENN model module
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "model")]
 pub fn pymodule_model(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<crate::py_posterior::PyDevicePosterior>()?;
@@ -55,7 +55,7 @@ pub fn pymodule_model(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Parameter fitting module
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "fit")]
 pub fn pymodule_fit(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(crate::py_fitter::fit_model, m)?)?;
@@ -65,7 +65,7 @@ pub fn pymodule_fit(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Experimental resident Metal search API.
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "experimental")]
 pub fn pymodule_experimental(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<crate::py_device::PyDevice>()?;
@@ -82,7 +82,7 @@ pub fn pymodule_experimental(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Optimizer module
-#[pymodule]
+#[pymodule(gil_used = false)]
 #[pyo3(name = "optimizer")]
 pub fn pymodule_optimizer(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<crate::py_device::PyDevice>()?;

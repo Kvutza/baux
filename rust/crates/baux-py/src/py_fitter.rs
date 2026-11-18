@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use crate::py_model::PyENN;
 
 /// Wrapper for ENNParams
-#[pyclass(name = "ENNParams", from_py_object)]
+#[pyclass(name = "ENNParams", frozen, from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PyENNParams {
     pub(crate) inner: baux::ENNParams,

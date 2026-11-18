@@ -436,7 +436,7 @@ impl PyBayesOptimizer {
 }
 
 /// Telemetry data structure for Python
-#[pyclass(name = "Telemetry", from_py_object)]
+#[pyclass(name = "Telemetry", frozen, from_py_object)]
 #[derive(Clone, Copy)]
 pub struct PyTelemetry {
     #[pyo3(get)]

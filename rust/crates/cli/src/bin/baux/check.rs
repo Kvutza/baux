@@ -289,6 +289,13 @@ pub(super) fn run(root: &Path, args: CheckArgs) -> Result<(), String> {
                 Some("pyproject.toml" | "uv.lock")
             )
         });
+    let pixi_dirty = args.all
+        || scope_files.iter().any(|path| {
+            matches!(
+                path.file_name().and_then(|n| n.to_str()),
+                Some("pixi.toml" | "pixi.lock")
+            )
+        });
 
     std::thread::scope(|scope| -> Result<(), String> {
         // Rustfmt recursively follows modules. Separate shards can write the
@@ -314,6 +321,13 @@ pub(super) fn run(root: &Path, args: CheckArgs) -> Result<(), String> {
                     &["check", "--preview-features", "check-command"],
                 )?;
                 run_all(root, "uvx", &["ty", "check"])?;
+            }
+            if pixi_dirty && root.join("admin/tools/pixiw").is_file() {
+                if args.check {
+                    run_all(root, "sh", &["admin/tools/pixiw", "lock", "--check"])?;
+                } else {
+                    run_all(root, "sh", &["admin/tools/pixiw", "lock"])?;
+                }
             }
             Ok(())
         });

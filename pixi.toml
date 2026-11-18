@@ -1,5 +1,6 @@
 [workspace]
 name = "baux"
+version = "0.0.6"
 channels = ["conda-forge"]
 platforms = [
   { platform = "osx-arm64", macos = "14.0" },
@@ -9,13 +10,14 @@ platforms = [
 
 [feature.baux.dependencies]
 click = "==8.5.0"
-numpy = "*"
-scipy = "*"
+numpy = ">=2.1"
+scipy = ">=1.11"
 
 [feature.integrations.pypi-dependencies]
-botorch = "==0.18.1"
-optuna = "==5.0.0"
-ax-platform = "==1.3.1"
+ax-platform = ">=1.3.1,<1.4"
+botorch = ">=0.18.1,<0.19"
+optuna = ">=5.0,<5.1"
+filelock = ">=4.2.1"
 
 [feature.integrations.target.osx-arm64.pypi-dependencies]
 jax = "==0.11.2"
@@ -24,7 +26,7 @@ jax-mps = "==0.11.1"
 [feature.test.dependencies]
 ca-certificates = ">=2026.10.19"
 certifi = ">=2026.10.19"
-pytest = "*"
+pytest = "==9.2.0"
 requests = "*"
 
 [feature.test.target.linux-64.dependencies]
@@ -43,10 +45,22 @@ jax = "==0.12.0.1"
 jaxlib = "==0.12.0.1"
 iree-base-compiler = "==3.13.0"
 iree-base-runtime = "==3.13.1"
+apache-tvm = "==0.27.0.post1"
+apache-tvm-ffi = "==0.1.15.post2"
+
+[feature.compiler.target.osx-arm64.pypi-dependencies]
+cyxla-pjrt-cpu = "==0.12.0.1"
 
 [feature.gp.dependencies]
-pytorch = ">=2.0"
+pytorch = ">=2.2"
 gpytorch = ">=1.11"
+
+[feature.pretrain.pypi-dependencies]
+datasets = "==5.0.1"
+tokenizers = "==0.21.4"
+filelock = ">=4.2.1"
+fsspec = ">=2026.6.0"
+aiohttp = ">=3.14.4"
 
 [feature.py312.dependencies]
 python = "3.12.*"
@@ -60,22 +74,17 @@ python = "3.14.*"
 [feature.py315.dependencies]
 python = "3.15.*"
 
-[feature.nightly.pypi-dependencies]
+[feature.baux315.pypi-dependencies]
 click = "==8.5.0"
-numpy = "*"
-scipy = "*"
+numpy = ">=2.1"
+scipy = ">=1.11"
+torch = ">=2.2"
 
-[feature.nightly.target.osx-arm64.pypi-dependencies]
-torch = { version = "==2.16.0.dev20261018", index = "https://download.pytorch.org/whl/nightly/cpu" }
+[feature.baux315.target.linux-64.pypi-dependencies]
+jax = { version = "==0.12.0.1", extras = ["cuda13"] }
 
-[feature.nightly.target.linux-64.pypi-dependencies]
-torch = { version = "==2.16.0.dev20261019+cu130", index = "https://download.pytorch.org/whl/nightly/cu130" }
-triton = { version = "==3.9.0+gitfc8d31a5", index = "https://download.pytorch.org/whl/nightly/cu130" }
-jax = { version = "==0.12.0", extras = ["cuda13"] }
-
-[feature.nightly.target.linux-aarch64.pypi-dependencies]
-torch = { version = "==2.16.0.dev20261019+cpu", index = "https://download.pytorch.org/whl/nightly/cpu" }
-jax = "==0.12.0"
+[feature.baux315.target.linux-aarch64.pypi-dependencies]
+jax = "==0.12.0.1"
 
 [environments]
 baux = { features = [
@@ -98,9 +107,9 @@ baux-py313 = { features = [
   "py313",
 ], no-default-feature = true }
 baux-py315 = { features = [
+  "baux315",
   "integrations",
   "test",
-  "nightly",
   "py315",
 ], no-default-feature = true }
 compiler-py312 = { features = [
@@ -122,6 +131,10 @@ compiler-py315 = { features = [
   "compiler",
   "test",
   "py315",
+], no-default-feature = true }
+pretrain = { features = [
+  "pretrain",
+  "py314",
 ], no-default-feature = true }
 
 [environments.baux-py314]

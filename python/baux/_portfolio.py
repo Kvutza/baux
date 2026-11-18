@@ -1,4 +1,4 @@
-"""Functional shared-history multi-policy portfolio combinator (`portfolio`, `PortfolioState`)."""
+"""Functional shared-history Hedge portfolio (`portfolio`, `PortfolioState`; Hoffman et al., UAI 2011)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from .bo import AskBatch, AskId, _obs
+from .bo import AskBatch, _obs
 from .state import OptimizerState, _foldseed, _readonly, _resolveseed, _snapshot
 from .transforms import Transform
 from .turbo.config.optimizer import OptimizerConfig
@@ -38,7 +38,7 @@ def portfolio(
     exploration: float = 1.0,
     share_data: bool = True,
 ) -> PortfolioSpec:
-    """Combine multiple pipeline policies into a shared-history UCB1 functional portfolio."""
+    """Combine multiple pipeline policies into a shared-history Hedge portfolio (`[HBd11]`)."""
     if not pipes:
         raise ValueError("portfolio requires at least one Transform or OptimizerConfig")
     resolved = tuple(p() if isinstance(p, Transform) else p for p in pipes)
@@ -82,14 +82,16 @@ def _samesurr(a: OptimizerConfig, b: OptimizerConfig) -> bool:
 
 @dataclass(frozen=True)
 class PortfolioState:
-    """Immutable, forkable value token coordinating multiple `OptimizerState` policy arms."""
+    """Immutable, forkable value token coordinating multiple `OptimizerState` policy arms via Hedge."""
 
     dim: int
     bounds: np.ndarray
     arms: tuple[OptimizerState, ...]
     counts: tuple[int, ...]
     gains: tuple[float, ...]
-    arm_slices: tuple[tuple[int, int, int], ...]
+    mse_totals: tuple[float, ...]
+    nominations: tuple[np.ndarray, ...]
+    chosen_arm: int
     exploration: float
     share_data: bool
     seed: int
@@ -128,7 +130,9 @@ class PortfolioState:
     def digest(self) -> str:
         """Return a deterministic 64-character hexadecimal digest across all policy arms."""
         h = hashlib.blake2b(digest_size=32)
-        h.update(f"{self.seed}:{self.epoch}:{self.counts}:{self.gains}:".encode())
+        h.update(
+            f"{self.seed}:{self.epoch}:{self.counts}:{self.gains}:{self.mse_totals}:{self.chosen_arm}:".encode()
+        )
         for arm in self.arms:
             h.update(bytes.fromhex(arm.digest()))
         return h.hexdigest()
@@ -165,22 +169,58 @@ class PortfolioState:
         )
 
 
-def _ucborder(state: PortfolioState) -> list[int]:
-    n_arms = len(state.arms)
-    unvisited = [i for i in range(n_arms) if state.counts[i] == 0]
-    if unvisited:
-        visited = [i for i in range(n_arms) if state.counts[i] > 0]
-        return unvisited + visited
-    total = sum(state.counts)
-    log_t = math.log(max(total, 1) + 1.0)
-    scored = []
-    for i in range(n_arms):
-        c = state.counts[i]
-        mean_gain = state.gains[i] / c
-        bonus = state.exploration * math.sqrt(2.0 * log_t / c)
-        scored.append((mean_gain + bonus, -i, i))
-    scored.sort(reverse=True)
-    return [item[2] for item in scored]
+def _hedgewts(state: PortfolioState) -> np.ndarray:
+    """Compute anytime Hedge / EXP3 selection probabilities (`[HBd11]`, Hoffman et al., UAI 2011)."""
+    k = len(state.arms)
+    if k == 1:
+        return np.ones(1, dtype=float)
+    t = max(sum(state.counts), 1)
+    if state.exploration <= 0.0:
+        best = int(np.argmax(state.gains))
+        out = np.zeros(k, dtype=float)
+        out[best] = 1.0
+        return out
+    # Minimax anytime Hedge learning rate for [0, 1]-normalized counterfactual gains:
+    # eta_t = (1 / exploration) * sqrt(8 ln(K) / t), mixed with vanishing exploration floor gamma_t.
+    eta = (1.0 / max(state.exploration, 0.1)) * math.sqrt(
+        8.0 * math.log(float(k)) / float(t)
+    )
+    g = np.asarray(state.gains, dtype=float)
+    logits = eta * (g - float(np.max(g)))
+    weights = np.exp(np.clip(logits, -60.0, 0.0))
+    probs = weights / float(np.sum(weights))
+    gamma = min(0.25, 0.35 * state.exploration / math.sqrt(float(t + k)))
+    return (1.0 - gamma) * probs + (gamma / float(k))
+
+
+def _pickarm(state: PortfolioState) -> int:
+    probs = _hedgewts(state)
+    if len(probs) == 1:
+        return 0
+    step_seed = _foldseed(state.seed, state.epoch + 1)
+    u = float((step_seed >> 11) & ((1 << 53) - 1)) / float(1 << 53)
+    cdf = 0.0
+    for idx, p in enumerate(probs):
+        cdf += float(p)
+        if u <= cdf:
+            return idx
+    return len(probs) - 1
+
+
+def _leadarm(state: PortfolioState) -> OptimizerState:
+    """Return the surrogate arm with the lowest cumulative prequential MSE (or highest Hedge weight)."""
+    fitted = [
+        i
+        for i, a in enumerate(state.arms)
+        if a.num_observations > 0 and a._opt.has_surrogate()
+    ]
+    if not fitted:
+        return state.arms[0]
+    if any(state.mse_totals[i] > 0.0 for i in fitted):
+        best_i = min(fitted, key=lambda i: (state.mse_totals[i], -state.gains[i], i))
+        return state.arms[best_i]
+    best_i = max(fitted, key=lambda i: (state.gains[i], -i))
+    return state.arms[best_i]
 
 
 def portfolio_init(
@@ -216,7 +256,9 @@ def portfolio_init(
         arms=arms,
         counts=(0,) * n_arms,
         gains=(0.0,) * n_arms,
-        arm_slices=(),
+        mse_totals=(0.0,) * n_arms,
+        nominations=(),
+        chosen_arm=0,
         exploration=pspec.exploration,
         share_data=pspec.share_data,
         seed=base_seed,
@@ -231,51 +273,34 @@ def portfolio_ask(
     state: PortfolioState,
     num_arms: int = 1,
 ) -> tuple[PortfolioState, AskBatch]:
-    """Propose `num_arms` points using UCB1 meta-allocation across portfolio arms."""
+    """Nominate batches from every policy arm and sample the active proposal via Hedge (`[HBd11]`)."""
     q = int(num_arms)
     if q <= 0:
         raise ValueError(f"num_arms must be > 0, got {q}")
-    order = _ucborder(state)
+    chosen = _pickarm(state)
     arms_list = list(state.arms)
 
-    if q < 8 or len(order) == 1 or any(c == 0 for c in state.counts):
-        chosen = order[0]
-        next_arm, batch = ask_fn(arms_list[chosen], q)
-        arms_list[chosen] = next_arm
-        slices = ((chosen, 0, len(batch.points)),)
-        next_state = replace(
-            state,
-            arms=tuple(arms_list),
-            arm_slices=slices,
-            epoch=state.epoch + 1,
-        )
-        return next_state, batch
+    # Every arm nominates its preferred batch `X_t^j` so `tell` can compute full-information
+    # counterfactual posterior-mean rewards `mu_t(X_t^j)` (`[HBd11]`, Algorithm 1); only the
+    # chosen arm commits its pending proposal transition.
+    noms: list[np.ndarray] = []
+    chosen_batch: AskBatch | None = None
+    for j, arm in enumerate(arms_list):
+        next_arm, batch = ask_fn(arm, q)
+        noms.append(_readonly(batch.points))
+        if j == chosen:
+            arms_list[j] = next_arm
+            chosen_batch = batch
 
-    # Split multi-arm batch across top-2 UCB1 policy arms for simultaneous hedging.
-    top_a, top_b = order[0], order[1]
-    q_a = (q + 1) // 2
-    q_b = q - q_a
-    arm_a, batch_a = ask_fn(arms_list[top_a], q_a)
-    arm_b, batch_b = ask_fn(arms_list[top_b], q_b)
-    arms_list[top_a] = arm_a
-    arms_list[top_b] = arm_b
-    pts = _readonly(np.vstack([batch_a.points, batch_b.points]))
-    base_id = (state.epoch + 1) << 32
-    ids = tuple(AskId(base_id + i) for i in range(pts.shape[0]))
-    slices = ((top_a, 0, q_a), (top_b, q_a, q))
-    merged = AskBatch(
-        ids=ids,
-        points=pts,
-        spec=state.spec,
-        weights=batch_a.weights,
-    )
+    assert chosen_batch is not None
     next_state = replace(
         state,
         arms=tuple(arms_list),
-        arm_slices=slices,
+        nominations=tuple(noms),
+        chosen_arm=chosen,
         epoch=state.epoch + 1,
     )
-    return next_state, merged
+    return next_state, chosen_batch
 
 
 def portfolio_tell(
@@ -289,7 +314,7 @@ def portfolio_tell(
     y_var: Any = None,
     return_mu: bool = True,
 ) -> tuple[PortfolioState, np.ndarray]:
-    """Ingest `(x, y)` into the proposing arm(s) and share observations zero-copy across peers."""
+    """Ingest `(x, y)`, share slabs in `O(1)`, and update full-information Hedge gains (`[HBd11]`)."""
     first = state.arms[0]
     x_arr = coerced_fn(first, x)
     y_in = np.asarray(y, dtype=float)
@@ -298,54 +323,51 @@ def portfolio_tell(
     if obs.y.shape[0] == 0:
         return state, _readonly(y_in)
 
-    slices = state.arm_slices
-    if not slices or slices[-1][2] != obs.x.shape[0]:
-        slices = ((0, 0, obs.x.shape[0]),)
-
-    prev_best = state.best_y
-    y_col = obs.y[:, 0]
-    y_spread = float(np.std(y_col)) if y_col.size > 1 else 1.0
-    if not math.isfinite(y_spread) or y_spread < 1e-6:
-        y_spread = 1.0
-
     arms_list = list(state.arms)
     counts_list = list(state.counts)
     gains_list = list(state.gains)
-    active_indices = {idx for idx, _, _ in slices}
+    mse_list = list(state.mse_totals)
+    chosen = state.chosen_arm if state.nominations else 0
 
-    # 1. Update each proposing arm on its own slice (preserving local TR controller credit),
-    # and import any sibling slice from the same round if split across 2 arms.
-    donor_idx = slices[0][0]
-    for idx, lo, hi in slices:
-        sub_x = obs.x[lo:hi]
-        sub_y = obs.y[lo:hi]
-        sub_yv = None if obs.yvar is None else obs.yvar[lo:hi]
-        updated, _ = tell_fn(
-            arms_list[idx], sub_x, sub_y, y_var=sub_yv, return_mu=False
-        )
-        if state.share_data and (lo > 0 or hi < obs.x.shape[0]):
-            other_x = np.vstack([obs.x[:lo], obs.x[hi:]])
-            other_y = np.vstack([obs.y[:lo], obs.y[hi:]])
-            other_yv = (
-                None if obs.yvar is None else np.vstack([obs.yvar[:lo], obs.yvar[hi:]])
+    # 1. Prequential validation BEFORE ingesting `(obs.x, obs.y)`: track out-of-sample predictive
+    # error across distinct surrogate geometries so counterfactual Hedge uses the best-calibrated model.
+    obs_x_ro = _readonly(obs.x)
+    y_true = obs.y[:, 0]
+    if state.nominations:
+        rep_mse: dict[int, float] = {}
+        for j, arm in enumerate(arms_list):
+            if arm.num_observations == 0 or not arm._opt.has_surrogate():
+                continue
+            rep = next(
+                (r for r in rep_mse if _samesurr(arms_list[r].config, arm.config)),
+                None,
             )
-            updated, _ = import_fn(
-                updated, other_x, other_y, y_var=other_yv, return_mu=False
-            )
-        arms_list[idx] = updated
-        counts_list[idx] += 1
-        slice_max = float(np.max(sub_y[:, 0]))
-        gain = (
-            0.5 if prev_best is None else max(0.0, (slice_max - prev_best) / y_spread)
-        )
-        gains_list[idx] += min(gain, 5.0)
+            if rep is not None:
+                mse_list[j] += rep_mse[rep]
+                continue
+            pred_before = np.asarray(
+                arm._opt.posterior_mu(obs_x_ro), dtype=float
+            ).reshape(-1)
+            if pred_before.shape[0] == y_true.shape[0] and np.all(
+                np.isfinite(pred_before)
+            ):
+                err = float(np.mean((pred_before - y_true) ** 2))
+                rep_mse[j] = err
+                mse_list[j] += err
 
-    # 2. Share full history zero-copy (`adopt_posterior`) with compatible ENN peers,
-    # or via `import_observations` for heterogeneous-geometry peers!
-    donor = arms_list[donor_idx]
+    # 2. Update the chosen arm (`tell`) and share observations zero-copy (`adopt_posterior`) across
+    # compatible ENN peers (or via `import_observations` for heterogeneous-geometry peers).
+    updated_chosen, _ = tell_fn(
+        arms_list[chosen], obs.x, obs.y, y_var=obs.yvar, return_mu=False
+    )
+    arms_list[chosen] = updated_chosen
+    if state.nominations:
+        counts_list[chosen] += 1
+
+    donor = arms_list[chosen]
     if state.share_data:
         for j, peer in enumerate(arms_list):
-            if j in active_indices:
+            if j == chosen:
                 continue
             if (
                 obs.yvar is None
@@ -361,30 +383,58 @@ def portfolio_tell(
                     peer, obs.x, obs.y, y_var=obs.yvar, return_mu=False
                 )
 
+    # 3. Full-information counterfactual Hedge update (`[HBd11]`, Eq. 4): score EVERY arm's
+    # nominated batch `X_t^j` under the updated posterior mean `mu_t` of the best-calibrated
+    # surrogate, range-normalized to `[0, 1]` for scale-free exponential weights.
+    if state.nominations and len(state.nominations) == len(arms_list):
+        judge_candidates = [
+            i
+            for i, a in enumerate(arms_list)
+            if a.num_observations > 0 and a._opt.has_surrogate()
+        ]
+        if judge_candidates:
+            judge_idx = min(judge_candidates, key=lambda i: (mse_list[i], i))
+            judge = arms_list[judge_idx]
+            stacked = _readonly(np.vstack(state.nominations))
+            mu_all = np.asarray(judge._opt.posterior_mu(stacked), dtype=float).reshape(
+                -1
+            )
+            raw_rewards: list[float] = []
+            cursor = 0
+            for nom in state.nominations:
+                m = nom.shape[0]
+                seg_mu = mu_all[cursor : cursor + m]
+                cursor += m
+                raw_rewards.append(float(np.max(seg_mu)) if seg_mu.size > 0 else 0.0)
+            r_min = min(raw_rewards)
+            r_span = max(raw_rewards) - r_min
+            if math.isfinite(r_span) and r_span > 1e-12:
+                for j, rv in enumerate(raw_rewards):
+                    gains_list[j] += (rv - r_min) / r_span
+
     next_state = replace(
         state,
         arms=tuple(arms_list),
         counts=tuple(counts_list),
         gains=tuple(gains_list),
-        arm_slices=(),
+        mse_totals=tuple(mse_list),
+        nominations=(),
         epoch=state.epoch + 1,
     )
-    if not return_mu or not donor._opt.has_surrogate():
+    if not return_mu:
         return next_state, _readonly(y_in)
-    mu = np.asarray(donor._opt.posterior_mu(_readonly(obs.x)), dtype=float)
+    lead = _leadarm(next_state)
+    if not lead._opt.has_surrogate():
+        return next_state, _readonly(y_in)
+    mu = np.asarray(lead._opt.posterior_mu(obs_x_ro), dtype=float)
     if y_in.ndim == 1 and mu.ndim == 2 and mu.shape[1] == 1:
         mu = mu.reshape(-1)
     return next_state, _readonly(mu)
 
 
 def portfolio_mu(coerced_fn: Any, state: PortfolioState, x: Any) -> np.ndarray:
-    """Query posterior means from the leading fitted arm in `state`."""
-    lead = state.arms[_ucborder(state)[0]]
-    if not lead._opt.has_surrogate():
-        for arm in state.arms:
-            if arm._opt.has_surrogate():
-                lead = arm
-                break
+    """Query posterior means from the best-calibrated fitted arm in `state`."""
+    lead = _leadarm(state)
     x_arr = coerced_fn(lead, x)
     return _readonly(lead._opt.posterior_mu(x_arr))
 

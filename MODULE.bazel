@@ -49,7 +49,7 @@ http_archive(
 rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
 rust.toolchain(
     edition = "2024",
-    versions = ["nightly/2026-09-29"],
+    versions = ["nightly/2026-11-18"],
 )
 use_repo(rust, "rust_toolchains")
 

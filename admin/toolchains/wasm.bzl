@@ -19,7 +19,7 @@ load("@prelude//cxx:headers.bzl", "HeaderMode")
 load("@prelude//linking:link_info.bzl", "LinkStyle")
 load("@prelude//linking:lto.bzl", "LtoMode")
 load("@prelude//rust:rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
-load(":rust_pins.bzl", "RUST_DATE", "RUST_EDITION")
+load(":rust_pins.bzl", "RUST_DATE", "RUST_EDITION", "RUST_WASM")
 
 _EMSCRIPTEN_REV = "a4d4afb626c5010f6ccda4638b8d77579a63782e"
 
@@ -46,7 +46,7 @@ def wasm_archives():
     native.http_archive(
         name = "rust-std-nightly-wasm32-unknown-emscripten",
         urls = ["https://static.rust-lang.org/dist/{}/rust-std-nightly-wasm32-unknown-emscripten.tar.xz".format(RUST_DATE)],
-        sha256 = "919d66dfec3b023f85be716dd169e81bfb48634a9b5cbdac91003754fad1990b",
+        sha256 = RUST_WASM,
         strip_prefix = "rust-std-nightly-wasm32-unknown-emscripten/rust-std-wasm32-unknown-emscripten",
         visibility = ["PUBLIC"],
     )

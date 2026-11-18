@@ -542,7 +542,7 @@ fn disk_bpann(work_root: PathBuf) -> String {
     let add_y = array![[0.7], [-0.1]];
     let query = array![[0.25, 0.25, 0.2], [0.75, 0.45, 0.45]];
 
-    let mut disk_model = ENN::new_options(
+    let disk_model = ENN::new_options(
         train_x.clone(),
         train_y.clone(),
         None,
@@ -555,7 +555,7 @@ fn disk_bpann(work_root: PathBuf) -> String {
         },
     )
     .unwrap();
-    disk_model.add(&add_x.view(), &add_y.view(), None).unwrap();
+    let disk_model = disk_model.add(&add_x.view(), &add_y.view(), None).unwrap();
     disk_model.index_access().ensure_sync().unwrap();
     let (disk_dist, disk_idx) = disk_model
         .index_access()
@@ -563,8 +563,8 @@ fn disk_bpann(work_root: PathBuf) -> String {
         .unwrap();
     let (rows_x, rows_y, _) = disk_model.rows().train_rows(&[0, 3, 6, 7]).unwrap();
 
-    let mut mem_model = ENN::new(train_x, train_y, None, false, IndexDriver::Exact).unwrap();
-    mem_model.add(&add_x.view(), &add_y.view(), None).unwrap();
+    let mem_model = ENN::new(train_x, train_y, None, false, IndexDriver::Exact).unwrap();
+    let mem_model = mem_model.add(&add_x.view(), &add_y.view(), None).unwrap();
     let (mem_dist, mem_idx) = mem_model
         .index_access()
         .nearest_neighbors(&query.view(), 3, false)

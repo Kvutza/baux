@@ -177,7 +177,7 @@ def gt (x y : F32) : Bool := less y x
 def ge (x y : F32) : Bool := lessEqual y x
 
 def isNan (x : F32) : Result Bool := .ok (Model.isNaN x)
-def isInfinite (x : F32) : Result Bool := .ok (Model.isInf x)
+def isInfinite (x : F32) : Result Bool := .ok (Model.isInfinite x)
 def isFinite (x : F32) : Result Bool := .ok (Model.isFinite x)
 def abs (x : F32) : Result F32 := .ok (Model.abs x)
 def floor (x : F32) : Result F32 := .ok (Model.roundToIntegral x .down)
@@ -192,7 +192,7 @@ def ln (x : F32) : Result F32 := .ok (Model.log x)
 def sqrt (x : F32) : Result F32 := .ok (Model.sqrt x)
 def cos (x : F32) : Result F32 := .ok (Model.cos x)
 def exp (x : F32) : Result F32 := .ok (Model.exp x)
-def powi (x : F32) (i : I32) : Result F32 := .ok (Model.powInt x i.val)
+def powi (x : F32) (i : I32) : Result F32 := .ok (Model.pown x i.val)
 def powf (x y : F32) : Result F32 := .ok (Model.pow x y)
 def pi : Result F32 := .ok (Model.pi _)
 
@@ -234,7 +234,7 @@ def gt (x y : F64) : Bool := less y x
 def ge (x y : F64) : Bool := lessEqual y x
 
 def isNan (x : F64) : Result Bool := .ok (Model.isNaN x)
-def isInfinite (x : F64) : Result Bool := .ok (Model.isInf x)
+def isInfinite (x : F64) : Result Bool := .ok (Model.isInfinite x)
 def isFinite (x : F64) : Result Bool := .ok (Model.isFinite x)
 def abs (x : F64) : Result F64 := .ok (Model.abs x)
 def floor (x : F64) : Result F64 := .ok (Model.roundToIntegral x .down)
@@ -249,7 +249,7 @@ def ln (x : F64) : Result F64 := .ok (Model.log x)
 def sqrt (x : F64) : Result F64 := .ok (Model.sqrt x)
 def cos (x : F64) : Result F64 := .ok (Model.cos x)
 def exp (x : F64) : Result F64 := .ok (Model.exp x)
-def powi (x : F64) (i : I32) : Result F64 := .ok (Model.powInt x i.val)
+def powi (x : F64) (i : I32) : Result F64 := .ok (Model.pown x i.val)
 def powf (x y : F64) : Result F64 := .ok (Model.pow x y)
 def pi : Result F64 := .ok (Model.pi _)
 

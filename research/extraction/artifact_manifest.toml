@@ -8,16 +8,16 @@ runtime_and_resources = "Deterministic single-seeded StdRng (ChaCha12) and Numpy
 
 [assumptions.toolchain]
 rustc = """
-rustc 1.101.0-nightly (c1070d693 2026-09-28)
+rustc 1.102.0-nightly (59cbdee2e 2026-11-17)
 binary: rustc
-commit-hash: c1070d69382b8d2f2eb65119c738a77d9e324c9e
-commit-date: 2026-09-28
+commit-hash: 59cbdee2e7b3ee50e44b460561c43c9e3023d9f0
+commit-date: 2026-11-17
 host: aarch64-apple-darwin
-release: 1.101.0-nightly
-LLVM version: 23.1.1"""
-lean = "Lean (version 4.35.0, arm64-apple-darwin24.6.0, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)"
-charon_rev = "de8736f7c995ac54dc490345cef9ea5143c06c62"
-aeneas_rev = "e62dd83d133d9043e7d3628096838b7430f36565"
+release: 1.102.0-nightly
+LLVM version: 23.1.5"""
+lean = "Lean (version 4.36.0, arm64-apple-darwin24.6.0, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)"
+charon_rev = "61c67516e7752daf6b4dd403a030d90efbb0b8eb"
+aeneas_rev = "8f4466db9f0d59267b8e76b54473a21a005cf7be"
 
 [device_scope]
 cpu_optimizer_equivalence = "ESTABLISHED"
@@ -26,14 +26,14 @@ statement = "Equivalence and compiled-artifact correspondence are established ON
 
 [source_bindings]
 coverage_manifest_sha256 = "ae7d5d4cf81b50079ca81f7b8c0d678b65832279f6162586cd4bd86b8bcbee67"
-charon_callsite_patch_sha256 = "ff6920d7c259f422f493026cb10ca3ce52384cd3de644d330e48a3efb1b9e9aa"
-aeneas_float_patch_sha256 = "6ff1b653717c1102d68cfd4cf052b42cc5c16ef0f5ec792f3cf11a7d3cf48a1a"
-aeneas_dyn_patch_sha256 = "88e4c868a6a032288a8e6b702b1e2716143676c9c2f591273825ccc7163fd449"
-aeneas_dyn_dispatch_patch_sha256 = "add7a8740470371165464ebc17e439a0374121ad79b51f4f97dc40c93527bdba"
-box_pair_metadata_sha256 = "23f2800029339735601dbe3b97eaba9bf65866b6ab2734b914be2ad0b45ced40"
-local_baux_src_tree_sha256 = "513c804fe37b155b0a6fb1c6b96ecfa68ca7df620ac50a9ec5a3ab582ace02f6"
-local_semantics_src_tree_sha256 = "5e91c421cc98a67ee8dc2e54a65c282a95b09793d5b2342baca84c88e03b9046"
-local_neighbor_index_src_tree_sha256 = "652fdcf18ab95d86daa702f95d65b08de6736a1366e5af08a4d401d50c81f673"
+charon_callsite_patch_sha256 = "d9159055459fa5faca20825b3600ce7f610ec34d3c482482967fce25aa6247a2"
+aeneas_float_patch_sha256 = "3d87522eb4f25d8ea3819104aa653b1bd98d30f0e2ff938c8c50e584072d44ce"
+aeneas_dyn_patch_sha256 = "5b9fe7743be564e80ac6019c2110135a5a69006a5c3ab9dd34682bc475cfccff"
+aeneas_dyn_dispatch_patch_sha256 = "ee870f46e250df02ff2576cc0702094478f5380a2cc491ac9a1480e8131688ad"
+box_pair_metadata_sha256 = "cdf223b251be2cd2a05d53cfcbf19e4d4d88141d523e213697168520676cb92c"
+local_baux_src_tree_sha256 = "ae4a240604ea48a2ebc82ad809a52e0c7ab5811c5d738f9d5f7efa67ee6b583f"
+local_semantics_src_tree_sha256 = "05268e04767bec8a6de7ac3b633b247955150e87b9ed7b8896871013b967e3ab"
+local_neighbor_index_src_tree_sha256 = "56a09096c703e6f0abc7adb6cfca5ea5af886ed932cfefdca8287d463a668360"
 
 [source_bindings.upstream]
 pin_sha256 = "7548bd54a9f2d88a91df4bdc873aa6ebf0a3b9f4f087c4176354e3722f6f17e2"
@@ -54,81 +54,81 @@ committed_at = "2026-10-26T19:19:16-04:00"
 format = "ar+mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 22540432
-sha256 = "410be0c0f2a46f0c5f7f7edab18d9470ce8125aa6eb5fba2e14e3ccbf8cc64dd"
+bytes = 14507544
+sha256 = "29033c78071269bfa71217b1032fc55feb2cd9d640a082368cedf6d8a01d1857"
 
 [compiled_artifacts.binaries.upstream_bpann_rlib]
 format = "ar+mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 22677240
-sha256 = "1a78f2d1761203985b6e2a61edb6872cb6a582fbd790767cd336b95377f45076"
+bytes = 14249400
+sha256 = "6243efc8715962bf4f795819460a46f7c81883cfe9b283133ac2664baf39e739"
 
 [compiled_artifacts.binaries.local_baux_rlib]
 format = "ar+mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 141058504
-sha256 = "82b605effff39d49678c9954777db03d2cb98de53e7e7cdab54722d4a7001bf1"
+bytes = 84546776
+sha256 = "73fa37763e4ed371b12206ef8e5898f15716ddfe6213165119f787b7f19b697a"
 
 [compiled_artifacts.binaries.local_optimizer_extraction_rlib]
 format = "ar+mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 784288
-sha256 = "65cd08c7fe5143eaf501b7d906d1687f96508a686bd0b143da41668a06167b4a"
+bytes = 515464
+sha256 = "9c7f07fd399cc082b2ca11bc1f51eb3653f5d7dd9402ecdd3a925c33b2e40df8"
 
 [compiled_artifacts.binaries.lean_cabi_static_archive]
 format = "ar+mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 15307088
-sha256 = "e31a63ba63112b516a6dec7dc348d14dd108a655abdb9501af3a12ebe5d7d05f"
+bytes = 118000
+sha256 = "31268fa15aecb004a813d496bb85193f7726382a9fb88d20e5c5af8cb9c81a8f"
 
 [compiled_artifacts.binaries.lean_numerical_shared_object]
 format = "mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 254354624
-sha256 = "a8b1ccf22981c7ae0edade2d01041f3207ffc96f0fa5e5a79ae0fb4034ed9a8b"
+bytes = 263031552
+sha256 = "e5d00926ccbbd241e06e3f5df7d0e9ef9837ca507c517a9e3e07a74c177afe90"
 
 [compiled_artifacts.binaries.upstream_artifact_harness_bin]
 format = "mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 15272504
-sha256 = "7448693a76108548d746000a720ea755748e17fcdb195b7abb90b39a7cedf12a"
+bytes = 14646776
+sha256 = "2e9d7956eef142e9fa3b7f9fa045873df8644f307ad12e351ac020ba9bf36732"
 
 [compiled_artifacts.binaries.local_artifact_harness_bin]
 format = "mach-o-64"
 isa = "arm64"
 cputype = "0x0100000c"
-bytes = 6011352
-sha256 = "51f6974d642aefd087ee2cef832a0c5405a89b839d5a97460b92b94b576e3030"
+bytes = 5917384
+sha256 = "e849680930c4f250caf9036f74ece111cc1613a356fca36b892db45331cfb868"
 
 [compiled_artifacts.lean_oleans."Registry.olean"]
-bytes = 4610320
-sha256 = "468e18742e7772057e2ee2bb0a5e205ada6a880b46bb570b0659a940723f5db4"
+bytes = 4610480
+sha256 = "27197464a3d4acc01e302777bb9a876889025c58c7e6b6b3aea8724bcf09e6ac"
 
 [compiled_artifacts.lean_oleans."Optimizer.olean"]
-bytes = 3846808
-sha256 = "0cdd82fe14a4b3909d121c37f627f29c7997c6044c78efd853f028e4a69d08cf"
+bytes = 3848680
+sha256 = "8b676867e18dad94ce13c4753a71423f4d9947ac1ad9f719d1538b67b9434af9"
 
 [compiled_artifacts.lean_oleans."Hash.olean"]
-bytes = 203032
-sha256 = "1eff4521716c3715abfd3989c3e35b6bd6c65f1ce24ea7ff0643c81622b1b73e"
+bytes = 203320
+sha256 = "d34334e26f8eaa2ea420a2157b3e3b7cd91d6b8b59e45cddd13e70f02b143496"
 
 [compiled_artifacts.lean_oleans."Bpann.olean"]
-bytes = 1457024
-sha256 = "7e9355be03b46c1ea2e56f983b00e5e2214ca0c8f04699b0a54975a68130d00e"
+bytes = 1450472
+sha256 = "e20064164d6903d66a4276b5df5fdded61864607cbc984319fa1232e9e166216"
 
 [compiled_artifacts.lean_oleans."Box.olean"]
-bytes = 8000
-sha256 = "a7b3468aa1ceef9b7e1bb0968de52d0c00b7aecf676342c4c5913aa37d95e0a4"
+bytes = 7992
+sha256 = "8b0f0017790c1f05c80c326812e0bcd32159f272f2ace77eff59d29671cbd05f"
 
 [compiled_artifacts.lean_oleans."Numerical.olean"]
-bytes = 473128
-sha256 = "dc1d171b7df026c163dd8f01f987d67fbf5f0e6d204dc9f9d9bc81cb101766b7"
+bytes = 469552
+sha256 = "cbaf52dfd86f6dbe930f003c6a99fff5480095097ac8a19bb58d42f42c37454d"
 
 [compiled_artifacts.charon_llbc.bpann]
 path = ".cache/baux/aeneas/probe-full-upstream/bpann.llbc"
@@ -595,7 +595,7 @@ sorry_count = 0
 ]
 
 [trajectory_verification]
-trajectory_suite_sha256 = "caf9d7c871dca6133a02466461ddd0a4446600e90b914ad3ab4c8b0f28859d01"
+trajectory_suite_sha256 = "42c7c36ac64323e6e22d2d139b3401ec223be4f2060def8240091988fd5274ba"
 bit_exact_f64_parity = true
 cabi_symbols_verified = [
   "baux_accept",
@@ -616,6 +616,7 @@ documented_local_corrections = [
   "acquisition.rs (UCBAcquisition & ParetoAcquisition::nondomin_2d): local uses a deterministic streaming min-heap without advancing RNG in UCB and an O(n log n) 2D sweep in Pareto non-dominated sorting",
   "candidates.rs (generate_raasp): local clamps num_pert to num_dim and selects perturbed coordinates without replacement via partial Fisher-Yates (Knuth 3.4.2P) rather than sampling num_pert coordinates with replacement",
   "surrogate.rs (ENNSurrogate::run_fitter): local refreshes finite-sample ARD coordinate weights via model.refresh_finite as soon as n >= 2 under MetricLearning::Auto",
+  "strategy/multi.rs (ask_init & DelayedPool::Lhd): local materializes warmup Latin Hypercube and Uniform arms from stateless O(1)-memory Key::new(rng.next_u64()) Feistel/SplitMix64 permutations in baux::semantics::pool rather than eager O(N*D) SliceRandom::shuffle",
 ]
 
 [trajectory_verification.suite.primitives]
@@ -723,7 +724,7 @@ enn_posterior_draw = [
 enn_conditional_mu = ["3ff4e7e124b93f8c", "3fd146c7d48c53dd"]
 enn_conditional_se = ["3fda33ea5077f813", "3fdfcbf088d9905c"]
 
-[trajectory_verification.suite.shared_exact_trajectories.lhd_only]
+[trajectory_verification.suite.enn_trajectories.lhd_only.upstream]
 ask_bits = [
   "40231ebc823a28db",
   "bfaaee019c44b800",
@@ -786,6 +787,71 @@ y_obs_bits = [
   "c035a53ef4848115",
   "c0453ab3323a29a9",
   "c05d58b9e5bd4a71",
+]
+
+[trajectory_verification.suite.enn_trajectories.lhd_only.corrected_local]
+ask_bits = [
+  "4023f11ac88ad84d",
+  "4005614c5443a044",
+  "3ffa7d9e125bd759",
+  "40216a9a377a338e",
+  "bfff13d3844814b8",
+  "4003a943345b54b7",
+  "4005147e56949ce6",
+  "3ff04f8e6539e31c",
+  "3ffa08b94cd5bd16",
+  "400099baaa75f7d4",
+  "3fe47e510491d140",
+  "4006ed0a23e8b8b0",
+  "4023c7e79f13042e",
+  "c010070209dbd15a",
+  "3ff162075e6852e6",
+  "40100ff1e48bb4cd",
+  "bff98d890479b75e",
+  "400441656b942879",
+]
+incumbent_x_bits = [
+  "4023f11ac88ad84d",
+  "4005614c5443a044",
+  "3ffa7d9e125bd759",
+  "4005147e56949ce6",
+  "3ff04f8e6539e31c",
+  "3ffa08b94cd5bd16",
+  "4005147e56949ce6",
+  "3ff04f8e6539e31c",
+  "3ffa08b94cd5bd16",
+  "4005147e56949ce6",
+  "3ff04f8e6539e31c",
+  "3ffa08b94cd5bd16",
+]
+init_progress = [1, 6, 3, 6, 5, 6, 6, 6]
+x_obs_bits = [
+  "4023f11ac88ad84d",
+  "4005614c5443a044",
+  "3ffa7d9e125bd759",
+  "40216a9a377a338e",
+  "bfff13d3844814b8",
+  "4003a943345b54b7",
+  "4005147e56949ce6",
+  "3ff04f8e6539e31c",
+  "3ffa08b94cd5bd16",
+  "400099baaa75f7d4",
+  "3fe47e510491d140",
+  "4006ed0a23e8b8b0",
+  "4023c7e79f13042e",
+  "c010070209dbd15a",
+  "3ff162075e6852e6",
+  "40100ff1e48bb4cd",
+  "bff98d890479b75e",
+  "400441656b942879",
+]
+y_obs_bits = [
+  "c05dee6d70e19a19",
+  "c0573170e7c98715",
+  "c02a13b7907f3664",
+  "c02be914f14a03d6",
+  "c05ec7c0ae9dd9fe",
+  "c03b6114150def6a",
 ]
 
 [trajectory_verification.suite.enn_trajectories.turbo_zero.upstream]
@@ -911,62 +977,62 @@ y_obs_bits = [
 
 [trajectory_verification.suite.enn_trajectories.turbo_zero.corrected_local]
 ask_bits = [
-  "3fff6b39d5cf0104",
-  "3ffed6fdda7a871f",
-  "bfc8155f8ef4fd00",
-  "bffee164e77bd39e",
-  "3fe68625a3fff34d",
-  "3fe7d0f02e14d90c",
-  "40056b34f021290e",
-  "3fd03595e0094722",
-  "3fe23f9732e36be4",
-  "bff2300839b29b3a",
-  "3ffb77e312883977",
-  "bfc474ba0d3f5ac8",
-  "bff58d8a2c49f51a",
-  "3fd41f695942d0a3",
-  "3fe95a3958a764f0",
-  "bff76338a8b004be",
-  "3ff4bec5141e1de7",
-  "3fe8d7f887d736a4",
-  "bfd1f71dfbb4e6d0",
-  "3fbc1e2a4e8f107d",
-  "3fe313ee4c303d78",
-  "3fe7dbf9ca9608f0",
-  "3fe7c86cf5aa0286",
-  "3fe191400c74b41c",
-  "bffa2f357467b844",
-  "3fda05e6100d138b",
-  "3fb7ad7610b0bca0",
-  "bff6fe0e85ed093f",
-  "3fdac6edac9ee641",
-  "3fdce768f517dc54",
-  "c0033c8fd7488e6c",
-  "3fe8691401bf4e82",
-  "3fe1ecb6ebbfa2d2",
-  "bfe73d6a322f7738",
-  "3fd3556d78ffeb28",
-  "3fea39bc1d836790",
+  "3fe6b5663a315be8",
+  "3ff547952e11c19e",
+  "3fe3d71c68efcd14",
+  "bffb02793dfac247",
+  "3fecbaa73a912468",
+  "bfcc5f060862dac8",
+  "bff6b56263184ec5",
+  "3feed78f1c805f44",
+  "bfd15985fcbd69c8",
+  "4005effaa676a89a",
+  "3ffad6e87761be45",
+  "3fe29ab654ec8c34",
+  "c004fa4aa7de6fa3",
+  "3fe008c9866eacae",
+  "bfe7f878ae47d571",
+  "bffd2618d56f16ee",
+  "3ffa3e032695efd1",
+  "bfa728fb8cf8e7b0",
+  "c0077171cb29ee98",
+  "3fe7f9a9c3141604",
+  "bfeac5a4795ec160",
+  "bfe8c8f31ff476b0",
+  "3fe84f596d2460dc",
+  "bfe866ee8b1d85e0",
+  "3fda6fb0611e5de8",
+  "3fe2be0bf6db3de5",
+  "bfedb156898b91b6",
+  "3ff761016bb51148",
+  "3ff0ae8901c2771d",
+  "bfeaf5f82989da85",
+  "bffcefc5d56964f5",
+  "3fd41ac481926789",
+  "bfeaad0e86c4a074",
+  "3f8177a540254000",
+  "3ff2fb484d316c35",
+  "bfd8923363739886",
 ]
 incumbent_x_bits = [
-  "bffee164e77bd39e",
-  "3fe68625a3fff34d",
-  "3fe7d0f02e14d90c",
-  "bffee164e77bd39e",
-  "3fe68625a3fff34d",
-  "3fe7d0f02e14d90c",
-  "bff58d8a2c49f51a",
-  "3fd41f695942d0a3",
-  "3fe95a3958a764f0",
-  "bfd1f71dfbb4e6d0",
-  "3fbc1e2a4e8f107d",
-  "3fe313ee4c303d78",
-  "bfd1f71dfbb4e6d0",
-  "3fbc1e2a4e8f107d",
-  "3fe313ee4c303d78",
-  "bfd1f71dfbb4e6d0",
-  "3fbc1e2a4e8f107d",
-  "3fe313ee4c303d78",
+  "bffb02793dfac247",
+  "3fecbaa73a912468",
+  "bfcc5f060862dac8",
+  "bff6b56263184ec5",
+  "3feed78f1c805f44",
+  "bfd15985fcbd69c8",
+  "bff6b56263184ec5",
+  "3feed78f1c805f44",
+  "bfd15985fcbd69c8",
+  "bfe8c8f31ff476b0",
+  "3fe84f596d2460dc",
+  "bfe866ee8b1d85e0",
+  "bfe8c8f31ff476b0",
+  "3fe84f596d2460dc",
+  "bfe866ee8b1d85e0",
+  "bfe8c8f31ff476b0",
+  "3fe84f596d2460dc",
+  "bfe866ee8b1d85e0",
 ]
 tr_length_bits = [
   "3fe999999999999a",
@@ -978,56 +1044,56 @@ tr_length_bits = [
 ]
 obs_counts = [2, 4, 6, 8, 10, 12]
 x_obs_bits = [
-  "3fff6b39d5cf0104",
-  "3ffed6fdda7a871f",
-  "bfc8155f8ef4fd00",
-  "bffee164e77bd39e",
-  "3fe68625a3fff34d",
-  "3fe7d0f02e14d90c",
-  "40056b34f021290e",
-  "3fd03595e0094722",
-  "3fe23f9732e36be4",
-  "bff2300839b29b3a",
-  "3ffb77e312883977",
-  "bfc474ba0d3f5ac8",
-  "bff58d8a2c49f51a",
-  "3fd41f695942d0a3",
-  "3fe95a3958a764f0",
-  "bff76338a8b004be",
-  "3ff4bec5141e1de7",
-  "3fe8d7f887d736a4",
-  "bfd1f71dfbb4e6d0",
-  "3fbc1e2a4e8f107d",
-  "3fe313ee4c303d78",
-  "3fe7dbf9ca9608f0",
-  "3fe7c86cf5aa0286",
-  "3fe191400c74b41c",
-  "bffa2f357467b844",
-  "3fda05e6100d138b",
-  "3fb7ad7610b0bca0",
-  "bff6fe0e85ed093f",
-  "3fdac6edac9ee641",
-  "3fdce768f517dc54",
-  "c0033c8fd7488e6c",
-  "3fe8691401bf4e82",
-  "3fe1ecb6ebbfa2d2",
-  "bfe73d6a322f7738",
-  "3fd3556d78ffeb28",
-  "3fea39bc1d836790",
+  "3fe6b5663a315be8",
+  "3ff547952e11c19e",
+  "3fe3d71c68efcd14",
+  "bffb02793dfac247",
+  "3fecbaa73a912468",
+  "bfcc5f060862dac8",
+  "bff6b56263184ec5",
+  "3feed78f1c805f44",
+  "bfd15985fcbd69c8",
+  "4005effaa676a89a",
+  "3ffad6e87761be45",
+  "3fe29ab654ec8c34",
+  "c004fa4aa7de6fa3",
+  "3fe008c9866eacae",
+  "bfe7f878ae47d571",
+  "bffd2618d56f16ee",
+  "3ffa3e032695efd1",
+  "bfa728fb8cf8e7b0",
+  "c0077171cb29ee98",
+  "3fe7f9a9c3141604",
+  "bfeac5a4795ec160",
+  "bfe8c8f31ff476b0",
+  "3fe84f596d2460dc",
+  "bfe866ee8b1d85e0",
+  "3fda6fb0611e5de8",
+  "3fe2be0bf6db3de5",
+  "bfedb156898b91b6",
+  "3ff761016bb51148",
+  "3ff0ae8901c2771d",
+  "bfeaf5f82989da85",
+  "bffcefc5d56964f5",
+  "3fd41ac481926789",
+  "bfeaad0e86c4a074",
+  "3f8177a540254000",
+  "3ff2fb484d316c35",
+  "bfd8923363739886",
 ]
 y_obs_bits = [
-  "c0251299cc2f749d",
-  "c0088ff7a05325f0",
-  "c0248609b9fe9107",
-  "c00fed8d624d1a87",
-  "bff45eee14eb7c0e",
-  "c00a3f78924d6fbb",
-  "bfc8757f1ca567e8",
-  "c001cd334b810eb7",
-  "bffb86dc96eef747",
-  "bff4b4fc617049bf",
-  "c012e0a96d5d051d",
-  "bfe08e4c295960ca",
+  "c00ea3c99362a00d",
+  "c0057f73c75a089e",
+  "c0028af88b159208",
+  "c02b9feaec9081fe",
+  "c017fc6548e1d10d",
+  "c014003323ffb1da",
+  "c0201e94da0601d3",
+  "bffdee151d0f0dfa",
+  "c004b896e123a480",
+  "c0185421817006a7",
+  "c00ab23419fe0efc",
+  "c0018aaa5aba9976",
 ]
 
 [trajectory_verification.suite.enn_trajectories.turbo_enn.upstream]
@@ -1152,109 +1218,109 @@ restart_generations = [0, 0, 0, 0, 0, 0, 1, 1, 1]
 
 [trajectory_verification.suite.enn_trajectories.turbo_enn.corrected_local]
 ask_bits = [
-  "400e34663dc74c98",
-  "bffcb01f954e604e",
-  "4022845af4c1c13d",
-  "bffd83845dffcbc4",
-  "400e9c74c6512388",
-  "3ffb0bd2d5c46dac",
-  "40086a4d18f665dc",
-  "3ff7535dc3d63872",
-  "401714ff561c45af",
-  "bffc58bc0b72d974",
-  "bff69224afe23e18",
-  "3fefbf54a907319f",
-  "c0077bbccc1ad2d0",
-  "bfe293e878abee12",
-  "40073aeab6f48d0d",
-  "c00a5a6a7fa9eb14",
-  "bfe374ef63d9f450",
-  "3fe97fbe481bcd81",
-  "3fbee3bea0383080",
-  "bfd475e52558906c",
-  "3fb72b90fad3f0f2",
-  "3fc7559d6c3af7e0",
-  "bfffe1bc66f819a6",
-  "3fd6fdb88d61ca6b",
-  "4000addeea861c4e",
-  "3fd64f73120553d0",
-  "3fed8529087fdafa",
-  "3ffb45656b351534",
-  "bfd2bbd37c018e70",
-  "40007d7dd1f69047",
-  "bff7dff3819b2ef8",
-  "3fec14a36a2d7fc0",
-  "3ff7eef160585fef",
-  "bffd540bb423817a",
-  "3fe523afcf66a87c",
-  "3ff054dfb8ae628f",
-  "bff9675a2ae7e90c",
-  "40040c00af95c7a8",
-  "401a27b8ee1dd55e",
-  "3fd937e95de3da60",
-  "3fe7b72118164c40",
-  "3ff4df5793b94c7f",
-  "c01392511edd1ff0",
-  "bfca8b7757f6bf90",
-  "40218369f397400e",
-  "400a6eeaa8d65a14",
-  "4000ecc3379a0fa4",
-  "4000fcdc2a12e48a",
-  "400289c81d515692",
-  "bfdb100eab1bffa4",
-  "3fc2bb8184ff1557",
-  "4002bee7724b68e6",
-  "bfd80d229e871448",
-  "3ffba2fb4eb4762b",
+  "c00edc7f18cbdf1c",
+  "bfd5dd56a78f6618",
+  "401b70f014c3b901",
+  "400676cdd4a7bc30",
+  "4002020c758c8b9c",
+  "3ff1c523ecfa294a",
+  "3fc9273e8e394940",
+  "4005f218974c8902",
+  "400bb2b41a2d4996",
+  "c010115c75c227f4",
+  "bfda66580821c774",
+  "4019e7d5d1480dac",
+  "4011602a5522aa14",
+  "400914b0b0edee7e",
+  "400253abc0fef56e",
+  "400d3516f90520c8",
+  "3ff5a92270519eda",
+  "3fa0c131de804048",
+  "3ff122badf5f9b40",
+  "3ff4a14f8dfa07d8",
+  "3ffa791111f75720",
+  "3ff6002f08164f10",
+  "3ff4b58182016d94",
+  "40008cd0296d6356",
+  "4000419ba6f90d7c",
+  "3fd670284214b4d8",
+  "400d193246f00de3",
+  "bfebef280bcee098",
+  "3fed64e8f25dc43c",
+  "400ce94f629cd3eb",
+  "bfe1d05569bbbc00",
+  "40003ebd14a690c4",
+  "3fd203be633f3dae",
+  "3fa64fdd9d543300",
+  "4001093d9095d52a",
+  "3fd8a0c1f49c7480",
+  "40129abab19f78ee",
+  "3fe4b5413ea70330",
+  "400853d11ac6891d",
+  "c010e651310042e8",
+  "400b559c889c6a1c",
+  "40224ae9a15eefc0",
+  "c00b2f6c77efeab4",
+  "bffd73b5a5ddbe97",
+  "401b303374612c39",
+  "4012f0d9e7688594",
+  "4000c5d6810d1c86",
+  "3ff8d6f8197a54ad",
+  "40075c6eed260096",
+  "400709d943875198",
+  "3fb1fe5b92dc86b3",
+  "400605de6e25ab20",
+  "4007829d5eb19316",
+  "3fd72b36b04cc61f",
 ]
 posterior_mu_bits = [
-  "c044e3be5e9752ae",
-  "c04fe7cbef030e64",
-  "c02fe33bc3688c60",
-  "c048b235ce36b66a",
-  "c02294efff37a0a5",
-  "c048b235ce36b66a",
-  "c01c0b1f8e3f760c",
-  "c048b2c2387c24ec",
-  "c072e0782a128808",
-  "c0643b8517552fd9",
-  "c08e33428d61f6b8",
-  "c0643b8b9d62da2b",
-  "c016b83b1fa87d82",
-  "c042e237f74942fc",
-  "c01bb6fdc6301ed8",
-  "c04121d9434b74eb",
-  "c00ef0ca59792c7e",
-  "c04121d9434b74eb",
+  "c040c7ffb7c1c938",
+  "c04221cfe119c412",
+  "c03aa6c01fd0a0c1",
+  "c03b59653a7cc7d7",
+  "c032b2ba2e83e4c6",
+  "c037a809cba92a2d",
+  "c02268875dbfea58",
+  "c029c686bfa71ea4",
+  "c080ff79f8063b79",
+  "c08493892734d631",
+  "c080ff79f8063b79",
+  "c08493892734d631",
+  "c04abb0c78753ea3",
+  "c05091d0a38ce967",
+  "c04395cd341231f6",
+  "c04c2d46a230d448",
+  "c037cd4cdc3489b4",
+  "c04c2d4694cd0596",
 ]
 incumbent_x_bits = [
-  "bffd83845dffcbc4",
-  "400e9c74c6512388",
-  "3ffb0bd2d5c46dac",
-  "bffc58bc0b72d974",
-  "bff69224afe23e18",
-  "3fefbf54a907319f",
-  "bffc58bc0b72d974",
-  "bff69224afe23e18",
-  "3fefbf54a907319f",
-  "3fbee3bea0383080",
-  "bfd475e52558906c",
-  "3fb72b90fad3f0f2",
-  "3fbee3bea0383080",
-  "bfd475e52558906c",
-  "3fb72b90fad3f0f2",
-  "3fbee3bea0383080",
-  "bfd475e52558906c",
-  "3fb72b90fad3f0f2",
-  "3fd937e95de3da60",
-  "3fe7b72118164c40",
-  "3ff4df5793b94c7f",
-  "3fd937e95de3da60",
-  "3fe7b72118164c40",
-  "3ff4df5793b94c7f",
-  "3fd937e95de3da60",
-  "3fe7b72118164c40",
-  "3ff4df5793b94c7f",
+  "400676cdd4a7bc30",
+  "4002020c758c8b9c",
+  "3ff1c523ecfa294a",
+  "400676cdd4a7bc30",
+  "4002020c758c8b9c",
+  "3ff1c523ecfa294a",
+  "400676cdd4a7bc30",
+  "4002020c758c8b9c",
+  "3ff1c523ecfa294a",
+  "3ff122badf5f9b40",
+  "3ff4a14f8dfa07d8",
+  "3ffa791111f75720",
+  "3ff122badf5f9b40",
+  "3ff4a14f8dfa07d8",
+  "3ffa791111f75720",
+  "3ff122badf5f9b40",
+  "3ff4a14f8dfa07d8",
+  "3ffa791111f75720",
+  "40129abab19f78ee",
+  "3fe4b5413ea70330",
+  "400853d11ac6891d",
+  "4012f0d9e7688594",
+  "4000c5d6810d1c86",
+  "3ff8d6f8197a54ad",
+  "400605de6e25ab20",
+  "4007829d5eb19316",
+  "3fd72b36b04cc61f",
 ]
 tr_length_bits = [
   "3fd999999999999a",
@@ -1369,96 +1435,96 @@ obs_counts = [2, 4, 6, 8, 10, 12]
 [trajectory_verification.suite.enn_trajectories.morbo_trust_region.corrected_local]
 sobol_seed_base = 1568724323
 ask_bits = [
-  "bfe8d2a8d418c020",
-  "3fecd37539bd42da",
-  "3fe9785207152f64",
-  "3ff9cd033d7fc880",
-  "4006cad5b8c2345a",
-  "40080b34355af76a",
-  "3fe7f5a139170e60",
-  "3feb4cda0a94baaa",
-  "4000aa6956951bc4",
-  "bff7a9e4080836ab",
-  "3ff2b4d8a7505374",
-  "3fefa7df57293ece",
-  "bfe68d9432492550",
-  "3ff35882fe3bc680",
-  "3fe63f24fc71a9c7",
-  "3fc6c25c2dbc7aa0",
-  "3ff0254fcb08934c",
-  "400057e7fb4e984f",
-  "bfeb9a2c96a4ebc0",
-  "3fe915a88837e0bc",
-  "3fe114f9f34363ef",
-  "bfdd9abf93b03de8",
-  "3ff2f13aaa8256c4",
-  "3fedd974db6f162e",
-  "bfeed3b1958d45ae",
-  "3fd3b73c5367d4b4",
-  "3ff046c645b923c5",
-  "bfd0da965e4dbe90",
-  "3ff354357b405b94",
-  "3ff510745cc9869d",
-  "bfd519aa24c4ba20",
-  "3fe235e34eb54b60",
-  "3ff1a814c44fafc7",
-  "bff2e00422cac822",
-  "3fe09c49b51bb1c6",
-  "3fe1f93d9765988f",
+  "3fe8e2283f3ab7a4",
+  "3ff83a2c190c9c22",
+  "40079b0057c81f9c",
+  "bff8e0db64a034c2",
+  "bfe00ff6969f7d28",
+  "3ff19ad933199796",
+  "bfc24e92dad410b8",
+  "bfd2583200a18a40",
+  "400176400dd157fe",
+  "3fc5aecd50c65bb0",
+  "40008c49cc2da737",
+  "3ff969335825e1f3",
+  "bfcd3821813a7720",
+  "bfd79fba6e944aa0",
+  "3ff400ebd8d5e32f",
+  "bff8f336c4274ee4",
+  "bf52e10e7e0db200",
+  "3ffc4998023c4995",
+  "3fd91fb0cdc92ad8",
+  "bfec45e50228c8b5",
+  "3fe777edcb222de6",
+  "3fb7d82103f17820",
+  "3fe36c4a4412b4ea",
+  "3ff0c871037772c6",
+  "3fd03aca8f000000",
+  "bfcfa18d32000000",
+  "3ff26c3ca3c00000",
+  "3fb1f77acc000000",
+  "3fdb8b1e4a000000",
+  "3fdbb75257000000",
+  "bfe057f092000000",
+  "3fc2d2bf0e000000",
+  "3fddd37b73a2584c",
+  "3ff0b9c6be000000",
+  "3fed6a31a7800000",
+  "3fd41dbe1817d23d",
 ]
 posterior_mu_bits = [
-  "c02028a282665425",
-  "c0192e02ce8164ca",
-  "c017b0dd1e29efeb",
-  "c014a416fef209d0",
-  "c01317d7ed4907d1",
-  "c00c4bacc8e48bc8",
-  "c006e4ccc24e5329",
-  "c01263600c0560cc",
-  "c013d1c3bc8e35c4",
-  "c00cd49da3d4b3a4",
-  "c002c3859a34d408",
-  "c00fcf633318e11f",
-  "c013c4fdc07c16e1",
-  "c00cb39dc0df8260",
-  "c003a99e45b6e014",
-  "c00df459f7fb43de",
-  "c013906c8f34aabb",
-  "c00c7e05ab4788a2",
-  "c003a99e45b6e014",
-  "c00df459f7fb43de",
-  "c013906c8f34aabb",
-  "c00c7e05ab4788a2",
-  "c003a99e45b6e014",
-  "c00df459f7fb43de",
+  "c02314a1fb138596",
+  "c01f2cf36bd433dd",
+  "c01b223dddbfa35c",
+  "c01e70184fd3c166",
+  "c01e748041af6bb4",
+  "c016aedc049c2fff",
+  "c01c1df29111e648",
+  "c015c90e6397dd71",
+  "c01e745af2fea8d0",
+  "c016ae9bc8c99853",
+  "c01575fe013ace18",
+  "c0138f41f34fa8b6",
+  "c00ff82fd9346dfc",
+  "c009cad0689a4cf6",
+  "c01335e5c1b5ed8e",
+  "c0105de7cf60d708",
+  "c00fd02389c273ab",
+  "c00998db27300e16",
+  "c01077aa2f88be3f",
+  "c004ed3e8ae17291",
+  "c00fcfa6c2a4037d",
+  "c00998413f2787d9",
+  "c0107836b7183fd9",
+  "c004ede03fe345f5",
 ]
 incumbent_x_bits = [
-  "bfe8d2a8d418c020",
-  "3fecd37539bd42da",
-  "3fe9785207152f64",
-  "bfe8d2a8d418c020",
-  "3fecd37539bd42da",
-  "3fe9785207152f64",
-  "bfe8d2a8d418c020",
-  "3fecd37539bd42da",
-  "3fe9785207152f64",
-  "bfe8d2a8d418c020",
-  "3fecd37539bd42da",
-  "3fe9785207152f64",
-  "bfeb9a2c96a4ebc0",
-  "3fe915a88837e0bc",
-  "3fe114f9f34363ef",
-  "bfd519aa24c4ba20",
-  "3fe235e34eb54b60",
-  "3ff1a814c44fafc7",
+  "bff8e0db64a034c2",
+  "bfe00ff6969f7d28",
+  "3ff19ad933199796",
+  "bfc24e92dad410b8",
+  "bfd2583200a18a40",
+  "400176400dd157fe",
+  "bfcd3821813a7720",
+  "bfd79fba6e944aa0",
+  "3ff400ebd8d5e32f",
+  "3fb7d82103f17820",
+  "3fe36c4a4412b4ea",
+  "3ff0c871037772c6",
+  "3fb1f77acc000000",
+  "3fdb8b1e4a000000",
+  "3fdbb75257000000",
+  "3fb1f77acc000000",
+  "3fdb8b1e4a000000",
+  "3fdbb75257000000",
 ]
 tr_length_bits = [
   "3fe999999999999a",
   "3fe999999999999a",
-  "3fd999999999999a",
-  "3fd999999999999a",
-  "3fd999999999999a",
-  "3fd999999999999a",
+  "3fe999999999999a",
+  "3ff999999999999a",
+  "3ff999999999999a",
+  "3ff999999999999a",
 ]
 obs_counts = [2, 4, 6, 8, 10, 12]
 
@@ -1603,63 +1669,63 @@ train_rows_y_bits = [
   "bfb999999999999a",
 ]
 opt_ask_bits = [
-  "3ffcf6e7da781070",
-  "3fee47d6bb614d0c",
-  "3fe9bbd22adf11e6",
-  "3fc1e83002487e24",
-  "bfaa42b470adfeb0",
-  "400997bae6a13a58",
-  "3fe20bc0d4a6b96c",
-  "bfc6d6550add4938",
-  "3fd646339634edac",
-  "3ff5f20f333fd327",
-  "3fdbef1373562838",
-  "40012fe54eb430ca",
-  "3fed35a3150c803a",
-  "bfeb813ec7030150",
-  "3facd756d8646e33",
-  "3ff178aa35179427",
-  "bfe126872460981b",
-  "3fd8e8d57c72a6d5",
-  "3fbf810d659d276c",
-  "3fd9240f03407490",
-  "3fd04f5c3a3a48d4",
-  "3fbdad2023329326",
-  "3fd727c766941578",
-  "3f9072329edc44af",
-  "3fe71c4bbe2199db",
-  "3fe9a5c454dcdca8",
-  "3fd7a7544ab59061",
-  "3fe6cfcec1f0db34",
-  "3fe96c29c3137c1c",
-  "3fcc6cd53bc2cc3a",
+  "3ff1b1b30c73554e",
+  "bfe87726ca6c1eb2",
+  "3ffdb172b90e8017",
+  "3fef0a708513f88c",
+  "3fe6fb6e7ff04b38",
+  "400843fa6569b428",
+  "3ffe2ca32d0eebcc",
+  "3fed1bfd85195c5c",
+  "4009f91f11220834",
+  "3fd6c39cafaafe22",
+  "bfe0dd340c754dd0",
+  "3ffc8222b3d1b07c",
+  "3fb88ddb7af6b86e",
+  "bfe3e7b662e7595c",
+  "3fe9ff749180a1b8",
+  "3fa0e84221580fd5",
+  "bfe567dda0da3202",
+  "3ff30f25508d7959",
+  "3fe83428d393b18e",
+  "3fbcfd5a2e493c50",
+  "3fe874b408f06e7d",
+  "3fe461d4ffbcdcdf",
+  "bfdcdcb6efcca67a",
+  "3fd24ce93c27c7b4",
+  "3fa69b8764de9eed",
+  "3f9baa96ecbd8600",
+  "3fd97d925f38f241",
+  "3faf35f90c86c6ad",
+  "bfbbb93c1d3d6500",
+  "3fc2dcf7d5827f70",
 ]
 opt_mu_bits = [
-  "c0208a9aa42833da",
-  "c01fb302dba36345",
-  "c0115fda03f6db0c",
-  "c0122cc23b9960ff",
-  "bffda3d25098d502",
-  "c00b1fdbe3d15fdc",
-  "bfe7724293a45fcc",
-  "bfe83814ad377381",
-  "bfe7724293a45fcc",
-  "bffa967e8156854c",
+  "c020589149438dbe",
+  "c0210b2ed2409236",
+  "c016dc760b4fd672",
+  "c01a203b59ae8e70",
+  "bffc60b218c9a2bc",
+  "c013588c21539d25",
+  "bff71a8a8c7ad17c",
+  "bffd344818d78b0a",
+  "bfe0f93f450569ca",
+  "bff4548111b6e6ff",
 ]
 opt_incumbent_bits = [
-  "3ffcf6e7da781070",
-  "3fee47d6bb614d0c",
-  "3fe9bbd22adf11e6",
-  "3fe20bc0d4a6b96c",
-  "bfc6d6550add4938",
-  "3fd646339634edac",
-  "3fe20bc0d4a6b96c",
-  "bfc6d6550add4938",
-  "3fd646339634edac",
-  "3fbf810d659d276c",
-  "3fd9240f03407490",
-  "3fd04f5c3a3a48d4",
-  "3fbf810d659d276c",
-  "3fd9240f03407490",
-  "3fd04f5c3a3a48d4",
+  "3ff1b1b30c73554e",
+  "bfe87726ca6c1eb2",
+  "3ffdb172b90e8017",
+  "3fd6c39cafaafe22",
+  "bfe0dd340c754dd0",
+  "3ffc8222b3d1b07c",
+  "3fb88ddb7af6b86e",
+  "bfe3e7b662e7595c",
+  "3fe9ff749180a1b8",
+  "3fb88ddb7af6b86e",
+  "bfe3e7b662e7595c",
+  "3fe9ff749180a1b8",
+  "3fa69b8764de9eed",
+  "3f9baa96ecbd8600",
+  "3fd97d925f38f241",
 ]

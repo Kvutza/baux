@@ -434,7 +434,7 @@ fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), 
         let mut build = Command::new("lake");
         build
             .current_dir(root.join("research/lean"))
-            .args(["build", "BauxResearch"]);
+            .args(["build", "BauxResearch", "BauxCabi"]);
         crate::execute(build)?;
         println!("o|research [5/7]: verifying Rust <-> Lean 4 C-ABI parity...");
         verify_cabi(root)?;

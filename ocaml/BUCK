@@ -7,14 +7,7 @@ command_alias(
 sh_binary(
     name = "driver",
     main = "tool.sh",
-    resources = ["//rust/crates/fbt:model-bundle"] + glob(["**/*.sh", "**/*.c", "**/*.ml", "**/*.mli", "**/dune", "**/dune-project", "**/*.tsv", "**/*.expected", "**/*.opam", "*.toml", "*.json", ".ocamlformat", "extraction/bin/*"]),
-)
-
-sh_binary(
-    name = "extraction",
-    main = "extraction.sh",
-    visibility = ["PUBLIC"],
-    resources = glob(["**/*.sh", "**/*.c", "**/*.ml", "**/*.mli", "**/dune", "**/dune-project", "**/*.tsv", "**/*.expected", "**/*.opam", "*.toml", "*.json", ".ocamlformat", "extraction/bin/*"]),
+    resources = ["//rust/crates/fbt:model-bundle"] + glob(["**/*.sh", "**/*.c", "**/*.ml", "**/*.mli", "**/dune", "**/dune-project", "**/*.tsv", "**/*.expected", "**/*.opam", "*.toml", "*.json", ".ocamlformat"]),
 )
 
 sh_test(
@@ -22,7 +15,7 @@ sh_test(
     test = "tool.sh",
     args = ["--program-libs", "$(location //rust/crates/fbt:model-bundle)", "test"],
     visibility = ["PUBLIC"],
-    resources = ["//rust/crates/fbt:model-bundle"] + glob(["**/*.sh", "**/*.c", "**/*.ml", "**/*.mli", "**/dune", "**/dune-project", "**/*.tsv", "**/*.expected", "**/*.opam", "*.toml", "*.json", ".ocamlformat", "extraction/bin/*"]),
+    resources = ["//rust/crates/fbt:model-bundle"] + glob(["**/*.sh", "**/*.c", "**/*.ml", "**/*.mli", "**/dune", "**/dune-project", "**/*.tsv", "**/*.expected", "**/*.opam", "*.toml", "*.json", ".ocamlformat"]),
 )
 
 sh_test(

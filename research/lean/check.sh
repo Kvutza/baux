@@ -53,10 +53,21 @@ else
         cp "$source" "$work_dir/project/$relative"
     done
 fi
+script_real=$(python3 -c 'import os,sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "$0" 2>/dev/null || dirname "$0")
+for cand in "$project_dir" "$script_real"; do
+    if [ ! -d "$work_dir/project/.lake/packages" ] && [ -d "$cand/.lake/packages" ] && cmp -s "$cand/lake-manifest.json" "$work_dir/project/lake-manifest.json"; then
+        mkdir -p "$work_dir/project/.lake"
+        cp -Rc "$cand/.lake/packages" "$work_dir/project/.lake/packages" 2>/dev/null || \
+            cp -R "$cand/.lake/packages" "$work_dir/project/.lake/packages"
+        break
+    fi
+done
 if ! (
     cd "$work_dir/project"
-    "$lake_bin" --quiet --log-level=error exe cache get
-    "$lake_bin" --log-level=warning build BauxResearch
+    if [ ! -f ".lake/packages/mathlib/.lake/build/lib/lean/Mathlib/Data/Real/Basic.olean" ]; then
+        "$lake_bin" --quiet --log-level=error exe cache get
+    fi
+    "$lake_bin" --log-level=warning build BauxResearch BauxCabi
     "$lake_bin" env lean --run Main.lean
 ) >"$output" 2>&1; then
     cat "$output" >&2

@@ -8,14 +8,26 @@ const RUNTIME_TARGET: &str = "//rust/crates/runner:baux-runner";
 
 pub(super) fn ensure_cache(root: &Path) -> Result<(), String> {
     let lean_root = root.join("research/lean");
+    let tc = fs::read_to_string(lean_root.join("lean-toolchain"))
+        .map_err(|e| format!("cannot read lean-toolchain: {e}"))?;
+    let mf = fs::read_to_string(lean_root.join("lake-manifest.json"))
+        .map_err(|e| format!("cannot read lake-manifest.json: {e}"))?;
+    let stamp = baux::artifact::blake3::hash_hex(format!("{tc}\n{mf}").as_bytes());
+    let stamp_path = lean_root.join(".lake/.baux-stamp");
     let mathlib =
         lean_root.join(".lake/packages/mathlib/.lake/build/lib/lean/Mathlib/Data/Real/Basic.olean");
-    if mathlib.is_file() {
+    if mathlib.is_file() && fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str())
+    {
         return Ok(());
     }
     let mut cache = Command::new("lake");
-    cache.current_dir(lean_root).args(["exe", "cache", "get"]);
-    crate::execute(cache)
+    cache.current_dir(&lean_root).args(["exe", "cache", "get"]);
+    crate::execute(cache)?;
+    if let Some(parent) = stamp_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&stamp_path, &stamp);
+    Ok(())
 }
 
 pub(super) fn verify_cabi(root: &Path) -> Result<(), String> {

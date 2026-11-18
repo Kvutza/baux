@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{AENEAS_REV, CHARON_REV, ExtractOpts};
+use super::ExtractOpts;
 
 fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
     fs::create_dir_all(destination)
@@ -132,45 +132,28 @@ pub(super) fn semantics_slice(root: &Path, cache: &Path) -> Result<PathBuf, Stri
     Ok(destination)
 }
 
-pub(super) fn resolve_tools(root: &Path, opts: &ExtractOpts) -> Result<(PathBuf, PathBuf), String> {
-    let tools = root.join(".cache/baux/tools/aeneas");
-    let mut aeneas = if let Ok(bin) = std::env::var("BAUX_AENEAS_BIN") {
-        PathBuf::from(bin)
-    } else {
-        let native_bin = root.join("ocaml/extraction/bin/aeneas");
-        if native_bin.exists() {
-            native_bin
-        } else {
-            tools.join("bin/aeneas")
-        }
-    };
-    let charon_root = tools.join("charon");
-    let mut charon = if let Ok(bin) = std::env::var("BAUX_CHARON_BIN") {
-        PathBuf::from(bin)
-    } else {
-        charon_root.join("bin/charon")
-    };
-    require_tool(&aeneas, "Aeneas", AENEAS_REV)?;
-    require_tool(&charon, "Charon", CHARON_REV)?;
-    if tools.join(".git").exists() {
-        require_revision(&tools, "Aeneas", AENEAS_REV)?;
-    }
-    if charon_root.join(".git").exists() {
-        require_revision(&charon_root, "Charon", CHARON_REV)?;
-    }
-    if opts.charon_callsite {
-        charon = baux_tooling::extract_ext::build_callsite(root)?;
-        require_tool(&charon, "Charon callsite extension", CHARON_REV)?;
-    }
-    if opts.float_backend() {
-        aeneas = if opts.dyn_traits {
+pub(super) fn resolve_tools(
+    root: &Path,
+    opts: &ExtractOpts,
+) -> Result<(baux_tooling::extract_ext::ToolRevs, PathBuf, PathBuf), String> {
+    let revs = baux_tooling::extract_ext::pinned_revs(root)?;
+    let aeneas = if opts.float_backend() {
+        if opts.dyn_traits {
             baux_tooling::extract_ext::build_dyn(root)?
         } else {
             baux_tooling::extract_ext::build_float(root)?
-        };
-        require_tool(&aeneas, "Aeneas float extension", AENEAS_REV)?;
-    }
-    Ok((aeneas, charon))
+        }
+    } else {
+        baux_tooling::extract_ext::build_base(root)?
+    };
+    let charon = if opts.charon_callsite {
+        baux_tooling::extract_ext::build_callsite(root)?
+    } else {
+        baux_tooling::extract_ext::build_charon(root)?
+    };
+    require_tool(&aeneas, "Aeneas", &revs.aeneas)?;
+    require_tool(&charon, "Charon", &revs.charon)?;
+    Ok((revs, aeneas, charon))
 }
 
 fn probe_ext(root: &Path, opts: &ExtractOpts) -> Result<String, String> {
@@ -264,6 +247,7 @@ pub(super) fn init_probe(
     root: &Path,
     cache: &Path,
     opts: &ExtractOpts,
+    revs: &baux_tooling::extract_ext::ToolRevs,
     tools: (&Path, &Path),
     slice_info: Option<&(PathBuf, String)>,
 ) -> Result<Option<PathBuf>, String> {
@@ -293,10 +277,12 @@ pub(super) fn init_probe(
     }
     let extension = probe_ext(root, opts)?;
     let source_binding = probe_source(root, opts, slice_info)?;
+    let aeneas_rev = &revs.aeneas;
+    let charon_rev = &revs.charon;
     fs::write(
         path.join("toolchain.txt"),
         format!(
-            "aeneas_base={AENEAS_REV}\ncharon={CHARON_REV}\naeneas_binary_sha256={}\ncharon_binary_sha256={}\nsource={source_mode}\n{extension}{source_binding}",
+            "aeneas_base={aeneas_rev}\ncharon={charon_rev}\naeneas_binary_sha256={}\ncharon_binary_sha256={}\nsource={source_mode}\n{extension}{source_binding}",
             file_sha(tools.0)?,
             file_sha(tools.1)?,
         ),
@@ -340,24 +326,8 @@ fn require_tool(path: &Path, name: &str, revision: &str) -> Result<(), String> {
     }
 }
 
-fn require_revision(path: &Path, name: &str, expected: &str) -> Result<(), String> {
-    let output = Command::new("git")
-        .current_dir(path)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map_err(|error| format!("cannot inspect cached {name}: {error}"))?;
-    let actual = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if output.status.success() && actual == expected {
-        Ok(())
-    } else {
-        Err(format!(
-            "cached {name} is {actual}, but baux requires {expected}"
-        ))
-    }
-}
-
 pub(super) fn short_revision(revision: &str) -> &str {
-    &revision[..7]
+    &revision[..revision.len().min(7)]
 }
 
 pub(crate) fn compare_translation(lean_root: &Path, check_root: &Path) -> Result<(), String> {

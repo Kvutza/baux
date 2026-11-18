@@ -189,7 +189,7 @@ def powWord (x y : Sampling.Word) : Sampling.Word :=
 
 /-- IEEE-754 binary64 `powi` on raw 64-bit words via `FloatLib`. -/
 def powiWord (x : Sampling.Word) (i : Int) : Sampling.Word :=
-  (Model.powInt (Float.wordDouble x) i).bits
+  (Model.pown (Float.wordDouble x) i).bits
 
 /-- Concrete `Draw.Ops` backed by `FloatLib` binary64 `ln`, `sqrt`, and `cos`. -/
 def drawOps : Draw.Ops :=

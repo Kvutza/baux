@@ -82,7 +82,7 @@ const RETIRED_SCRIPTS: [&str; 5] = [
     "admin/ops/pyodide_manifest.json",
 ];
 
-const TEXT_ALLOWLIST: [&str; 14] = [
+const TEXT_ALLOWLIST: [&str; 13] = [
     "README.md",
     "admin/buck2/iree/CMakeLists.txt",
     "admin/ops/flame/requirements-coding.txt",
@@ -94,7 +94,6 @@ const TEXT_ALLOWLIST: [&str; 14] = [
     "forest/theme/LICENSES/CC0-1.0.txt",
     "forest/theme/LICENSES/MIT.txt",
     "forest/theme/LICENSES/OFL-1.1.txt",
-    "ocaml/extraction/charon/charon-ml/README.md",
     "tests/cli/drills_test.md",
     "tests/cli/toolchain_test.md",
 ];

@@ -45,7 +45,7 @@ def coordinate_flat.shape_ok
       else ok false
 
 /-- [baux_optimizer_extraction::coordinate_scalar::from_unit]:
-    Source: 'src/coordinate_scalar.rs', lines 3:0-5:1
+    Source: 'src/coordinate_scalar.rs', lines 4:0-6:1
     Visibility: public -/
 def coordinate_scalar.from_unit
   (value : BauxResearch.Extraction.Native.F64)
@@ -64,8 +64,8 @@ def coordinate_scalar.from_unit
 def coordinate_flat.from_unit_loop.body
   (columns : Std.Usize) (bounds : Slice BauxResearch.Extraction.Native.F64)
   (values : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) ×
-    Std.Usize) (Slice BauxResearch.Extraction.Native.F64))
+  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) × Std.Usize)
+    (Slice BauxResearch.Extraction.Native.F64))
   := do
   let i := Slice.len values
   if index < i
@@ -114,7 +114,7 @@ def coordinate_flat.from_unit
   else ok (false, values)
 
 /-- [baux_optimizer_extraction::coordinate_scalar::to_unit]:
-    Source: 'src/coordinate_scalar.rs', lines 7:0-14:1
+    Source: 'src/coordinate_scalar.rs', lines 9:0-16:1
     Visibility: public -/
 def coordinate_scalar.to_unit
   (value : BauxResearch.Extraction.Native.F64)
@@ -139,8 +139,8 @@ def coordinate_scalar.to_unit
 def coordinate_flat.to_unit_loop.body
   (columns : Std.Usize) (bounds : Slice BauxResearch.Extraction.Native.F64)
   (values : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) ×
-    Std.Usize) (Slice BauxResearch.Extraction.Native.F64))
+  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) × Std.Usize)
+    (Slice BauxResearch.Extraction.Native.F64))
   := do
   let i := Slice.len values
   if index < i

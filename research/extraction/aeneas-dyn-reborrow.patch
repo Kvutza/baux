@@ -1,6 +1,8 @@
+diff --git a/src/interp/InterpExpressions.ml b/src/interp/InterpExpressions.ml
+index 666b019a..337f6759 100644
 --- a/src/interp/InterpExpressions.ml
 +++ b/src/interp/InterpExpressions.ml
-@@ -1005,10 +1005,25 @@ let eval_unary_op_symbolic (config : config) (span : Meta.span) (unop : unop)
+@@ -1018,10 +1018,25 @@ let eval_unary_op_symbolic (config : config) (span : Meta.span) (unop : unop)
          ^ Print.list_to_string FieldId.to_string fields];
        [%cassert] span (fields = [])
          "Unsized cast between dynamic traits: unimplemented case";

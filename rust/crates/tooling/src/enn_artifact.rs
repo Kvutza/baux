@@ -140,6 +140,7 @@ fn olean_records(lean_lib: &Path) -> Result<Value, String> {
 }
 
 fn build_assumptions(root: &Path) -> Result<Value, String> {
+    let revs = crate::extract_ext::pinned_revs(root)?;
     let rustc_out = Command::new("rustc")
         .args(["--version", "--verbose"])
         .output()
@@ -156,8 +157,8 @@ fn build_assumptions(root: &Path) -> Result<Value, String> {
         "toolchain": {
             "rustc": String::from_utf8_lossy(&rustc_out.stdout).trim(),
             "lean": String::from_utf8_lossy(&lean_out.stdout).trim(),
-            "charon_rev": "de8736f7c995ac54dc490345cef9ea5143c06c62",
-            "aeneas_rev": "e62dd83d133d9043e7d3628096838b7430f36565",
+            "charon_rev": revs.charon,
+            "aeneas_rev": revs.aeneas,
         },
     }))
 }

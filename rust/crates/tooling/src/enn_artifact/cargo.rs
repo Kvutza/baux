@@ -357,10 +357,17 @@ pub fn cargo_build(
     target: &Path,
     packages: &[&str],
 ) -> Result<CargoClosure, String> {
+    let root_lock = root.join("Cargo.lock");
+    let had_lock = root_lock.exists();
     let mut cmd = Command::new("cargo");
-    cmd.current_dir(root).args([
-        "build",
-        "--locked",
+    cmd.current_dir(root).arg("build");
+    if manifest
+        .parent()
+        .is_some_and(|p| p != root && p.join("Cargo.lock").is_file())
+    {
+        cmd.arg("--locked");
+    }
+    cmd.args([
         "--offline",
         "--manifest-path",
         &manifest.to_string_lossy(),
@@ -373,6 +380,9 @@ pub fn cargo_build(
         cmd.args(["-p", pkg]);
     }
     let out = cmd.output().map_err(|e| e.to_string())?;
+    if !had_lock && root_lock.exists() {
+        let _ = fs::remove_file(&root_lock);
+    }
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let tail: Vec<&str> = stderr.lines().rev().take(30).collect();

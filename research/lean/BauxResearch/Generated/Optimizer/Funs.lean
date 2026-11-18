@@ -2,7 +2,6 @@
 -- [baux_semantics]: function definitions
 module
 public import Aeneas
-public import BauxResearch.Extraction.Native
 public import BauxResearch.Generated.Optimizer.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error

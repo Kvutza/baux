@@ -79,12 +79,19 @@ theorem locality {rows heads keyWidth : ℕ} (math : Arithmetic) (scale : ℝ)
     intro index member
     simp only [score, sameQuery, sameKey index member]
   funext column
-  unfold attend
-  congr 2
-  · apply Finset.sum_congr rfl
+  have hnum :
+      (∑ index ∈ support row, Real.exp (score scale first row head index) *
+        first.value index column) =
+      ∑ index ∈ support row, Real.exp (score scale second row head index) *
+        second.value index column := by
+    apply Finset.sum_congr rfl
     intro index member
     rw [scores index member, sameValue index member]
-  · exact Finset.sum_congr rfl (fun index member => congrArg Real.exp (scores index member))
+  have hden :
+      (∑ index ∈ support row, Real.exp (score scale first row head index)) =
+      ∑ index ∈ support row, Real.exp (score scale second row head index) :=
+    Finset.sum_congr rfl (fun index member ↦ congrArg Real.exp (scores index member))
+  simp only [attend, hnum, hden]
 
 end
 end BauxResearch.Forward.Attention

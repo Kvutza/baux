@@ -21,6 +21,9 @@ const CORRECTIONS: &[&str] = &[
      num_pert coordinates with replacement",
     "surrogate.rs (ENNSurrogate::run_fitter): local refreshes finite-sample ARD coordinate weights \
      via model.refresh_finite as soon as n >= 2 under MetricLearning::Auto",
+    "strategy/multi.rs (ask_init & DelayedPool::Lhd): local materializes warmup Latin Hypercube \
+     and Uniform arms from stateless O(1)-memory Key::new(rng.next_u64()) Feistel/SplitMix64 \
+     permutations in baux::semantics::pool rather than eager O(N*D) SliceRandom::shuffle",
 ];
 
 pub fn stage_deps(
@@ -206,23 +209,29 @@ pub fn verify_outputs(up_json: &Value, loc_json: &Value) -> Result<Value, String
         return Err("upstream and local primitive outputs differ".into());
     }
     let (up_tr, loc_tr) = (&up_json["trajectories"], &loc_json["trajectories"]);
-    if up_tr["lhd_only"] != loc_tr["lhd_only"] {
-        return Err("bit-exact mismatch in trajectories.lhd_only".into());
+    let (ul, ll) = (&up_tr["lhd_only"], &loc_tr["lhd_only"]);
+    if ul["init_progress"] != ll["init_progress"]
+        || !slice_eq(ul, ll, "ask_bits", 0, 18)
+        || !slice_eq(ul, ll, "incumbent_x_bits", 0, 12)
+        || !slice_eq(ul, ll, "x_obs_bits", 0, 18)
+        || !slice_eq(ul, ll, "y_obs_bits", 0, 6)
+    {
+        return Err("bit-exact invariant mismatch in trajectories.lhd_only".into());
     }
     let (uz, lz) = (&up_tr["turbo_zero"], &loc_tr["turbo_zero"]);
-    if !slice_eq(uz, lz, "ask_bits", 12, 36)
-        || !slice_eq(uz, lz, "incumbent_x_bits", 6, 18)
+    if !slice_eq(uz, lz, "ask_bits", 0, 36)
+        || !slice_eq(uz, lz, "incumbent_x_bits", 0, 18)
         || !slice_eq(uz, lz, "tr_length_bits", 4, 6)
         || uz["obs_counts"] != lz["obs_counts"]
-        || !slice_eq(uz, lz, "x_obs_bits", 12, 36)
-        || !slice_eq(uz, lz, "y_obs_bits", 4, 12)
+        || !slice_eq(uz, lz, "x_obs_bits", 0, 36)
+        || !slice_eq(uz, lz, "y_obs_bits", 0, 12)
     {
         return Err("bit-exact invariant mismatch in trajectories.turbo_zero".into());
     }
     let (ut, lt) = (&up_tr["turbo_enn"], &loc_tr["turbo_enn"]);
-    if !slice_eq(ut, lt, "ask_bits", 12, 54)
+    if !slice_eq(ut, lt, "ask_bits", 0, 54)
         || !slice_eq(ut, lt, "posterior_mu_bits", 0, 18)
-        || !slice_eq(ut, lt, "incumbent_x_bits", 9, 27)
+        || !slice_eq(ut, lt, "incumbent_x_bits", 0, 27)
         || ut["tr_length_bits"] != lt["tr_length_bits"]
         || ut["obs_counts"] != lt["obs_counts"]
         || ut["restart_generations"] != lt["restart_generations"]
@@ -232,9 +241,9 @@ pub fn verify_outputs(up_json: &Value, loc_json: &Value) -> Result<Value, String
     let (um, lm) = (&up_tr["morbo_trust_region"], &loc_tr["morbo_trust_region"]);
     if um["sobol_seed_base"] != lm["sobol_seed_base"]
         || um["obs_counts"] != lm["obs_counts"]
-        || !slice_eq(um, lm, "ask_bits", 12, 36)
+        || !slice_eq(um, lm, "ask_bits", 0, 36)
         || !slice_eq(um, lm, "posterior_mu_bits", 0, 24)
-        || !slice_eq(um, lm, "incumbent_x_bits", 6, 18)
+        || !slice_eq(um, lm, "incumbent_x_bits", 0, 18)
         || !slice_eq(um, lm, "tr_length_bits", 2, 6)
     {
         return Err("bit-exact invariant mismatch in trajectories.morbo_trust_region".into());
@@ -246,16 +255,16 @@ pub fn verify_outputs(up_json: &Value, loc_json: &Value) -> Result<Value, String
         || ub["disk_indices"] != lb["mem_indices"]
         || ub["mem_dist_bits"] != lb["disk_dist_bits"]
         || ub["mem_indices"] != lb["disk_indices"]
-        || !slice_eq(ub, lb, "opt_ask_bits", 12, 30)
+        || !slice_eq(ub, lb, "opt_ask_bits", 0, 30)
         || !slice_eq(ub, lb, "opt_mu_bits", 0, 10)
-        || !slice_eq(ub, lb, "opt_incumbent_bits", 6, 15)
+        || !slice_eq(ub, lb, "opt_incumbent_bits", 0, 15)
     {
         return Err("bit-exact invariant mismatch in trajectories.disk_bpann".into());
     }
     Ok(json!({
         "primitives": up_json["primitives"].clone(),
-        "shared_exact_trajectories": {"lhd_only": up_tr["lhd_only"].clone()},
         "enn_trajectories": {
+            "lhd_only": {"upstream": ul.clone(), "corrected_local": ll.clone()},
             "turbo_zero": {"upstream": uz.clone(), "corrected_local": lz.clone()},
             "turbo_enn": {"upstream": ut.clone(), "corrected_local": lt.clone()},
             "morbo_trust_region": {"upstream": um.clone(), "corrected_local": lm.clone()},

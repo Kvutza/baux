@@ -9,9 +9,6 @@ use extract_slice::{
     compare_family, compare_translation, init_probe, local_slice, resolve_source, resolve_tools,
     short_revision, tree_digest, validate_llbc,
 };
-
-pub(super) const AENEAS_REV: &str = "e62dd83d133d9043e7d3628096838b7430f36565";
-pub(super) const CHARON_REV: &str = "de8736f7c995ac54dc490345cef9ea5143c06c62";
 const FLOAT_ROOTS: [&str; 8] = [
     "crate::random::u64_f53",
     "crate::random::box_muller",
@@ -110,7 +107,11 @@ fn charon_cmd(
     opts: &ExtractOpts,
 ) -> Command {
     let mut lower = Command::new(charon);
-    lower.current_dir(source).args(["cargo", "--preset=aeneas"]);
+    lower
+        .current_dir(source)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("RUSTC")
+        .args(["cargo", "--preset=aeneas"]);
     if opts.local && !opts.production {
         lower.args(["--sysroot", "default"]);
     }
@@ -199,7 +200,7 @@ pub fn extract(root: &Path, opts: &ExtractOpts) -> Result<(), String> {
     let family = opts.family();
     let namespace = format!("BauxResearch.Generated.{family}");
     let relative = format!("BauxResearch/Generated/{family}");
-    let (aeneas, charon) = resolve_tools(root, opts)?;
+    let (revs, aeneas, charon) = resolve_tools(root, opts)?;
 
     let cache = root.join(".cache/baux/aeneas");
     fs::create_dir_all(&cache)
@@ -209,7 +210,14 @@ pub fn extract(root: &Path, opts: &ExtractOpts) -> Result<(), String> {
     } else {
         None
     };
-    let probe_root = init_probe(root, &cache, opts, (&aeneas, &charon), slice_info.as_ref())?;
+    let probe_root = init_probe(
+        root,
+        &cache,
+        opts,
+        &revs,
+        (&aeneas, &charon),
+        slice_info.as_ref(),
+    )?;
     let llbc = probe_root
         .as_deref()
         .unwrap_or(&cache)
@@ -231,7 +239,13 @@ pub fn extract(root: &Path, opts: &ExtractOpts) -> Result<(), String> {
 
     let lean_root = root.join("research/lean");
     let check_root = cache.join(format!("check-{}", std::process::id()));
-    let destination = prepare_dest(&lean_root, &check_root, probe_root.as_deref(), opts.check)?;
+    let destination = prepare_dest(
+        &lean_root,
+        &check_root,
+        probe_root.as_deref(),
+        opts.check,
+        &revs.aeneas,
+    )?;
     let translated = run_aeneas(
         root,
         &aeneas,
@@ -246,6 +260,7 @@ pub fn extract(root: &Path, opts: &ExtractOpts) -> Result<(), String> {
         &relative,
         (&lean_root, &check_root),
         probe_root.as_deref(),
+        &revs,
         translated,
     )
 }
@@ -255,6 +270,7 @@ fn prepare_dest<'a>(
     check_root: &'a Path,
     probe_root: Option<&'a Path>,
     check: bool,
+    aeneas_rev: &str,
 ) -> Result<&'a Path, String> {
     if let Some(path) = probe_root {
         return Ok(path);
@@ -268,7 +284,7 @@ fn prepare_dest<'a>(
             .map_err(|error| format!("cannot create {}: {error}", check_root.display()))?;
         return Ok(check_root);
     }
-    sync_aeneas(lean_root)?;
+    sync_aeneas(lean_root, aeneas_rev)?;
     Ok(lean_root)
 }
 
@@ -307,6 +323,7 @@ fn finish_extract(
     relative: &str,
     roots: (&Path, &Path),
     probe_root: Option<&Path>,
+    revs: &baux_tooling::extract_ext::ToolRevs,
     translated: Result<(), String>,
 ) -> Result<(), String> {
     let (lean_root, check_root) = roots;
@@ -340,13 +357,13 @@ fn finish_extract(
     translated?;
     println!(
         "baux: extracted {family} with Aeneas {}{} and Charon {}",
-        short_revision(AENEAS_REV),
+        short_revision(&revs.aeneas),
         if float_backend {
             " + tracked float extension"
         } else {
             ""
         },
-        short_revision(CHARON_REV)
+        short_revision(&revs.charon)
     );
     Ok(())
 }
@@ -390,10 +407,10 @@ fn extraction_step(
     }
 }
 
-fn sync_aeneas(lean_root: &Path) -> Result<(), String> {
+fn sync_aeneas(lean_root: &Path, aeneas_rev: &str) -> Result<(), String> {
     let manifest = lean_root.join("lake-manifest.json");
     let current = fs::read_to_string(&manifest).unwrap_or_default();
-    if current.contains("\"name\": \"aeneas\"") && current.contains(AENEAS_REV) {
+    if current.contains("\"name\": \"aeneas\"") && current.contains(aeneas_rev) {
         return Ok(());
     }
     let mut update = Command::new("lake");

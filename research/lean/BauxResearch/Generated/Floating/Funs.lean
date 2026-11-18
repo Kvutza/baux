@@ -140,8 +140,7 @@ def random.from_unit_loop0_loop0
   (iter : core.ops.range.Range Std.Usize)
   (x_unit : Slice BauxResearch.Extraction.Native.F64)
   (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64)
+  (d : Std.Usize) (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64)
   (i : Std.Usize) :
   Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
   := do
@@ -181,8 +180,7 @@ def random.from_unit_loop0
   (iter : core.ops.range.Range Std.Usize)
   (x_unit : Slice BauxResearch.Extraction.Native.F64)
   (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
+  (d : Std.Usize) (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
   Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
   := do
   loop
@@ -251,8 +249,7 @@ def random.to_unit_loop0_loop0.body
         alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
           BauxResearch.Extraction.Native.F64) result i2
       let result1 :=
-        index_mut_back
-          (BauxResearch.Extraction.Native.F64.literal false 5 10)
+        index_mut_back (BauxResearch.Extraction.Native.F64.literal false 5 10)
       ok (cont (iter1, result1))
 
 /-- [baux_semantics::random::to_unit]: loop 1:
@@ -263,8 +260,7 @@ def random.to_unit_loop0_loop0
   (iter : core.ops.range.Range Std.Usize)
   (x : Slice BauxResearch.Extraction.Native.F64)
   (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64)
+  (d : Std.Usize) (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64)
   (i : Std.Usize) :
   Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
   := do
@@ -304,8 +300,7 @@ def random.to_unit_loop0
   (iter : core.ops.range.Range Std.Usize)
   (x : Slice BauxResearch.Extraction.Native.F64)
   (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
+  (d : Std.Usize) (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
   Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
   := do
   loop

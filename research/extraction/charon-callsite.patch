@@ -1,3 +1,5 @@
+diff --git a/charon/rustc_trait_elaboration/src/elaboration.rs b/charon/rustc_trait_elaboration/src/elaboration.rs
+index 3eacd4af..722fd7bd 100644
 --- a/charon/rustc_trait_elaboration/src/elaboration.rs
 +++ b/charon/rustc_trait_elaboration/src/elaboration.rs
 @@ -81,6 +81,38 @@ impl<'tcx, Id: ItemId> Candidate<'tcx, Id> {
@@ -39,7 +41,7 @@
  /// Stores a set of predicates along with where they came from.
  #[derive(Clone)]
  pub struct PredicateSearcher<'tcx, Id: ItemId = DefId> {
-@@ -283,6 +315,16 @@ impl<'tcx, Id: ItemId> PredicateSearcher<'tcx, Id> {
+@@ -288,6 +320,16 @@ impl<'tcx, Id: ItemId> PredicateSearcher<'tcx, Id> {
          for mut candidate in candidates {
              // Normalize and erase all lifetimes.
              candidate.pred = normalize_bound_val(tcx, self.typing_env, candidate.pred);
@@ -56,9 +58,11 @@
              if let Entry::Vacant(entry) = self.candidates.entry(candidate.pred) {
                  entry.insert(candidate.clone());
                  new_candidates.push(candidate);
+diff --git a/charon/src/bin/charon-driver/hax/types/new/full_def.rs b/charon/src/bin/charon-driver/hax/types/new/full_def.rs
+index 0406643e..b04ddb9d 100644
 --- a/charon/src/bin/charon-driver/hax/types/new/full_def.rs
 +++ b/charon/src/bin/charon-driver/hax/types/new/full_def.rs
-@@ -638,11 +638,13 @@ impl<'tcx> TraitImpl<'tcx> {
+@@ -699,11 +699,13 @@ impl<'tcx> TraitImpl<'tcx> {
          let mut item_map: HashMap<RDefId, _> = tcx
              .associated_items(def_id)
              .in_definition_order()
@@ -72,7 +76,7 @@
              .map(|decl_assoc| {
                  let decl_def_id = decl_assoc.def_id;
                  let trait_impl_id = def_id;
-@@ -727,6 +729,63 @@ impl<'tcx> InherentImpl<'tcx> {
+@@ -787,6 +789,63 @@ impl<'tcx> InherentImpl<'tcx> {
      }
  }
  
@@ -136,7 +140,7 @@
  /// The associated items of the trait or inherent impl that owns `s`, in definition order.
  fn assoc_items_of<'tcx, S: UnderOwnerState<'tcx>>(
      s: &S,
-@@ -736,6 +795,7 @@ fn assoc_items_of<'tcx, S: UnderOwnerState<'tcx>>(
+@@ -796,6 +855,7 @@ fn assoc_items_of<'tcx, S: UnderOwnerState<'tcx>>(
      let def_id = s.owner().real_rust_def_id();
      tcx.associated_items(def_id)
          .in_definition_order()
@@ -144,11 +148,13 @@
          .map(|assoc| {
              let item_args = args.map(|args| {
                  let item_def_id: DefId = assoc.def_id.sinto(s);
---- a/charon/src/bin/charon-driver/hax/types/ty.rs
-+++ b/charon/src/bin/charon-driver/hax/types/ty.rs
-@@ -1422,6 +1422,26 @@ impl<'tcx> BinderVariances<'tcx> for ty::PredicateKind<'tcx> {}
- impl<'tcx> BinderVariances<'tcx> for ty::TraitRef<'tcx> {}
+diff --git a/charon/src/bin/charon-driver/hax/types/vars.rs b/charon/src/bin/charon-driver/hax/types/vars.rs
+index f3268c15..81ba1180 100644
+--- a/charon/src/bin/charon-driver/hax/types/vars.rs
++++ b/charon/src/bin/charon-driver/hax/types/vars.rs
+@@ -431,6 +431,26 @@ impl<'tcx> BinderVariances<'tcx> for ty::TraitRef<'tcx> {}
  impl<'tcx> BinderVariances<'tcx> for ty::TraitClause<'tcx> {}
+ impl<'tcx> BinderVariances<'tcx> for UserAnnotationData<'tcx> {}
  
 +/// Preserve the exact late-bound variable kinds and region variances of a
 +/// function signature without translating its value. This matters for opaque
@@ -173,11 +179,13 @@
  impl<'tcx, S: UnderOwnerState<'tcx>, T1, T2> SInto<S, Binder<T2>> for ty::Binder<'tcx, T1>
  where
      T1: SInto<(StateWithOwner<'tcx>, UnitBinder<'tcx>), T2> + BinderVariances<'tcx>,
+diff --git a/charon/src/bin/charon-driver/translate/translate_crate.rs b/charon/src/bin/charon-driver/translate/translate_crate.rs
+index 4f69512d..ee6f24fa 100644
 --- a/charon/src/bin/charon-driver/translate/translate_crate.rs
 +++ b/charon/src/bin/charon-driver/translate/translate_crate.rs
-@@ -30,6 +30,63 @@ use charon_lib::options::{CliOpts, ConstHandling, StartFrom, TranslateOptions};
+@@ -31,6 +31,63 @@ use charon_lib::name_matcher::NamePattern;
+ use charon_lib::options::{CliOpts, ConstHandling, StartFrom, TranslateOptions};
  use charon_lib::transform::TransformCtx;
- use macros::VariantIndexArity;
  
 +fn is_external_callsite_crate<'tcx>(tcx: TyCtxt<'tcx>, def_id: DefId) -> Option<&'static str> {
 +    if def_id.is_local() {
@@ -239,7 +247,7 @@
  /// The id of an untranslated item. Note that a given `DefId` may show up as multiple different
  /// item sources, e.g. a constant will have both a `Global` version (for the constant itself) and a
  /// `FunDecl` one (for its initializer function).
-@@ -790,6 +847,44 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
+@@ -963,6 +1020,44 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
                  | hax::DefKind::Closure
                  | hax::DefKind::Ctor(..)
          ) {
@@ -282,17 +290,17 @@
 +                }
 +            } else {
              let def = self.hax_def(hax_item)?;
-             let sig = match def.kind() {
-                 hax::FullDefKind::Fn(f) => Some(f.sig()),
-@@ -838,6 +933,7 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
-                     );
-                 }
+             if let Some(param_env) = def.param_env()
+                 && (!matches!(def.kind(), hax::FullDefKind::Closure(_))
+@@ -976,6 +1071,7 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
+                         .map(|_| self.translate_erased_region()),
+                 );
              }
 +            }
              if let TransItemSourceKind::CallableMethod(ClosureKind::FnMut | ClosureKind::Fn)
              | TransItemSourceKind::VTableMethod(TransImplSource::Callable(
                  ClosureKind::FnMut | ClosureKind::Fn,
-@@ -982,6 +1078,129 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
+@@ -1119,6 +1215,129 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
          kind: TransItemSourceKind,
          enqueue: bool,
      ) -> Result<FnPtr, Error> {
@@ -422,7 +430,7 @@
          let fun_item: DeclRef<ItemId> =
              self.translate_item_maybe_enqueue(span, item, kind, enqueue)?;
          let fun_item: DeclRef<FunDeclId> = fun_item.try_convert_id().unwrap();
-@@ -1022,11 +1241,43 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
+@@ -1159,20 +1378,52 @@ impl<'tcx, 'ctx> ItemTransCtx<'tcx, 'ctx> {
          if let Some(fn_ptr) = self.translate_callable_method_fn_ptr(span, item)? {
              return Ok(fn_ptr);
          }
@@ -438,10 +446,14 @@
              return Ok(fn_ptr);
          }
  
--        let late_bound = self.hax_def(item)?.late_bound();
+-        let def = self.hax_def(item)?;
+-        // The late-bound lifetimes of closures are treated separately.
+-        let late_bound = if let Some(param_env) = def.param_env()
+-            && !matches!(def.kind(), hax::FullDefKind::Closure(_))
 +        let late_bound = if is_concrete_external_callsite
 +            && matches!(item.def_id.kind, hax::DefKind::Fn | hax::DefKind::AssocFn)
-+        {
+         {
+-            &param_env.late_bound
 +            // Keep the same binder kinds and variances as Hax's FnSig conversion,
 +            // without constructing the instantiated full definition merely to
 +            // recover the binder for an opaque external function call.
@@ -462,12 +474,25 @@
 +                    .instantiate_identity().skip_normalization()
 +            };
 +            hax::fn_sig_binder_shape(sig, self.hax_state_with_id())
-+        } else {
-+            self.hax_def(item)?.late_bound()
-+        };
-         self.translate_region_binder(span, &late_bound, |ctx, _| {
+         } else {
+-            &hax::Binder::empty()
++            let def = self.hax_def(item)?;
++            // The late-bound lifetimes of closures are treated separately.
++            if let Some(param_env) = def.param_env()
++                && !matches!(def.kind(), hax::FullDefKind::Closure(_))
++            {
++                param_env.late_bound.clone()
++            } else {
++                hax::Binder::empty()
++            }
+         };
+-        self.translate_region_binder(span, late_bound, |ctx, _| {
++        self.translate_region_binder(span, &late_bound, |ctx, _| {
              ctx.translate_unbound_fn_ptr_maybe_enqueue(span, item, kind, enqueue)
          })
+     }
+diff --git a/charon/src/bin/charon-driver/translate/translate_meta.rs b/charon/src/bin/charon-driver/translate/translate_meta.rs
+index 1fd4737a..3d3b3bf3 100644
 --- a/charon/src/bin/charon-driver/translate/translate_meta.rs
 +++ b/charon/src/bin/charon-driver/translate/translate_meta.rs
 @@ -267,6 +267,15 @@ impl<'tcx> TranslateCtx<'tcx> {
@@ -486,6 +511,8 @@
                          let full_def = self.hax_def_for_item(item)?;
                          let hax::FullDefKind::InherentImpl(i) = full_def.kind() else {
                              unreachable!()
+diff --git a/charon/src/name_matcher/mod.rs b/charon/src/name_matcher/mod.rs
+index 8d3d46d7..6b0f207a 100644
 --- a/charon/src/name_matcher/mod.rs
 +++ b/charon/src/name_matcher/mod.rs
 @@ -266,9 +266,8 @@ impl PatElem {
@@ -500,11 +527,13 @@
              }
              (PatElem::Impl(pat), PathElem::Impl(ImplElem::Trait(impl_id))) => {
                  let Some(timpl) = ctx.trait_impls.get(*impl_id) else {
+diff --git a/charon/src/transform/normalize/transform_dyn_trait_calls.rs b/charon/src/transform/normalize/transform_dyn_trait_calls.rs
+index 2fe7d109..1797fc3b 100644
 --- a/charon/src/transform/normalize/transform_dyn_trait_calls.rs
 +++ b/charon/src/transform/normalize/transform_dyn_trait_calls.rs
-@@ -34,6 +34,11 @@ fn transform_dyn_trait_call(
-     ctx: &mut UllbcStatementTransformCtx<'_>,
+@@ -35,6 +35,11 @@ fn transform_dyn_trait_call(
      call: &mut Call,
+     dest: &Place,
  ) -> Result<(), Error> {
 +    // Under `--preset=aeneas`, preserve `FnPtrKind::Trait(TraitRefKind::Dyn, ..)`
 +    // so Aeneas can translate dynamic trait dispatch directly instead of raw vtable pointers.

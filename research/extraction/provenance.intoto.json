@@ -38,9 +38,9 @@
     },
     {
       "name": "research/extraction/artifact_manifest.toml",
-      "size_bytes": 44805,
+      "size_bytes": 46446,
       "digest": {
-        "blake3": "da32cf591f173af9e4757c932a4c40b0edb3a946e2d7a71690699f41c262c531"
+        "blake3": "59b1e2791415d0db67d1fdef762856ad55c92a69087d614d128b2e8ebc6c5b56"
       }
     },
     {

@@ -285,9 +285,12 @@ theorem fourStable (floor : ℝ) (matrix : Square 4)
 /-- A rational lower bound for the source's `exp (-80)` seed floor. The proof
 uses Mathlib's certified upper bound on `exp 1`, not floating-point evaluation. -/
 theorem sourceLower : 1 / (10 : ℝ) ^ 35 < Real.exp (-80) := by
+  have step4 : Real.exp 1 ^ 4 < 55 :=
+    (pow_lt_pow_left₀ Real.exp_one_lt_d9 (Real.exp_pos 1).le (by norm_num)).trans (by norm_num)
   have upper : Real.exp 80 < (10 : ℝ) ^ 35 := by
-    rw [show (80 : ℝ) = (80 : ℕ) * 1 by norm_num, Real.exp_nat_mul]
-    exact (pow_lt_pow_left₀ Real.exp_one_lt_d9 (Real.exp_pos 1).le (by decide)).trans
+    rw [show (80 : ℝ) = ((80 : ℕ) : ℝ) * 1 by norm_num, Real.exp_nat_mul]
+    rw [show (80 : ℕ) = 4 * 20 by rfl, pow_mul]
+    exact (pow_lt_pow_left₀ step4 (pow_nonneg (Real.exp_pos 1).le 4) (by norm_num)).trans
       (by norm_num)
   rw [Real.exp_neg]
   simpa [one_div] using one_div_lt_one_div_of_lt (Real.exp_pos 80) upper

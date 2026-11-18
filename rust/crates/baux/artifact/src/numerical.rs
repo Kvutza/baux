@@ -569,7 +569,7 @@ mod tests {
     fn provenance() -> Provenance {
         Provenance {
             revision: "test-sealed-jj-commit".into(),
-            compiler: "leanprover/lean4:v4.35.0".into(),
+            compiler: "leanprover/lean4:v4.36.0".into(),
         }
     }
 

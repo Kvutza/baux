@@ -2,7 +2,6 @@
 -- [baux_semantics]: type definitions
 module
 public import Aeneas
-public import BauxResearch.Extraction.Native
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 set_option linter.dupNamespace false

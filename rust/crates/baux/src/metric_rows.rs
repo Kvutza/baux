@@ -4,10 +4,7 @@
 
 use std::sync::Arc;
 
-use ndarray::ArrayView2;
-
 use crate::error::ENNError;
-use crate::hash::Key;
 use crate::metric_rng::MetricRng;
 
 #[derive(Clone)]
@@ -36,11 +33,9 @@ impl std::fmt::Debug for RowReservoir {
     }
 }
 
-const _: () = {
+const _: fn() = || {
     fn assert_sync<T: Send + Sync>() {}
-    fn check() {
-        assert_sync::<RowReservoir>();
-    }
+    assert_sync::<RowReservoir>();
 };
 
 impl RowReservoir {
@@ -74,15 +69,6 @@ impl RowReservoir {
         })
     }
 
-    pub fn from_key(
-        capacity: usize,
-        num_dim: usize,
-        num_outputs: usize,
-        key: Key,
-    ) -> Result<Self, ENNError> {
-        Self::new(capacity, num_dim, num_outputs, key.seed())
-    }
-
     pub fn num_dim(&self) -> usize {
         self.num_dim
     }
@@ -101,10 +87,6 @@ impl RowReservoir {
 
     pub fn len(&self) -> usize {
         self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
     }
 
     pub fn num_seen(&self) -> usize {
@@ -196,7 +178,7 @@ impl RowReservoir {
         })
     }
 
-    pub fn configure(&mut self, seed: u64, capacity: usize) -> Result<(), ENNError> {
+    pub fn configure(mut self, seed: u64, capacity: usize) -> Result<Self, ENNError> {
         let x_count = capacity
             .checked_mul(self.num_dim)
             .ok_or_else(|| ENNError::InvalidParameter("reservoir shape overflow".into()))?;
@@ -233,58 +215,12 @@ impl RowReservoir {
             self.ys = Arc::new(ys);
             self.capacity = capacity;
         }
-        Ok(())
-    }
-
-    /// Append every row. `x` is `(n, num_dim)` and `y` is `(n, num_outputs)`.
-    pub fn push_rows(&mut self, x: &ArrayView2<f64>, y: &ArrayView2<f64>) -> Result<(), ENNError> {
-        if x.nrows() != y.nrows() {
-            return Err(ENNError::InvalidParameter(format!(
-                "x has {} rows but y has {}",
-                x.nrows(),
-                y.nrows()
-            )));
-        }
-        if x.ncols() != self.num_dim {
-            return Err(ENNError::InvalidShape {
-                expected: vec![x.nrows(), self.num_dim],
-                got: vec![x.nrows(), x.ncols()],
-            });
-        }
-        if y.ncols() != self.num_outputs {
-            return Err(ENNError::InvalidParameter(format!(
-                "y has {} columns, expected {}",
-                y.ncols(),
-                self.num_outputs
-            )));
-        }
-        let mut x_scratch = Vec::new();
-        let mut y_scratch = Vec::new();
-        for i in 0..x.nrows() {
-            let x_row = x.row(i);
-            let y_row = y.row(i);
-            let xr = if let Some(slice) = x_row.as_slice() {
-                slice
-            } else {
-                x_scratch.clear();
-                x_scratch.extend(x_row.iter().copied());
-                &x_scratch
-            };
-            let yr = if let Some(slice) = y_row.as_slice() {
-                slice
-            } else {
-                y_scratch.clear();
-                y_scratch.extend(y_row.iter().copied());
-                &y_scratch
-            };
-            self.push_row(xr, yr);
-        }
-        Ok(())
+        Ok(self)
     }
 
     /// Algorithm R: fill the next slot until `capacity`, otherwise replace a
     /// uniform index in `0..num_seen` when that index still lies in the buffer.
-    pub fn push_row(&mut self, x: &[f64], y: &[f64]) {
+    pub fn push_row(mut self, x: &[f64], y: &[f64]) -> Self {
         if self.len < self.capacity {
             let i = self.len;
             Arc::make_mut(&mut self.xs)[i * self.num_dim..(i + 1) * self.num_dim]
@@ -304,27 +240,6 @@ impl RowReservoir {
             }
         }
         self.num_seen += 1;
-    }
-
-    /// Pure consumed-self state transition to configure seed and capacity.
-    pub fn with_config(mut self, seed: u64, capacity: usize) -> Result<Self, ENNError> {
-        self.configure(seed, capacity)?;
-        Ok(self)
-    }
-
-    /// Pure consumed-self state transition to append matrix rows.
-    pub fn pushed_rows(
-        mut self,
-        x: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-    ) -> Result<Self, ENNError> {
-        self.push_rows(x, y)?;
-        Ok(self)
-    }
-
-    /// Pure consumed-self state transition to append a single row.
-    pub fn pushed_row(mut self, x: &[f64], y: &[f64]) -> Self {
-        self.push_row(x, y);
         self
     }
 }
@@ -332,30 +247,30 @@ impl RowReservoir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::Array2;
 
     #[test]
     fn reservoir_cow() {
-        let reservoir = RowReservoir::new(4, 2, 1, 42).unwrap();
-        let x = [1.0, 2.0];
-        let y = [3.0];
-        let res1 = reservoir.pushed_row(&x, &y);
+        let res1 = RowReservoir::new(4, 2, 1, 42)
+            .unwrap()
+            .push_row(&[1.0, 2.0], &[3.0]);
         assert_eq!(res1.len(), 1);
         assert_eq!(res1.num_seen(), 1);
 
         // Verify clone produces independent state
         let res2 = res1.clone();
-        let res1 = res1.pushed_row(&[2.0, 3.0], &[5.0]);
+        let res1 = res1.push_row(&[2.0, 3.0], &[5.0]);
         assert_eq!(res1.len(), 2);
         assert_eq!(res2.len(), 1);
 
-        let x_mat = Array2::from_shape_vec((2, 2), vec![10.0, 20.0, 30.0, 40.0]).unwrap();
-        let y_mat = Array2::from_shape_vec((2, 1), vec![50.0, 60.0]).unwrap();
-        let res2 = res2.pushed_rows(&x_mat.view(), &y_mat.view()).unwrap();
+        let res2 = res2
+            .push_row(&[10.0, 20.0], &[50.0])
+            .push_row(&[30.0, 40.0], &[60.0]);
         assert_eq!(res2.len(), 3);
         assert_eq!(res2.num_seen(), 3);
+        assert_eq!(res1.x(), &[1.0, 2.0, 2.0, 3.0]);
+        assert_eq!(res2.x(), &[1.0, 2.0, 10.0, 20.0, 30.0, 40.0]);
 
-        let res2 = res2.with_config(42, 8).unwrap();
+        let res2 = res2.configure(42, 8).unwrap();
         assert_eq!(res2.capacity(), 8);
     }
 }

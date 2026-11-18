@@ -120,13 +120,3 @@ class TestHashParity:
         assert abs(rs_mean) < 0.1, f"Rust mean {rs_mean} too far from 0"
         assert 0.9 < py_std < 1.1, f"Python std {py_std} too far from 1"
         assert 0.9 < rs_std < 1.1, f"Rust std {rs_std} too far from 1"
-
-
-class Test_001:
-    """Verify slow (Philox) and fast (SplitMix) versions match where applicable."""
-
-    @pytest.mark.skip(
-        reason="Philox and SplitMix64 produce different sequences - design difference"
-    )
-    def test_005(self):
-        """Note: Slow and fast versions use different RNGs, so outputs differ."""

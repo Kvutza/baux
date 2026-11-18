@@ -1,6 +1,3 @@
-module Iarray = Stdlib_stable.Iarray
-module U = Stdlib_upstream_compatible.Float_u
-
 type t
 (** Modal Python object wrapper with compile-time borrow ([local]) and
     single-owner steal/release ([unique]) tracking. *)
@@ -22,7 +19,6 @@ val to_string : t @ local -> string
 (** Read-only inspection of borrowed Python values without [Py_INCREF]. *)
 
 val to_int : t @ local -> int
-val to_float : t @ local -> float
 val to_f64_iarray : t @ local -> float iarray
 val refcount : t @ local -> int
 
@@ -49,14 +45,18 @@ module Dict : sig
       value reference after insertion. *)
 end
 
+val without_gil : (unit -> 'a) @ local -> 'a
+(** Release the Python GIL for the duration of a pure OCaml computation that
+    does not touch Python objects, restoring it on every exit path. *)
+
 module F64_buffer : sig
   type view : value mod contended portable
 
-  val rows : view -> int @@ portable
-  val cols : view -> int @@ portable
-  val get : view -> int -> int -> float# @@ portable
+  val rows : view @ local -> int @@ portable
+  val cols : view @ local -> int @@ portable
+  val get : view @ local -> int -> int -> float# @@ portable
 
-  val with_matrix : t @ local -> (view -> 'a) @ local -> 'a
+  val with_matrix : t @ local -> (view @ local -> 'a) @ local -> 'a
   (** Borrow a contiguous 2D C-order [float64] buffer (e.g. [numpy.ndarray])
       without incrementing its reference count; the view is invalidated and
       [PyBuffer_Release] runs before [with_matrix] returns. *)

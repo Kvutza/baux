@@ -1,6 +1,6 @@
 import pytest
 from baux import experimental
-from baux.turbo.config import turbo_enn
+from baux.config import turbo_enn
 
 
 def test_expremoved():

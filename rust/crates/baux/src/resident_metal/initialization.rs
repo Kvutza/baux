@@ -6,7 +6,7 @@ pub(super) struct PoolBufferPlan {
     pub(super) distance_count: usize,
     pub(super) geometry_count: usize,
     pub(super) cand_count: usize,
-    pub(super) sizes: [u64; 12],
+    pub(super) sizes: [u64; 11],
     pub(super) resident_bytes: u64,
 }
 
@@ -138,7 +138,7 @@ impl SearchState {
         implicit_history: bool,
         perturbation: ProposalDistribution,
     ) -> Result<Self, String> {
-        let single_pool = matches!(base_input, Err(_));
+        let single_pool = base_input.is_err();
         if implicit_history && capacity == 0 {
             return Err("Metal implicit history requires resident_capacity >= 1".into());
         }
@@ -171,12 +171,11 @@ impl SearchState {
         } else {
             crate::procedural_pool::ProceduralPool::legacy()
         };
-        let (tiles, offsets, leaves) = make_layout(&blocks, dimensions)?;
+        let (tiles, leaves) = make_layout(&blocks, dimensions)?;
         let plan = allocation_sizes(
             dimensions,
             blocks.len(),
             tiles.len(),
-            offsets.len(),
             res_cap,
             pool_layout.count() as usize,
         )?;
@@ -211,8 +210,7 @@ impl SearchState {
                 (base_buf, history_rows)
             }
         };
-        let mut trust = TurboTrustRegion::new(dimensions, length);
-        trust.set_arms(pool_layout.arms() as usize);
+        let trust = TurboTrustRegion::new(dimensions, length).set_arms(pool_layout.arms() as usize);
         let sampler = manifold::ResidentSampler::from_distribution(perturbation);
         let mut state = Self {
             independent_fp16,
@@ -227,7 +225,6 @@ impl SearchState {
             success_tolerance_override: None,
             leaves_gpu: runtime.buffer_with(&leaves),
             tiles_gpu: runtime.buffer_with(&tiles),
-            offsets_gpu: runtime.buffer_with(&offsets),
             dummy_meta_gpu: runtime.buffer_with(&[DimMeta::default()]),
             dummy_sobol_gpu: runtime.buffer_with(&[0u32; 32]),
             sobol_dirs_gpu: None,
@@ -284,7 +281,7 @@ impl SearchState {
             fit_samples: 0,
             fit_params: false,
             adapt_neighbors: false,
-            fit_seed: 0,
+            fit_seed: None,
             fitter: None,
             fitted_enn: None,
             next_id: 0,
@@ -300,7 +297,7 @@ impl SearchState {
             axis: None,
         };
         if !single_pool && !state.history_rows.is_empty() {
-            state.copy(&*state.base, &*state.history_rows[0])?;
+            state.copy(&state.base, &state.history_rows[0])?;
         }
         if let Some((value, variance)) = initial {
             state = state.observe_initial(value, variance)?;
@@ -324,7 +321,6 @@ pub(super) fn allocation_sizes(
     dimensions: usize,
     blocks: usize,
     tiles: usize,
-    offsets: usize,
     capacity: usize,
     pool_count: usize,
 ) -> Result<PoolBufferPlan, String> {
@@ -351,7 +347,6 @@ pub(super) fn allocation_sizes(
         row_bytes,
         bytes::<Leaf>(blocks)?,
         bytes::<Tile>(tiles)?,
-        bytes::<u32>(offsets)?,
         bytes::<Partial>(partial_count)?,
         bytes::<Partial>(aggregate_count)?,
         bytes::<CandidateScore>(cand_count)?,
@@ -379,7 +374,7 @@ pub(super) fn allocation_sizes(
 }
 
 pub fn search_source(independent_fp16: bool, _perturbation: ProposalDistribution) -> String {
-    let mut defines = format!("#define BAUX_HISTORY {MAX_HISTORY}\n");
+    let mut defines = format!("#define HISTORY_CAP {MAX_HISTORY}\n");
     if independent_fp16 {
         defines.push_str("#define FP16_INDEPENDENT\n");
     }
@@ -389,7 +384,7 @@ pub fn search_source(independent_fp16: bool, _perturbation: ProposalDistribution
     tables.push_str(&metal_tables());
     format!(
         "{defines}{}",
-        SOURCE.replacen("// BAUX_ZIGGURAT_TABLES", &tables, 1)
+        SOURCE.replacen("// ZIGGURAT_TABLES", &tables, 1)
     )
 }
 

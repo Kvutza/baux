@@ -78,7 +78,7 @@ impl PyMetalSearchState {
         self.paired_relative(failure_tolerance)
     }
 
-    #[pyo3(signature=(arms=1,candidates=4,neighbors=1,seed=None,epistemic_scale=1.0,aleatoric_scale=0.0,y_scale=1.0,beta=1.0,acquisition="thompson",draw_seed=0))]
+    #[pyo3(signature=(arms=1,candidates=4,neighbors=1,seed=None,epistemic_scale=1.0,aleatoric_scale=0.0,y_scale=1.0,beta=1.0,acquisition="thompson",draw_seed=None))]
     fn ask(
         &self,
         py: Python<'_>,
@@ -91,9 +91,10 @@ impl PyMetalSearchState {
         y_scale: f32,
         beta: f32,
         acquisition: &str,
-        draw_seed: u64,
+        draw_seed: Option<u64>,
     ) -> PyResult<(Py<Self>, PyMetalProposals)> {
         let seed = baux::resolve_seed(seed);
+        let draw_seed = draw_seed.unwrap_or_else(|| baux::Key::new(seed).fold(1).seed());
         let kind = AcquisitionKind::parse(acquisition).map_err(err)?;
         let config = RoundConfig {
             proposal: ProposalParams { radius: 0.0 },

@@ -6,12 +6,12 @@ use ndarray::{Array1, Array2, ArrayView2};
 
 use baux::neighbor_index::error::BpannError;
 use baux::neighbor_index::index::{BpannIndex, IncrementalIndex};
-use baux::neighbor_index::lgnsrch::{SearchPendingArgs, search_pending};
+use baux::neighbor_index::lgnsrch::{SearchPendingArgs, search_indexed};
 use baux::neighbor_index::mmap_store::MmapColumnStore;
 use baux::neighbor_index::observation::{
     self as obs, INDEX_BACKEND, MAX_DIM, MAX_STRIDE, TrainRows,
 };
-use baux::neighbor_index::smnsrch::{N_LIMIT, ScoreQueriesFlat, score_queries};
+use baux::neighbor_index::smnsrch::{N_LIMIT, ScoreQueriesFlat, score_flat};
 pub use baux::neighbor_index::tuning::{BpannTuning, PENDING_HARD, PENDING_SOFT};
 
 pub const PAPER_URL: &str = "https://arxiv.org/abs/2511.15557";
@@ -112,7 +112,9 @@ impl BpannBackend {
         let small_n_x_cache = if n <= N_LIMIT && n > 0 {
             let mut flat = Vec::with_capacity(n * num_dim);
             let mut buf = Vec::with_capacity(num_dim);
-            let x_scale_slice = x_scale.as_slice().unwrap();
+            let x_scale_slice = x_scale
+                .as_slice()
+                .expect("x_scale is a contiguous Array1 by construction");
             for i in 0..n {
                 let row = train_x_store.row_slice(i)?;
                 baux::neighbor_index::distance::bpann_f32(row, scale_x, x_scale_slice, &mut buf);
@@ -146,7 +148,10 @@ impl BpannBackend {
                 &backend.train_x,
                 backend.num_dim,
                 backend.scale_x,
-                backend.x_scale.as_slice().unwrap(),
+                backend
+                    .x_scale
+                    .as_slice()
+                    .expect("x_scale is a contiguous Array1 by construction"),
                 &backend.work_dir,
                 backend.num_metrics,
                 indexed_rows,
@@ -182,34 +187,12 @@ impl BpannBackend {
         )
     }
 
-    pub fn defer_indexing(mut self, defer: bool) -> Self {
-        self.index_deferred = defer;
+    pub(super) fn reset_index(mut self) -> Self {
+        self.pending_unindexed = self.len();
+        self.index = self.index.reset();
+        self.index_dirty = true;
+        self.small_n_x_cache = None;
         self
-    }
-
-    pub fn index_deferred(&self) -> bool {
-        self.index_deferred
-    }
-
-    pub fn pending_rows(&self) -> usize {
-        self.pending_unindexed
-    }
-
-    #[allow(clippy::len_without_is_empty)]
-    pub fn len(&self) -> usize {
-        self.train_x.nrows
-    }
-
-    pub fn num_dim(&self) -> usize {
-        self.num_dim
-    }
-
-    pub fn num_metrics(&self) -> usize {
-        self.num_metrics
-    }
-
-    pub fn mark_stale(self) -> Self {
-        self.reset_index()
     }
 
     pub fn ensure_scale(
@@ -225,18 +208,6 @@ impl BpannBackend {
             self.small_n_x_cache = None;
         }
         self.ensure_sync()
-    }
-
-    fn reset_index(mut self) -> Self {
-        self.pending_unindexed = self.len();
-        self.index = self.index.reset();
-        self.index_dirty = true;
-        self.small_n_x_cache = None;
-        self
-    }
-
-    pub fn indexed_rows(&self) -> usize {
-        self.index.indexed_rows
     }
 
     pub fn append_row(
@@ -274,9 +245,13 @@ impl BpannBackend {
         self.train_x = self.train_x.append(x)?;
         self.train_y = self.train_y.append(y)?;
         obs::append_yvar(&self.work_dir, self.num_metrics, &mut self.train_yvar, yvar)?;
-        self.index = self
-            .index
-            .note_rows(x, self.scale_x, self.x_scale.as_slice().unwrap());
+        self.index = self.index.note_rows(
+            x,
+            self.scale_x,
+            self.x_scale
+                .as_slice()
+                .expect("x_scale is a contiguous Array1 by construction"),
+        );
         self.pending_unindexed += x.nrows();
         self.index_dirty = true;
         self.num_obs_counter.set(self.len());
@@ -285,7 +260,10 @@ impl BpannBackend {
             let n = self.len();
             let mut flat = Vec::with_capacity(n * self.num_dim);
             let mut buf = Vec::with_capacity(self.num_dim);
-            let x_scale = self.x_scale.as_slice().unwrap();
+            let x_scale = self
+                .x_scale
+                .as_slice()
+                .expect("x_scale is a contiguous Array1 by construction");
             for i in 0..n {
                 let row = self.train_x.row_slice(i)?;
                 baux::neighbor_index::distance::bpann_f32(row, self.scale_x, x_scale, &mut buf);
@@ -327,7 +305,9 @@ impl BpannBackend {
             &self.train_x,
             self.num_dim,
             self.scale_x,
-            self.x_scale.as_slice().unwrap(),
+            self.x_scale
+                .as_slice()
+                .expect("x_scale is a contiguous Array1 by construction"),
             &self.work_dir,
             self.num_metrics,
             end,
@@ -378,7 +358,9 @@ impl BpannBackend {
             &self.train_x,
             self.num_dim,
             self.scale_x,
-            self.x_scale.as_slice().unwrap(),
+            self.x_scale
+                .as_slice()
+                .expect("x_scale is a contiguous Array1 by construction"),
             &self.work_dir,
             self.num_metrics,
             &self.tuning,
@@ -439,16 +421,21 @@ impl BpannBackend {
         let mut dist2s = Array2::zeros((n_query, k_eff));
         let mut indices = Array2::zeros((n_query, k_eff));
         let scale_x = self.scale_x;
-        let x_scale_vec = self.x_scale.as_slice().unwrap().to_vec();
+        let x_scale_vec = self
+            .x_scale
+            .as_slice()
+            .expect("x_scale is a contiguous Array1 by construction")
+            .to_vec();
         let num_dim = self.num_dim;
-        let query_rows: Vec<Vec<f64>> = (0..n_query).map(|q| queries.row(q).to_vec()).collect();
 
         // Small-N: resident flat f32 cache + heap top-k (shared across
         // queries).
         if total <= N_LIMIT {
-            let flat = baux::neighbor_index::smnsrch::resident_cache(self, total)?;
-            let per_query = score_queries(
-                &query_rows,
+            let flat = resident_cache(self, total)?;
+            let dist_slice = dist2s.as_slice_mut().expect("contiguous dist2s");
+            let idx_slice = indices.as_slice_mut().expect("contiguous indices");
+            score_flat(
+                queries,
                 &ScoreQueriesFlat {
                     flat: &flat,
                     total,
@@ -459,16 +446,13 @@ impl BpannBackend {
                     pool_k,
                     exclude_nearest,
                 },
+                dist_slice,
+                idx_slice,
             );
-            for (q, (dist_row, idx_row)) in per_query.into_iter().enumerate() {
-                for j in 0..k_eff {
-                    dist2s[[q, j]] = dist_row[j];
-                    indices[[q, j]] = idx_row[j];
-                }
-            }
             return Ok((dist2s, indices));
         }
 
+        let query_rows: Vec<Vec<f64>> = (0..n_query).map(|q| queries.row(q).to_vec()).collect();
         search_pending(
             self,
             &query_rows,
@@ -488,6 +472,38 @@ impl BpannBackend {
     }
 }
 
+pub fn resident_cache(store: &BpannBackend, n: usize) -> Result<std::sync::Arc<[f32]>, BpannError> {
+    baux::neighbor_index::smnsrch::load_cache(
+        store.small_n_x_cache.as_ref(),
+        &store.train_x,
+        store.num_dim,
+        store.scale_x,
+        store
+            .x_scale
+            .as_slice()
+            .expect("x_scale is a contiguous Array1 by construction"),
+        n,
+    )
+}
+
+pub fn search_pending(
+    store: &BpannBackend,
+    query_rows: &[Vec<f64>],
+    dist2s: &mut Array2<f64>,
+    indices: &mut Array2<i64>,
+    args: SearchPendingArgs<'_>,
+) -> Result<(), BpannError> {
+    search_indexed(
+        &store.index,
+        &store.train_x,
+        store.tuning,
+        query_rows,
+        dist2s,
+        indices,
+        args,
+    )
+}
+
 /// Build a soft-sync result under a shared borrow (no publish).
 /// Readers may search the live index concurrently while this runs.
 pub fn soft_build(backend: &BpannBackend) -> Result<Option<IncrementalIndex>, BpannError> {
@@ -500,7 +516,10 @@ pub fn soft_build(backend: &BpannBackend) -> Result<Option<IncrementalIndex>, Bp
         &backend.train_x,
         backend.num_dim,
         backend.scale_x,
-        backend.x_scale.as_slice().unwrap(),
+        backend
+            .x_scale
+            .as_slice()
+            .expect("x_scale is a contiguous Array1 by construction"),
         &backend.work_dir,
         backend.num_metrics,
         end,
@@ -532,4 +551,57 @@ pub fn open_stride(num_dim: usize) -> Result<(), BpannError> {
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    use ndarray::array;
+    use tempfile::TempDir;
+
+    #[test]
+    fn propagates_error() {
+        let dir = TempDir::new().unwrap();
+        let store = BpannBackend::new_empty(dir.path().to_path_buf(), 2, 1).unwrap();
+        let store = store
+            .append_rows(&array![[1.0, 2.0]].view(), &array![[0.0]].view(), None)
+            .unwrap();
+        let queries = vec![vec![1.0, 2.0]];
+        let mut dist2s = Array2::zeros((1, 1));
+        let mut indices = Array2::zeros((1, 1));
+        let err = search_pending(
+            &store,
+            &queries,
+            &mut dist2s,
+            &mut indices,
+            SearchPendingArgs {
+                total: 5,
+                k_eff: 1,
+                pool_k: 1,
+                exclude_nearest: false,
+                scale_x: false,
+                x_scale: &[1.0, 1.0],
+                num_dim: 2,
+            },
+        )
+        .unwrap_err();
+        assert!(matches!(err, BpannError::InvalidParameter(_)));
+    }
+
+    #[test]
+    fn cache_rebuilds() {
+        let dir = TempDir::new().unwrap();
+        let b = BpannBackend::new_empty(dir.path().to_path_buf(), 1, 1).unwrap();
+        let b = b
+            .append_rows(&array![[0.0]].view(), &array![[0.0]].view(), None)
+            .unwrap();
+        let c1 = resident_cache(&b, 1).unwrap();
+        assert_eq!(c1.len(), 1);
+        let b = b
+            .append_rows(&array![[5.0]].view(), &array![[1.0]].view(), None)
+            .unwrap();
+        let c2 = resident_cache(&b, 2).unwrap();
+        assert_eq!(c2.len(), 2);
+        assert!((c2[1] - 5.0).abs() < 1e-5);
+    }
 }

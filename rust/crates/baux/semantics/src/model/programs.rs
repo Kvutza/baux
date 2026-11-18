@@ -501,7 +501,7 @@ impl ModelProgram {
         }
     }
 
-    /// Executed `MHC4_PATCH = 1` mHC-4 program (`pisa-mhc4-v1`).
+    /// Executed `MHC4_PATCH = 1` mHC-4 program (`mhc4`).
     ///
     /// Tokens are embedded directly (`rows = tokens` without 64-token patch
     /// compression) via `fbt_moe_embed` + `fbt_mhc_replicate`, processed by the
@@ -515,7 +515,7 @@ impl ModelProgram {
         use SemanticOp as Op;
 
         let mut program = Self::fbt_pisa();
-        program.name = "pisa-mhc4-v1";
+        program.name = "mhc4";
         let sequence = vec![Extent::Symbol("tokens")];
         let hidden = vec![
             Extent::Symbol("tokens"),

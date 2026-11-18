@@ -43,7 +43,7 @@ assert np.allclose(params_rec["weights"], params["weights"])
 print("PyTree roundtrip verified:", params_rec)
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L180)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L139)}
 }
 
 \<section>[id]{baux.PyTreeSpec}[class]{api-entry}[data-symbol]{baux.PyTreeSpec}[data-kind]{class}[data-module]{baux.pytree}{
@@ -62,7 +62,7 @@ baux.PyTreeSpec(
   \p{The compiled layout used by a structured search.}
   \p{Usually constructed through [\code{Space}](api-domains.html#baux.Space) or [\code{pytree_bounds}](api-domains.html#baux.pytree_bounds). \code{dim} is the solver dimension and \code{bounds} is a read-only \code{(dim, 2)} array.}
   \p{\code{leaves} records paths and flat slices; \code{template} records container structure; \code{tied_dims} groups coordinates belonging to one encoded leaf. \code{key} is derived from the layout.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L180)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L62)}
 }
 
 \<section>[id]{baux.Log}[class]{api-entry}[data-symbol]{baux.Log}[data-kind]{class}[data-module]{baux.pytree}{
@@ -72,7 +72,7 @@ baux.Log(low: float, high: float)
   }
   \p{A positive parameter represented on a logarithmic scale.}
   \p{Requires finite \code{0 < low < high}. \code{encode(x)} maps values to normalized log coordinates; \code{decode(u)} clamps unit coordinates and maps them back. Uses one solver coordinate with bounds \code{(0, 1)}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L205)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L330)}
 }
 
 \<section>[id]{baux.Periodic}[class]{api-entry}[data-symbol]{baux.Periodic}[data-kind]{class}[data-module]{baux.pytree}{
@@ -82,7 +82,7 @@ baux.Periodic(low: float = 0.0, high: float = 6.283185307179586)
   }
   \p{A periodic parameter represented by two coordinates.}
   \p{Requires finite \code{low < high}. \code{encode(theta)} maps a phase to a circle; \code{decode(u)} returns a phase with \code{low <= theta < high}. Uses two tied solver coordinates. The default period is \code{2*pi}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L117)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L239)}
 }
 
 \<section>[id]{baux.Simplex}[class]{api-entry}[data-symbol]{baux.Simplex}[data-kind]{class}[data-module]{baux.pytree}{
@@ -92,7 +92,7 @@ baux.Simplex(dim: int)
   }
   \p{A vector of non-negative components that sum to one.}
   \p{\code{dim} must be at least one. Uses \code{dim} tied coordinates. \code{encode(p)} takes square roots of non-negative components. \code{decode(u)} clips negative coordinates, squares and normalizes them; an all-zero vector becomes uniform.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L162)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L284)}
 }
 
 \<section>[id]{baux.Categorical}[class]{api-entry}[data-symbol]{baux.Categorical}[data-kind]{class}[data-module]{baux.pytree}{
@@ -109,40 +109,40 @@ baux.Categorical(
   }
   \p{A discrete domain and its coordinate encoding.}
   \p{Stores the options and codebook; decodes solver coordinates to one of the original choices. Larger codebooks use a finite-dimensional encoding, which need not preserve all category distances exactly.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L37)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L102)}
 }
 
 \<section>[id]{baux.ravel}[class]{api-entry}[data-symbol]{baux.ravel}[data-kind]{function}[data-module]{baux.pytree}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.ravel}](api-domains.html#baux.ravel)}}
   \pre{
-baux.ravel(tree: Any, spec: PyTreeSpec | None = None) -> np.ndarray
+baux.ravel(tree: object, spec: PyTreeSpec | None = None) -> np.ndarray
   }
   \p{Encode structured parameters as solver coordinates.}
   \p{Returns a \code{(D,)} vector for one parameter tree or \code{(N, D)} for a compatible batch. Supply \code{spec} to use its domain encodings and layout. Without a spec, a layout is inferred from the input.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L437)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L390)}
 }
 
 \<section>[id]{baux.unflatten}[class]{api-entry}[data-symbol]{baux.unflatten}[data-kind]{function}[data-module]{baux.pytree}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.unflatten}](api-domains.html#baux.unflatten)}}
   \pre{
-baux.unflatten(flat: Any, spec: PyTreeSpec, weights: np.ndarray | None = None) -> Any
+baux.unflatten(flat: ArrayLike, spec: PyTreeSpec, weights: np.ndarray | None = None) -> object
   }
   \p{Decode one coordinate vector into parameters.}
   \p{\code{flat} must contain \code{spec.dim} coordinates. Returns a parameter tree matching \code{spec.template}, decoding categorical and constrained leaves. \code{weights} optionally supplies metric weights for decoding.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L345)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L244)}
 }
 
 \<section>[id]{baux.pytree_bounds}[class]{api-entry}[data-symbol]{baux.pytree_bounds}[data-kind]{function}[data-module]{baux.pytree}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.pytree_bounds}](api-domains.html#baux.pytree_bounds)}}
   \pre{
-baux.pytree_bounds(tree: Any, low: Any = -1.0, high: Any = 1.0) -> PyTreeSpec
+baux.pytree_bounds(tree: object, low: object = -1.0, high: object = 1.0) -> PyTreeSpec
   }
   \p{Build a domain specification from a parameter template.}
   \p{Returns a \code{PyTreeSpec}. \code{low} and \code{high} set default bounds for continuous leaves; explicit domain objects carry their own bounds. An existing \code{PyTreeSpec} is returned unchanged.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L298)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/pytree.py}](https://github.com/Kvutza/baux/blob/main/python/baux/pytree.py#L193)}
 }
 
-\<section>[id]{baux.Stiefel}[class]{api-entry}[data-symbol]{baux.Stiefel}[data-kind]{class}[data-module]{baux._embeddings}{
+\<section>[id]{baux.Stiefel}[class]{api-entry}[data-symbol]{baux.Stiefel}[data-kind]{class}[data-module]{baux._codomain}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.Stiefel}](api-domains.html#baux.Stiefel)}}
   \pre{
 baux.Stiefel(loadings: np.ndarray)
@@ -181,10 +181,10 @@ assert np.isfinite(y).all()
 print(f"Transform state verified: epoch={state.epoch} best_y={state.best_y:.5f}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L246)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_codomain.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_codomain.py#L55)}
 }
 
-\<section>[id]{baux.Affine}[class]{api-entry}[data-symbol]{baux.Affine}[data-kind]{class}[data-module]{baux._embeddings}{
+\<section>[id]{baux.Affine}[class]{api-entry}[data-symbol]{baux.Affine}[data-kind]{class}[data-module]{baux._codomain}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.Affine}](api-domains.html#baux.Affine)}}
   \pre{
 baux.Affine(a: np.ndarray, b: np.ndarray, c: np.ndarray)
@@ -192,5 +192,5 @@ baux.Affine(a: np.ndarray, b: np.ndarray, c: np.ndarray)
   \p{Store a per-output correction to mean and uncertainty.}
   \p{\code{a}, \code{b}, \code{c}: arrays defining \code{a + b * mu} and \code{c * se}.}
   \p{\code{Affine.fit(mu, y)} fits a mean correction. \code{Affine.fit_wls(mu, y, se)} weights the fit by uncertainty. \code{conformal_scale(mu, y, se, alpha=...)} computes a residual-quantile multiplier. Pass the map to [\code{calibrate}](api-pipelines.html#baux.calibrate).}
-  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L321)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_codomain.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_codomain.py#L134)}
 }

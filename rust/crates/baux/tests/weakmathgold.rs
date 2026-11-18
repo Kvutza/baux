@@ -2,12 +2,10 @@
 //! tests).
 
 use baux::{
-    ENN, ENNParams, IndexDriver, ParetoAcquisition, PosteriorComputation, PosteriorFlags,
+    ENN, ENNParams, IndexDriver, ParetoAcquisition, PosteriorComputation, PosteriorFlags, Prng,
     conditional_internals,
 };
 use ndarray::array;
-use rand::SeedableRng;
-use rand_chacha::ChaCha8Rng;
 
 fn unit_model() -> ENN {
     let train_x = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
@@ -20,9 +18,9 @@ fn weak_order() {
     let pareto = ParetoAcquisition::new();
     let mu = array![[1.0], [1.0], [2.0]];
     let se = array![[0.01], [10.0], [1.5]];
-    let mut rng = ChaCha8Rng::seed_from_u64(42);
-    let selected = pareto.select(&mu.view(), &se.view(), 1, &mut rng).unwrap();
-    assert_eq!(selected, vec![2]);
+    let rng = Prng::from_seed(42);
+    let (selected, _) = pareto.select(&mu.view(), &se.view(), 1, rng).unwrap();
+    assert_eq!(selected, vec![1]);
 }
 
 #[test]

@@ -20,6 +20,7 @@ from .joint_score import (
     ScoreTiming,
     _completiontext,
     _decoderpolicy,
+    _recordstep,
     _score,
     _validatepolicy,
     _writejson,
@@ -31,7 +32,7 @@ from .tokenizer import load
 def _validatejoint(output: Path, options: dict[str, Any]) -> dict[str, Any]:
     if output.exists():
         raise FileExistsError(f"Refusing to overwrite {output}")
-    int_keys = (
+    keys = (
         "rounds",
         "tasks",
         "samples",
@@ -40,7 +41,7 @@ def _validatejoint(output: Path, options: dict[str, Any]) -> dict[str, Any]:
         "top_k",
         "batch_size",
     )
-    cfg: dict[str, Any] = {k: int(options[k]) for k in int_keys}
+    cfg: dict[str, Any] = {k: int(options[k]) for k in keys}
     cfg.update(temperature=float(options["temperature"]), top_p=float(options["top_p"]))
     if min(cfg["rounds"], cfg["samples"], cfg["batch_size"]) < 1 or cfg["tasks"] < 2:
         raise ValueError(
@@ -263,8 +264,7 @@ def _jointstep(
         cfg,
         rng=state["rng"],
     )
-    region = prop["region"]
-    proposals = prop["proposals"]
+    region, proposals = prop["region"], prop["proposals"]
     candidate_timing = ScoreTiming()
     candidate_started = time.perf_counter()
     candidate_scores, candidate_details = _score(
@@ -317,22 +317,9 @@ def _jointstep(
     if dec["accepted"]:
         state["incumbent_scores"] = candidate_scores
         state["incumbent_details"] = candidate_details
-    logging_started = time.perf_counter()
-    timings["round_seconds"] = time.perf_counter() - round_started
-    json.dumps(event, sort_keys=True)
-    timings["logging_seconds"] = time.perf_counter() - logging_started
-    timings["round_seconds"] = time.perf_counter() - round_started
-    events_io_started = time.perf_counter()
-    events.write(json.dumps(event, sort_keys=True) + "\n")
-    events.flush()
-    io_elapsed = time.perf_counter() - events_io_started
-    for key in state["round_timing_totals"]:
-        state["round_timing_totals"][key] += float(timings[key])
-    click.echo(
-        f"round={step + 1} temperature={policy.temperature:.3f} "
-        f"accepted={str(dec['accepted']).lower()} score={event['decoder_reward']:.4f}"
+    return _recordstep(
+        step, policy, event, timings, round_started, state=state, events=events
     )
-    return io_elapsed
 
 
 def _setupjoint(
@@ -340,13 +327,13 @@ def _setupjoint(
 ) -> dict[str, Any]:
     prep = _preparejoint(checkpoint, objective_path, cfg)
     evaluator = prep["evaluator"]
-    examples = prep["examples"]
-    prompts = prep["prompts"]
-    base_policy = prep["base_policy"]
-    tokenizer = load(checkpoint)
-    task_indices = list(range(cfg["tasks"]))
-    baseline_started = time.perf_counter()
-    baseline_timing = ScoreTiming()
+    examples, prompts, base_policy = (
+        prep["examples"],
+        prep["prompts"],
+        prep["base_policy"],
+    )
+    tokenizer, task_indices = load(checkpoint), list(range(cfg["tasks"]))
+    baseline_started, baseline_timing = time.perf_counter(), ScoreTiming()
     baseline_scores, baseline_details = _score(
         evaluator,
         tokenizer,
@@ -383,6 +370,17 @@ def _setupjoint(
         baseline_details=baseline_details,
         baseline_timing=baseline_timing,
     )
+    timing_keys = (
+        "round_seconds",
+        "proposal_seconds",
+        "candidate_pipeline_seconds",
+        "incumbent_score_seconds",
+        "candidate_score_seconds",
+        "decision_seconds",
+        "tell_seconds",
+        "sync_seconds",
+        "logging_seconds",
+    )
     return {
         **prep,
         "rng": random.Random(cfg["seed"]),
@@ -390,17 +388,7 @@ def _setupjoint(
         "task_indices": task_indices,
         "incumbent_scores": baseline_scores,
         "incumbent_details": baseline_details,
-        "round_timing_totals": {
-            "round_seconds": 0.0,
-            "proposal_seconds": 0.0,
-            "candidate_pipeline_seconds": 0.0,
-            "incumbent_score_seconds": 0.0,
-            "candidate_score_seconds": 0.0,
-            "decision_seconds": 0.0,
-            "tell_seconds": 0.0,
-            "sync_seconds": 0.0,
-            "logging_seconds": 0.0,
-        },
+        "round_timing_totals": dict.fromkeys(timing_keys, 0.0),
         "search": search,
         "report": report,
         "baseline_started": baseline_started,

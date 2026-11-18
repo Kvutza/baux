@@ -3,10 +3,10 @@
 #[cfg(test)]
 use super::code_environment::{Estimate, validate_vector};
 pub(crate) use super::code_environment::{RewardResult, VectorResult, native_vector, parse_vector};
-use super::generation::*;
 
 #[cfg(test)]
 mod tests {
+    use super::super::generation::mean_variance;
     use super::*;
 
     fn vector() -> VectorResult {

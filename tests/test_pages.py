@@ -2,11 +2,19 @@
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from tests.pages_audit import (
+    check_chrome,
+    check_pages,
+    check_signature,
+)
+from tests.pages_audit import (
+    check_security as audit_security,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -69,64 +77,11 @@ def test_citations():
 def test_bundle():
     with tempfile.TemporaryDirectory() as tmpdir:
         dest = Path(tmpdir)
-        # Seed a stale file to verify assemble_bundle wipes non-runtime leftovers
         (dest / "stale.xml").write_text("<stale/>", encoding="utf-8")
         assemble_bundle(dest)
         verify_bundle(dest)
-        assert not (dest / "forest").exists()
-        assert not list(dest.rglob("*.xml"))
-        assert not list(dest.rglob("*.xsl"))
-        for page in dest.glob("*.html"):
-            assert "background-color:red" not in page.read_text(encoding="utf-8"), page
-            content = page.read_text(encoding="utf-8")
-            assert 'id="docs-nav"' in content, page
-            assert 'id="docs-search"' in content, page
-            assert 'id="main-content"' in content, page
-
-        assert (dest / "repl.html").is_file()
-        assert (dest / "simulation.html").is_file()
-        assert not (dest / "explorer.html").exists()
-        assert not (dest / "playground.html").exists()
-
-        repl_text = (dest / "repl.html").read_text(encoding="utf-8")
-        assert 'id="py-playground-root"' in repl_text
-
-        simulation_text = (dest / "simulation.html").read_text(encoding="utf-8")
-        assert 'id="tokamak-cad-simulation"' in simulation_text
-        assert 'id="ocaml-bench-simulation"' in simulation_text
-
-        index_text = (dest / "index.html").read_text(encoding="utf-8")
-        masthead_match = re.search(
-            r'<header[^>]*class="[^"]*masthead[^"]*"[^>]*>(.*?)</header>',
-            index_text,
-            re.DOTALL,
-        )
-        assert masthead_match is not None
-        masthead = masthead_match.group(1)
-        assert "simulation.html" in masthead
-        assert "Examples" in masthead
-        assert "repl.html" in masthead
-        assert "REPL" in masthead
-        assert "pypi.org" not in masthead
-        assert "crates.io" not in masthead
-
-        footer_match = re.search(
-            r'<footer[^>]*class="[^"]*docs-footer[^"]*"[^>]*>(.*?)</footer>',
-            index_text,
-            re.DOTALL,
-        )
-        assert footer_match is not None
-        footer = footer_match.group(1)
-        assert "pypi.org" in footer
-        assert "crates.io" in footer
-
-        quickstart_text = (dest / "quickstart.html").read_text(encoding="utf-8")
-        assert "cargo add baux" in quickstart_text
-        assert "pip install baux" in quickstart_text
-
-        css_text = (dest / "style.css").read_text(encoding="utf-8")
-        assert "calc(100% + 22px)" not in css_text
-        assert "grid-template-columns: minmax(0, 1fr) 248px" in css_text
+        check_pages(dest)
+        check_chrome(dest)
 
 
 def test_snippets():
@@ -170,9 +125,6 @@ def test_snippets():
 
 
 def test_reference():
-    import ast
-    import inspect
-
     import baux
     from baux import transforms
 
@@ -180,73 +132,20 @@ def test_reference():
     pages = [trees / "baux-0007.tree", *sorted(trees.glob("api-*.tree"))]
     content = "\n".join(page.read_text(encoding="utf-8") for page in pages)
     symbols = re.findall(r"\[data-symbol\]\{(baux\.[^}]+)\}", content)
-    assert len(symbols) == len(set(symbols)) == 77
+    assert len(symbols) == len(set(symbols)) == 87
     for symbol in symbols:
         assert f"[id]{{{symbol}}}" in content, symbol
         assert f".html#{symbol})" in content, symbol
 
     checked = 0
+    sig_re = re.compile(
+        r"\[data-symbol\]\{baux\.(\w+)\}\[data-kind\]\{function\}"
+        r".*?\\pre\{(.*?)\n\s*\}",
+        flags=re.DOTALL,
+    )
     for page in pages:
-        content = page.read_text(encoding="utf-8")
-        signatures = re.findall(
-            r"\[data-symbol\]\{baux\.(\w+)\}\[data-kind\]\{function\}"
-            r".*?\\pre\{(.*?)\n\s*\}",
-            content,
-            flags=re.DOTALL,
-        )
-        for name, signature in signatures:
-            declaration = signature.strip().replace(f"baux.{name}", "def documented", 1)
-            args = ast.parse(f"{declaration}:\n    pass").body[0].args
-            documented = [a.arg for a in args.posonlyargs + args.args]
-            if args.vararg:
-                documented.append(args.vararg.arg)
-            documented.extend(a.arg for a in args.kwonlyargs)
-            if args.kwarg:
-                documented.append(args.kwarg.arg)
-            fn = transforms.enn if name == "enn" else getattr(baux, name)
-            actual = inspect.signature(fn)
-            parameters = actual.parameters
-            assert documented == list(parameters), (name, documented, list(parameters))
-            declared = args.posonlyargs + args.args + args.kwonlyargs
-            for param in declared:
-                annotation = parameters[param.arg].annotation
-                if isinstance(annotation, str):
-                    assert param.annotation is not None, (name, param.arg)
-                    assert ast.unparse(param.annotation) == ast.unparse(
-                        ast.parse(annotation, mode="eval").body
-                    ), (name, param.arg)
-            returned = ast.parse(f"{declaration}:\n    pass").body[0].returns
-            if isinstance(actual.return_annotation, str):
-                assert returned is not None, name
-                assert ast.unparse(returned) == ast.unparse(
-                    ast.parse(actual.return_annotation, mode="eval").body
-                ), name
-            keyword_only = [a.arg for a in args.kwonlyargs]
-            assert keyword_only == [
-                p.name for p in parameters.values() if p.kind == p.KEYWORD_ONLY
-            ], name
-            defaults = (
-                dict(
-                    zip(
-                        [a.arg for a in args.args][-len(args.defaults) :],
-                        args.defaults,
-                        strict=True,
-                    )
-                )
-                if args.defaults
-                else {}
-            )
-            defaults.update(zip(keyword_only, args.kw_defaults, strict=True))
-            for param in parameters.values():
-                if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
-                    continue
-                node = defaults.get(param.name)
-                assert (node is None) == (param.default is param.empty), (
-                    name,
-                    param.name,
-                )
-                if isinstance(node, (ast.Constant, ast.UnaryOp)):
-                    assert ast.literal_eval(node) == param.default, (name, param.name)
+        for name, signature in sig_re.findall(page.read_text(encoding="utf-8")):
+            check_signature(name, signature, baux, transforms)
             checked += 1
     assert checked >= 45
 
@@ -271,7 +170,8 @@ def write_synthetic(dest: Path) -> None:
   <title>Baux</title>
 </head>
 <body>
-  <a href="https://github.com/Kvutza/baux" target="_blank" rel="noopener noreferrer">GitHub</a>
+  <a href="https://github.com/Kvutza/baux"
+     target="_blank" rel="noopener noreferrer">GitHub</a>
 </body>
 </html>
 """,
@@ -295,181 +195,16 @@ def assert_fails(bundle_dir: Path, expected_substr: str) -> None:
 
 def test_security():
     with tempfile.TemporaryDirectory() as tmpdir:
-        base = Path(tmpdir) / "valid"
+        tmp_path = Path(tmpdir)
+        base = tmp_path / "valid"
         write_synthetic(base)
-
-        # Verify SRI + ?v= cache-buster stamping is idempotent across all 4 local assets
-        stamped_once = (base / "index.html").read_text(encoding="utf-8")
-        assert 'integrity="sha384-' in stamped_once
-        for asset_name in (
-            "style.css?v=",
-            "katex.min.css?v=",
-            "forester.js?v=",
-            "assets/baux_ui.js?v=",
-        ):
-            assert asset_name in stamped_once, (
-                f"Expected ?v= cache-buster on {asset_name}"
-            )
-        stamp_sri(base)
-        assert (base / "index.html").read_text(encoding="utf-8") == stamped_once
-        check_security(base)
-
-        def fresh_case(name: str) -> Path:
-            case_dir = Path(tmpdir) / name
-            shutil.copytree(base, case_dir)
-            return case_dir
-
-        # (i) Missing CSP
-        c1 = fresh_case("missing_csp")
-        html1 = (c1 / "index.html").read_text(encoding="utf-8")
-        (c1 / "index.html").write_text(
-            re.sub(r"<meta[^>]*Content-Security-Policy[^>]*>", "", html1),
-            encoding="utf-8",
+        audit_security(
+            base,
+            tmp_path,
+            stamp_sri=stamp_sri,
+            check_security=check_security,
+            assert_fails=assert_fails,
         )
-        assert_fails(c1, "Content-Security-Policy")
-
-        # (ii) 'unsafe-inline' in script-src (and 'unsafe-eval')
-        c2 = fresh_case("unsafe_inline_csp")
-        html2 = (c2 / "index.html").read_text(encoding="utf-8")
-        (c2 / "index.html").write_text(
-            html2.replace("script-src 'self'", "script-src 'self' 'unsafe-inline'"),
-            encoding="utf-8",
-        )
-        assert_fails(c2, "unsafe-inline")
-
-        c2b = fresh_case("unsafe_eval_csp")
-        (c2b / "index.html").write_text(
-            html2.replace("script-src 'self'", "script-src 'self' 'unsafe-eval'"),
-            encoding="utf-8",
-        )
-        assert_fails(c2b, "unsafe-eval")
-
-        # (iii) Inline <script>alert(1)</script>
-        c3 = fresh_case("inline_script")
-        html3 = (c3 / "index.html").read_text(encoding="utf-8")
-        (c3 / "index.html").write_text(
-            html3.replace("</body>", "<script>alert(1)</script></body>"),
-            encoding="utf-8",
-        )
-        assert_fails(c3, "<script>")
-
-        # (iv) Tampered JS failing SRI sha384 check
-        c4 = fresh_case("tampered_js")
-        (c4 / "assets/baux_ui.js").write_text(
-            "console.log('tampered!');\n", encoding="utf-8"
-        )
-        assert_fails(c4, "sha384")
-
-        # (v) href="javascript:alert(1)"
-        c5 = fresh_case("javascript_href")
-        html5 = (c5 / "index.html").read_text(encoding="utf-8")
-        (c5 / "index.html").write_text(
-            html5.replace("https://github.com/Kvutza/baux", "javascript:alert(1)"),
-            encoding="utf-8",
-        )
-        assert_fails(c5, "javascript:")
-
-        # (vi) target="_blank" missing noreferrer
-        c6 = fresh_case("missing_noreferrer")
-        html6 = (c6 / "index.html").read_text(encoding="utf-8")
-        (c6 / "index.html").write_text(
-            html6.replace('rel="noopener noreferrer"', 'rel="noopener"'),
-            encoding="utf-8",
-        )
-        assert_fails(c6, "noreferrer")
-
-        # Secret, build-artifact & filesystem hygiene checks (.map, .env, .xml, .xsl, local path)
-        c7 = fresh_case("sourcemap_leak")
-        (c7 / "assets/baux_ui.js.map").write_text("{}", encoding="utf-8")
-        assert_fails(c7, "forbidden file type")
-
-        c7b = fresh_case("xml_build_leak")
-        (c7b / "baux-0001.xml").write_text("<tree/>", encoding="utf-8")
-        assert_fails(c7b, "forbidden file type")
-
-        c7c = fresh_case("xsl_build_leak")
-        (c7c / "tree.xsl").write_text("<xsl:stylesheet/>", encoding="utf-8")
-        assert_fails(c7c, "forbidden file type")
-
-        c8 = fresh_case("dotenv_leak")
-        (c8 / ".env").write_text("SECRET=1\n", encoding="utf-8")
-        assert_fails(c8, "forbidden file type")
-
-        c9 = fresh_case("local_path_leak")
-        (c9 / "assets/leak.txt").write_text(
-            "built from " + "/Users/" + "alice/project\n", encoding="utf-8"
-        )
-        assert_fails(c9, "/Users/")
-
-        c9b = fresh_case("runner_path_leak")
-        (c9b / "assets/leak.txt").write_text(
-            "built from " + "/home/runner/" + "work/baux\n", encoding="utf-8"
-        )
-        assert_fails(c9b, "/home/runner/")
-
-        # (vii) Inline DOM event-handler attribute (onclick=...)
-        c10 = fresh_case("inline_onclick")
-        html10 = (c10 / "index.html").read_text(encoding="utf-8")
-        (c10 / "index.html").write_text(
-            html10.replace("<body>", '<body onclick="alert(1)">'),
-            encoding="utf-8",
-        )
-        assert_fails(c10, "onclick")
-
-        # (viii) Cleartext http:// link rejection (while xmlns="http://..." stays valid)
-        c11 = fresh_case("cleartext_http_link")
-        html11 = (c11 / "index.html").read_text(encoding="utf-8")
-        (c11 / "index.html").write_text(
-            html11.replace(
-                "https://github.com/Kvutza/baux", "http://github.com/Kvutza/baux"
-            ),
-            encoding="utf-8",
-        )
-        assert_fails(c11, "http://")
-
-        # (ix) data: URI policy: reject data:image/svg+xml, allow raster data:image/png; on <img src>
-        c12 = fresh_case("svg_data_uri")
-        html12 = (c12 / "index.html").read_text(encoding="utf-8")
-        (c12 / "index.html").write_text(
-            html12.replace(
-                "</body>",
-                '<img src="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" /></body>',
-            ),
-            encoding="utf-8",
-        )
-        assert_fails(c12, "data:")
-
-        c13 = fresh_case("png_data_uri_allowed")
-        (c13 / "index.html").write_text(
-            html12.replace(
-                "</body>",
-                '<img src="data:image/png;base64,iVBORw0KGgo=" alt="ok" /></body>',
-            ),
-            encoding="utf-8",
-        )
-        check_security(c13)
-
-        # (x) 'wasm-unsafe-eval' + worker-src 'self' allowed; worker-src * rejected
-        c14 = fresh_case("wasm_unsafe_eval_allowed")
-        html14 = (c14 / "index.html").read_text(encoding="utf-8")
-        (c14 / "index.html").write_text(
-            html14.replace(
-                "script-src 'self';",
-                "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self';",
-            ),
-            encoding="utf-8",
-        )
-        check_security(c14)
-
-        c15 = fresh_case("worker_wildcard_rejected")
-        (c15 / "index.html").write_text(
-            html14.replace(
-                "script-src 'self';",
-                "script-src 'self' 'wasm-unsafe-eval'; worker-src *;",
-            ),
-            encoding="utf-8",
-        )
-        assert_fails(c15, "worker-src")
 
 
 def test_publictree():
@@ -482,13 +217,7 @@ def test_publictree():
         "admin/ops/pyodide_manifest.json",
     ):
         assert not (ROOT / retired).exists(), f"Retired file still present: {retired}"
-    _baux(
-        "pages",
-        "audit",
-        "--skip-zizmor",
-        "--skip-semgrep",
-        "--skip-pip-audit",
-    )
+    _baux("pages", "audit", "--skip-zizmor", "--skip-semgrep", "--skip-pip-audit")
 
 
 def test_docs():

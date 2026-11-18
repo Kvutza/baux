@@ -20,11 +20,12 @@ pub(super) fn fixtures() -> Value {
     if root.join(".cache/baux/upstream/hnet").exists() {
         baux::artifact::merkle::verify_lock(&root, "hnet", None).expect("verify hnet.lock.toml");
     }
+    let lock: Value = toml::from_str(include_str!("hnet.lock.toml")).unwrap();
+    let expected_rev = lock["repository"]["revision"]
+        .as_str()
+        .expect("missing repository.revision in hnet.lock.toml");
     let value: Value = toml::from_str(include_str!("fixtures.toml")).unwrap();
-    assert_eq!(
-        value["revision"].as_str(),
-        Some("3673fe1217ebeb0d1438c7c71d58d32bdd190ec2")
-    );
+    assert_eq!(value["revision"].as_str(), Some(expected_rev));
     assert_eq!(value["full_model_parity"].as_bool(), Some(false));
     value
 }

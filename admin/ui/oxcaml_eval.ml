@@ -32,12 +32,16 @@ let parse_int_arg label (v : Js.Unsafe.any) : int =
     raise_js_error (label ^ " must be an integer")
   else
     let f = Js.to_float (Js.Unsafe.coerce v) in
-    if (not (Float.is_finite f)) || Float.floor f <> f then
-      raise_js_error (label ^ " must be a finite integer")
+    if
+      (not (Float.is_finite f))
+      || Float.floor f <> f
+      || f < float_of_int min_int
+      || f > float_of_int max_int
+    then raise_js_error (label ^ " must be a finite integer in range")
     else int_of_float f
 
-let parse_opt_dim (v : Js.Unsafe.any) : int =
-  if is_null_or_undef v then 0 else parse_int_arg "dim" v
+let parse_opt_dim (v : Js.Unsafe.any) : int option =
+  if is_null_or_undef v then None else Some (parse_int_arg "dim" v)
 
 let bounds_to_js (bounds : (float * float) array) =
   let n = Array.length bounds in
@@ -88,8 +92,13 @@ let js_catalogue _ =
 
 let js_describe name_any dim_any =
   let id = parse_string_arg "name" name_any in
-  let dim = parse_opt_dim dim_any in
-  if dim < 0 then raise_js_error (Printf.sprintf "Invalid dim %d for %s" dim id);
+  let dim =
+    match parse_opt_dim dim_any with
+    | None -> 0
+    | Some d when d <= 0 ->
+        raise_js_error (Printf.sprintf "Invalid dim %d for %s" d id)
+    | Some d -> d
+  in
   try
     let desc = Bench_formulas.describe ~dim id in
     Js.Unsafe.inject (spec_to_js_obj desc.spec ~dim:desc.dim desc.bounds)
@@ -97,31 +106,37 @@ let js_describe name_any dim_any =
 
 let js_eval_one name_any dim_any pt_any =
   let id = parse_string_arg "name" name_any in
-  let req_dim = parse_opt_dim dim_any in
-  if req_dim < 0 then
-    raise_js_error (Printf.sprintf "Invalid dim %d for %s" req_dim id);
+  let req_dim =
+    match parse_opt_dim dim_any with
+    | None -> 0
+    | Some d when d <= 0 ->
+        raise_js_error (Printf.sprintf "Invalid dim %d for %s" d id)
+    | Some d -> d
+  in
   if is_null_or_undef pt_any then raise_js_error "point must be an array";
   let len =
     parse_int_arg "point.length" (Js.Unsafe.get pt_any (Js.string "length"))
   in
   let target_dim = if req_dim > 0 then req_dim else len in
+  if target_dim <= 0 || target_dim > Sys.max_array_length then
+    raise_js_error (Printf.sprintf "Invalid dim %d for %s" target_dim id);
   if len <> target_dim then
     raise_js_error
       (Printf.sprintf "Point dimension mismatch for %s: expected %d, got %d"
          id target_dim len);
-  let x = Array.make target_dim 0.0 in
-  for i = 0 to target_dim - 1 do
-    let raw = Js.Unsafe.get pt_any i in
-    if Js.to_string (Js.typeof raw) <> "number" then
-      raise_js_error
-        (Printf.sprintf "Coordinate %d for %s must be a finite number" i id);
-    let v = Js.to_float raw in
-    if not (Float.is_finite v) then
-      raise_js_error
-        (Printf.sprintf "Non-finite coordinate at index %d for %s" i id);
-    x.(i) <- v
-  done;
   try
+    let x = Array.make target_dim 0.0 in
+    for i = 0 to target_dim - 1 do
+      let raw = Js.Unsafe.get pt_any i in
+      if Js.to_string (Js.typeof raw) <> "number" then
+        raise_js_error
+          (Printf.sprintf "Coordinate %d for %s must be a finite number" i id);
+      let v = Js.to_float raw in
+      if not (Float.is_finite v) then
+        raise_js_error
+          (Printf.sprintf "Non-finite coordinate at index %d for %s" i id);
+      x.(i) <- v
+    done;
     let y = Bench_formulas.eval_one ~dim:target_dim id x in
     Js.Unsafe.inject (Js.float y)
   with Invalid_argument msg -> raise_js_error msg

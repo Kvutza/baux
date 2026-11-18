@@ -6,7 +6,6 @@ use ndarray::{Array1, ArrayView2};
 
 use super::inspection::ENN;
 use crate::error::ENNError;
-use crate::hash::Key;
 use crate::index::disk_driver;
 use crate::metric_auto::{AutoMetric, DiagonalMetric, ScaleUpdate};
 
@@ -33,18 +32,6 @@ impl ENN {
         self.enable_metric(tied, seed)
     }
 
-    pub fn learn_key(self, tied: Vec<Vec<usize>>, key: Key) -> Result<Self, ENNError> {
-        self.learn_metric(tied, key.seed())
-    }
-
-    pub fn with_metric(self, tied: Vec<Vec<usize>>, seed: u64) -> Result<Self, ENNError> {
-        self.learn_metric(tied, seed)
-    }
-
-    pub(crate) fn enable_key(self, tied: Vec<Vec<usize>>, key: Key) -> Result<Self, ENNError> {
-        self.enable_metric(tied, key.seed())
-    }
-
     pub(crate) fn enable_metric(
         mut self,
         tied: Vec<Vec<usize>>,
@@ -58,14 +45,16 @@ impl ENN {
         let mut uniq: Vec<usize> = tied.iter().flatten().copied().collect();
         uniq.sort_unstable();
         uniq.dedup();
-        self = self.with_unscaled(uniq)?;
+        self = self.set_unscaled(uniq)?;
         self.tied_groups = Arc::new(tied.clone());
         let mut metric = AutoMetric::new(self.num_dim, self.num_metrics, tied, seed)?;
         // Observe in bounded chunks; never gather the whole persisted dataset.
         for start in (0..self.num_obs).step_by(64) {
             let ids = (start..(start + 64).min(self.num_obs)).collect::<Vec<_>>();
             let (x, y, _) = self.backend.train_rows(&ids)?;
-            metric.observe(x.as_slice().unwrap(), y.as_slice().unwrap(), ids.len())?;
+            let (next_metric, _) =
+                metric.observe(x.as_slice().unwrap(), y.as_slice().unwrap(), ids.len())?;
+            metric = next_metric;
         }
         let weights = metric.weights();
         let scale = Array1::from_iter(weights.iter().map(|v| 1.0 / v.sqrt()));
@@ -97,19 +86,19 @@ impl ENN {
             .map(crate::metric_weights::trust_sides)
     }
 
-    pub fn with_unscaled(mut self, dims: Vec<usize>) -> Result<Self, ENNError> {
+    pub fn set_unscaled(mut self, dims: Vec<usize>) -> Result<Self, ENNError> {
         if dims.iter().any(|&j| j >= self.num_dim) {
             return Err(ENNError::InvalidParameter(
                 "unscaled dimension out of range".into(),
             ));
         }
-        if let Some(metric) = self.metric.as_mut() {
+        if let Some(metric) = self.metric.take() {
             let extra: Vec<usize> = dims
                 .iter()
                 .copied()
                 .filter(|j| !metric.tied().iter().flatten().any(|t| t == j))
                 .collect();
-            metric.set_unscaled(extra)?;
+            self.metric = Some(metric.set_unscaled(extra)?);
         }
         self.unscaled_dims = Arc::new(dims);
         if self.scale_x && !self.metric_fixed {
@@ -119,18 +108,10 @@ impl ENN {
         Ok(self)
     }
 
-    pub fn set_unscaled(self, dims: Vec<usize>) -> Result<Self, ENNError> {
-        self.with_unscaled(dims)
-    }
-
-    pub fn with_tied(mut self, groups: Vec<Vec<usize>>) -> Result<Self, ENNError> {
+    pub fn set_tied(mut self, groups: Vec<Vec<usize>>) -> Result<Self, ENNError> {
         crate::metric_weights::validate_tied(&groups, self.num_dim)?;
         self.tied_groups = Arc::new(groups);
         Ok(self)
-    }
-
-    pub fn set_tied(self, groups: Vec<Vec<usize>>) -> Result<Self, ENNError> {
-        self.with_tied(groups)
     }
 
     pub fn tied_groups(&self) -> &[Vec<usize>] {
@@ -138,38 +119,6 @@ impl ENN {
             m.tied()
         } else {
             &self.tied_groups
-        }
-    }
-
-    pub fn with_weights(self, weights: &[f64]) -> Result<Self, ENNError> {
-        self.set_metric(weights)
-    }
-
-    pub fn set_metric(mut self, weights: &[f64]) -> Result<Self, ENNError> {
-        if self.metric.is_some() {
-            return self.metric_weights(weights);
-        }
-        if weights.len() != self.num_dim {
-            return Err(ENNError::InvalidShape {
-                expected: vec![self.num_dim],
-                got: vec![weights.len()],
-            });
-        }
-        if weights.iter().any(|&w| !w.is_finite() || w <= 0.0) {
-            return Err(ENNError::InvalidParameter(
-                "metric weights must be finite and positive".into(),
-            ));
-        }
-        let scale = Array1::from_iter(weights.iter().map(|&w| 1.0 / w.sqrt()));
-        self.scale_x = true;
-        self.metric_fixed = true;
-        if disk_driver(self.backend.driver()) {
-            self.incremental_scale(scale)
-        } else {
-            self.x_scale = Arc::new(scale);
-            self.backend = self.backend.mark_stale();
-            self = self.refresh_scales();
-            Ok(self)
         }
     }
 
@@ -215,10 +164,11 @@ impl ENN {
         seed: Option<u64>,
         capacity: Option<usize>,
     ) -> Result<Self, ENNError> {
-        self.metric
-            .as_mut()
-            .ok_or_else(|| ENNError::InvalidParameter("AUTO metric is not enabled".into()))?
-            .configure(growth, drift, seed, capacity)?;
+        let metric = self
+            .metric
+            .take()
+            .ok_or_else(|| ENNError::InvalidParameter("AUTO metric is not enabled".into()))?;
+        self.metric = Some(metric.configure(growth, drift, seed, capacity)?);
         Ok(self)
     }
 
@@ -229,7 +179,8 @@ impl ENN {
             .ok_or_else(|| ENNError::InvalidParameter("AUTO metric is not enabled".into()))?
             .preview(weights)?;
         self = self.apply_metric(update)?;
-        self.metric.as_mut().unwrap().set_weights(weights)?;
+        let (next_metric, _) = self.metric.take().unwrap().set_weights(weights)?;
+        self.metric = Some(next_metric);
         Ok(self)
     }
 
@@ -238,26 +189,32 @@ impl ENN {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
     ) -> Result<Self, ENNError> {
-        if self.metric.is_none() {
+        let Some(metric) = self.metric.take() else {
             return Ok(self);
-        }
+        };
         let x_std = x.as_standard_layout();
-        let ready = if self.bounded_outputs {
+        let (metric, ready) = if self.bounded_outputs {
             let warped = crate::y_bounds::warp_y(*y, &self.y_bounds)?;
-            self.metric.as_mut().unwrap().ingest(
+            metric.ingest(
                 x_std.as_slice().expect("standard layout"),
                 warped.as_slice().expect("standard layout"),
                 x.nrows(),
             )?
         } else {
             let y_std = y.as_standard_layout();
-            self.metric.as_mut().unwrap().ingest(
+            metric.ingest(
                 x_std.as_slice().expect("standard layout"),
                 y_std.as_slice().expect("standard layout"),
                 x.nrows(),
             )?
         };
-        if ready && let Some(weights) = self.metric.as_mut().unwrap().propose()? {
+        let (metric, proposed) = if ready {
+            metric.propose()?
+        } else {
+            (metric, None)
+        };
+        self.metric = Some(metric);
+        if let Some(weights) = proposed {
             self = self.metric_weights(&weights)?;
         }
         Ok(self)
@@ -325,70 +282,6 @@ impl ENN {
             > crate::metric_loo::loo_loglik(xs, n, d, ys, m, &ones, k_use)
         {
             self = self.metric_weights(&w)?;
-        }
-        Ok(self)
-    }
-
-    pub(crate) fn refresh_codomain(
-        mut self,
-        params: &crate::params::ENNParams,
-        stiefel_rank: Option<usize>,
-        calibrate_alpha: Option<f64>,
-    ) -> Result<Self, ENNError> {
-        let n = self.num_obs;
-        let m = self.num_metrics;
-        if let Some(rank) = stiefel_rank {
-            if n >= 2 && rank >= 1 && rank <= m {
-                let ids: Vec<usize> = (0..n).collect();
-                let (_, y, _) = self.natural_rows(&ids)?;
-                let ys = y.as_standard_layout();
-                if let Ok(st) = baux::semantics::stiefel::Stiefel::from_cov(
-                    ys.as_slice().expect("standard layout"),
-                    n,
-                    m,
-                    rank,
-                ) {
-                    self.stiefel = Some(Arc::new(st.with_count(n)));
-                }
-            }
-        }
-        if let Some(alpha) = calibrate_alpha {
-            if n >= 4 {
-                let ids: Vec<usize> = (0..n).collect();
-                let (x, y, _) = self.natural_rows(&ids)?;
-                self.affine = None;
-                let flags = crate::params::PosteriorFlags::new().exclude_nearest(true);
-                let loo = <Self as crate::traits::PosteriorComputation>::posterior(
-                    &self,
-                    &x.view(),
-                    params,
-                    &flags,
-                )?;
-                let mu_2d = loo
-                    .mu
-                    .into_dimensionality::<ndarray::Ix2>()
-                    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                let se_2d = loo
-                    .se
-                    .into_dimensionality::<ndarray::Ix2>()
-                    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                let f_mu = mu_2d.as_standard_layout();
-                let f_se = se_2d.as_standard_layout();
-                let f_y = y.as_standard_layout();
-                let mu_s = f_mu.as_slice().expect("standard layout");
-                let se_s = f_se.as_slice().expect("standard layout");
-                let y_s = f_y.as_slice().expect("standard layout");
-                if let Ok(mut aff) = baux::semantics::affine::Affine::fit_wls(mu_s, y_s, se_s, n, m)
-                {
-                    if alpha > 0.0
-                        && alpha < 1.0
-                        && let Ok(c) = aff.conformal_scale(mu_s, y_s, se_s, n, m, alpha)
-                    {
-                        aff.c = c;
-                    }
-                    self.affine = Some(Arc::new(aff));
-                }
-            }
         }
         Ok(self)
     }

@@ -62,7 +62,7 @@ kernel void tokamak_eval_policy(
         return;
     }
 
-    device const float *policy_w = weights + (thread_idx * TOTAL_PARAMS);
+    device const float *policy_w = weights + (ulong(thread_idx) * ulong(TOTAL_PARAMS));
 
     uint offset = 0;
     device const float *w1 = policy_w + offset;

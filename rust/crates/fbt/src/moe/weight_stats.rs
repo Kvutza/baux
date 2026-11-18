@@ -395,8 +395,8 @@ impl CandidateWeights {
                 let mut right_sq = 0.0f64;
                 let mut delta_sq = 0.0f64;
                 for (&left, &right) in before.iter().zip(after) {
-                    let left = f64::from(decode_half(left));
-                    let right = f64::from(decode_half(right));
+                    let left = decode_half(left);
+                    let right = decode_half(right);
                     if !left.is_finite() || !right.is_finite() {
                         return Err(format!("nonfinite weight in {family} tensor {index}"));
                     }

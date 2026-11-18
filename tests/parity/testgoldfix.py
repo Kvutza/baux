@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     AcquisitionKind,
     ENNSurrogate,
     SurrogateFit,
@@ -77,7 +77,7 @@ def test_001():
         lines = [
             'description = "Golden fixture: TuRBO-ENN, seed=42, sphere objective"',
             'upstream_enn_revision = "f8f6a5dada9e85d1a196b7281be4b1b070e0a3ef"',
-            'rng_semantics = "ENN 0.4.1 owned StdRng fork after constructor draws"',
+            'rng_semantics = "BAUX pure functional Key/Prng split stream"',
             f"bounds = {bounds.tolist()!r}",
             "num_init = 8",
             f"num_arms = {num_arms}",
@@ -98,9 +98,7 @@ def test_001():
     assert baseline["upstream_enn_revision"] == (
         "f8f6a5dada9e85d1a196b7281be4b1b070e0a3ef"
     )
-    assert baseline["rng_semantics"] == (
-        "ENN 0.4.1 owned StdRng fork after constructor draws"
-    )
+    assert baseline["rng_semantics"] == ("BAUX pure functional Key/Prng split stream")
 
     np.testing.assert_allclose(
         np.array(captured["asks"]),

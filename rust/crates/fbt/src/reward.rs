@@ -3,9 +3,10 @@
 use super::decode::Rollout;
 use crate::config::{GenerationReward, GenerationTask};
 use crate::text::ByteDecoder;
-use baux::artifact::json::{Value, json};
+use baux::artifact::json::Value;
 use std::path::Path;
 
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Evaluator {
     Reconstruction(super::reconstruction::Reconstruction),
     Contrast(super::code_contrast::Scorer),
@@ -105,72 +106,5 @@ impl Evaluator {
             return Err("missing execution evaluator".into());
         };
         executor.score(tokenizer, rollouts, path)
-    }
-}
-
-/// One negative control, not a certificate that the reward measures learning.
-pub(super) fn reference_audit(
-    generated: &[f32],
-    reference: &[f32],
-    diagnostics: &[Value],
-) -> Result<Value, String> {
-    if generated.is_empty()
-        || generated.len() != reference.len()
-        || generated.len() != diagnostics.len()
-        || generated
-            .iter()
-            .chain(reference)
-            .any(|score| !score.is_finite())
-    {
-        return Err("reward audit requires aligned finite scores and diagnostics".into());
-    }
-    let comparisons = generated
-        .iter()
-        .zip(reference)
-        .zip(diagnostics)
-        .map(|((generated, reference), diagnostics)| {
-            json!({
-                "generated_reward":generated,
-                "corpus_reward":reference,
-                "generated_preferred":generated > reference,
-                "generated_minus_corpus":f64::from(*generated) - f64::from(*reference),
-                "generated_diagnostics":diagnostics,
-            })
-        })
-        .collect::<Vec<_>>();
-    let prefers_generated = generated.iter().zip(reference).any(|(g, r)| g > r);
-    Ok(json!({
-        "schema":"baux.reward_audit.v1",
-        "status":if prefers_generated {"generated_preferred_to_corpus"} else {"corpus_not_outscored"},
-        "higher_is_better":true,
-        "learning_quality_established":false,
-        "interpretation":"A generated completion is not automatically a negative control. Inspect its diagnostics and text; this comparison alone cannot certify the objective.",
-        "used_for_acceptance":false,
-        "comparisons":comparisons,
-        "unmeasured_controls":["shuffled_continuation","unrelated_continuation","controlled_repetition"],
-    }))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn audit_direction() {
-        let diagnostics = [json!({"generated_tokens":4096})];
-        let audit = reference_audit(&[-0.428], &[-1.614], &diagnostics).unwrap();
-        assert_eq!(audit["status"], "generated_preferred_to_corpus");
-        assert_eq!(audit["comparisons"][0]["generated_preferred"], true);
-        assert_eq!(audit["learning_quality_established"], false);
-        let audit = reference_audit(&[-2.0], &[-1.0], &diagnostics).unwrap();
-        assert_eq!(audit["status"], "corpus_not_outscored");
-        assert_eq!(audit["learning_quality_established"], false);
-    }
-
-    #[test]
-    fn audit_invalid() {
-        assert!(reference_audit(&[], &[], &[]).is_err());
-        assert!(reference_audit(&[0.0], &[], &[Value::null()]).is_err());
-        assert!(reference_audit(&[f32::NAN], &[0.0], &[Value::null()]).is_err());
     }
 }

@@ -2,7 +2,6 @@
 //! machine.
 
 use ndarray::{Array2, ArrayView1, ArrayView2, Axis, s};
-use rand::RngCore;
 
 mod lookahead;
 mod multi;
@@ -13,8 +12,9 @@ use selection::*;
 use crate::candidates::build_pool;
 use crate::config::InitStrategy;
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::optimizer::multi_tr::EvaluationStatus;
-use crate::optimizer::{BayesOptimizer, EvaluationId, Telemetry, TrustRegionState};
+use crate::optimizer::{BayesOptimizer, EvaluationId, TrustRegionState};
 pub use crate::optimizer::{InitStrategyState, Strategy, StrategyState, TurboStrategyState};
 use crate::optimizer_dispatch::{AskGate, TellGate};
 
@@ -28,28 +28,66 @@ enum Submission<'a> {
     },
 }
 
+impl crate::config::OptimizerSpec {
+    pub(crate) fn strategy(
+        &self,
+        dimensions: usize,
+        num_init: usize,
+        rng: Prng,
+    ) -> Result<(Strategy, Prng), ENNError> {
+        let Some(regions) = self.regional_search() else {
+            return Ok((
+                if num_init > 0 {
+                    Strategy::hybrid(InitStrategy::LHD, num_init)
+                } else {
+                    Strategy::turbo()
+                },
+                rng,
+            ));
+        };
+        let bounds = match self {
+            Self::SingleStateBo { trust_region, .. }
+            | Self::BayesianSearch { trust_region, .. } => trust_region,
+            Self::Muon | Self::MuonVs | Self::Adamw | Self::Ppo => {
+                unreachable!("matrix optimizer handled above")
+            }
+        };
+        let config = regions
+            .runtime(bounds)
+            .map_err(ENNError::InvalidParameter)?;
+        let (state, rng) = StrategyState::configured(dimensions, config, num_init, rng)?;
+        Ok((Strategy::Experimental(state), rng))
+    }
+}
+
 impl BayesOptimizer {
     /// Public-boundary ask in natural coordinates.
     pub fn ask_natural(
-        mut self,
+        self,
         num_arms: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, Array2<f64>), ENNError> {
-        let (next, unit) = self.ask(num_arms, rng)?;
-        self = next;
-        let natural = self.domain.from_unit(&unit.view());
-        let rebuilt_unit = self.domain.to_unit(&natural.view());
-        if let TrustRegionState::Multi {
-            pending: Some(proposal),
-            ..
-        } = self.trust_mut()
-        {
-            // Compare the exact values that a natural-coordinate tell will
-            // reconstruct; floating-point normalization need not round-trip.
-            let start = proposal.x.nrows() - natural.nrows();
-            proposal.x.slice_mut(s![start.., ..]).assign(&rebuilt_unit);
-        }
-        Ok((self, natural))
+        rng: Prng,
+    ) -> Result<(Self, Array2<f64>, Prng), ENNError> {
+        let (this, unit, rng) = self.ask(num_arms, rng)?;
+        let natural = this.domain.from_unit(&unit.view());
+        let rebuilt_unit = this.domain.to_unit(&natural.view());
+        let this = this.update_regions(|regions| match regions {
+            TrustRegionState::Multi {
+                state,
+                pending: Some(mut proposal),
+            } => {
+                // Compare the exact values that a natural-coordinate tell will
+                // reconstruct; floating-point normalization need not
+                // round-trip.
+                let start = proposal.x.nrows() - natural.nrows();
+                proposal.x.slice_mut(s![start.., ..]).assign(&rebuilt_unit);
+                TrustRegionState::Multi {
+                    state,
+                    pending: Some(proposal),
+                }
+            }
+            other => other,
+        });
+        Ok((this, natural, rng))
     }
 
     /// Public-boundary tell in natural coordinates.
@@ -58,8 +96,8 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         if x.ncols() != self.num_dim() {
             return Err(ENNError::InvalidShape {
                 expected: vec![x.nrows(), self.num_dim()],
@@ -83,8 +121,8 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         if x.ncols() != self.num_dim() || x.nrows() != y.nrows() {
             return Err(ENNError::InvalidShape {
                 expected: vec![x.nrows(), self.num_dim()],
@@ -102,8 +140,8 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         self.import_variance(x, y, yvar, rng)
     }
 
@@ -112,8 +150,8 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         self.submit(x, y, yvar, rng, Submission::Imported)
     }
 
@@ -121,8 +159,8 @@ impl BayesOptimizer {
     pub fn ask(
         mut self,
         num_arms: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, Array2<f64>), ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Array2<f64>, Prng), ENNError> {
         match crate::optimizer_dispatch::ask_gate(
             num_arms,
             self.regions.is_morbo(),
@@ -138,18 +176,17 @@ impl BayesOptimizer {
             }
             AskGate::Dispatch => {}
         }
-        let start = std::time::Instant::now();
-        let (mut this, candidates) = self.dispatch_ask(num_arms, rng)?;
-        this.telemetry.dt_gen = start.elapsed().as_secs_f64();
-        this.posterior.schedule_flush()?;
-        Ok((this, candidates))
+        let (mut this, candidates, rng) = self.dispatch_ask(num_arms, rng)?;
+        this.telemetry.dt_gen = 0.0;
+        this.posterior = this.posterior.schedule_flush()?;
+        Ok((this, candidates, rng))
     }
 
     fn dispatch_ask(
-        mut self,
+        self,
         num_arms: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, Array2<f64>), ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Array2<f64>, Prng), ENNError> {
         if self.reinit_left().is_some() {
             return ask_reinit(self, num_arms, rng);
         }
@@ -160,10 +197,7 @@ impl BayesOptimizer {
             let state = InitStrategyState::new(self.warmup.kind, self.warmup.budget);
             return ask_init(&state, self, num_arms, rng);
         }
-        let mut telemetry = std::mem::take(&mut self.telemetry);
-        let (mut this, result) = ask_turbo(self, num_arms, &mut telemetry, rng)?;
-        this.telemetry = telemetry;
-        Ok((this, result))
+        ask_turbo(self, num_arms, rng)
     }
 
     /// Tell observations with optional known observation variance.
@@ -172,8 +206,8 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         self.submit(x, y, yvar, rng, Submission::Ordered)
     }
 
@@ -183,8 +217,8 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         self.tell(x, y, yvar, rng)
     }
 
@@ -195,8 +229,8 @@ impl BayesOptimizer {
         ids: &[EvaluationId],
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         if y.ncols() != 1 || y.nrows() != ids.len() {
             return Err(ENNError::InvalidParameter(
                 "ID completion requires one scalar result per ID".into(),
@@ -218,7 +252,7 @@ impl BayesOptimizer {
     /// Retire unevaluated rows without adding observations or controller
     /// credit. A cancelled warm-up row does not consume the initialization
     /// budget.
-    pub fn cancel_ids(self, ids: &[EvaluationId], rng: &mut dyn RngCore) -> Result<Self, ENNError> {
+    pub fn cancel_ids(self, ids: &[EvaluationId], rng: Prng) -> Result<(Self, Prng), ENNError> {
         select_pending(&self, ids)?;
         multi::cancel_pending(self, ids, rng)
     }
@@ -231,8 +265,8 @@ impl BayesOptimizer {
         mut self,
         slot: usize,
         center: &ArrayView1<f64>,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, Vec<EvaluationId>), ENNError> {
+        mut rng: Prng,
+    ) -> Result<(Self, Vec<EvaluationId>, Prng), ENNError> {
         if self.warmup.in_init() {
             return Err(ENNError::InvalidParameter(
                 "regional restart requires completed warm-up".into(),
@@ -247,17 +281,14 @@ impl BayesOptimizer {
                 "regional restart center must be finite unit coordinates".into(),
             ));
         }
-        self.posterior.wait_flush()?;
-        let abandoned = {
-            let (state, pending) = match self.trust_mut() {
-                TrustRegionState::Multi { state, pending } => (state, pending),
-                _ => {
-                    return Err(ENNError::InvalidParameter(
-                        "regional restart requires a multi-region optimizer".into(),
-                    ));
-                }
+        self.posterior = self.posterior.wait_flush()?;
+        let (mut this, abandoned) = self.fold_regions(|regions| {
+            let TrustRegionState::Multi { state, mut pending } = regions else {
+                return Err(ENNError::InvalidParameter(
+                    "regional restart requires a multi-region optimizer".into(),
+                ));
             };
-            state
+            let state = state
                 .restart_region(slot, center)
                 .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
             let mut abandoned = Vec::new();
@@ -277,19 +308,21 @@ impl BayesOptimizer {
                     .iter()
                     .all(|outcome| !matches!(outcome, EvaluationStatus::Pending))
                 {
-                    *pending = None;
+                    pending = None;
                 }
             }
-            abandoned
-        };
-        if let Some(models) = self.local_models.take() {
-            let state = match self.regions.as_ref() {
+            Ok((TrustRegionState::Multi { state, pending }, abandoned))
+        })?;
+        if let Some(models) = this.local_models.take() {
+            let state = match this.regions.as_ref() {
                 TrustRegionState::Multi { state, .. } => state,
                 _ => unreachable!(),
             };
-            self.local_models = Some(models.sync(state, rng)?);
+            let (synced, next_rng) = models.sync(state, rng)?;
+            this.local_models = Some(synced);
+            rng = next_rng;
         }
-        Ok((self, abandoned))
+        Ok((this, abandoned, rng))
     }
 
     /// Natural-coordinate form of [`Self::restart_region`].
@@ -297,8 +330,8 @@ impl BayesOptimizer {
         self,
         slot: usize,
         center: &ArrayView1<f64>,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, Vec<EvaluationId>), ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Vec<EvaluationId>, Prng), ENNError> {
         if center.len() != self.num_dim() {
             return Err(ENNError::InvalidShape {
                 expected: vec![self.num_dim()],
@@ -335,9 +368,9 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
+        rng: Prng,
         submission: Submission<'_>,
-    ) -> Result<Self, ENNError> {
+    ) -> Result<(Self, Prng), ENNError> {
         self.check_submission(x, y, submission)?;
         match crate::optimizer_dispatch::tell_gate(self.num_dim(), x.nrows(), x.ncols(), y.nrows())
         {
@@ -353,7 +386,7 @@ impl BayesOptimizer {
                     got: vec![y.nrows(), y.ncols()],
                 });
             }
-            TellGate::Empty => return Ok(self),
+            TellGate::Empty => return Ok((self, rng)),
             TellGate::Dispatch => {}
         }
         if y.ncols() == 0 || x.iter().chain(y.iter()).any(|v| !v.is_finite()) {
@@ -362,22 +395,21 @@ impl BayesOptimizer {
                     .to_string(),
             ));
         }
-        if let Some(variance) = yvar {
-            if variance.dim() != y.dim() || variance.iter().any(|v| !v.is_finite() || *v < 0.0) {
-                return Err(ENNError::InvalidParameter(
-                    "y_var must match y and contain finite nonnegative variances".to_string(),
-                ));
-            }
+        if let Some(variance) = yvar
+            && (variance.dim() != y.dim() || variance.iter().any(|v| !v.is_finite() || *v < 0.0))
+        {
+            return Err(ENNError::InvalidParameter(
+                "y_var must match y and contain finite nonnegative variances".to_string(),
+            ));
         }
         self.posterior = self.posterior.check_variance(yvar.is_some())?;
-        let start = std::time::Instant::now();
-        self.posterior.wait_flush()?;
-        let mut this = self.dispatch_tell(x, y, yvar, rng, submission)?;
+        self.posterior = self.posterior.wait_flush()?;
+        let (mut this, rng) = self.dispatch_tell(x, y, yvar, rng, submission)?;
         if x.nrows() < 64 {
-            this.posterior.schedule_flush()?;
+            this.posterior = this.posterior.schedule_flush()?;
         }
-        this.telemetry.dt_tell = start.elapsed().as_secs_f64();
-        Ok(this)
+        this.telemetry.dt_tell = 0.0;
+        Ok((this, rng))
     }
 
     fn check_submission(
@@ -411,9 +443,9 @@ impl BayesOptimizer {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
+        rng: Prng,
         submission: Submission<'_>,
-    ) -> Result<Self, ENNError> {
+    ) -> Result<(Self, Prng), ENNError> {
         if self.reinit_left().is_some() {
             return tell_reinit(self, x, y, yvar, rng);
         }
@@ -421,56 +453,42 @@ impl BayesOptimizer {
             return multi::tell_warmup(self, x, y, yvar, rng, submission);
         }
         if self.warmup.in_init() {
-            self.warmup.advance_init(x.nrows());
-            let mut optimizer = tell_common(self, x, y, yvar, None, rng)?;
+            self.warmup = self.warmup.advance_init(x.nrows());
+            let (mut optimizer, mut rng) = tell_common(self, x, y, yvar, rng)?;
             if let Some(models) = optimizer.local_models.take() {
-                optimizer.local_models = Some(models.warmup(x, y, yvar, rng)?);
+                let (warmed, next_rng) = models.warmup(x, y, yvar, rng)?;
+                optimizer.local_models = Some(warmed);
+                rng = next_rng;
             }
-            optimizer.warmup.check_transition();
+            optimizer.warmup = optimizer.warmup.check_transition();
             if let Some(y_inc) = optimizer.y_scalar().map(|y| y[0]) {
                 let obs_count = optimizer.obs_count();
-                optimizer.update_regions(|r| r.seed_baseline(y_inc, obs_count));
+                optimizer = optimizer.update_regions(|r| r.seed_baseline(y_inc, obs_count));
             }
-            return Ok(optimizer);
+            return Ok((optimizer, rng));
         }
         if self.regions.is_multi() {
             return tell_multi(self, x, y, yvar, rng, submission);
         }
         if matches!(submission, Submission::Imported) {
-            let mut telemetry = std::mem::take(&mut self.telemetry);
-            let mut this = tell_common(self, x, y, yvar, Some(&mut telemetry), rng)?;
+            let (this, rng) = tell_common(self, x, y, yvar, rng)?;
             let obs_count = this.obs_count();
-            if let Some(y_inc) = this.y_scalar().map(|y| y[0]) {
-                this.update_regions(|r| r.seed_baseline(y_inc, obs_count));
+            let this = if let Some(y_inc) = this.y_scalar().map(|y| y[0]) {
+                this.update_regions(|r| r.seed_baseline(y_inc, obs_count))
             } else {
-                this.update_regions(|r| r.set_obs(obs_count));
-            }
-            this.telemetry = telemetry;
-            return Ok(this);
+                this.update_regions(|r| r.set_obs(obs_count))
+            };
+            return Ok((this, rng));
         }
-        let mut telemetry = std::mem::take(&mut self.telemetry);
-        let mut this = tell_turbo(self, x, y, yvar, &mut telemetry, rng)?;
-        this.telemetry = telemetry;
-        Ok(this)
-    }
-}
-
-impl Strategy {
-    pub fn init_plan(&self) -> (usize, InitStrategy) {
-        match self {
-            Strategy::Init(state) => (state.num_init, state.strategy_type),
-            Strategy::Hybrid { init, .. } => (init.num_init, init.strategy_type),
-            Strategy::Experimental(state) => (state.init.num_init, state.init.strategy_type),
-            Strategy::Turbo(_) => (0, InitStrategy::LHD),
-        }
+        tell_turbo(self, x, y, yvar, rng)
     }
 }
 
 fn ask_reinit(
     optimizer: BayesOptimizer,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(BayesOptimizer, Array2<f64>), ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Array2<f64>, Prng), ENNError> {
     let count = num_arms.max(1);
     let state = InitStrategyState::new(optimizer.init_kind(), count);
     ask_init(&state, optimizer, count, rng)
@@ -481,29 +499,20 @@ fn tell_reinit(
     x: &ArrayView2<f64>,
     y: &ArrayView2<f64>,
     yvar: Option<&ArrayView2<f64>>,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
-    let mut optimizer = tell_common(optimizer, x, y, yvar, None, rng)?;
-    optimizer = optimizer.consume_reinit(x.nrows());
-    if let Some(y_inc) = optimizer.y_scalar().map(|y| y[0]) {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let (optimizer, rng) = tell_common(optimizer, x, y, yvar, rng)?;
+    let optimizer = optimizer.consume_reinit(x.nrows());
+    let optimizer = if let Some(y_inc) = optimizer.y_scalar().map(|y| y[0]) {
         let obs_count = optimizer.obs_count();
-        optimizer.update_regions(|r| r.seed_baseline(y_inc, obs_count));
-    }
-    Ok(optimizer)
+        optimizer.update_regions(|r| r.seed_baseline(y_inc, obs_count))
+    } else {
+        optimizer
+    };
+    Ok((optimizer, rng))
 }
 
-/// Generate initialization candidates in hybrid mode.
-#[allow(dead_code)]
-fn ask_hybrid(
-    state: &InitStrategyState,
-    optimizer: BayesOptimizer,
-    num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(BayesOptimizer, Array2<f64>), ENNError> {
-    ask_init(state, optimizer, num_arms, rng)
-}
-
-fn observe_morbo(mut optimizer: BayesOptimizer) -> Result<BayesOptimizer, ENNError> {
+fn observe_morbo(optimizer: BayesOptimizer) -> Result<BayesOptimizer, ENNError> {
     if !optimizer.regions.is_morbo() {
         return Ok(optimizer);
     }
@@ -513,46 +522,32 @@ fn observe_morbo(mut optimizer: BayesOptimizer) -> Result<BayesOptimizer, ENNErr
     if y_all.nrows() == 0 {
         return Ok(optimizer);
     }
-    optimizer.map_regions(|r| r.morbo_only(&y_all.view()))?;
-    Ok(optimizer)
+    optimizer.map_regions(|r| r.morbo_only(&y_all.view()))
 }
 
-/// Tell for initialization phase.
-#[allow(dead_code)]
-fn tell_init(
-    state: &mut InitStrategyState,
-    optimizer: BayesOptimizer,
-    x: &ArrayView2<f64>,
-    y: &ArrayView2<f64>,
-    yvar: Option<&ArrayView2<f64>>,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
-    state.completed += x.nrows();
-    tell_common(optimizer, x, y, yvar, None, rng)
-}
-
-/// Generate and select candidates for the active single-region TuRBO/MORBO
-/// phase.
-fn ask_turbo(
-    mut optimizer: BayesOptimizer,
-    num_arms: usize,
-    telemetry: &mut Telemetry,
-    rng: &mut dyn RngCore,
-) -> Result<(BayesOptimizer, Array2<f64>), ENNError> {
-    let mut should_rescale = false;
-    optimizer.update_regions(|r| {
-        let (next, rescale) = r.resample_propose(rng);
-        should_rescale = rescale;
-        next
-    });
+fn maybe_rescale(optimizer: BayesOptimizer, rng: Prng) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let (mut optimizer, (should_rescale, mut rng)) = optimizer.fold_regions(|r| {
+        let (r, rescale, rng) = r.resample_propose(rng);
+        Ok((r, (rescale, rng)))
+    })?;
     if should_rescale {
-        optimizer.update_incumbent(rng)?;
+        let (next_opt, next_rng) = optimizer.update_incumbent(rng)?;
+        optimizer = next_opt;
+        rng = next_rng;
         let y_inc = optimizer.y_scalar().cloned();
         let obs_count = optimizer.obs_count();
-        optimizer.map_regions(|r| r.rescale_morbo(obs_count, y_inc))?;
+        optimizer = optimizer.map_regions(|r| r.rescale_morbo(obs_count, y_inc))?;
     }
-    optimizer.update_regions(|r| r.set_arms(num_arms));
+    Ok((optimizer, rng))
+}
 
+fn turbo_bounds(
+    optimizer: &BayesOptimizer,
+) -> (
+    ndarray::Array1<f64>,
+    ndarray::Array1<f64>,
+    ndarray::Array1<f64>,
+) {
     let x_center = optimizer
         .unit_incumbent()
         .cloned()
@@ -562,22 +557,33 @@ fn ask_turbo(
     let (lower_1d, upper_1d) = optimizer
         .regions
         .compute_bounds(&x_center.view(), ls_ref.as_ref());
+    (x_center, lower_1d, upper_1d)
+}
 
-    let num_dim = optimizer.num_dim();
+/// Generate and select candidates for the active single-region TuRBO/MORBO
+/// phase.
+fn ask_turbo(
+    optimizer: BayesOptimizer,
+    num_arms: usize,
+    rng: Prng,
+) -> Result<(BayesOptimizer, Array2<f64>, Prng), ENNError> {
+    let (optimizer, rng) = maybe_rescale(optimizer, rng)?;
+    let mut optimizer = optimizer.update_regions(|r| r.set_arms(num_arms));
+    let (x_center, lower_1d, upper_1d) = turbo_bounds(&optimizer);
+
     let config = optimizer.proposals.config().clone();
-    let num_candidates = config.num_candidates(num_dim, num_arms);
-    telemetry.num_candidates = num_candidates;
-    if optimizer.regions.is_morbo()
-        && config.candidate_rv == crate::candidates::CandidateSampler::Sobol
-    {
+    let num_candidates = config.num_candidates(optimizer.num_dim(), num_arms);
+    optimizer.telemetry.num_candidates = num_candidates;
+    let is_morbo = optimizer.regions.is_morbo();
+    if is_morbo && config.candidate_rv == crate::candidates::CandidateSampler::Sobol {
         optimizer = optimizer.reseed_sobol(num_arms)?;
     }
 
-    let is_morbo = optimizer.regions.is_morbo();
-    let pool_key = baux::semantics::key::Key::new(rng.next_u64());
-    let sobol = optimizer.proposals.advance_sobol(num_candidates)?;
+    let (rng, pool_seed) = rng.next_u64();
+    let (proposals, sobol) = optimizer.proposals.advance_sobol(num_candidates)?;
+    optimizer.proposals = proposals;
     let pool = build_pool(
-        pool_key,
+        baux::semantics::key::Key::new(pool_seed),
         x_center.as_slice().expect("center contiguous"),
         lower_1d.as_slice().expect("lower contiguous"),
         upper_1d.as_slice().expect("upper contiguous"),
@@ -590,11 +596,10 @@ fn ask_turbo(
         sobol.as_ref(),
     )?;
 
-    let start = std::time::Instant::now();
-    let selected = pool_arms(&optimizer, &pool, num_arms, rng)?;
-    telemetry.dt_sel = start.elapsed().as_secs_f64();
+    let (selected, rng) = pool_arms(&optimizer, &pool, num_arms, rng)?;
+    optimizer.telemetry.dt_sel = 0.0;
 
-    Ok((optimizer, selected))
+    Ok((optimizer, selected, rng))
 }
 
 /// Tell for active single-region TuRBO/MORBO phase.
@@ -603,34 +608,38 @@ fn tell_turbo(
     x: &ArrayView2<f64>,
     y: &ArrayView2<f64>,
     yvar: Option<&ArrayView2<f64>>,
-    telemetry: &mut Telemetry,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
-    let mut optimizer = tell_common(optimizer, x, y, yvar, Some(telemetry), rng)?;
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let (optimizer, mut rng) = tell_common(optimizer, x, y, yvar, rng)?;
 
     let num_obs = optimizer.obs_count();
     let y_incumbent = optimizer
         .y_scalar()
         .ok_or_else(|| ENNError::InvalidParameter("Missing incumbent y".to_string()))?
         .to_owned();
-    optimizer.update_regions(|r| r.set_arms(x.nrows()));
+    let mut optimizer = optimizer.update_regions(|r| r.set_arms(x.nrows()));
     if !optimizer.regions.is_morbo() {
         if optimizer.regions.turbo_obs() == 0 {
             let prev = num_obs.saturating_sub(y.nrows());
-            optimizer.update_regions(|r| r.set_obs(prev));
+            optimizer = optimizer.update_regions(|r| r.set_obs(prev));
         }
-        optimizer.map_regions(|r| r.tell_batch(y, &y_incumbent.view(), num_obs))?;
+        optimizer = optimizer.map_regions(|r| r.update_batch(y, &y_incumbent.view(), num_obs))?;
     }
     if optimizer.regions.needs_restart() && optimizer.regions.is_morbo() {
-        optimizer.update_regions(|r| r.restart(Some(rng)));
-        optimizer = optimizer.increment_generation();
+        let (next_opt, next_rng) = optimizer.fold_regions(|r| {
+            let (r, rng) = r.restart(Some(rng));
+            Ok((r, rng.expect("restart preserves rng")))
+        })?;
+        optimizer = next_opt.increment_generation();
         optimizer = observe_morbo(optimizer)?;
-        optimizer.update_incumbent(rng)?;
+        let (next_opt, next_rng) = optimizer.update_incumbent(next_rng)?;
+        optimizer = next_opt;
+        rng = next_rng;
         if let Some(y_inc) = optimizer.y_scalar().cloned() {
-            optimizer.map_regions(|r| r.update_morbo(&y_inc.view(), num_obs))?;
+            optimizer = optimizer.map_regions(|r| r.update_morbo(&y_inc.view(), num_obs))?;
         }
     }
-    Ok(optimizer)
+    Ok((optimizer, rng))
 }
 
 #[cfg(test)]

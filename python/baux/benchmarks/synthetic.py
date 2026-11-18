@@ -17,198 +17,89 @@ import os
 import subprocess
 import sys
 import sysconfig
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from types import ModuleType
-from typing import Any
+from typing import Protocol, cast
 
 import numpy as np
 from numpy.typing import ArrayLike
 
-_EXT: ModuleType | None = None
-_JS_BRIDGE_CACHE: tuple[Any, _JsOxcamlBridge] | None = None
+from .oxcaml_js import _jsbridge, _JsOxcamlBridge
 
 
-def _ffi() -> tuple[Any, Any, Any]:
-    try:
-        mod = importlib.import_module("pyodide.ffi")
-        return mod.create_proxy, mod.to_js, mod.JsException
-    except ImportError:
-        return None, None, None
-
-
-def _py(val: Any) -> Any:
-    return val.to_py() if hasattr(val, "to_py") else val
-
-
-def _meta(raw: Any) -> dict[str, Any]:
-    meta = dict(_py(raw))
-    for key in ("id", "label", "family", "rule", "source"):
-        if key in meta and meta[key] is not None:
-            meta[key] = str(meta[key])
-    for key in ("dim", "dimension", "default_dim", "min_dim", "dim_step"):
-        if key in meta and meta[key] is not None:
-            meta[key] = int(meta[key])
-    if "scalable" in meta:
-        meta["scalable"] = bool(meta["scalable"])
-    for key in ("bounds", "domain"):
-        if key in meta and meta[key] is not None:
-            meta[key] = [(float(pair[0]), float(pair[1])) for pair in _py(meta[key])]
-    return meta
-
-
-class _JsOxcamlBridge:
-    """Zero-copy Pyodide / Web Worker adapter around ``globalThis.BauxOxcaml``."""
-
-    def __init__(self, bridge: Any) -> None:
-        self._bridge = bridge
-
-    def _fn(self, primary: str, fallback: str | None = None) -> Any:
-        fn = getattr(self._bridge, primary, None)
-        if fn is None and fallback is not None:
-            fn = getattr(self._bridge, fallback, None)
-        if fn is None:
-            raise RuntimeError(f"OxCaml JS bridge is missing method {primary!r}")
-        return fn
-
-    def _call(self, fn: Any, *args: Any) -> Any:
-        _, _, js_exc = _ffi()
-        try:
-            return fn(*args)
-        except Exception as exc:
-            msg = str(exc)
-            if "Unknown OxCaml benchmark" in msg:
-                raise KeyError(msg) from exc
-            if (js_exc is not None and isinstance(exc, js_exc)) or isinstance(
-                exc, (KeyError, ValueError)
-            ):
-                if isinstance(exc, KeyError):
-                    raise
-                raise ValueError(msg) from exc
-            raise
-
-    def catalogue(self) -> list[dict[str, Any]]:
-        raw = self._call(self._fn("catalogue"))
-        return [_meta(item) for item in _py(raw)]
-
-    def describe(self, name: str, dim: int = 0) -> dict[str, Any]:
-        raw = self._call(self._fn("describe"), str(name), int(dim))
-        return _meta(raw)
-
-    def eval_one(self, name: str, point: np.ndarray) -> float:
-        d = int(point.shape[0])
-        fn = self._fn("evalOne", "eval_one")
-        create_proxy, to_js, _ = _ffi()
-        if create_proxy is not None:
-            mv = memoryview(point)
-            proxy = create_proxy(mv)
-            buf = None
-            try:
-                buf = proxy.getBuffer("f64")
-                return float(self._call(fn, str(name), d, buf.data))
-            finally:
-                if buf is not None:
-                    buf.release()
-                proxy.destroy()
-                mv.release()
-        arg = to_js(point) if to_js is not None else point
-        return float(self._call(fn, str(name), d, arg))
-
-    def eval_array(
-        self,
-        name: str,
-        mat: np.ndarray,
-        *,
-        backend: str = "simd",
-        workers: int = 1,
-        block_pairs: int = 128,
-    ) -> np.ndarray:
-        del backend, workers, block_pairs
-        n, d = int(mat.shape[0]), int(mat.shape[1])
-        out = np.empty(n, dtype=np.float64)
-        flat = mat.reshape(-1)
-        fn = self._fn("evalBatch", "eval_batch")
-        create_proxy, _, _ = _ffi()
-        if create_proxy is not None:
-            in_mv = memoryview(flat)
-            out_mv = memoryview(out)
-            in_proxy = create_proxy(in_mv)
-            out_proxy = create_proxy(out_mv)
-            in_buf = None
-            out_buf = None
-            try:
-                in_buf = in_proxy.getBuffer("f64")
-                out_buf = out_proxy.getBuffer("f64")
-                self._call(fn, str(name), d, n, in_buf.data, out_buf.data)
-            finally:
-                if out_buf is not None:
-                    out_buf.release()
-                if in_buf is not None:
-                    in_buf.release()
-                out_proxy.destroy()
-                in_proxy.destroy()
-                out_mv.release()
-                in_mv.release()
-            return out
-        res = self._call(fn, str(name), d, n, flat, out)
-        if res is not None and res is not out:
-            arr = np.asarray(_py(res), dtype=np.float64)
-            if arr.shape != (n,):
-                raise ValueError(
-                    f"evalBatch returned shape {arr.shape}, expected ({n},)"
-                )
-            out[:] = arr
-        return out
-
+class _BenchExt(Protocol):
+    def catalogue(self) -> Sequence[Mapping[str, object]]: ...
+    def describe(self, name: str, dim: int = 0) -> Mapping[str, object]: ...
+    def eval_one(self, name: str, point: np.ndarray) -> float: ...
     def eval_batch(
         self,
         name: str,
         points: np.ndarray,
-        backend: str = "simd",
-        workers: int = 1,
-        block_pairs: int = 128,
-    ) -> bytearray:
-        out = self.eval_array(
-            name,
-            points,
-            backend=backend,
-            workers=workers,
-            block_pairs=block_pairs,
-        )
-        return bytearray(out.tobytes())
-
-    def refcount_probe(self, _obj: object) -> dict[str, int]:
-        return {"local_borrow_delta": 0, "unique_steal": 1}
+        backend: str,
+        workers: int,
+        block_pairs: int,
+    ) -> bytearray: ...
+    def refcount_probe(self, obj: object) -> Mapping[str, int]: ...
 
 
-def _jsbridge() -> _JsOxcamlBridge | None:
-    global _JS_BRIDGE_CACHE
+_EXT: _BenchExt | None = None
+
+
+def _findroot() -> Path:
+    env_root = os.environ.get("BUILD_WORKSPACE_DIRECTORY", "").strip()
+    candidates = [
+        Path(env_root) if env_root else None,
+        Path(__file__).resolve().parents[3],
+        Path.cwd(),
+        *Path.cwd().parents,
+    ]
+    for cand in candidates:
+        if cand is not None and (cand / "ocaml" / "tool.sh").is_file():
+            return cand.resolve()
+    return Path(__file__).resolve().parents[3]
+
+
+def _extsuffix() -> str:
     try:
-        js: Any = importlib.import_module("js")
-    except ImportError:
-        return None
-    gt = getattr(js, "globalThis", None)
-    raw = None
-    for host in (js, gt):
-        if host is None:
-            continue
-        for attr in ("_baux_oxcaml", "BauxOxcaml"):
-            cand = getattr(host, attr, None)
-            if cand is not None:
-                raw = cand
-                break
-        if raw is not None:
-            break
-    if raw is None:
-        return None
-    if _JS_BRIDGE_CACHE is not None and _JS_BRIDGE_CACHE[0] is raw:
-        return _JS_BRIDGE_CACHE[1]
-    adapter = _JsOxcamlBridge(raw)
-    _JS_BRIDGE_CACHE = (raw, adapter)
-    return adapter
+        return sysconfig.get_config_var("EXT_SUFFIX") or ".so"
+    except (AttributeError, TypeError, ValueError):
+        return ".so"
 
 
-def _load() -> Any:
+def _findso(ext_dir: Path, ext_sfx: str) -> Path:
+    so_path = ext_dir / f"_baux_oxcaml{ext_sfx}"
+    if so_path.is_file():
+        return so_path
+    candidates = sorted(ext_dir.glob("_baux_oxcaml*.so"))
+    return candidates[0] if candidates else so_path
+
+
+def _buildso(root: Path, ext_dir: Path, ext_sfx: str, so_path: Path) -> Path:
+    tool = root / "ocaml" / "tool.sh"
+    if not tool.is_file():
+        raise RuntimeError(
+            f"Missing compiled OxCaml extension at {so_path} and build script {tool}"
+        )
+    env = os.environ.copy()
+    try:
+        py_inc = sysconfig.get_path("include")
+    except (AttributeError, TypeError, ValueError):
+        py_inc = None
+    if py_inc:
+        env.setdefault("BAUX_PYTHON_INCLUDE", py_inc)
+    env.setdefault("BAUX_PYTHON_EXT_SUFFIX", ext_sfx)
+    subprocess.run(
+        [str(tool), "pyext", str(ext_dir)],
+        cwd=str(root),
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return _findso(ext_dir, ext_sfx)
+
+
+def _load() -> _BenchExt:
     global _EXT
 
     if sys.platform == "emscripten":
@@ -223,63 +114,31 @@ def _load() -> Any:
     if _EXT is not None:
         return _EXT
 
-    root = Path(__file__).resolve().parents[3]
+    root = _findroot()
     override = os.environ.get("BAUX_OXCAML_DIR")
     ext_dir = Path(override) if override else (root / ".cache" / "baux" / "ocaml-pyext")
-    try:
-        ext_sfx = sysconfig.get_config_var("EXT_SUFFIX") or ".so"
-    except (AttributeError, TypeError, ValueError):
-        ext_sfx = ".so"
-    so_path = ext_dir / f"_baux_oxcaml{ext_sfx}"
-
+    ext_sfx = _extsuffix()
+    so_path = _findso(ext_dir, ext_sfx)
     if not so_path.is_file():
-        candidates = sorted(ext_dir.glob("_baux_oxcaml*.so"))
-        if candidates:
-            so_path = candidates[0]
-
-    if not so_path.is_file():
-        tool = root / "ocaml" / "tool.sh"
-        if not tool.is_file():
-            raise RuntimeError(
-                f"Missing compiled OxCaml extension at {so_path} and build script {tool}"
-            )
-        env = os.environ.copy()
-        try:
-            py_inc = sysconfig.get_path("include")
-        except (AttributeError, TypeError, ValueError):
-            py_inc = None
-        if py_inc:
-            env.setdefault("BAUX_PYTHON_INCLUDE", py_inc)
-        env.setdefault("BAUX_PYTHON_EXT_SUFFIX", ext_sfx)
-        subprocess.run(
-            [str(tool), "pyext", str(ext_dir)],
-            cwd=str(root),
-            env=env,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        if not so_path.is_file():
-            candidates = sorted(ext_dir.glob("_baux_oxcaml*.so"))
-            if candidates:
-                so_path = candidates[0]
+        so_path = _buildso(root, ext_dir, ext_sfx, so_path)
 
     spec = importlib.util.spec_from_file_location("_baux_oxcaml", so_path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load extension spec from {so_path}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    _EXT = mod
-    return mod
+    ext = cast("_BenchExt", mod)
+    _EXT = ext
+    return ext
 
 
-def catalogue() -> list[dict[str, Any]]:
+def catalogue() -> list[dict[str, object]]:
     """Return metadata dictionaries for all 56 OxCaml benchmark problems."""
-    return list(_load().catalogue())
+    return [dict(item) for item in _load().catalogue()]
 
 
-def describe(name: str, dim: int = 0) -> dict[str, Any]:
-    """Return bounds and dimensionality metadata for ``name`` at ``dim`` (0 = default)."""
+def describe(name: str, dim: int = 0) -> dict[str, object]:
+    """Return bounds and dimension metadata for ``name`` at ``dim`` (0 = default)."""
     return dict(_load().describe(str(name), int(dim)))
 
 
@@ -328,23 +187,27 @@ def eval_batch(
     workers: int = 1,
     block_pairs: int = 128,
 ) -> np.ndarray:
-    """Evaluate minimization objective ``f(X)`` on ``(N, D)`` batch with zero output copy."""
+    """Evaluate minimization objective ``f(X)`` on ``(N, D)`` batch without copying."""
     mat = _batch(points)
     ext = _load()
-    if hasattr(ext, "eval_array"):
-        return ext.eval_array(
-            name,
-            mat,
-            backend=backend,
-            workers=int(workers),
-            block_pairs=int(block_pairs),
+    eval_array = getattr(ext, "eval_array", None)
+    if callable(eval_array):
+        return np.asarray(
+            eval_array(
+                name,
+                mat,
+                backend=backend,
+                workers=int(workers),
+                block_pairs=int(block_pairs),
+            ),
+            dtype=np.float64,
         )
     raw = ext.eval_batch(name, mat, backend, int(workers), int(block_pairs))
     return np.frombuffer(raw, dtype=np.float64)
 
 
 def refcount_probe(obj: object) -> dict[str, int]:
-    """Inspect ``@ local`` zero-INCREF borrow vs. ``with_release`` ``newref``/``decref``."""
+    """Inspect ``@ local`` zero-INCREF borrow vs. ``with_release`` refcounting."""
     return dict(_load().refcount_probe(obj))
 
 
@@ -356,7 +219,7 @@ def problem(
     backend: str = "simd",
     workers: int = 1,
 ) -> tuple[np.ndarray, Callable[[ArrayLike], float | np.ndarray]]:
-    """Return ``(bounds, objective)`` ready for ``baux.init`` / ``baux.ask`` / ``baux.tell``.
+    """Return ``(bounds, objective)`` for ``baux.init`` / ``ask`` / ``tell``.
 
     Because ``baux.tell`` maximizes rewards while benchmark formulas define minimization
     surfaces ``f(x)``, ``negate=True`` (the default) returns ``-f(x)``.
@@ -384,3 +247,16 @@ def problem(
         raise ValueError(f"Expected 1D point or 2D batch, got shape {arr.shape}")
 
     return bounds, objective
+
+
+__all__ = [
+    "_JsOxcamlBridge",
+    "_jsbridge",
+    "catalogue",
+    "describe",
+    "eval_batch",
+    "eval_one",
+    "problem",
+    "raw_batch",
+    "refcount_probe",
+]

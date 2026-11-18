@@ -28,24 +28,3 @@ pub(super) struct Graph {
     pub nodes: Vec<Node>,
     pub outputs: Vec<usize>,
 }
-
-impl Node {
-    pub fn integer(&self, key: &str) -> Result<i64, String> {
-        match self.attributes.get(key) {
-            Some(Attribute::Integer(n)) => Ok(*n),
-            _ => Err(format!("{} requires integer attribute {key}", self.name)),
-        }
-    }
-    pub fn integers(&self, key: &str) -> Result<&[i64], String> {
-        match self.attributes.get(key) {
-            Some(Attribute::Integers(values)) => Ok(values),
-            _ => Err(format!("{} requires integer array {key}", self.name)),
-        }
-    }
-    pub fn text(&self, key: &str) -> Result<&str, String> {
-        match self.attributes.get(key) {
-            Some(Attribute::Text(value)) => Ok(value),
-            _ => Err(format!("{} requires attribute {key}", self.name)),
-        }
-    }
-}

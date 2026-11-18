@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use crate::cli_cfg::BuildSystem;
+use baux_tooling::build::BuildSystem;
 
 mod agy;
 mod cabi;
@@ -12,9 +12,9 @@ use crate::ext_ops as extract;
 mod gpu;
 use gpu as gpu_inv;
 pub(crate) mod site;
+pub(crate) mod tex;
 
 use cabi::{check_contract, ensure_cache, verify_cabi};
-pub(super) use extract::extract_slice::{compare_translation, validate_llbc};
 
 #[derive(Subcommand)]
 pub enum ResearchAction {
@@ -117,20 +117,10 @@ pub enum ResearchAction {
         /// Aeneas revision.
         #[arg(long)]
         floats: bool,
-        /// Probe with the tracked dynamic-trait Aeneas extension.
-        #[arg(long, requires = "probe")]
-        dyn_traits: bool,
-        /// Build the tracked callsite-external Charon extension over the pinned
-        /// revision.
-        #[arg(long, requires = "probe")]
-        charon_callsite: bool,
-        /// Probe the pinned upstream ENN crate in an isolated source snapshot.
-        #[arg(long, requires = "probe", conflicts_with = "local")]
-        upstream: bool,
         /// Probe the local production optimizer crate at the current JJ
         /// revision. Without --probe, regenerate or check the tracked
         /// scalar coordinate kernel.
-        #[arg(long, conflicts_with = "upstream")]
+        #[arg(long)]
         local: bool,
         /// Probe the full production crate so public ask/tell roots remain
         /// reachable.
@@ -167,28 +157,8 @@ pub enum ResearchAction {
         #[arg(short, long)]
         output: Option<std::path::PathBuf>,
     },
-    /// Check or regenerate the exact upstream optimizer coverage manifest.
-    Coverage {
-        /// Verify that the checked-in manifest matches the upstream tree
-        /// without writing changes.
-        #[arg(long)]
-        check: bool,
-    },
-    /// Extract both Box-Muller implementations and generate a
-    /// dependency-parametric comparison.
-    Pair {
-        /// Reject stale generated definitions instead of writing them.
-        #[arg(long)]
-        check: bool,
-    },
-    /// Check or regenerate the compiled optimizer artifact correspondence
-    /// manifest.
-    Artifact {
-        /// Verify that the checked-in manifest matches compiled
-        /// upstream/local/Lean artifacts.
-        #[arg(long)]
-        check: bool,
-    },
+    /// Emit type-directed LaTeX and compile PDF from checked Lean modules.
+    Tex(tex::TexArgs),
     /// Build, verify, or serve the static interactive verification portal
     /// (`docs/site/`)
     Site {
@@ -247,17 +217,12 @@ pub fn run(
     build_system: BuildSystem,
 ) -> Result<(), String> {
     match action {
-        ResearchAction::Coverage { check } => coverage(root, check),
-        ResearchAction::Pair { check } => pair(root, check),
-        ResearchAction::Artifact { check } => artifact(root, check),
+        ResearchAction::Tex(args) => tex::run(root, &args),
         ResearchAction::Site { check, serve, port } => site(root, check, serve, port),
         ResearchAction::Extract {
             check,
             probe,
             floats,
-            dyn_traits,
-            charon_callsite,
-            upstream,
             local,
             production,
             opaque,
@@ -268,9 +233,6 @@ pub fn run(
                 check,
                 probe: &probe,
                 floats,
-                dyn_traits,
-                charon_callsite,
-                upstream,
                 local,
                 production,
                 opaque: &opaque,
@@ -357,21 +319,6 @@ fn run_kernel(action: ResearchAction) -> Result<(), String> {
     Ok(())
 }
 
-fn pair(root: &Path, check: bool) -> Result<(), String> {
-    baux_tooling::box_pair::run(root, check)?;
-    let mut build = Command::new("lake");
-    build
-        .current_dir(root.join("research/lean"))
-        .args(["build", "BauxResearch.Extraction.Box"]);
-    crate::execute(build)?;
-    lean_stdin(
-        root,
-        "import BauxResearch.Extraction.Box\n#check \
-         @BauxResearch.Extraction.Box.equivalent\n#print axioms \
-         BauxResearch.Extraction.Box.equivalent\n",
-    )
-}
-
 fn require_sandbox() -> Result<(), String> {
     let sandbox = std::env::var_os("COMPARATOR_BWRAP").unwrap_or_else(|| "bwrap".into());
     let available = Command::new(&sandbox)
@@ -390,9 +337,7 @@ fn require_sandbox() -> Result<(), String> {
 }
 
 fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), String> {
-    println!("o|research [1/7]: verifying upstream optimizer coverage manifest...");
-    coverage(root, true)?;
-    println!("o|research [2/7]: verifying Charon/Aeneas Rust -> Lean extraction...");
+    println!("o|research [1/6]: verifying Charon/Aeneas Rust -> Lean extraction...");
     extract::extract(
         root,
         &extract::ExtractOpts {
@@ -416,11 +361,10 @@ fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), 
             ..extract::ExtractOpts::default()
         },
     )?;
-    pair(root, true)?;
-    println!("o|research [3/7]: checking Lean naming policy...");
+    println!("o|research [2/6]: checking Lean naming policy...");
     gpu_inv::lint_names(root)?;
     let target = if via_build {
-        println!("o|research [4/7]: building //research/lean:check via build system...");
+        println!("o|research [3/6]: building //research/lean:check via build system...");
         let artifact = build_system.build_artifact(root, "//research/lean:check")?;
         fs::read_to_string(&artifact.path).map_err(|error| {
             format!(
@@ -429,16 +373,16 @@ fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), 
             )
         })?
     } else {
-        println!("o|research [4/7]: building BauxResearch via Lake...");
+        println!("o|research [3/6]: building BauxResearch via Lake...");
         ensure_cache(root)?;
         let mut build = Command::new("lake");
         build
             .current_dir(root.join("research/lean"))
             .args(["build", "BauxResearch", "BauxCabi"]);
         crate::execute(build)?;
-        println!("o|research [5/7]: verifying Rust <-> Lean 4 C-ABI parity...");
+        println!("o|research [4/6]: verifying Rust <-> Lean 4 C-ABI parity...");
         verify_cabi(root)?;
-        println!("o|research [6/7]: running `lake env lean --run Main.lean`...");
+        println!("o|research [5/6]: running `lake env lean --run Main.lean`...");
         let output = Command::new("lake")
             .current_dir(root.join("research/lean"))
             .args(["env", "lean", "--run", "Main.lean"])
@@ -451,20 +395,15 @@ fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), 
         String::from_utf8(output.stdout)
             .map_err(|error| format!("Lean target output is not UTF-8: {error}"))?
     };
-    println!("o|research [7/7]: verifying numerical C-ABI & research contract...");
+    println!("o|research [6/6]: verifying numerical C-ABI & research contract...");
     baux_tooling::numerical::verify(root, build_system)?;
     if !via_build {
-        artifact(root, true)?;
         check_site(root)?;
     }
-    check_contract(root, build_system, &target)?;
+    check_contract(root, &target)?;
     print!("{}", gpu_inv::check(root)?);
     println!("baux: Lean optimizer formalization checked");
     Ok(())
-}
-
-fn artifact(root: &Path, check: bool) -> Result<(), String> {
-    baux_tooling::enn_artifact::run(root, check)
 }
 
 fn site(root: &Path, check: bool, serve: bool, port: u16) -> Result<(), String> {
@@ -473,10 +412,6 @@ fn site(root: &Path, check: bool, serve: bool, port: u16) -> Result<(), String> 
 
 fn check_site(root: &Path) -> Result<(), String> {
     site::verify_fresh(root)
-}
-
-fn coverage(root: &Path, check: bool) -> Result<(), String> {
-    baux_tooling::enn_coverage::run(root, check)
 }
 
 fn show(root: &Path, name: &str, body: bool, mathlib: bool) -> Result<(), String> {
@@ -680,16 +615,18 @@ fn find_card<'a>(contents: &'a str, topic: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    use crate::ext_ops::extract_slice::{compare_translation, validate_llbc};
+
     #[test]
     fn incomplete_llbc() {
-        assert!(super::validate_llbc(br#"{"has_errors": false}"#).is_ok());
+        assert!(validate_llbc(br#"{"has_errors": false}"#).is_ok());
         for bytes in [
             br#"{"has_errors": true}"#.as_slice(),
             br#"{"has_errors": "false"}"#.as_slice(),
             br#"{}"#.as_slice(),
             b"partial JSON".as_slice(),
         ] {
-            assert!(super::validate_llbc(bytes).is_err());
+            assert!(validate_llbc(bytes).is_err());
         }
     }
 
@@ -727,15 +664,15 @@ mod tests {
                 std::fs::write(base.join(relative).join(name), "original").unwrap();
             }
         }
-        assert!(super::compare_translation(&lean, &fresh).is_ok());
+        assert!(compare_translation(&lean, &fresh).is_ok());
         std::fs::write(fresh.join(relative).join("Funs.lean"), "changed decision").unwrap();
         assert!(
-            super::compare_translation(&lean, &fresh)
+            compare_translation(&lean, &fresh)
                 .unwrap_err()
                 .contains("is stale")
         );
         std::fs::remove_file(fresh.join(relative).join("Funs.lean")).unwrap();
-        assert!(super::compare_translation(&lean, &fresh).is_err());
+        assert!(compare_translation(&lean, &fresh).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 

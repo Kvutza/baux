@@ -364,12 +364,12 @@ impl FbtModel {
         let visits = if profile {
             let mut events = Some(&mut core_events);
             mark(&mut events, &self.stream, Stage::Embed)?;
-            let visits = self.enqueue_core(plan, temperature, seed, events, None, false)?;
+            let visits = self.enqueue_core(plan, temperature, seed, events, false)?;
             let mut events = Some(&mut core_events);
             mark(&mut events, &self.stream, Stage::Update)?;
             visits
         } else {
-            self.enqueue_core(plan, temperature, seed, None, None, false)?
+            self.enqueue_core(plan, temperature, seed, None, false)?
         };
         let core_end = timing_event(&self.stream)?;
         if let Some(state) = self.mhc4.as_mut() {
@@ -429,6 +429,12 @@ impl FbtModel {
         graph_key: u32,
         generation_events: &mut Vec<(Mhc4Stage, CudaEvent)>,
     ) -> CudaResult<()> {
+        if self.sample_core.is_none() {
+            self.sample_core = Some(super::diffusion::SampleCore::new(
+                &self.context,
+                &self.stream,
+            )?);
+        }
         let state = self.mhc4.as_mut().ok_or("CUDA mHC-4 state disappeared")?;
         let capacity = self.scratch.logits.len() / VOCAB;
         let mut record = || -> CudaResult<()> {
@@ -448,22 +454,17 @@ impl FbtModel {
                 if profile {
                     generation_events.push((Mhc4Stage::Gemm, timing_event(&self.stream)?));
                 }
-                let sample_launch = self
-                    .module
-                    .prepare_sample(LaunchConfig1D::new(count as u32, 256, 0))
-                    .map_err(cuda_error)?;
-                self.module
-                    .sample(
-                        &self.stream,
-                        &sample_launch,
-                        &self.scratch.logits,
-                        &mut state.output,
-                        count as u32,
-                        temperature,
-                        seed,
-                        first as u32,
-                    )
-                    .map_err(cuda_error)?;
+                let core = self.sample_core.as_ref().unwrap();
+                core.run(
+                    &self.stream,
+                    &self.scratch.logits,
+                    &mut state.output,
+                    temperature,
+                    seed,
+                    first as u32,
+                    count as u32,
+                    None,
+                )?;
                 if score {
                     let score_launch = self
                         .module

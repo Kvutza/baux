@@ -1,0 +1,25 @@
+# Cryptographic SHA-256 seals for immutable BAUX Lean 4 benchmark setups.
+# Regenerate only when intentionally adding or updating a Setup:
+#   python3 admin/ops/bench_discover.py reseal
+
+[seals]
+"research/lean/BauxResearch/Bench/Template.lean" = "74d92c777c501e579aa10df8080b6e035228bc541a52564440278f06ecb5e404"
+"research/lean/BauxResearch/Bench/Audit.lean" = "163ad25e506596a1a894a16fd0fc53273317b156ae8b932bbe1bee1668768501"
+"research/lean/BauxResearch/Bench/Setups/AdaNs.lean" = "51f85cea0bd71a82e5b668e2daec72b12b5a52b1d3beda15acf4138b34e1c2c1"
+"research/lean/BauxResearch/Bench/Setups/BidiagGap.lean" = "52fec8ceb9d6f02b14cd350f7d7f6145c287c5b6936cf1c0702682c6deee0725"
+"research/lean/BauxResearch/Bench/Setups/DimSurf.lean" = "ea5384435552cf26cdd2dd6c24ab328925cef092ea968dccef99f847580ff3e3"
+"research/lean/BauxResearch/Bench/Setups/GuardCtrl.lean" = "3639dfa555f61c7b3584adec0071a680d80d20884874eb90c80ca25156efbab5"
+"research/lean/BauxResearch/Bench/Setups/HyperRate.lean" = "4b2bb795703a53ca3b93b4f6e83bd951bbdc000820e5cd93d9c0c55537c0c250"
+"research/lean/BauxResearch/Bench/Setups/KaczDrift.lean" = "0dae06dcf7712b30ff4b95f30bef4b37ba762021aa0fcb28740176fd5ee381bd"
+"research/lean/BauxResearch/Bench/Setups/KaczVel.lean" = "c69a90c2d865af5104c6d38d06a997786783b688ff319f7586217f6a1fe4c2de"
+"research/lean/BauxResearch/Bench/Setups/KernelZo.lean" = "031d877b9f5b916057dc7d56d1aef034cf1023c2c37412bd1d57cc16ebe3dbca"
+"research/lean/BauxResearch/Bench/Setups/KronAffine.lean" = "f9973c8554b8c75c1acb35d23b43c692ff4f6a65140bdab22feb8793bc0ee0e5"
+"research/lean/BauxResearch/Bench/Setups/ManifoldTr.lean" = "861fd8a0513d33391288a16cb8460b10ee25821a85f311ada3cbfd4042b13848"
+"research/lean/BauxResearch/Bench/Setups/MatrixSpec.lean" = "8bfa95b2d517ba21dd8f141cc194a9bd97a8d9d8de1094001b06156f1e649ab7"
+"research/lean/BauxResearch/Bench/Setups/MetricGs.lean" = "4130e02058e7a2011b77a2005b546279670094217b367bcdb3d7b02e81bf7e8a"
+"research/lean/BauxResearch/Bench/Setups/MoreauProx.lean" = "0ecc9f9051d695c9ea131122945f64c471870ccca1ab9749c40cc47f738e686e"
+"research/lean/BauxResearch/Bench/Setups/NewtonMuon.lean" = "ef16a2da58ca4ebd2b1d0c94e19ec9344a09a630eeaa276995746da8e99a6795"
+"research/lean/BauxResearch/Bench/Setups/OnlineEm.lean" = "58e42dc52ebcb5b4d495fa0a5ca451110e0d4e609951d055fcd4e14a9d864989"
+"research/lean/BauxResearch/Bench/Setups/TiedAlias.lean" = "7173ec9d4541ef78fcc19fe3213bd58576b31e3fb86b8cd14f13ecaf661da1f9"
+"research/lean/BauxResearch/Bench/Setups/WakeReadout.lean" = "fd614f11c13262ce65d9b1952974085c22d9a9d5599ad759554f74663bb2ac01"
+"research/lean/BauxResearch/Bench/Setups/ZeroTrans.lean" = "5b2b61c95457289ce6c4112a1756d58a4c240d28c44196bd1584dcfdb49e1198"

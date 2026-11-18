@@ -49,7 +49,8 @@ def validate_obj(document: dict) -> None:
             or any(not isinstance(test, str) or not test.strip() for test in tests)
         ):
             raise ValueError(
-                "Qwen generation objective is missing checker setup/tests; rerun ops.qwen prepare"
+                "Qwen generation objective is missing checker setup/tests; "
+                "rerun ops.qwen prepare"
             )
 
 

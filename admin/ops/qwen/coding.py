@@ -157,12 +157,17 @@ def prepare(rows: list[dict], tokenizer, *, count: int, max_tokens: int) -> dict
                 "add_special_tokens": False,
             },
             "selection": {
-                "rule": "ascending numeric TRAIN task_id, first count eligible; no model scores",
+                "rule": (
+                    "ascending numeric TRAIN task_id, first count eligible; "
+                    "no model scores"
+                ),
                 "selected_task_ids": [example["task_id"] for example in examples],
                 "excluded": excluded,
             },
             "prompt_template": "baux.qwen_fim_code.v1",
-            "loss_mask_semantics": "mask[i] scores tokens[i] from tokens[:i]; mask[0]=false",
+            "loss_mask_semantics": (
+                "mask[i] scores tokens[i] from tokens[:i]; mask[0]=false"
+            ),
             "eos_policy": "append exactly one Qwen EOS and score it",
             "statistics": stats,
         },

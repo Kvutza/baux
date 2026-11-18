@@ -2,7 +2,7 @@
 //! removal drops the registry reference only after its executable is dropped.
 //! ABI: tvm/ffi/c_api.h, TVMFFIFunctionCreate and TVMFFISafeCallType.
 use super::{RawAny, RawBytes, TvmTensor};
-use crate::portable::{Result, Tensor};
+use crate::portable::tensor_layout::{Result, Tensor};
 use std::ffi::{CString, c_void};
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -31,6 +31,11 @@ def resolve_release(root: Path, tag: str) -> str:
     ref = f"refs/tags/{tag}"
     git(root, "check-ref-format", ref)
     commit = git(root, "rev-parse", "--verify", f"{ref}^{{commit}}")
+    verify_versions(root, commit, tag[1:])
+    return commit
+
+
+def verify_versions(root: Path, commit: str, version: str) -> None:
     workspace = tomllib.loads(git(root, "show", f"{commit}:Cargo.toml"))
     versions = {workspace["workspace"]["package"]["version"]}
     for path in ("rust/crates/cuda/Cargo.toml", "rust/crates/cuda/device/Cargo.toml"):
@@ -39,11 +44,10 @@ def resolve_release(root: Path, tag: str) -> str:
     buck = configparser.ConfigParser()
     buck.read_string(git(root, "show", f"{commit}:.buckconfig"))
     versions.add(buck["baux"]["release_version"])
-    if versions != {tag[1:]}:
+    if versions != {version}:
         raise ValueError(
-            f"tag {tag} disagrees with package versions: {sorted(versions)}"
+            f"release {version} disagrees with package versions: {sorted(versions)}"
         )
-    return commit
 
 
 def verify_checkout(root: Path, tag: str, commit: str) -> None:
@@ -110,17 +114,7 @@ def verify_release(
     return resolved
 
 
-@click.command(help=__doc__)
-@click.argument("tag")
-@click.option("--commit")
-@click.option(
-    "--platform-tag",
-    "platform_tags",
-    multiple=True,
-    type=click.Choice(PLATFORM_TAGS),
-)
-@click.option("--wheels", type=click.Path(exists=True, file_okay=False, path_type=Path))
-def main(
+def _runmain(
     tag: str,
     commit: str | None,
     platform_tags: tuple[str, ...],
@@ -132,6 +126,26 @@ def main(
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(f"tag={tag}\ncommit={resolved}")
+
+
+main: click.Command = click.Command(
+    name="main",
+    callback=_runmain,
+    help=__doc__,
+    params=[
+        click.Argument(["tag"]),
+        click.Option(["--commit"]),
+        click.Option(
+            ["--platform-tag", "platform_tags"],
+            multiple=True,
+            type=click.Choice(PLATFORM_TAGS),
+        ),
+        click.Option(
+            ["--wheels"],
+            type=click.Path(exists=True, file_okay=False, path_type=Path),
+        ),
+    ],
+)
 
 
 if __name__ == "__main__":

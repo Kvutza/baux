@@ -75,7 +75,8 @@ def main(extension: Path) -> None:
             cuda_trial = run_round(cuda, seeds, neighbors, reward, accept)
             if cpu_trial[:2] != cuda_trial[:2]:
                 raise click.ClickException(
-                    f"CUDA Python choice {cuda_trial[:2]} differs from CPU {cpu_trial[:2]}"
+                    f"CUDA Python choice {cuda_trial[:2]} "
+                    f"differs from CPU {cpu_trial[:2]}"
                 )
             tolerance = 2.0e-5 * max(abs(cpu_trial[2]), 1.0)
             if not math.isclose(cpu_trial[2], cuda_trial[2], abs_tol=tolerance):

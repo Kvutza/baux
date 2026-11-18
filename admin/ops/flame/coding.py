@@ -43,13 +43,18 @@ from typing import Any
 
 import click
 import requests
+from ops.pins import pin
 
 from .config import ITERATION, MODEL_ID, REFERENCE, REVISION, Config
 
-DATASET_ID = "google-research-datasets/mbpp"
-DATASET_REVISION = "5a8a3b632e28582ab85087da984bef822e34e415"
-DATASET_SOURCE_REVISION = "f82046ba5aabbbb427dbfd38a254d26bff08b533"
-DATASET_SHA256 = "ccf64ceae9c5403bf50a044cb6d505bfd2a2963ee58338ba268fd65beab92a9f"
+_MBPP = pin("mbpp")
+_PYTHIA = pin("pythia_12b")
+_FLAME = pin("flame_moe")
+
+DATASET_ID = _MBPP["id"]
+DATASET_REVISION = _MBPP["rev"]
+DATASET_SOURCE_REVISION = _MBPP["source_rev"]
+DATASET_SHA256 = _MBPP["sha256"]
 DATASET_URL = (
     "https://raw.githubusercontent.com/google-research/google-research/"
     f"{DATASET_SOURCE_REVISION}/mbpp/mbpp.jsonl"
@@ -58,15 +63,13 @@ DATASET_INFO_URL = (
     f"https://huggingface.co/datasets/{DATASET_ID}/resolve/"
     f"{DATASET_REVISION}/dataset_infos.json"
 )
-TOKENIZER_ID = "EleutherAI/pythia-12b"
-TOKENIZER_REVISION = "bb1e3e710cdf6b524461d543cfb5ba773f0a81b6"
-TOKENIZER_SHA256 = "c24618a1b3e6a38167beff1c72cffd126c3a66254347304b50547d12c5f25624"
+TOKENIZER_ID = _PYTHIA["id"]
+TOKENIZER_REVISION = _PYTHIA["rev"]
+TOKENIZER_SHA256 = _PYTHIA["sha256"]
 TOKENIZER_URL = (
     f"https://huggingface.co/{TOKENIZER_ID}/resolve/{TOKENIZER_REVISION}/tokenizer.json"
 )
-CHECKPOINT_ARGS_SHA256 = (
-    "c21cde6bd4b53d4ef143826a68f151327b7a8474b2bec50a07be6bfc169ffdee"
-)
+CHECKPOINT_ARGS_SHA256 = _FLAME["checkpoint_args_sha256"]
 EOS_ID = 0
 TRAIN_IDS = range(601, 975)
 MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024
@@ -276,7 +279,9 @@ def _provenance(ordered_ids, examples, count, max_tokens, oversize, boundaries):
             "eos_id": EOS_ID,
         },
         "selection": {
-            "rule": "ascending numeric TRAIN task_id, first count eligible; no model scores",
+            "rule": (
+                "ascending numeric TRAIN task_id, first count eligible; no model scores"
+            ),
             "candidate_task_ids": ordered_ids,
             "selected_task_ids": [ex["task_id"] for ex in examples],
             "requested_count": count,
@@ -285,11 +290,17 @@ def _provenance(ordered_ids, examples, count, max_tokens, oversize, boundaries):
             "excluded_boundary": boundaries,
         },
         "reference_verification": "dataset-supplied references; no programs executed",
-        "evaluation_separation": "BigCodeBench-Hard is evaluation-only; no data loaded or used",
+        "evaluation_separation": (
+            "BigCodeBench-Hard is evaluation-only; no data loaded or used"
+        ),
         "prompt_template": "baux.mbpp_comments.v1",
-        "loss_mask_semantics": "mask[i] scores tokens[i] from tokens[:i]; mask[0]=false",
+        "loss_mask_semantics": (
+            "mask[i] scores tokens[i] from tokens[:i]; mask[0]=false"
+        ),
         "eos_policy": "append exactly one EOS (ID 0) after reference; score it; no BOS",
-        "text_hash_encoding": "SHA256 of exact UTF-8 text before tokenizer NFC normalization",
+        "text_hash_encoding": (
+            "SHA256 of exact UTF-8 text before tokenizer NFC normalization"
+        ),
         "statistics": stats,
     }
 

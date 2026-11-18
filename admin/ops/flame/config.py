@@ -2,10 +2,13 @@
 
 from dataclasses import dataclass
 
-MODEL_ID = "CMU-FLAME/FLAME-MoE-290M-1.3B"
-REVISION = "04bded20e1eafa97c5c84cee9522798a2e83606f"
-ITERATION = "iter_0005473"
-REFERENCE = "cbaf684c5d03997e0fdd5347c5e2d371c381a3d8"
+from ops.pins import pin
+
+_FLAME = pin("flame_moe")
+MODEL_ID = _FLAME["id"]
+REVISION = _FLAME["rev"]
+ITERATION = _FLAME["iteration"]
+REFERENCE = _FLAME["reference"]
 
 
 @dataclass(frozen=True)

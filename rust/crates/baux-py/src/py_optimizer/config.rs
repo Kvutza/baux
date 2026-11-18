@@ -20,7 +20,7 @@ where
     }
 }
 
-fn apply_fields(
+fn apply_scalars(
     dict: &Bound<'_, pyo3::types::PyDict>,
     config: &mut baux::config::RunConfig,
 ) -> PyResult<()> {
@@ -43,6 +43,48 @@ fn apply_fields(
     config.lookahead_fantasies = opt_val(dict, "lookahead_fantasies")?;
     config.lookahead_batches = opt_val(dict, "lookahead_batches")?;
     config.lookahead_beta = opt_val(dict, "lookahead_beta")?;
+    config.work_dir = opt_val::<String>(dict, "work_dir")?.map(PathBuf::from);
+    config.tied_dims = opt_val(dict, "tied_dims")?;
+    config.unscaled_dims = opt_val(dict, "unscaled_dims")?;
+    config.local_scale_neighbors = opt_val(dict, "local_k")?;
+    config.stiefel_rank = opt_val(dict, "stiefel_rank")?;
+    config.calibrate_alpha = opt_val(dict, "calibrate_alpha")?;
+    config.lengthscale = opt_val(dict, "lengthscale")?;
+    config.nugget = opt_val(dict, "nugget")?;
+    config.auto_tune = opt_val(dict, "auto_tune")?;
+    config.coreset_size = opt_val(dict, "coreset_size")?;
+    config.lambda = opt_val(dict, "lambda")?;
+    config.noise_eta = opt_val(dict, "noise_eta")?;
+    config.initial_radius = opt_val(dict, "initial_radius")?;
+    Ok(())
+}
+
+fn apply_modes(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    config: &mut baux::config::RunConfig,
+) -> PyResult<()> {
+    if let Some(s) = opt_val::<String>(dict, "surrogate_family")? {
+        config.surrogate_family = Some(match s.trim().to_ascii_lowercase().as_str() {
+            "enn" => baux::config::SurrogateFamily::Enn,
+            "krig" | "kriging" | "lagp" => baux::config::SurrogateFamily::Krig,
+            "signed-coreset" | "signed_coreset" | "coreset" => {
+                baux::config::SurrogateFamily::SignedCoreset
+            }
+            "none" | "zero" => baux::config::SurrogateFamily::None,
+            _ => {
+                return Err(PyValueError::new_err(format!(
+                    "Unknown surrogate_family: {s}"
+                )));
+            }
+        });
+    }
+    if let Some(s) = opt_val::<String>(dict, "krig_kernel")? {
+        config.krig_kernel = Some(match s.trim().to_ascii_lowercase().as_str() {
+            "matern52" | "matern-52" | "matern_52" => baux::config::KrigKernelSpec::Matern52,
+            "squared-exp" | "squared_exp" | "rbf" => baux::config::KrigKernelSpec::SquaredExp,
+            _ => return Err(PyValueError::new_err(format!("Unknown krig_kernel: {s}"))),
+        });
+    }
     if let Some(s) = opt_val::<String>(dict, "enn_storage")? {
         config.enn_storage = Some(match s.to_lowercase().as_str() {
             "disk" => baux::EnnStorage::Disk,
@@ -50,15 +92,12 @@ fn apply_fields(
             _ => return Err(PyValueError::new_err(format!("Unknown enn_storage: {s}"))),
         });
     }
-    config.work_dir = opt_val::<String>(dict, "work_dir")?.map(PathBuf::from);
     if let Some(s) = opt_val::<String>(dict, "metric_learning")? {
         config.metric_learning = Some(
             baux::MetricLearning::parse(&s)
                 .ok_or_else(|| PyValueError::new_err(format!("Unknown metric_learning: {s}")))?,
         );
     }
-    config.tied_dims = opt_val(dict, "tied_dims")?;
-    config.unscaled_dims = opt_val(dict, "unscaled_dims")?;
     if let Some(s) = opt_val::<String>(dict, "geometry")? {
         config.distance_metric = Some(match s.to_lowercase().as_str() {
             "euclidean" => baux::config::Dissimilarity::Euclidean,
@@ -70,9 +109,13 @@ fn apply_fields(
             _ => return Err(PyValueError::new_err(format!("Unknown geometry: {s}"))),
         });
     }
-    config.local_scale_neighbors = opt_val(dict, "local_k")?;
-    config.stiefel_rank = opt_val(dict, "stiefel_rank")?;
-    config.calibrate_alpha = opt_val(dict, "calibrate_alpha")?;
+    Ok(())
+}
+
+fn apply_arrays(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    config: &mut baux::config::RunConfig,
+) -> PyResult<()> {
     if let Some(v) = dict.get_item("stiefel")? {
         let loadings: PyReadonlyArray2<f64> = v.extract()?;
         config.stiefel_loadings = Some(
@@ -115,6 +158,15 @@ fn apply_fields(
         );
     }
     Ok(())
+}
+
+fn apply_fields(
+    dict: &Bound<'_, pyo3::types::PyDict>,
+    config: &mut baux::config::RunConfig,
+) -> PyResult<()> {
+    apply_scalars(dict, config)?;
+    apply_modes(dict, config)?;
+    apply_arrays(dict, config)
 }
 
 pub fn parse_dict(dict: &Bound<'_, pyo3::types::PyDict>) -> PyResult<baux::config::RunConfig> {

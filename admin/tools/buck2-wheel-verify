@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export PYTHONDONTWRITEBYTECODE=1
 
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$repo_dir"
@@ -149,11 +150,14 @@ grep -Fqx 'Provides-Extra: compiler' "$dist_info/METADATA"
 
 case $(uname -s) in
     Darwin)
-        runtime="$verify_dir/baux/.dylibs/libomp.dylib"
-        test -f "$runtime"
-        otool -L "$extension" | grep -F '@rpath/libomp.dylib'
         otool -l "$extension" | grep -A2 LC_RPATH | grep -F '@loader_path/.dylibs'
-        otool -D "$runtime" | grep -F '@rpath/libomp.dylib'
+        if otool -L "$extension" | grep -qF '@rpath/libomp.dylib'; then
+            runtime="$verify_dir/baux/.dylibs/libomp.dylib"
+            test -f "$runtime"
+            otool -D "$runtime" | grep -F '@rpath/libomp.dylib'
+        else
+            test ! -e "$verify_dir/baux/.dylibs/libomp.dylib"
+        fi
         if otool -L "$extension" | grep -E '/opt/homebrew|/\\.pixi/|/Library/Caches/|conda'; then
             echo "wheel extension contains a host-specific library path" >&2
             exit 1
@@ -221,20 +225,31 @@ PY
 
 if [ "$run_tests" -eq 1 ]; then
     # Includes the smoke cases and BO integrations, against this extracted wheel.
+    set -- -m 'not slow and not gp' tests
+    if [ "$(uname -s)" != Darwin ] && [ ! -d "$repo_dir/.cache/baux/ocaml-pyext" ]; then
+        set -- --ignore=tests/test_oxcaml.py "$@"
+    fi
+    if [ -z "${BAUX_WASM_SO:-}" ]; then
+        set -- --ignore=tests/test_pages.py --ignore=tests/test_repl.py "$@"
+    fi
+    if [ -z "${BAUX_IREE_BRIDGE:-}" ]; then
+        set -- --ignore=tests/compiler "$@"
+    fi
     (
         cd "$repo_dir"
-        KMP_DUPLICATE_LIB_OK=TRUE BAUX_TEST_WHEEL_ROOT="$verify_dir" \
+        OMP_NUM_THREADS=1 KMP_DUPLICATE_LIB_OK=TRUE BAUX_TEST_WHEEL_ROOT="$verify_dir" \
             PYTHONPATH="$verify_dir:$repo_dir/admin:$repo_dir:$repo_dir/tests" \
-            "$python_bin" -m pytest -q -p no:cacheprovider \
-            -m 'not slow and not gp' tests
+            "$python_bin" -m pytest -q -p no:cacheprovider -o pythonpath= "$@"
     )
 else
     (
         cd "$verify_dir"
-        KMP_DUPLICATE_LIB_OK=TRUE PYTHONPATH="$verify_dir" "$python_bin" -m pytest -q -p no:cacheprovider -c /dev/null \
+        OMP_NUM_THREADS=1 KMP_DUPLICATE_LIB_OK=TRUE PYTHONPATH="$verify_dir" \
+            "$python_bin" -m pytest -q -p no:cacheprovider -c /dev/null \
             --confcutdir="$repo_dir/tests/python_api" \
             "$repo_dir/tests/python_api/testcreateoptct.py" \
             "$repo_dir/tests/python_api/test_adapter.py" \
+            "$repo_dir/tests/python_api/test_experiment.py" \
             "$repo_dir/tests/python_api/testpubapict.py" \
             "$repo_dir/tests/python_api/testresidentregion.py" \
             "$repo_dir/tests/testeidx.py" \

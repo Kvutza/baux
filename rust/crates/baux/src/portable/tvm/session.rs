@@ -1,7 +1,9 @@
 //! Compiled TVM programs behind the shared resident-buffer ABI.
 //! Buffers own TVM tensors directly; invocation performs no host staging.
 use super::{TvmExecutable, TvmTensor};
-use crate::portable::{DTYPES, Executable, Result, Session, Tensor, pending, raw};
+use crate::portable::session::{Executable, Session};
+use crate::portable::tensor_layout::{DTYPES, Result, Tensor};
+use crate::portable::{pending, raw};
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::{Arc, Mutex};
 

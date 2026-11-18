@@ -60,7 +60,9 @@ impl WordHash {
         WeightHash {
             name: self.name,
             elements: self.elements,
-            sha256: baux::artifact::blake3::hash_hex(&self.bytes),
+            // Field name is literal: canonical SHA-256 via Digest (was
+            // previously mislabeled BLAKE3 hex under this name).
+            sha256: baux::artifact::digest::Digest::sha(&self.bytes).hex,
         }
     }
 }
@@ -388,7 +390,7 @@ mod tests {
         assert_eq!(whole.elements, 4);
         assert_eq!(
             whole.sha256,
-            baux::artifact::blake3::hash_hex(&[0, 0, 1, 0, 0, 128, 255, 255])
+            baux::artifact::digest::Digest::sha(&[0, 0, 1, 0, 0, 128, 255, 255]).hex
         );
     }
 }

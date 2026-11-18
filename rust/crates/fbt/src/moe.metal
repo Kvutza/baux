@@ -2,6 +2,19 @@
 #include <metal_simdgroup_matrix>
 using namespace metal;
 
+METAL_FUNC half safe_half(float x) {
+    return half(isnan(x) ? 0.0f : clamp(x, -65504.0f, 65504.0f));
+}
+
+METAL_FUNC half4 safe_half4(float4 x) {
+    return half4(select(clamp(x, -65504.0f, 65504.0f), float4(0.0f), isnan(x)));
+}
+
+METAL_FUNC float4 safe_f4(half4 x) {
+    float4 v = float4(x);
+    return select(clamp(v, -65504.0f, 65504.0f), float4(0.0f), isnan(v));
+}
+
 struct RopeShape {
     uint rows;
     uint row_start;
@@ -101,7 +114,8 @@ kernel void fbt_moe_swiglu(
     const float gate = float(gate_up[base + column]);
     const float e = exp(-abs(gate));
     const float sigmoid = gate >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e);
-    activation[gid] = half(gate * sigmoid * float(gate_up[base + p.expert_width + column]));
+    const float prod = gate * sigmoid * float(gate_up[base + p.expert_width + column]);
+    activation[gid] = half(isfinite(prod) ? clamp(prod, -65504.0f, 65504.0f) : 0.0f);
 }
 
 kernel void fbt_moe_ungroup_residual(
@@ -336,7 +350,7 @@ kernel void fbt_moe_rms(
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (uint column = tid; column < p.width; column += 128)
-        output[base + column] = half(
+        output[base + column] = safe_half(
             float(input[base + column]) * scale * float(weight[column]));
 }
 
@@ -396,7 +410,7 @@ kernel void fbt_moe_residual(
     uint gid [[thread_position_in_grid]]) {
     const ulong elements = ulong(p.rows) * p.width;
     if (gid >= elements) return;
-    output[gid] = half(float(input[gid]) + float(branch[gid]));
+    output[gid] = safe_half(float(input[gid]) + float(branch[gid]));
 }
 
 struct MhcShape {
@@ -680,7 +694,7 @@ kernel void fbt_mhc_mix_rms(
         #pragma unroll
         for (uint stream = 0; stream < 4; ++stream)
             value = fma(a[stream], float(streams[stream_base + stream * p.width + column]), value);
-        const half rounded = half(value);
+        const half rounded = safe_half(value);
         values[item] = float(rounded);
         squared = fma(values[item], values[item], squared);
     }
@@ -696,7 +710,7 @@ kernel void fbt_mhc_mix_rms(
     #pragma unroll
     for (uint item = 0; item < 4; ++item) {
         const uint column = tid + item * 128;
-        normalized[output_base + column] = half(values[item] * norm_scale * float(weight[column]));
+        normalized[output_base + column] = safe_half(values[item] * norm_scale * float(weight[column]));
     }
 }
 
@@ -721,7 +735,7 @@ kernel void fbt_mhc_update(
             coefficient[4 + stream * 4 + source],
             float(streams[state_base + source * p.width + column]),
             value);
-    output[gid] = half(value);
+    output[gid] = safe_half(value);
 }
 
 METAL_FUNC void mhc_transport(
@@ -729,12 +743,12 @@ METAL_FUNC void mhc_transport(
     device half* output, ulong base, uint width) {
     float4 source[4];
     for (uint s = 0; s < 4; ++s)
-        source[s] = float4(*reinterpret_cast<device const half4*>(streams + base + s * width));
+        source[s] = safe_f4(*reinterpret_cast<device const half4*>(streams + base + s * width));
     for (uint destination = 0; destination < 4; ++destination) {
         float4 value = a[20 + destination] * branch;
         for (uint s = 0; s < 4; ++s)
             value = fma(a[4 + destination * 4 + s], source[s], value);
-        *reinterpret_cast<device half4*>(output + base + destination * width) = half4(value);
+        *reinterpret_cast<device half4*>(output + base + destination * width) = safe_half4(value);
     }
 }
 
@@ -752,7 +766,7 @@ kernel void fbt_mhc_update_rows(
     const uint column = gid % (p.width / 4) * 4;
     const ulong base = ulong(row) * 4 * p.width + column;
     const device float* a = coefficients + ulong(row) * 24;
-    const float4 b = float4(*reinterpret_cast<device const half4*>(
+    const float4 b = safe_f4(*reinterpret_cast<device const half4*>(
         branch + ulong(row) * p.width + column));
     mhc_transport(streams, b, a, output, base, p.width);
 }
@@ -774,14 +788,14 @@ kernel void combine_mhc(
     const uint row = gid / (p.width / 4);
     const uint column = gid % (p.width / 4) * 4;
     const ulong destination = ulong(row) * p.width + column;
-    float4 value = float4(*reinterpret_cast<device const half4*>(shared + destination));
+    float4 value = safe_f4(*reinterpret_cast<device const half4*>(shared + destination));
     for (uint route = 0; route < 3; ++route) {
         const ulong assignment = ulong(row) * 3 + route;
         const ulong source = ulong(packed_rows[assignment]) * p.width + column;
         value = fma(float4(float(route_weights[assignment])),
-            float4(*reinterpret_cast<device const half4*>(routed + source)), value);
+            safe_f4(*reinterpret_cast<device const half4*>(routed + source)), value);
     }
-    volatile half4 rounded = half4(value);
+    volatile half4 rounded = safe_half4(value);
     *reinterpret_cast<device half4*>(branch + destination) = rounded;
     mhc_transport(streams, float4(rounded), coefficients + ulong(row) * 24,
         output, ulong(row) * 4 * p.width + column, p.width);
@@ -809,7 +823,7 @@ kernel void fbt_mhc_mean_rms(
         #pragma unroll
         for (uint stream = 0; stream < 4; ++stream)
             value += 0.25f * float(streams[stream_base + stream * p.width + column]);
-        const half rounded = half(value);
+        const half rounded = safe_half(value);
         values[item] = float(rounded);
         squared = fma(values[item], values[item], squared);
     }
@@ -825,7 +839,7 @@ kernel void fbt_mhc_mean_rms(
     #pragma unroll
     for (uint item = 0; item < 4; ++item) {
         const uint column = tid + item * 128;
-        normalized[output_base + column] = half(values[item] * norm_scale * float(weight[column]));
+        normalized[output_base + column] = safe_half(values[item] * norm_scale * float(weight[column]));
     }
 }
 
@@ -962,4 +976,12 @@ kernel void fbt_moe_feedback_fuse_rms(
         output[base + column] = half(values[item]);
         normalized[base + column] = half(values[item] * scale * float(weight[column]));
     }
+}
+
+kernel void fbt_copy_u4(
+    device const uint4* src [[buffer(0)]],
+    device uint4* dst [[buffer(1)]],
+    constant uint& count4 [[buffer(2)]],
+    uint tid [[thread_position_in_grid]]) {
+    if (tid < count4) dst[tid] = src[tid];
 }

@@ -55,7 +55,8 @@ def fingerprint() -> dict[str, object]:
     nvcc = CUDA_TOOLKIT_ROOT / "bin/nvcc"
     if not nvcc.is_file():
         raise RuntimeError(
-            f"CUDA Toolkit {CUDA_TOOLKIT_VERSION} is not installed; run the setup command"
+            f"CUDA Toolkit {CUDA_TOOLKIT_VERSION} is not installed; "
+            "run the setup command"
         )
     return {
         "platform": platform.platform(),

@@ -1,0 +1,43 @@
+id: no-metal-tid0
+valid:
+  - 'void k(uint tid) { if (tid >= n) return; }'
+invalid:
+  - 'void k(uint tid) { if (tid != 0) return; }'
+  - 'void k(uint tid) { if (tid > 0) return; }'
+---
+id: no-metal-cap4
+valid:
+  - 'void k() { float axis_candidates[16]; }'
+invalid:
+  - 'void k() { int x = PROCEDURAL_COUNT; }'
+  - 'void k() { float axis_candidates[4]; }'
+  - 'void k() { float priorities[4]; }'
+---
+id: no-turbo-cap4
+valid:
+  - 'fn ok(candidates: usize) -> bool { candidates > 0 }'
+invalid:
+  - 'fn bad(candidates: usize) -> bool { candidates > 4 }'
+  - 'fn bad(candidates: usize) -> bool { 4 < candidates }'
+  - 'const CANDIDATES: usize = 4;'
+  - 'fn bad(n: usize) -> bool { (1..=4).contains(&n) }'
+---
+id: no-turbo-region8
+valid:
+  - 'fn ok(r: usize) -> bool { r >= 2 }'
+invalid:
+  - 'fn bad(r: usize) -> bool { (2..=8).contains(&r) }'
+---
+id: no-metal-reject
+valid:
+  - 'fn ok(arms: usize) -> bool { arms > 0 }'
+invalid:
+  - 'fn bad(arms: usize) -> bool { arms != 1 }'
+  - 'fn bad(cfg: &Cfg) -> bool { cfg.manifold.is_some() }'
+  - 'fn bad(r: Rescalarize) -> bool { r != Rescalarize::OnRestart }'
+---
+id: no-cuda-gate
+valid:
+  - '#[cfg(feature = "cuda-device")] fn f() {}'
+invalid:
+  - '#[cfg(not(feature = "cuda-device"))] fn f() {}'

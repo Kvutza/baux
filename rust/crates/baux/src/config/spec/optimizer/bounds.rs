@@ -2,13 +2,12 @@ use super::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[deser(default, deny_unknown_fields, rename_all = "kebab-case")]
-/// Dimensionless radius bounds and optional tensor scaling geometry.
+/// Dimensionless radius bounds.
 /// A radius multiplies block proposal scales; it is not a full-vector norm.
 pub struct TrustRegionBounds {
     pub initial: f64,
     pub min: f64,
     pub max: f64,
-    pub shape: Option<TrustRegionShape>,
 }
 
 impl Default for TrustRegionBounds {
@@ -18,7 +17,6 @@ impl Default for TrustRegionBounds {
             initial: length.length_init,
             min: length.length_min,
             max: length.length_max,
-            shape: None,
         }
     }
 }

@@ -225,7 +225,8 @@ impl Fixture {
     // use all raw keys. Summing heads or keys first would instead give PISA-1.
     fn score(&self, query: &[f32], node: u32, level: u32) -> f32 {
         let mut grouped = 0.0;
-        for head in query.chunks_exact(WIDTH as usize) {
+        let (heads, _) = query.as_chunks::<{ WIDTH as usize }>();
+        for head in heads {
             let mut logits = [0.0f32; BLOCK as usize];
             let count = if level == 0 { BLOCK } else { 2 };
             for index in 0..count {
@@ -235,7 +236,7 @@ impl Fixture {
                 } else {
                     let child_level = level - 1;
                     let offset =
-                        2 * self.layout.leaves() - (2 * self.layout.leaves() >> child_level);
+                        2 * self.layout.leaves() - ((2 * self.layout.leaves()) >> child_level);
                     let first = ((offset + 2 * node + index) * WIDTH) as usize;
                     &self.tree[first..first + WIDTH as usize]
                 };
@@ -271,15 +272,11 @@ impl Fixture {
         let current = position / BLOCK;
         let forced = [0, current.saturating_sub(1), current];
         let query: Vec<f32> = query.iter().copied().map(half).collect();
+        let (heads, _) = query.as_chunks::<{ WIDTH as usize }>();
         let route: Vec<f32> = (0..WIDTH as usize)
-            .map(|dim| {
-                query
-                    .chunks_exact(WIDTH as usize)
-                    .map(|head| head[dim])
-                    .sum()
-            })
+            .map(|dim| heads.iter().map(|head| head[dim]).sum())
             .collect();
-        let mut candidates = std::array::from_fn::<_, 16, _>(|slot| slot as u32);
+        let mut candidates = core::array::from_fn::<_, 16, _>(|slot| slot as u32);
         let mut chosen = [u32::MAX; SELECTED as usize];
         for level in (0..=self.layout.levels() - 4).rev() {
             let mut scores = [f32::NEG_INFINITY; 16];
@@ -295,7 +292,8 @@ impl Fixture {
                     scores[slot] = if full {
                         self.score(&query, node, level)
                     } else {
-                        let offset = 2 * self.layout.leaves() - (2 * self.layout.leaves() >> level);
+                        let offset =
+                            2 * self.layout.leaves() - ((2 * self.layout.leaves()) >> level);
                         let first = ((offset + node) * WIDTH) as usize;
                         route
                             .iter()

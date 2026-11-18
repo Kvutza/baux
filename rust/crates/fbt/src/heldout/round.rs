@@ -208,24 +208,25 @@ pub(super) fn execute_round(
         record["kernel_check"]["complete_round_seconds"] =
             baux::artifact::json::json!(start.elapsed().as_secs_f64());
     }
-    if let Some(validation_dataset) = context.control.validation {
-        if (step + 1) % context.control.validation_interval == 0 || step + 1 == context.rounds {
-            let base = search.base_buffer();
-            let calls = context.initial_calls
-                + (step + 1)
-                    * if context.control.paired_objective {
-                        2
-                    } else {
-                        1
-                    };
-            validation.push(context.heldout.observe(
-                validation_dataset,
-                context.weights.row(&base)?,
-                step + 1,
-                calls,
-                context.learning_start,
-            )?);
-        }
+    if let Some(validation_dataset) = context.control.validation
+        && ((step + 1).is_multiple_of(context.control.validation_interval)
+            || step + 1 == context.rounds)
+    {
+        let base = search.base_buffer();
+        let calls = context.initial_calls
+            + (step + 1)
+                * if context.control.paired_objective {
+                    2
+                } else {
+                    1
+                };
+        validation.push(context.heldout.observe(
+            validation_dataset,
+            context.weights.row(&base)?,
+            step + 1,
+            calls,
+            context.learning_start,
+        )?);
     }
     Ok(())
 }
@@ -268,6 +269,7 @@ struct PreparedRound {
     ask_seconds: f64,
     initializing: bool,
 }
+#[allow(clippy::too_many_arguments)]
 fn prepare_round(
     runtime: &Runtime,
     pipelines: &Pipelines,
@@ -371,16 +373,14 @@ struct Measurement {
     codelength_bits: f64,
     bits_per_token: f64,
     scores: [f32; 2],
-    incumbent_value: f32,
-    incumbent_variance: f32,
     optimizer_value: f32,
     optimizer_variance: f32,
-    improvement: f32,
     improvement_variance: f32,
     incumbent_scores: Option<[f32; 2]>,
     response: Option<PairedStats>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn measure_round(
     command: &CommandBufferRef,
     incumbent_command: Option<&CommandBufferRef>,
@@ -399,64 +399,48 @@ fn measure_round(
     let variance = candidate_objective.variance;
     let scores = candidate_objective.sequence_nlls;
     let incumbent_value = search.best()?;
-    let incumbent_variance = search.best_variance()?;
-    let (
-        optimizer_value,
-        optimizer_variance,
-        improvement,
-        improvement_variance,
-        incumbent_scores,
-        response,
-    ) = if control.paired_objective {
-        let incumbent_command =
-            incumbent_command.ok_or("paired objective did not encode its incumbent")?;
-        let incumbent_gpu_seconds = complete_committed(incumbent_command)?;
-        gpu_seconds = match (candidate_interval, gpu_interval(incumbent_command)) {
-            (Some(candidate), Some(incumbent)) => {
-                candidate.1.max(incumbent.1) - candidate.0.min(incumbent.0)
-            }
-            _ => gpu_seconds + incumbent_gpu_seconds,
+    let (optimizer_value, optimizer_variance, improvement_variance, incumbent_scores, response) =
+        if control.paired_objective {
+            let incumbent_command =
+                incumbent_command.ok_or("paired objective did not encode its incumbent")?;
+            let incumbent_gpu_seconds = complete_committed(incumbent_command)?;
+            gpu_seconds = match (candidate_interval, gpu_interval(incumbent_command)) {
+                (Some(candidate), Some(incumbent)) => {
+                    candidate.1.max(incumbent.1) - candidate.0.min(incumbent.0)
+                }
+                _ => gpu_seconds + incumbent_gpu_seconds,
+            };
+            let (_, paired_buffers, _) = paired_scorer
+                .as_ref()
+                .ok_or("paired objective scorer is unavailable")?;
+            let incumbent_objective = sequence_objective(paired_buffers)?;
+            let incumbent_scores = incumbent_objective.sequence_nlls;
+            let response = paired_improvement(&candidate_objective, &incumbent_objective);
+            (
+                incumbent_value + response.mean,
+                response.variance,
+                response.variance,
+                Some(incumbent_scores),
+                Some(response),
+            )
+        } else if let Some(anchors) = &frozen_anchors {
+            let batch = dataset
+                .map(|dataset| step % dataset.batches())
+                .ok_or("frozen objective reference lost its dataset")?;
+            let anchor = anchors
+                .get(batch as usize)
+                .ok_or("frozen objective reference lost its batch")?;
+            let response = paired_improvement(&candidate_objective, anchor);
+            (
+                response.mean,
+                response.variance,
+                response.variance,
+                Some(anchor.sequence_nlls),
+                Some(response),
+            )
+        } else {
+            (value, variance, variance, None, None)
         };
-        let (_, paired_buffers, _) = paired_scorer
-            .as_ref()
-            .ok_or("paired objective scorer is unavailable")?;
-        let incumbent_objective = sequence_objective(paired_buffers)?;
-        let incumbent_scores = incumbent_objective.sequence_nlls;
-        let response = paired_improvement(&candidate_objective, &incumbent_objective);
-        (
-            incumbent_value + response.mean,
-            response.variance,
-            response.mean,
-            response.variance,
-            Some(incumbent_scores),
-            Some(response),
-        )
-    } else if let Some(anchors) = &frozen_anchors {
-        let batch = dataset
-            .map(|dataset| step % dataset.batches())
-            .ok_or("frozen objective reference lost its dataset")?;
-        let anchor = anchors
-            .get(batch as usize)
-            .ok_or("frozen objective reference lost its batch")?;
-        let response = paired_improvement(&candidate_objective, anchor);
-        (
-            response.mean,
-            response.variance,
-            response.mean,
-            response.variance,
-            Some(anchor.sequence_nlls),
-            Some(response),
-        )
-    } else {
-        (
-            value,
-            variance,
-            value - incumbent_value,
-            variance,
-            None,
-            None,
-        )
-    };
     Ok(Measurement {
         gpu_seconds,
         value,
@@ -465,11 +449,8 @@ fn measure_round(
         codelength_bits: candidate_objective.codelength_bits,
         bits_per_token: candidate_objective.bits_per_token,
         scores,
-        incumbent_value,
-        incumbent_variance,
         optimizer_value,
         optimizer_variance,
-        improvement,
         improvement_variance,
         incumbent_scores,
         response,

@@ -1,1 +1,1 @@
-from baux.turbo.optimizer_fixtures.catalog import *  # noqa: F403
+from baux._fixtures.catalog import *  # noqa: F403

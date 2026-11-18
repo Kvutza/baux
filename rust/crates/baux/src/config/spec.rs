@@ -58,8 +58,8 @@ impl ExperimentSpec {
             config: &'a RunConfig,
         }
         let mut config = self.compile()?;
-        if let Some(generation) = &mut config.generation {
-            generation.resolve(parent)?;
+        if let Some(generation) = config.generation.take() {
+            config.generation = Some(generation.resolve(parent)?);
         }
         baux::artifact::toml::pretty_string(&Request {
             version: 1,

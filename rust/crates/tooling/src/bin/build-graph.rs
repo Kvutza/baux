@@ -74,7 +74,7 @@ fn run(options: Options) -> Result<(), String> {
         &["metadata", "--no-deps", "--offline", "--format-version=1"],
     )?;
     let mut metadata: Metadata =
-        baux::artifact::json::from_str(&output).map_err(|e| e.to_string())?;
+        baux_artifact::json::from_str(&output).map_err(|e| e.to_string())?;
     metadata.packages.sort_by(|a, b| a.name.cmp(&b.name));
     let generated = render(&metadata)?;
     let path = metadata.workspace_root.join("admin/targets.bzl");
@@ -192,7 +192,7 @@ fn render(metadata: &Metadata) -> Result<String, String> {
                 .iter()
                 .any(|kind| kind == "bin" || kind == "example")
             {
-                program(&mut output, package, target, directory)?;
+                program(&mut output, metadata, package, target, directory)?;
             }
         }
         output.push_str("]\n\n");
@@ -211,6 +211,7 @@ fn render(metadata: &Metadata) -> Result<String, String> {
 
 fn program(
     output: &mut String,
+    metadata: &Metadata,
     package: &Package,
     target: &Target,
     directory: &Path,
@@ -225,22 +226,28 @@ fn program(
         .map_err(|e| e.to_string())?
         .to_string_lossy();
     let defaults = default_deps(package);
+    let crates_root = metadata.workspace_root.join("rust/crates");
     let local = package
         .dependencies
         .iter()
         .filter(|dep| dep.kind.is_none() && dep_enabled(dep, &defaults))
-        .filter_map(|dep| dep.path.as_ref()?.file_name()?.to_str().map(str::to_owned))
+        .filter_map(|dep| {
+            dep.path
+                .as_ref()?
+                .strip_prefix(&crates_root)
+                .ok()
+                .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+        })
         .chain(
             package
                 .targets
                 .iter()
                 .filter(|target| target.kind.iter().any(|kind| kind == "lib"))
-                .map(|_| {
+                .filter_map(|_| {
                     directory
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .into_owned()
+                        .strip_prefix(&crates_root)
+                        .ok()
+                        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
                 }),
         )
         .collect::<BTreeSet<_>>()

@@ -46,7 +46,7 @@ pub const CMD_SNAP: u64 = 4;
 pub const CMD_TRAJ: u64 = 5;
 
 #[inline]
-pub fn store_slot(ptr: *mut u64, val: u64) {
+fn store_slot(ptr: *mut u64, val: u64) {
     // SAFETY: `ptr` points to an 8-byte aligned u64 slot inside page 0 of the
     // page-aligned `mmap`, valid for the lifetime of the slab.
     unsafe { core::sync::atomic::AtomicU64::from_ptr(ptr) }
@@ -54,7 +54,7 @@ pub fn store_slot(ptr: *mut u64, val: u64) {
 }
 
 #[inline]
-pub fn load_slot(ptr: *const u64) -> u64 {
+fn load_slot(ptr: *const u64) -> u64 {
     // SAFETY: `ptr` points to an 8-byte aligned u64 slot inside page 0.
     unsafe { core::sync::atomic::AtomicU64::from_ptr(ptr.cast_mut()) }
         .load(core::sync::atomic::Ordering::Acquire)
@@ -357,24 +357,6 @@ impl ShmSlab {
         }
         core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
         Ok(count)
-    }
-
-    /// Copy raw `f32` candidate weights directly into the mapped candidate
-    /// region.
-    pub fn write_f32(&mut self, batch: &[f32], count: usize) -> Result<(), String> {
-        let elems = count * self.num_dim;
-        if count == 0 || count > self.max_batch || batch.len() != elems {
-            return Err("invalid batch shape in ShmSlab::write_f32".into());
-        }
-        let dst = unsafe {
-            core::slice::from_raw_parts_mut(
-                self.mmap.as_mut_ptr().add(self.cand_off).cast::<f32>(),
-                elems,
-            )
-        };
-        dst.copy_from_slice(batch);
-        core::sync::atomic::fence(core::sync::atomic::Ordering::Release);
-        Ok(())
     }
 
     /// Copy raw `f64` candidate weights directly into the mapped candidate

@@ -95,6 +95,7 @@ pub(super) fn objective_fused(
     objective_trace(command, pipelines, tensorops, pisa1, buffers, weights, None)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_proposals(
     command: &CommandBufferRef,
     pipelines: &Pipelines,
@@ -108,7 +109,11 @@ pub(super) fn encode_proposals(
     trace: Option<&ScorerStageTrace>,
 ) -> Result<(), String> {
     let invalid_align = !weights.architecture.is_hnet() && rows % 128 != 0;
-    if rows == 0 || rows > ROWS || (cache.is_none() && rows % CONTEXT != 0) || invalid_align {
+    if rows == 0
+        || rows > ROWS
+        || (cache.is_none() && !rows.is_multiple_of(CONTEXT))
+        || invalid_align
+    {
         return Err(format!("invalid active scorer row count {rows}"));
     }
     if weights.architecture.is_hnet() {
@@ -134,6 +139,7 @@ pub(super) fn encode_proposals(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn encode_hidden(
     command: &CommandBufferRef,
     pipelines: &Pipelines,
@@ -147,7 +153,11 @@ pub(super) fn encode_hidden(
     trace: Option<&ScorerStageTrace>,
 ) -> Result<(), String> {
     let invalid_align = !weights.architecture.is_hnet() && rows % 128 != 0;
-    if rows == 0 || rows > ROWS || (cache.is_none() && rows % CONTEXT != 0) || invalid_align {
+    if rows == 0
+        || rows > ROWS
+        || (cache.is_none() && !rows.is_multiple_of(CONTEXT))
+        || invalid_align
+    {
         return Err(format!("invalid active scorer row count {rows}"));
     }
     if weights.architecture.is_hnet() {
@@ -173,6 +183,7 @@ pub(super) fn encode_hidden(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn suffix_proposals(
     command: &CommandBufferRef,
     pipelines: &Pipelines,
@@ -212,6 +223,7 @@ pub(super) fn suffix_proposals(
 }
 
 /// Chunk-local activations with absolute token positions and persistent KV.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn context_chunk(
     command: &CommandBufferRef,
     pipelines: &Pipelines,
@@ -257,6 +269,7 @@ pub(super) fn context_chunk(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn profile_chunk(
     command: &CommandBufferRef,
     runtime: &Runtime,
@@ -629,8 +642,13 @@ impl Scorer<'_> {
             if self.cache_only && step.execution as usize + 1 == steps.len() {
                 self.start_stage("mhc_attention_input")?;
                 let normalized = self.activations(&self.buffers.normalized);
-                self.block()?
-                    .stage_attention(self.active_encoder(), step.layer, normalized.out())
+                self.hyper()
+                    .prepare(
+                        self.active_encoder(),
+                        step.layer,
+                        crate::nn::hyper::Site::Attention,
+                        normalized.out(),
+                    )
                     .discard();
                 self.attention(step.layer, step.execution)?;
                 return Ok(());
@@ -643,12 +661,11 @@ impl Scorer<'_> {
             if !self.weights.architecture.is_multistream()
                 && step.layer + 1 == MODEL_LAYERS
                 && step.pass + 1 < FEEDBACK_PASSES
+                && self.feedback == crate::config::FeedbackTransition::ProjectedSigmoid
             {
-                if self.feedback == crate::config::FeedbackTransition::ProjectedSigmoid {
-                    self.start_stage("feedback")?;
-                    self.feedback(input)?;
-                    input = &self.buffers.feedback;
-                }
+                self.start_stage("feedback")?;
+                self.feedback(input)?;
+                input = &self.buffers.feedback;
             }
         }
         if self.weights.architecture.is_multistream() {
@@ -684,7 +701,7 @@ impl Scorer<'_> {
         Err("training replay target is outside the recurrent core".into())
     }
 
-    fn prepare_gateup(&self) -> Result<(), String> {
+    pub(super) fn prepare_gateup(&self) -> Result<(), String> {
         let fine = &self.pipelines.fine_grained;
         if !fine.int8_gate()
             || (self.row_start > 0 && self.buffers.quantized_gateup.get().is_some())

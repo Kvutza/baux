@@ -1,4 +1,4 @@
-"""Compare original and final Metal BO checkpoints after training, on its TRAIN corpus."""
+"""Compare original and final Metal BO checkpoints on the TRAIN corpus."""
 
 import gc
 import hashlib

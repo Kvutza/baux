@@ -1,0 +1,24 @@
+# Immutable upstream provenance for Muon optimizer reference implementation.
+
+[repository]
+url = "https://github.com/KellerJordan/Muon.git"
+revision = "f98f1cacc0263b04290753e32be8d498c1efc806"
+tree = "4ea5cd8ab6ebd56a18536f06453619efcd636da0"
+subject = "Merge pull request #67 from ShizukaKuze/master"
+committed_at = "2026-05-24T11:39:02-07:00"
+
+[archive]
+archive_blake3 = "822b71ec7ac0b01d1a3077e83120dd4d59a310b79bececbd06f4b05861b6b6d8"
+archive_bytes = 30720
+
+[merkle]
+cache_relpath = ".cache/baux/upstream/Muon"
+merkle_root_blake3 = "31a39c7b373dde4b8f09b904356608a3b4df2d0442012b97102d318926d945b0"
+file_count = 5
+total_bytes = 19429
+
+[input_paths]
+muon = "muon.py"
+
+[inputs]
+muon = "6bf4722f9405d50e7ff5ef30f981a22f0e95e004e5a907178157c8580d4c31b3"

@@ -6,18 +6,43 @@ pub(crate) mod row_storage;
 
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub use crate::disk_bpann::DiskBpannEnnBackend;
+pub use crate::layout::EnnStorage;
 pub use crate::scratch::ImLog;
 pub use in_memory::InMemoryEnnBackend;
 pub(crate) use row_storage::TrainRows;
 
-use deser::{Deserialize, Serialize};
 use ndarray::{Array1, Array2, ArrayView2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::error::ENNError;
-use crate::index::IndexDriver;
+use crate::knn::driver::IndexDriver;
 
+pub(crate) fn persist_bounds(work_dir: &Path, bounds: &Array2<f64>) -> Result<(), ENNError> {
+    let path = work_dir.join("metadata.json");
+    if !path.exists() {
+        return Ok(());
+    }
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+    let updated = crate::y_bounds::patch_metadata(&text, bounds)?;
+    std::fs::write(path, updated).map_err(|e| ENNError::InvalidParameter(e.to_string()))
+}
+
+pub(crate) fn load_bounds(
+    work_dir: &Path,
+    metrics: usize,
+) -> Result<Option<Array2<f64>>, ENNError> {
+    let path = work_dir.join("metadata.json");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text =
+        std::fs::read_to_string(path).map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+    crate::y_bounds::parse_metadata(&text, metrics)
+}
+
+#[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
 #[inline]
 pub(crate) fn disk_unavailable() -> ENNError {
     #[cfg(target_arch = "wasm32")]
@@ -32,18 +57,6 @@ pub(crate) fn disk_unavailable() -> ENNError {
             "Disk storage requires the disk-bpann feature; use InMemory storage".into(),
         )
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[deser(rename_all = "snake_case")]
-pub enum EnnStorage {
-    InMemory,
-    Disk,
-}
-
-impl EnnStorage {
-    #[allow(non_upper_case_globals)]
-    pub const Memory: Self = Self::InMemory;
 }
 
 #[derive(Clone)]
@@ -212,6 +225,14 @@ impl EnnBackend {
     pub fn index_stale(&self) -> bool {
         match self {
             Self::InMemory(b) => b.index_stale(),
+            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+            Self::Disk(b) => b.index_stale(),
+        }
+    }
+
+    pub fn needs_sync(&self, scale_x: bool, x_scale: &Array1<f64>) -> bool {
+        match self {
+            Self::InMemory(b) => b.needs_sync(scale_x, x_scale),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
             Self::Disk(b) => b.index_stale(),
         }

@@ -1,3 +1,4 @@
+use super::exact_backend::{pad_k, unpack_search};
 use super::*;
 use ndarray::array;
 
@@ -78,10 +79,7 @@ fn cached_search() {
         Err(error) if metal_unavailable(&error.to_string()) => return,
         Err(error) => panic!("{error}"),
     });
-    auto.decisions
-        .write()
-        .unwrap()
-        .insert((auto.bucket(1), 2, 2), true);
+    auto.decisions.write().unwrap().insert(auto.key(1, 2), true);
     let query = array![[0.1]];
     assert_eq!(
         auto.search(&query.view(), 2, 2).unwrap(),
@@ -227,6 +225,102 @@ fn metal_index() {
     check_backend(device);
 }
 
+#[cfg(all(target_os = "macos", feature = "metal"))]
+#[test]
+fn dev_posterior() {
+    use metal::foreign_types::ForeignType;
+    let Ok(rt) = crate::apple_gpu::Runtime::shared() else {
+        return;
+    };
+    let train = Array2::from_shape_fn((16, 3), |(r, c)| ((r * 3 + c) as f64) / 32.0);
+    let idx = MetalIndex::new(3, &train.view()).unwrap();
+    let q_f32: Vec<f32> = vec![0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.125, 0.25, 0.375];
+    let q_buf = rt.buffer_with(&q_f32);
+    let mut y = Vec::with_capacity(32);
+    for r in 0..16 {
+        let x0 = train[[r, 0]] as f32;
+        let x1 = train[[r, 1]] as f32;
+        y.push(x0.sin());
+        y.push(x1.cos());
+    }
+    let var = vec![0.01f32; 32];
+    let scales = vec![0.4f32, 0.6f32];
+    let exact = KnnBackend::new(3, IndexDriver::Exact, &train.view()).unwrap();
+    let q_arr =
+        Array2::from_shape_vec((3, 3), q_f32.iter().map(|&v| f64::from(v)).collect()).unwrap();
+
+    for (noise, use_var, skip) in [(false, false, 0usize), (true, true, 0), (true, true, 1)] {
+        let ink = 3 + skip;
+        let (d_arr, i_arr) = exact.search(&q_arr.view(), ink, ink).unwrap();
+        let d_flat: Vec<f32> = d_arr.iter().map(|&v| v as f32).collect();
+        let i_flat: Vec<u32> = i_arr.iter().map(|&v| v as u32).collect();
+        let v_opt = use_var.then_some(var.as_slice());
+        let post = unsafe {
+            idx.device_posterior(
+                q_buf.as_ptr() as u64,
+                0,
+                3,
+                &y,
+                v_opt,
+                &scales,
+                3,
+                skip,
+                0.7,
+                0.13,
+                noise,
+            )
+            .unwrap()
+        };
+        let cpu_ref = crate::webgpu::cpu_posterior(
+            crate::webgpu::PosteriorKernelSpec {
+                queries: 3,
+                n: 16,
+                metrics: 2,
+                input_k: 3 + skip,
+                k: 3,
+                skip,
+                epistemic_scale: 0.7,
+                aleatoric_scale: 0.13,
+                epsilon: 1.0e-9,
+                observation_noise: noise,
+            },
+            &d_flat[..3 * (3 + skip)],
+            &i_flat[..3 * (3 + skip)],
+            &y,
+            v_opt,
+            &scales,
+        )
+        .unwrap();
+        let got_m = crate::apple_gpu::buffer_slice::<f32>(&post.means, 6).unwrap();
+        let got_se = crate::apple_gpu::buffer_slice::<f32>(&post.errors, 6).unwrap();
+        for i in 0..6 {
+            assert!(
+                (got_m[i] - cpu_ref.means[i]).abs() < 1.0e-5,
+                "mean[{i}] got={} want={}",
+                got_m[i],
+                cpu_ref.means[i]
+            );
+            assert!(
+                (got_se[i] - cpu_ref.errors[i]).abs() < 1.0e-5,
+                "se[{i}] got={} want={}",
+                got_se[i],
+                cpu_ref.errors[i]
+            );
+        }
+        let draw_buf = post.draw(&[41, 43]).unwrap();
+        let got_d = crate::apple_gpu::buffer_slice::<f32>(&draw_buf, 12).unwrap();
+        let want_d = cpu_ref.draw(&[41, 43]).unwrap();
+        for i in 0..12 {
+            assert!(
+                (got_d[i] - want_d[i]).abs() < 1.0e-5,
+                "draw[{i}] got={} want={}",
+                got_d[i],
+                want_d[i]
+            );
+        }
+    }
+}
+
 #[test]
 fn cuvs_driver() {
     assert!(IndexDriver::Cuda.is_cuda());
@@ -284,4 +378,14 @@ fn cow_isolation() {
     // Search query on base does NOT find key 3 (it only has keys 0, 1, 2)
     let (_, i_base) = base.search(&query.view(), 1, 1).unwrap();
     assert_ne!(i_base[[0, 0]], 3);
+}
+
+#[test]
+fn backend_probe() {
+    crate::capability::Backend::Cpu.probe().unwrap();
+    for &backend in crate::capability::backends() {
+        if !backend.compiled() {
+            assert!(backend.probe().is_err());
+        }
+    }
 }

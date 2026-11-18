@@ -2,7 +2,7 @@ import baux
 import numpy as np
 import pytest
 from baux.benchmarks import DoubleAckley
-from baux.turbo.config import MorboTrustRegion, MultiObjectiveConfig, turbo_one
+from baux.config import MorboTrustRegion, MultiObjectiveConfig, turbo_one
 
 
 @pytest.mark.slow
@@ -26,5 +26,6 @@ def test_001():
         y_obs = objective(x_arms)
         state, _ = baux.tell(state, batch, y_obs)
         print(
-            f"Iteration {iteration}: x_arms shape = {x_arms.shape}, y_obs shape = {y_obs.shape}"
+            f"Iteration {iteration}: x_arms shape = {x_arms.shape}, "
+            f"y_obs shape = {y_obs.shape}"
         )

@@ -6,16 +6,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use metal::objc::{
     __send_message as send_message,
-    runtime::{BOOL, Class, Object, Sel, YES},
+    runtime::{BOOL, Object, Sel, YES},
 };
-use metal::{
-    Buffer, BufferRef, CommandBufferRef, CommandQueue, ComputeCommandEncoderRef,
-    ComputePipelineState, Device, Function, FunctionRef, Library,
-};
+use metal::{Buffer, CommandQueue, ComputePipelineState, Device, Function, FunctionRef, Library};
 
 mod archive;
-#[allow(unused_imports)]
+mod encode;
 pub use archive::*;
+pub use encode::*;
 
 static RUNTIME: OnceLock<Result<Arc<Runtime>, String>> = OnceLock::new();
 
@@ -38,148 +36,60 @@ pub fn device_info() -> Result<DeviceInfo, String> {
     Runtime::shared().map(|runtime| runtime.info().clone())
 }
 
-pub fn thread_group(width: u64) -> metal::MTLSize {
-    metal::MTLSize {
-        width,
-        height: 1,
-        depth: 1,
+#[derive(Debug, Clone)]
+pub struct MetalMemoryInfo {
+    pub name: String,
+    pub has_unified_memory: bool,
+    pub recommended_max_working_set_size: u64,
+    pub current_allocated_size: u64,
+    pub max_buffer_length: u64,
+}
+
+pub fn memory_info() -> Result<MetalMemoryInfo, String> {
+    metal::objc::rc::autoreleasepool(|| {
+        let runtime = Runtime::shared()?;
+        Ok(MetalMemoryInfo {
+            name: runtime.device.name().to_owned(),
+            has_unified_memory: runtime.device.has_unified_memory(),
+            recommended_max_working_set_size: runtime.device.recommended_max_working_set_size(),
+            current_allocated_size: runtime.device.current_allocated_size(),
+            max_buffer_length: runtime.device.max_buffer_length(),
+        })
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum MathMode {
+    Fast,
+    Safe,
+    Precise,
+}
+
+impl MathMode {
+    const fn is_fast(self) -> bool {
+        matches!(self, Self::Fast)
+    }
+
+    const fn tag(self) -> &'static str {
+        match self {
+            Self::Fast => "true",
+            Self::Safe => "safe",
+            Self::Precise => "false",
+        }
     }
 }
 
-pub fn bind_buffers(encoder: &ComputeCommandEncoderRef, buffers: &[(&BufferRef, u64)]) {
-    for (slot, &(buffer, offset)) in buffers.iter().enumerate() {
-        encoder.set_buffer(slot as u64, Some(buffer), offset);
-    }
-}
-
-/// Issue an in-pass execution and memory barrier covering all buffer resources
-/// (`[encoder memoryBarrierWithScope:MTLBarrierScopeBuffers]`).
-pub fn barrier_buffers(encoder: &ComputeCommandEncoderRef) {
-    static BARRIER_SEL: OnceLock<Sel> = OnceLock::new();
-    let sel = BARRIER_SEL.get_or_init(|| Sel::register("memoryBarrierWithScope:"));
-    unsafe {
-        let _ = send_message::<Object, (u64,), ()>(
-            encoder as *const ComputeCommandEncoderRef as *const Object,
-            *sel,
-            (1u64,),
-        );
-    }
-}
-
-pub fn encode_value<T>(encoder: &ComputeCommandEncoderRef, slot: u64, value: &T) {
-    encoder.set_bytes(
-        slot,
-        size_of::<T>() as u64,
-        std::ptr::from_ref(value).cast(),
-    );
-}
-
-pub fn buffer_slice<T: Copy>(buffer: &BufferRef, len: usize) -> Result<&[T], String> {
-    let elem = std::mem::size_of::<T>();
-    if elem == 0 {
-        return Err("zero-sized buffer element type".into());
-    }
-    let cap = (buffer.length() as usize) / elem;
-    if len > cap {
-        return Err(format!("buffer slice length {len} exceeds capacity {cap}"));
-    }
-    if len == 0 {
-        return Ok(&[]);
-    }
-    let ptr = buffer.contents().cast::<T>();
-    if ptr.is_null() {
-        return Err("Metal buffer host pointer is null".into());
-    }
-    Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
-}
-
-#[allow(clippy::mut_from_ref)]
-pub fn slice_mut<T: Copy>(buffer: &BufferRef, len: usize) -> Result<&mut [T], String> {
-    let elem = std::mem::size_of::<T>();
-    if elem == 0 {
-        return Err("zero-sized buffer element type".into());
-    }
-    let cap = (buffer.length() as usize) / elem;
-    if len > cap {
-        return Err(format!(
-            "mutable buffer slice length {len} exceeds capacity {cap}"
-        ));
-    }
-    if len == 0 {
-        return Ok(&mut []);
-    }
-    let ptr = buffer.contents().cast::<T>();
-    if ptr.is_null() {
-        return Err("Metal buffer host pointer is null".into());
-    }
-    Ok(unsafe { std::slice::from_raw_parts_mut(ptr, len) })
-}
-
-pub fn gpu_interval(command: &CommandBufferRef) -> Option<(f64, f64)> {
-    if command.status() != metal::MTLCommandBufferStatus::Completed {
-        return None;
-    }
-    static SELECTORS: OnceLock<[Sel; 2]> = OnceLock::new();
-    let selectors =
-        SELECTORS.get_or_init(|| [Sel::register("GPUStartTime"), Sel::register("GPUEndTime")]);
-    // These public properties are read only after successful completion.
-    let read = |selector| unsafe {
-        send_message::<Object, (), f64>(
-            command as *const CommandBufferRef as *const Object,
-            selector,
-            (),
-        )
-        .ok()
-    };
-    let start = read(selectors[0])?;
-    let end = read(selectors[1])?;
-    (start.is_finite() && end.is_finite() && start > 0.0 && end >= start).then_some((start, end))
-}
-
-pub fn gpu_seconds(command: &CommandBufferRef) -> Option<f64> {
-    gpu_interval(command).map(|(start, end)| end - start)
-}
-
-/// Read the active power-source policy without changing system settings.
-pub fn power_mode() -> Result<bool, String> {
-    let class = Class::get("NSProcessInfo").ok_or("NSProcessInfo unavailable")?;
-    let info =
-        unsafe { send_message::<Class, (), *mut Object>(class, Sel::register("processInfo"), ()) }
-            .map_err(|error| format!("read process info: {error:?}"))?;
-    if info.is_null() {
-        return Err("NSProcessInfo returned nil".into());
-    }
-    let enabled = unsafe {
-        send_message::<Object, (), BOOL>(info, Sel::register("isLowPowerModeEnabled"), ())
-    }
-    .map_err(|error| format!("read Low Power Mode: {error:?}"))?;
-    Ok(enabled == YES)
-}
-
-/// Reject performance comparisons made under the OS energy-saving policy.
-/// Read-only; normal optimization rounds do not call this benchmark guard.
-pub fn require_power() -> Result<(), String> {
-    if power_mode()? {
-        return Err(
-            "Low Power Mode is enabled; turn it off for kernel performance comparisons".into(),
-        );
-    }
-    Ok(())
-}
-
-pub fn trace(stage: &str) {
-    if std::env::var_os("BAUX_METAL_TRACE").is_some() {
-        eprintln!("[baux-metal] {stage}");
-    }
-}
+type LibraryKey = (String, MathMode, Option<u64>);
+type ShaderKey = (String, String);
+type ArchiveBytes = Arc<[u8]>;
 
 pub struct Runtime {
     pub device: Device,
     pub queue: CommandQueue,
     info: DeviceInfo,
-    libraries: Mutex<HashMap<(String, bool, Option<u64>), Library>>,
-    pipelines: Mutex<HashMap<(String, String), (ComputePipelineState, Function)>>,
-    archives: Mutex<HashMap<(String, String), Arc<[u8]>>>,
+    libraries: Mutex<HashMap<LibraryKey, Library>>,
+    pipelines: Mutex<HashMap<ShaderKey, (ComputePipelineState, Function)>>,
+    archives: Mutex<HashMap<ShaderKey, ArchiveBytes>>,
     captured: Mutex<HashSet<(PathBuf, String, String)>>,
     schedules: Mutex<HashMap<u64, usize>>,
 }
@@ -235,7 +145,15 @@ impl Runtime {
         label: &str,
         name: &str,
     ) -> Result<ComputePipelineState, String> {
-        self.compile(source, label, name, true, None, &[])
+        self.compile(
+            source,
+            label,
+            name,
+            MathMode::Fast,
+            None,
+            &[],
+            PipeSpec::default(),
+        )
     }
 
     pub fn precise(
@@ -244,7 +162,25 @@ impl Runtime {
         label: &str,
         name: &str,
     ) -> Result<ComputePipelineState, String> {
-        self.compile(source, label, name, false, None, &[])
+        self.compile(
+            source,
+            label,
+            name,
+            MathMode::Precise,
+            None,
+            &[],
+            PipeSpec::default(),
+        )
+    }
+
+    pub fn precise_spec(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        spec: PipeSpec,
+    ) -> Result<ComputePipelineState, String> {
+        self.compile(source, label, name, MathMode::Precise, None, &[], spec)
     }
 
     pub fn metal4_precise(
@@ -254,7 +190,34 @@ impl Runtime {
         name: &str,
         bool_constants: &[(u64, bool)],
     ) -> Result<ComputePipelineState, String> {
-        self.compile(source, label, name, false, Some(4 << 16), bool_constants)
+        self.compile(
+            source,
+            label,
+            name,
+            MathMode::Precise,
+            Some(4 << 16),
+            bool_constants,
+            PipeSpec::default(),
+        )
+    }
+
+    pub fn metal4_spec(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        bool_constants: &[(u64, bool)],
+        spec: PipeSpec,
+    ) -> Result<ComputePipelineState, String> {
+        self.compile(
+            source,
+            label,
+            name,
+            MathMode::Safe,
+            Some(4 << 16),
+            bool_constants,
+            spec,
+        )
     }
 
     pub fn metal4_pipeline(
@@ -264,17 +227,87 @@ impl Runtime {
         name: &str,
         bool_constants: &[(u64, bool)],
     ) -> Result<ComputePipelineState, String> {
-        self.compile(source, label, name, true, Some(4 << 16), bool_constants)
+        self.compile(
+            source,
+            label,
+            name,
+            MathMode::Fast,
+            Some(4 << 16),
+            bool_constants,
+            PipeSpec::default(),
+        )
     }
 
+    pub fn metal4_fast(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        spec: PipeSpec,
+    ) -> Result<ComputePipelineState, String> {
+        self.compile(
+            source,
+            label,
+            name,
+            MathMode::Fast,
+            Some(4 << 16),
+            &[],
+            spec,
+        )
+    }
+
+    /// Compile a Metal 4 fast-math pipeline and read its compiled binary
+    /// archive register/spill metrics (`gpr_count`, `threadgroup_memory_bytes`,
+    /// `spill_bytes`) in-process.
+    pub fn metal4_audited(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        spec: PipeSpec,
+    ) -> Result<(ComputePipelineState, Option<ArchiveMetrics>), String> {
+        let pipe = self.metal4_fast(source, label, name, spec)?;
+        let digest = baux::artifact::runs::digest(source.as_bytes());
+        let func_tag = format!("{name}:true:Some(262144):{}", spec.tag());
+        let cache_id = archive_key(&self.info.name, &digest, &[&func_tag]);
+        let path = Path::new(".cache/baux/metal-archives").join(format!("{cache_id}.bin"));
+        let metrics = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| archive_metrics(&bytes));
+        Ok((pipe, metrics))
+    }
+
+    /// Compile a Metal 4 IEEE-safe (`MTLMathModeSafe`) pipeline and read its
+    /// compiled binary archive metrics in-process, preserving `NaN`/`Inf`
+    /// comparison and finiteness semantics.
+    pub fn metal4_safe(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        spec: PipeSpec,
+    ) -> Result<(ComputePipelineState, Option<ArchiveMetrics>), String> {
+        let pipe = self.metal4_spec(source, label, name, &[], spec)?;
+        let digest = baux::artifact::runs::digest(source.as_bytes());
+        let func_tag = format!("{name}:safe:Some(262144):{}", spec.tag());
+        let cache_id = archive_key(&self.info.name, &digest, &[&func_tag]);
+        let path = Path::new(".cache/baux/metal-archives").join(format!("{cache_id}.bin"));
+        let metrics = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| archive_metrics(&bytes));
+        Ok((pipe, metrics))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn compile(
         &self,
         source: &str,
         label: &str,
         name: &str,
-        fast: bool,
+        math: MathMode,
         language_version: Option<u64>,
         bool_constants: &[(u64, bool)],
+        spec: PipeSpec,
     ) -> Result<ComputePipelineState, String> {
         let evidence = std::env::var_os("BAUX_GPU_EVIDENCE").map(PathBuf::from);
         if evidence
@@ -283,17 +316,19 @@ impl Runtime {
         {
             return Err("BAUX_GPU_EVIDENCE must name a directory".into());
         }
-        self.compile_at(
+        self.compile_spec(
             source,
             label,
             name,
-            fast,
+            math,
             language_version,
             bool_constants,
+            spec,
             evidence.as_deref(),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn compile_at(
         &self,
         source: &str,
@@ -304,6 +339,35 @@ impl Runtime {
         bool_constants: &[(u64, bool)],
         evidence: Option<&Path>,
     ) -> Result<ComputePipelineState, String> {
+        let math = if fast {
+            MathMode::Fast
+        } else {
+            MathMode::Precise
+        };
+        self.compile_spec(
+            source,
+            label,
+            name,
+            math,
+            language_version,
+            bool_constants,
+            PipeSpec::default(),
+            evidence,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_spec(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        math: MathMode,
+        language_version: Option<u64>,
+        bool_constants: &[(u64, bool)],
+        spec: PipeSpec,
+        evidence: Option<&Path>,
+    ) -> Result<ComputePipelineState, String> {
         let specialization = bool_constants
             .iter()
             .map(|(index, value)| format!("{index}={value}"))
@@ -311,7 +375,11 @@ impl Runtime {
             .join(",");
         let key = (
             baux::artifact::runs::digest(source.as_bytes()),
-            format!("{name}:{fast}:{language_version:?}:{specialization}"),
+            format!(
+                "{name}:{}:{language_version:?}:{specialization}{}",
+                math.tag(),
+                spec.tag()
+            ),
         );
         let cached_pipeline = self
             .pipelines
@@ -325,7 +393,7 @@ impl Runtime {
                     directory,
                     source,
                     name,
-                    fast,
+                    math.is_fast(),
                     language_version,
                     bool_constants,
                     &key,
@@ -335,40 +403,7 @@ impl Runtime {
             }
             return Ok(pipeline);
         }
-        let library_key = (key.0.clone(), fast, language_version);
-        let cached_library = self
-            .libraries
-            .lock()
-            .map_err(|_| "Apple GPU library cache poisoned")?
-            .get(&library_key)
-            .map(ToOwned::to_owned);
-        let library = if let Some(library) = cached_library {
-            library.to_owned()
-        } else {
-            trace(&format!("compiling Metal library for {name}"));
-            let options = metal::CompileOptions::new();
-            options.set_fast_math_enabled(fast);
-            if let Some(version) = language_version {
-                unsafe {
-                    send_message::<Object, (u64,), ()>(
-                        options.as_ref() as *const _ as *const Object,
-                        Sel::register("setLanguageVersion:"),
-                        (version,),
-                    )
-                    .map_err(|error| format!("{label} Metal language version: {error:?}"))?;
-                }
-            }
-            let library = self
-                .device
-                .new_library_with_source(source, &options)
-                .map_err(|error| format!("{label} Metal compile: {error}"))?;
-            trace(&format!("Metal library ready for {name}"));
-            self.libraries
-                .lock()
-                .map_err(|_| "Apple GPU library cache poisoned")?
-                .insert(library_key, library.to_owned());
-            library
-        };
+        let library = self.load_library(source, label, name, math, language_version, &key.0)?;
         trace(&format!("resolving Metal function {name}"));
         let constants = (!bool_constants.is_empty()).then(|| {
             let constants = metal::FunctionConstantValues::new();
@@ -387,7 +422,7 @@ impl Runtime {
         trace(&format!("Metal function ready for {name}"));
         trace(&format!("creating Metal pipeline for {name}"));
         let cache_id = archive_key(&self.info.name, &key.0, &[&key.1]);
-        let pipeline = load_pipelines(&self.device, &cache_id, &[function.as_ref()])
+        let pipeline = load_spec(&self.device, &cache_id, &[function.as_ref()], spec)
             .and_then(|mut list| list.pop().ok_or_else(|| "empty pipeline list".into()))
             .map_err(|error| format!("Metal pipeline {name}: {error}"))?;
         trace(&format!("Metal pipeline ready for {name}"));
@@ -396,7 +431,7 @@ impl Runtime {
                 directory,
                 source,
                 name,
-                fast,
+                math.is_fast(),
                 language_version,
                 bool_constants,
                 &key,
@@ -409,6 +444,79 @@ impl Runtime {
             .map_err(|_| "Apple GPU pipeline cache poisoned")?
             .insert(key, (pipeline.to_owned(), function));
         Ok(pipeline)
+    }
+
+    fn load_library(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        math: MathMode,
+        language_version: Option<u64>,
+        digest: &str,
+    ) -> Result<Library, String> {
+        let library_key = (digest.to_owned(), math, language_version);
+        let cached_library = self
+            .libraries
+            .lock()
+            .map_err(|_| "Apple GPU library cache poisoned")?
+            .get(&library_key)
+            .map(ToOwned::to_owned);
+        if let Some(library) = cached_library {
+            return Ok(library);
+        }
+        trace(&format!("compiling Metal library for {name}"));
+        let options = metal::CompileOptions::new();
+        let set_math = Sel::register("setMathMode:");
+        let set_fp = Sel::register("setMathFloatingPointFunctions:");
+        let has_math: BOOL = unsafe {
+            send_message::<Object, (Sel,), BOOL>(
+                options.as_ref() as *const _ as *const Object,
+                Sel::register("respondsToSelector:"),
+                (set_math,),
+            )
+            .unwrap_or(metal::objc::runtime::NO)
+        };
+        if has_math == YES {
+            // MTLMathModeSafe = 0, MTLMathModeFast = 2;
+            // MTLMathFloatingPointFunctionsFast = 0, Precise = 1.
+            let mode: i64 = if math.is_fast() { 2 } else { 0 };
+            let fp_mode: i64 = if math == MathMode::Precise { 1 } else { 0 };
+            unsafe {
+                let _ = send_message::<Object, (i64,), ()>(
+                    options.as_ref() as *const _ as *const Object,
+                    set_math,
+                    (mode,),
+                );
+                let _ = send_message::<Object, (i64,), ()>(
+                    options.as_ref() as *const _ as *const Object,
+                    set_fp,
+                    (fp_mode,),
+                );
+            }
+        } else {
+            options.set_fast_math_enabled(math.is_fast());
+        }
+        if let Some(version) = language_version {
+            unsafe {
+                send_message::<Object, (u64,), ()>(
+                    options.as_ref() as *const _ as *const Object,
+                    Sel::register("setLanguageVersion:"),
+                    (version,),
+                )
+                .map_err(|error| format!("{label} Metal language version: {error:?}"))?;
+            }
+        }
+        let library = self
+            .device
+            .new_library_with_source(source, &options)
+            .map_err(|error| format!("{label} Metal compile: {error}"))?;
+        trace(&format!("Metal library ready for {name}"));
+        self.libraries
+            .lock()
+            .map_err(|_| "Apple GPU library cache poisoned")?
+            .insert(library_key, library.to_owned());
+        Ok(library)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -490,6 +598,14 @@ impl Runtime {
         self.device.new_buffer(
             (elements.max(1) * size_of::<T>()) as u64,
             metal::MTLResourceOptions::StorageModeShared
+                | metal::MTLResourceOptions::HazardTrackingModeTracked,
+        )
+    }
+
+    pub fn private_buf<T>(&self, elements: usize) -> Buffer {
+        self.device.new_buffer(
+            (elements.max(1) * size_of::<T>()) as u64,
+            metal::MTLResourceOptions::StorageModePrivate
                 | metal::MTLResourceOptions::HazardTrackingModeTracked,
         )
     }
@@ -578,7 +694,14 @@ impl Runtime {
                 | metal::MTLResourceOptions::HazardTrackingModeTracked,
             Some(unsafe { &*(block as *const GlobalBlock).cast() }),
         );
-        (buf.length() == aligned as u64).then_some(buf)
+        if buf.length() == aligned as u64 {
+            Some(buf)
+        } else {
+            unsafe {
+                let _ = munmap(ptr, aligned);
+            }
+            None
+        }
     }
 
     pub fn race<F>(
@@ -643,6 +766,10 @@ impl Runtime {
         Ok(choice)
     }
 }
+
+#[cfg(test)]
+#[path = "ir_metal.rs"]
+mod ir_metal;
 
 #[cfg(test)]
 mod tests {

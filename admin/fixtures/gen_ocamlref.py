@@ -6,6 +6,7 @@ below are separate scalar Python oracles, not an independent published codebase.
 
 import contextlib
 import importlib.util
+import json
 import pathlib
 import sys
 import tempfile
@@ -14,7 +15,11 @@ import urllib.request
 
 import numpy as np
 
-REVISION = "b7f8d4533c66ebbb33b91b41056f3535a35845a7"
+REVISION = json.loads(
+    (pathlib.Path(__file__).resolve().parents[1] / "pins.json").read_text(
+        encoding="utf-8"
+    )
+)["scipy_bench"]["rev"]
 BASE = f"https://raw.githubusercontent.com/scipy/scipy/{REVISION}/benchmarks/benchmarks/go_benchmark_functions/"
 MAPPING = {
     "ackley": "Ackley01",
@@ -203,7 +208,8 @@ def generate(module):
     import re
 
     entries = re.findall(
-        r'entry "([^"]+)" \w+ (any|two|\(Fixed \d+\)|\(At_least \d+\)|\(Multiple_of \d+\))',
+        r'entry "([^"]+)" \w+ '
+        r"(any|two|\(Fixed \d+\)|\(At_least \d+\)|\(Multiple_of \d+\))",
         source.read_text(),
     )
     rows = [f"# SciPy revision {REVISION}", "# id\tdimension\tcoordinates\texpected"]

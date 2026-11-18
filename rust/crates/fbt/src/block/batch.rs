@@ -6,42 +6,45 @@ fn subwindow_observation(
     _ratio_penalty: f32,
 ) -> Result<crate::objective_observation::ObjectiveObservation, String> {
     use crate::objective_observation::ObjectiveObservation;
-    // Replace 8-octile temporal multi-objective slicing with single scalar NLL
-    // observation. Minimizing NLL corresponds to maximizing -NLL (with
-    // ratio_penalty included in quality.mean_nll).
-    ObjectiveObservation::scalar(-quality.mean_nll, quality.mean_nll_variance.max(0.0))
+    // Use paired token-difference variance when available on a fixed window so
+    // the surrogate noise floor tracks perturbation variance rather than
+    // unpaired across-token entropy variance.
+    let variance = quality
+        .paired_improvement_variance
+        .unwrap_or(quality.mean_nll_variance)
+        .max(0.0);
+    ObjectiveObservation::scalar(-quality.mean_nll, variance)
 }
 
-fn paired_gains(
-    baseline: &[f32],
-    losses: &[f32],
-    patch_size: usize,
-    quality: &mut decode::TargetQuality,
-) -> Vec<f32> {
-    let total_len = losses.len();
-    let (mut diff_sum, mut diff_sq) = (0.0f64, 0.0f64);
-    for i in 0..total_len {
-        let diff = f64::from(baseline[i] - losses[i]);
-        diff_sum += diff;
-        diff_sq += diff * diff;
+fn paired_gains(baseline: &[f32], losses: &[f32], quality: &mut decode::TargetQuality) {
+    let total_len = losses.len().min(baseline.len());
+    if total_len == 0 {
+        quality.paired_improvement = Some(0.0);
+        quality.paired_improvement_variance = Some(0.0);
+        return;
     }
     let n = total_len as f64;
-    let mean_diff = diff_sum / n;
-    let var_diff = if n > 1.0 {
-        (diff_sq - diff_sum * mean_diff) / (n * (n - 1.0))
+    let mean_diff = baseline[..total_len]
+        .iter()
+        .zip(&losses[..total_len])
+        .map(|(&base, &cand)| f64::from(base - cand))
+        .sum::<f64>()
+        / n;
+    let var_diff = if total_len > 1 {
+        let sum_sq = baseline[..total_len]
+            .iter()
+            .zip(&losses[..total_len])
+            .map(|(&base, &cand)| {
+                let centered = f64::from(base - cand) - mean_diff;
+                centered * centered
+            })
+            .sum::<f64>();
+        (sum_sq / (n * (n - 1.0))).max(0.0)
     } else {
         0.0
     };
     quality.paired_improvement = Some(mean_diff as f32);
     quality.paired_improvement_variance = Some(var_diff as f32);
-    (0..total_len)
-        .step_by(patch_size)
-        .map(|chunk| {
-            let end = (chunk + patch_size).min(total_len);
-            let sum: f32 = (chunk..end).map(|idx| baseline[idx] - losses[idx]).sum();
-            sum / (end - chunk) as f32
-        })
-        .collect()
 }
 
 fn encode_hnet(
@@ -56,7 +59,7 @@ fn encode_hnet(
     let waves = &decoder.buffers.hnet()?.waves;
     encoder.set_compute_pipeline_state(&waves.mhc_readout);
     crate::apple_gpu::bind_buffers(
-        &encoder,
+        encoder,
         &[
             (&decoder.buffers.normalized, 0),
             (weights.buffer, weights.readout),
@@ -75,14 +78,14 @@ fn encode_hnet(
         target_ratio: 4.0,
         score,
     };
-    crate::apple_gpu::encode_value(&encoder, 5, &shape);
+    crate::apple_gpu::encode_value(encoder, 5, &shape);
     encoder.dispatch_thread_groups(thread_group(u64::from(active_rows)), thread_group(32));
     encoder.end_encoding();
     Ok(())
 }
 
 impl BlockDecoder {
-    pub(super) fn encode_waves(
+    pub(in crate::moe) fn encode_waves(
         &self,
         command: &CommandBufferRef,
         weights: CandidateRow<'_>,
@@ -96,7 +99,11 @@ impl BlockDecoder {
         let loss_partials = self.buffers.loss_partials()?;
         let proposal_partials = self.buffers.proposal_partials()?;
         let vocab = weights.architecture.vocabulary();
-        let tiles = vocab / 64;
+        let tiles = if vocab.is_multiple_of(512) {
+            vocab / 512
+        } else {
+            vocab / 64
+        };
         let row_start = (byte_offset / std::mem::size_of::<u32>() as u64) as u32;
         let shape = [active_rows, vocab, row_start, self.context];
         let score_targets = score != 0;
@@ -107,19 +114,19 @@ impl BlockDecoder {
         encoder.set_buffer(0, Some(&self.buffers.normalized), 0);
         encoder.set_buffer(1, Some(weights.buffer), weights.readout);
         encoder.set_buffer(2, Some(loss_partials), 0);
-        crate::apple_gpu::encode_value(&encoder, 3, &shape);
+        crate::apple_gpu::encode_value(encoder, 3, &shape);
         encoder.set_buffer(4, Some(&self.seeds), 0);
-        crate::apple_gpu::encode_value(&encoder, 5, &temperature);
+        crate::apple_gpu::encode_value(encoder, 5, &temperature);
         encoder.set_buffer(6, Some(&self.buffers.labels), 0);
         encoder.set_buffer(7, Some(proposal_partials), 0);
-        crate::apple_gpu::encode_value(&encoder, 8, &score_targets);
+        crate::apple_gpu::encode_value(encoder, 8, &score_targets);
         encoder.dispatch_thread_groups(
             MTLSize {
                 width: u64::from(tiles),
                 height: u64::from(active_rows.div_ceil(128)),
                 depth: 1,
             },
-            thread_group(128),
+            thread_group(256),
         );
         encoder.memory_barrier_with_resources(&[loss_partials, proposal_partials]);
 
@@ -132,7 +139,7 @@ impl BlockDecoder {
         encoder.set_compute_pipeline_state(&self.pipelines.readout_proposal_reduce);
         encoder.set_buffer(0, Some(proposal_source), 0);
         encoder.set_buffer(1, Some(&self.proposals), byte_offset);
-        crate::apple_gpu::encode_value(&encoder, 2, &tiles);
+        crate::apple_gpu::encode_value(encoder, 2, &tiles);
         encoder.dispatch_thread_groups(thread_group(u64::from(active_rows)), thread_group(128));
         encoder.memory_barrier_with_resources(&[&self.proposals]);
 
@@ -140,11 +147,81 @@ impl BlockDecoder {
             encoder.set_compute_pipeline_state(&self.pipelines.readout_loss_reduce);
             encoder.set_buffer(0, Some(proposal_partials), 0);
             encoder.set_buffer(1, Some(&self.buffers.losses), byte_offset);
-            crate::apple_gpu::encode_value(&encoder, 2, &tiles);
+            crate::apple_gpu::encode_value(encoder, 2, &tiles);
             encoder.dispatch_thread_groups(thread_group(u64::from(active_rows)), thread_group(128));
             encoder.memory_barrier_with_resources(&[&self.buffers.losses]);
         }
 
+        encoder.end_encoding();
+        Ok(())
+    }
+
+    /// Pure forward readout head supporting Gumbel-max sampling at `temperature
+    /// > 0` alongside exact per-token NLL scoring (zero derivatives, zero
+    /// backward ops).
+    #[cfg(test)]
+    pub(in crate::moe) fn sample_waves(
+        &self,
+        command: &CommandBufferRef,
+        weights: CandidateRow<'_>,
+        byte_offset: u64,
+        active_rows: u32,
+        score: u32,
+        temperature: f32,
+    ) -> Result<(), String> {
+        let loss_partials = self.buffers.loss_partials()?;
+        let proposal_partials = self.buffers.proposal_partials()?;
+        let vocab = weights.architecture.vocabulary();
+        let tiles = if vocab.is_multiple_of(512) {
+            vocab / 512
+        } else {
+            vocab / 64
+        };
+        let row_start = (byte_offset / std::mem::size_of::<u32>() as u64) as u32;
+        let shape = [active_rows, vocab, row_start, self.context];
+        let score_targets = score != 0;
+
+        let encoder = command.new_compute_command_encoder();
+        encoder.set_compute_pipeline_state(&self.tensorops.readout_proposal_tiles);
+        encoder.set_buffer(0, Some(&self.buffers.normalized), 0);
+        encoder.set_buffer(1, Some(weights.buffer), weights.readout);
+        encoder.set_buffer(2, Some(loss_partials), 0);
+        crate::apple_gpu::encode_value(encoder, 3, &shape);
+        encoder.set_buffer(4, Some(&self.seeds), 0);
+        crate::apple_gpu::encode_value(encoder, 5, &temperature);
+        encoder.set_buffer(6, Some(&self.buffers.labels), 0);
+        encoder.set_buffer(7, Some(proposal_partials), 0);
+        crate::apple_gpu::encode_value(encoder, 8, &score_targets);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(tiles),
+                height: u64::from(active_rows.div_ceil(128)),
+                depth: 1,
+            },
+            thread_group(256),
+        );
+        encoder.memory_barrier_with_resources(&[loss_partials, proposal_partials]);
+
+        let proposal_source = if temperature > 0.0 || !score_targets {
+            loss_partials
+        } else {
+            proposal_partials
+        };
+        encoder.set_compute_pipeline_state(&self.pipelines.readout_proposal_reduce);
+        encoder.set_buffer(0, Some(proposal_source), 0);
+        encoder.set_buffer(1, Some(&self.proposals), byte_offset);
+        crate::apple_gpu::encode_value(encoder, 2, &tiles);
+        encoder.dispatch_thread_groups(thread_group(u64::from(active_rows)), thread_group(128));
+        encoder.memory_barrier_with_resources(&[&self.proposals]);
+
+        if score_targets {
+            encoder.set_compute_pipeline_state(&self.pipelines.readout_loss_reduce);
+            encoder.set_buffer(0, Some(proposal_partials), 0);
+            encoder.set_buffer(1, Some(&self.buffers.losses), byte_offset);
+            crate::apple_gpu::encode_value(encoder, 2, &tiles);
+            encoder.dispatch_thread_groups(thread_group(u64::from(active_rows)), thread_group(128));
+            encoder.memory_barrier_with_resources(&[&self.buffers.losses]);
+        }
         encoder.end_encoding();
         Ok(())
     }
@@ -407,23 +484,76 @@ impl BlockDecoder {
         if !(planned > 0 && prefilled == 0 && scored == planned) {
             return Err("causal batch score failed full window coverage check".into());
         }
-        let patch_gains = if self.paired_losses_ready.get() {
+        if self.paired_losses_ready.get() {
             let baseline = crate::apple_gpu::buffer_slice::<f32>(&self.paired_losses, total_len)?;
-            paired_gains(
-                baseline,
-                losses,
-                64.max(weights.architecture.patch_size()),
-                &mut quality,
-            )
-        } else {
-            Vec::new()
-        };
+            paired_gains(baseline, losses, &mut quality);
+        }
         let observation = subwindow_observation(losses, &quality, ratio_penalty)?;
         Ok(CausalScore {
             quality,
             gpu_seconds: forward_seconds,
-            patch_gains,
             observation,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_quality() -> decode::TargetQuality {
+        decode::TargetQuality {
+            scored_tokens: 4,
+            mean_nll: 8.5,
+            mean_nll_variance: 0.25,
+            codelength_bits: 0.0,
+            bits_per_token: 0.0,
+            maximum_nll: 8.5,
+            window_tokens: 4,
+            worst_window_nll: 8.5,
+            positional_accuracy: 0.0,
+            positional_mismatches: 0,
+            first_positional_mismatch: None,
+            mismatch_target_nll: None,
+            paired_improvement: None,
+            paired_improvement_variance: None,
+            patch_nll_octiles: None,
+        }
+    }
+
+    #[test]
+    fn paired_constant() {
+        let mut quality = empty_quality();
+        let baseline = [100.0_f32; 64];
+        let candidate = [99.999_f32; 64];
+        paired_gains(&baseline, &candidate, &mut quality);
+        let gain = quality.paired_improvement.unwrap();
+        let var = quality.paired_improvement_variance.unwrap();
+        assert!((gain - 0.001).abs() < 1e-5);
+        assert!(var.is_finite() && var >= 0.0);
+        assert!(var < 1e-12);
+    }
+
+    #[test]
+    fn paired_variance() {
+        let mut quality = empty_quality();
+        let baseline = [5.0_f32, 10.0, 2.0, 14.0];
+        let candidate = [4.9_f32, 9.7, 1.9, 13.7];
+        paired_gains(&baseline, &candidate, &mut quality);
+        let gain = quality.paired_improvement.unwrap();
+        let var = quality.paired_improvement_variance.unwrap();
+        // Differences are [0.1, 0.3, 0.1, 0.3]: mean = 0.2, sample var =
+        // 0.04/3, var of mean = 0.01/3.
+        assert!((gain - 0.2).abs() < 1e-5);
+        assert!((var - (0.01 / 3.0)).abs() < 1e-6);
+        let obs = subwindow_observation(&candidate, &quality, 0.0).unwrap();
+        assert!((obs.control().variance - var).abs() < 1e-7);
+    }
+
+    #[test]
+    fn paired_fallback() {
+        let quality = empty_quality();
+        let obs = subwindow_observation(&[], &quality, 0.0).unwrap();
+        assert!((obs.control().variance - 0.25).abs() < 1e-7);
     }
 }

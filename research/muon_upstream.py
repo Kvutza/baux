@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""Capture unchanged, CPU-executable definitions from pinned PolarExpress and Muon sources.
+"""Capture CPU-executable definitions from pinned PolarExpress and Muon sources.
 
-AST selection loads `optimal_cubic`, `optimal_quintic`, `optimal_composition`, and
-`PolarExpress` from `PolarExpress/polar_express.py` alongside `zeropower_via_newtonschulz5`,
-`muon_update`, and `adam_update` from `Muon/muon.py` without importing distributed runtime
-dependencies.
+AST selection loads `optimal_cubic`, `optimal_quintic`, `optimal_composition`,
+and `PolarExpress` from `PolarExpress/polar_express.py` alongside
+`zeropower_via_newtonschulz5`, `muon_update`, and `adam_update` from
+`Muon/muon.py` without importing distributed runtime dependencies.
 
 Academic & Open-Source Attribution:
 - Noah Amsel, David Persson, Christopher Musco, and Robert M. Gower,
-  "The Polar Express: Optimal Matrix Sign Methods and Their Application to the Muon Algorithm",
-  arXiv:2505.16932v2 (Algorithm 1), https://github.com/NoahAmsel/PolarExpress
+  "The Polar Express: Optimal Matrix Sign Methods and Their Application to the
+  Muon Algorithm", arXiv:2505.16932v2 (Algorithm 1),
+  https://github.com/NoahAmsel/PolarExpress
   (polar_express.py, commit f717e2c6b3ef6f67a5e00ab7f5371a85377e6fbe).
 - Keller Jordan et al., "Muon: An optimizer for hidden layers in neural networks",
-  https://github.com/KellerJordan/Muon (muon.py, commit f98f1cacc0263b04290753e32be8d498c1efc806).
+  https://github.com/KellerJordan/Muon
+  (muon.py, commit f98f1cacc0263b04290753e32be8d498c1efc806).
 """
 
 import ast
@@ -68,7 +70,7 @@ def values(tensor: torch.Tensor) -> list[float]:
 
 
 def solve_cushion(optimal_quintic) -> float:
-    """Solve for the 0.024*u cushion in `polar_express.py` where p(l)/p(1) = 0.1 (E = 9/11)."""
+    """Solve for the 0.024*u cushion where p(l)/p(1) = 0.1 (E = 9/11)."""
     lo, hi = 0.02, 0.03
     for _ in range(80):
         mid = 0.5 * (lo + hi)
@@ -327,7 +329,8 @@ def main(polar_upstream: Path, muon_upstream: Path, output: Path):
     }
     output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     click.echo(
-        f"Captured upstream PolarExpress ({polar_rev[:12]}) and Muon ({muon_rev[:12]}) fixtures."
+        f"Captured upstream PolarExpress ({polar_rev[:12]}) "
+        f"and Muon ({muon_rev[:12]}) fixtures."
     )
 
 

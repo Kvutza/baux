@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
+export PYTHONDONTWRITEBYTECODE=1
 
-py_bin=".pixi/envs/${BAUX_PY_ENV:-baux-py314}/bin/python"
+py_bin="${BAUX_TEST_PYTHON:-.pixi/envs/${BAUX_PY_ENV:-baux-py314}/bin/python}"
 
 if [ -x "$py_bin" ]; then
     exec "$py_bin" -m pytest -q tests/test_repl.py "$@"

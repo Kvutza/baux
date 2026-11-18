@@ -8,7 +8,7 @@ import baux
 import numpy as np
 import pytest
 from baux import AskId, OptimizerConfig, OptimizerState, Telemetry
-from baux.turbo.config import RegionalSearchPolicy, turbo_zero
+from baux.config import RegionalSearchPolicy, turbo_zero
 
 
 class _Submission:
@@ -30,12 +30,7 @@ class _Submission:
         return self
 
     def import_observations(self, x, y, seed=0, y_var=None):
-        if self.fail_ingestion:
-            raise ValueError("ingestion failed")
-        self.accepted += len(x)
-        self._x.append(np.asarray(x))
-        self._y.append(np.asarray(y))
-        return self
+        return self.tell(x, y, seed=seed, y_var=y_var)
 
     def has_surrogate(self):
         return self.model
@@ -107,7 +102,7 @@ def _makestate(inner: _Submission, identified: bool = False) -> OptimizerState:
         pending_ids=None if not raw_pending else tuple(int(i) for i in raw_pending),
         ingestion_failure=None,
         telemetry=Telemetry(0.0, 0.0, 0.0, 0.0, 0),
-        _opt=inner,
+        _opt=inner,  # ty: ignore[invalid-argument-type]
     )
 
 

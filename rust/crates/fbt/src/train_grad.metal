@@ -73,38 +73,6 @@ inline void train_add(device atomic_uint* address, float value) {
         memory_order_relaxed, memory_order_relaxed)) {}
 }
 
-kernel void dense_input_grad(
-    device const half* weights [[buffer(0)]],
-    device const float* output_grad [[buffer(1)]],
-    device atomic_uint* input_grad [[buffer(2)]],
-    constant DenseShape& p [[buffer(3)]],
-    uint gid [[thread_position_in_grid]]) {
-    if (gid >= p.rows * p.input) return;
-    const uint row = gid / p.input;
-    const uint input = gid % p.input;
-    float value = 0.0f;
-    for (uint output = 0; output < p.output; ++output)
-        value = fma(output_grad[ulong(row) * p.output + output],
-                    float(weights[ulong(input) * p.output + output]), value);
-    train_add(input_grad + gid, value);
-}
-
-kernel void dense_weight_grad(
-    device const half* input [[buffer(0)]],
-    device const float* output_grad [[buffer(1)]],
-    device float* weight_grad [[buffer(2)]],
-    constant DenseShape& p [[buffer(3)]],
-    uint gid [[thread_position_in_grid]]) {
-    if (gid >= p.input * p.output) return;
-    const uint input_column = gid / p.output;
-    const uint output_column = gid % p.output;
-    float value = 0.0f;
-    for (uint row = 0; row < p.rows; ++row)
-        value = fma(float(input[ulong(row) * p.input + input_column]),
-                    output_grad[ulong(row) * p.output + output_column], value);
-    weight_grad[gid] += value;
-}
-
 struct RopeGradShape { uint rows, row_start, context, pairs; };
 
 kernel void rope_grad(

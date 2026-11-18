@@ -199,6 +199,7 @@ impl LoopContext<'_> {
         alignment.diagnostic_ms = seconds * 1000.0;
         Ok((Some(alignment), seconds))
     }
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn score_candidate(
         &mut self,
         state: &LoopState,
@@ -209,17 +210,6 @@ impl LoopContext<'_> {
         path: &Path,
         step: u32,
     ) -> Result<Evaluation, String> {
-        let incumbent_buffer = state.search.base_buffer();
-        let causal = match (self.causal.as_ref(), state.causal_value) {
-            (Some(scorer), Some(baseline)) => Some(CausalObjective {
-                scorer,
-                incumbent: self.weights.row(&incumbent_buffer)?,
-                batch: step % scorer.batches(),
-                baseline,
-            }),
-            (None, None) => None,
-            _ => return Err("causal pretraining state is incomplete".into()),
-        };
         let candidate = crate::search::DeviceView::metal(row.clone(), 0, row.length() as usize);
         let drafts = incumbent
             .map(|(baseline, _, _)| baseline.rollouts.as_slice())
@@ -239,8 +229,6 @@ impl LoopContext<'_> {
             evaluator: self.evaluator.as_mut(),
             tokenizer: self.tokenizer,
             audit: condition.config.verify.audit_candidate,
-            causal,
-            vector_control: self.run.objective_acquisition.is_some(),
             persist,
         };
         let (_, mut evaluation) = oracle.observe(candidate)?;
@@ -260,6 +248,7 @@ impl LoopContext<'_> {
         Ok(evaluation)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn audit_pool(
         &mut self,
         state: &mut LoopState,

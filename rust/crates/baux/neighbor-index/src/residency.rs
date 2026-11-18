@@ -118,10 +118,10 @@ impl ResidencyPolicy for Residency {
         for page in first..=last {
             let word = page / 64;
             let bit = 1u64 << (page % 64);
-            if let Some(slot) = self.pages.get(word) {
-                if slot.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
-                    added += self.page_bytes;
-                }
+            if let Some(slot) = self.pages.get(word)
+                && slot.fetch_or(bit, Ordering::Relaxed) & bit == 0
+            {
+                added += self.page_bytes;
             }
         }
         if added > 0 {
@@ -143,10 +143,10 @@ impl ResidencyPolicy for Residency {
         for page in first..=last {
             let word = page / 64;
             let bit = 1u64 << (page % 64);
-            if let Some(slot) = self.pages.get(word) {
-                if slot.fetch_and(!bit, Ordering::Relaxed) & bit != 0 {
-                    removed += self.page_bytes;
-                }
+            if let Some(slot) = self.pages.get(word)
+                && slot.fetch_and(!bit, Ordering::Relaxed) & bit != 0
+            {
+                removed += self.page_bytes;
             }
         }
         if removed > 0 {

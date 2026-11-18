@@ -148,9 +148,28 @@ fn coverage_overview(root: &Path) -> Value {
         );
     }
     let empty_seq = || Value::from(Vec::<Value>::new());
+    let mut branch_over = Map::new();
+    if let Some(bmap) = cov_val.get("branches").and_then(|v| v.as_map()) {
+        for (bname, bval) in bmap {
+            if let Some(bs) = bname.as_str() {
+                branch_over.insert(
+                    bs.to_owned(),
+                    wire_json!({
+                        "revision": bval.get("revision").cloned().unwrap_or_else(Value::null),
+                        "tree": bval.get("tree").cloned().unwrap_or_else(Value::null),
+                        "version": bval.get("version").cloned().unwrap_or_else(Value::null),
+                        "summary": bval.get("summary").cloned().unwrap_or_else(Value::null),
+                        "delta_vs_default": bval.get("delta_vs_default").cloned().unwrap_or_else(Value::null),
+                    }),
+                );
+            }
+        }
+    }
     wire_json!({
         "identity": cov_val.get("identity").cloned().unwrap_or_else(Value::null),
         "summary": cov_val.get("summary").cloned().unwrap_or_else(Value::null),
+        "union_summary": cov_val.get("union_summary").cloned().unwrap_or_else(Value::null),
+        "branches": Value::from(branch_over),
         "roots": cov_val.get("roots").cloned().unwrap_or_else(Value::null),
         "dynamic_dispatch": cov_val.get("dynamic_dispatch").cloned().unwrap_or_else(empty_seq),
         "cfg_and_features": cov_val.get("cfg_and_features").cloned().unwrap_or_else(Value::null),

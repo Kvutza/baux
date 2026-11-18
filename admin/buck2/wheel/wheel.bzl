@@ -1,3 +1,42 @@
+load("@prelude//:native.bzl", "native")
+
+def _python_site_impl(ctx: AnalysisContext) -> list[Provider]:
+    symlinks = {}
+    pkg = ctx.attrs.package
+    pkg_prefix = "python/" + pkg + "/"
+    for src in ctx.attrs.python_srcs:
+        rel = src.short_path
+        if rel.startswith(pkg_prefix):
+            rel = rel[len(pkg_prefix):]
+        symlinks[pkg + "/" + rel] = src
+    fix_prefix = "tests/fixtures/"
+    for fix in ctx.attrs.fixture_srcs:
+        rel = fix.short_path
+        if rel.startswith(fix_prefix):
+            rel = rel[len(fix_prefix):]
+        symlinks[pkg + "/_fixtures/trajectories/" + rel] = fix
+    ext = ctx.attrs.extension[DefaultInfo].default_outputs[0]
+    symlinks[pkg + "/baux_rust" + ctx.attrs.extension_suffix] = ext
+    for lib in ctx.attrs.runtime_libraries:
+        art = lib[DefaultInfo].default_outputs[0]
+        base = art.basename
+        if base.endswith(".dylib") or base == "hlo_import" or ".so" in base:
+            symlinks[pkg + "/.dylibs/" + base] = art
+    out = ctx.actions.symlinked_dir("site", symlinks)
+    return [DefaultInfo(default_output = out)]
+
+python_site_tree = rule(
+    impl = _python_site_impl,
+    attrs = {
+        "extension": attrs.dep(),
+        "extension_suffix": attrs.string(),
+        "fixture_srcs": attrs.list(attrs.source()),
+        "package": attrs.string(),
+        "python_srcs": attrs.list(attrs.source()),
+        "runtime_libraries": attrs.list(attrs.dep(), default = []),
+    },
+)
+
 def python_wheel(
         name,
         extension,

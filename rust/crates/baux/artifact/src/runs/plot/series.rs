@@ -387,9 +387,9 @@ pub(super) fn validation_points(path: &Path) -> Result<Option<Vec<(f64, f64)>>, 
     Ok(Some(pts))
 }
 
-pub(super) fn update_points(
-    path: &Path,
-) -> Result<Option<(Vec<(f64, f64)>, Vec<(f64, f64)>)>, String> {
+pub(super) type PointSeries = Vec<(f64, f64)>;
+
+pub(super) fn update_points(path: &Path) -> Result<Option<(PointSeries, PointSeries)>, String> {
     if !path.exists() {
         return Ok(None);
     }
@@ -397,9 +397,27 @@ pub(super) fn update_points(
     if bytes.len() < 24 || &bytes[0..8] != b"BAUXUPD1" {
         return Err("invalid BAUXUPD1 header".into());
     }
-    let u32_le = |s: &[u8], off: usize| u32::from_le_bytes(s[off..off + 4].try_into().unwrap());
-    let f32_le = |s: &[u8], off: usize| f32::from_le_bytes(s[off..off + 4].try_into().unwrap());
-    let f64_le = |s: &[u8], off: usize| f64::from_le_bytes(s[off..off + 8].try_into().unwrap());
+    let u32_le = |s: &[u8], off: usize| {
+        u32::from_le_bytes(
+            s[off..off + 4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        )
+    };
+    let f32_le = |s: &[u8], off: usize| {
+        f32::from_le_bytes(
+            s[off..off + 4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        )
+    };
+    let f64_le = |s: &[u8], off: usize| {
+        f64::from_le_bytes(
+            s[off..off + 8]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        )
+    };
     if u32_le(&bytes, 8) != 1 {
         return Err("unsupported BAUXUPD1 version".into());
     }
@@ -410,7 +428,7 @@ pub(super) fn update_points(
     let mut init_sq = [0.0f64; 17];
     let mut acc_sq = [0.0f64; 17];
     let mut net_sq = [0.0f64; 17];
-    for rec in bytes[24..].chunks_exact(80) {
+    for rec in bytes[24..].as_chunks::<80>().0 {
         let fam = usize::from(rec[8]);
         if fam < 17 {
             let elems = f64::from(u32_le(rec, 4));

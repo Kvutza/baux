@@ -39,14 +39,27 @@ jobs:
             exit 1
           fi
 
-      - name: Compile and run standalone Rust cross-boundary & public-tree verifiers
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Run polyglot AST rules (ast-grep) and extraction/ABI seal checks
         run: |
-          rustc --edition 2024 -O -D warnings --cfg invariants_cli \
-            rust/crates/cli/src/bin/baux/invariants.rs -o /tmp/verify-invariants
-          /tmp/verify-invariants --root .
-          rustc --edition 2024 -D warnings --test \
-            rust/crates/cli/src/bin/baux/invariants.rs -o /tmp/test-invariants
-          /tmp/test-invariants
+          uvx --from ast-grep-cli==0.51.3 ast-grep test --skip-snapshot-tests
+          uvx --from ast-grep-cli==0.51.3 ast-grep scan --error=unused-suppression
+          python3 admin/tools/verify_seals.py --root .
+          uvx --from pytest==9.2.0 pytest tests/test_seals.py
+
+      - name: Install pixi
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+
+      - name: Run seals tests under pixi (parity with uv leg)
+        run: pixi run -e baux --locked python -m pytest tests/test_seals.py -q
+
+      - name: Compile and run standalone public-tree verifier
+        run: |
           rustc --edition 2021 -O -D warnings --cfg pages_verify_cli \
             rust/crates/cli/src/bin/baux/pages_verify.rs -o /tmp/verify-pages
           /tmp/verify-pages --tree .
@@ -142,3 +155,55 @@ jobs:
           ./admin/tools/buck2w targets //...
           ./admin/tools/buck2w cquery "%s" //:wheel //:wheels //:baux-py-wasm //admin/buck2/tests:pages //rust/crates/cli:baux //rust/crates/cli:baux-test //rust/crates/tooling:tooling-unit
           ./admin/tools/buck2w bxl //admin/buck2:baux.bxl:graph_audit
+
+  rust-and-wheel-tests:
+    name: Buck2 Rust Suites, Wheel & Full Python Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Sync locked Python 3.14 verification environment
+        run: uv sync --locked --python 3.14
+
+      - name: Run Buck2 Rust unit and integration test suites
+        run: |
+          ./admin/tools/buck2w test \
+            //rust/crates/cli:baux-test \
+            //rust/crates/tooling:tooling-unit \
+            //rust/crates/corpus:corpus-test \
+            //rust/crates/properties:properties-unit \
+            //rust/crates/baux/semantics:semantics-unit \
+            //rust/crates/baux/artifact:artifact-unit \
+            //rust/crates/baux/neighbor-index:neighbor-index-unit \
+            //rust/crates/baux:baux-unit \
+            //rust/crates/baux:baux-tune-test \
+            //rust/crates/baux:integration \
+            //admin/buck2/tests:neighbor-index \
+            //admin/buck2/tests:optimizer-provenance
+
+      - name: Build wheel and runner and verify full Python test suite
+        run: |
+          report=$(mktemp)
+          ./admin/tools/buck2w build //:wheel //rust/crates/cli:baux --build-report "$report"
+          runner=$(.venv/bin/python - "$report" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(doc["results"]["root//rust/crates/cli:baux"]["outputs"]["DEFAULT"][0])
+          PY
+          )
+          rm -f "$report"
+          BAUX_PYTHON=.venv/bin/python BAUX_PYTHON_VERSION=3.14 \
+            BAUX_RUNNER_EXECUTABLE="$runner" \
+            ./admin/tools/buck2-wheel-verify --tests

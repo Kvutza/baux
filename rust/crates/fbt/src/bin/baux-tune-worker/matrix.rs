@@ -5,11 +5,7 @@ use baux_fbt::ActualBoResult;
 use std::path::Path;
 
 pub(super) fn selected(run: &RunConfig) -> bool {
-    run.window_tokens.is_some()
-        && matches!(
-            run.optimizer(),
-            TrainingOptimizer::MuonV1 | TrainingOptimizer::AdamwV1
-        )
+    run.window_tokens.is_some() && run.optimizer().is_matrix()
 }
 
 pub(super) fn write(
@@ -18,10 +14,10 @@ pub(super) fn write(
     rep: u32,
     result: &ActualBoResult,
 ) -> Result<PretrainRep, String> {
-    let optimizer = if run.optimizer() == TrainingOptimizer::MuonV1 {
-        "muon"
-    } else {
-        "adamw"
+    let optimizer = match run.optimizer() {
+        TrainingOptimizer::Muon => "muon",
+        TrainingOptimizer::MuonVs => "muon-vs",
+        _ => "adamw",
     };
     let goal_met = result.max_wall_seconds * 1000.0 <= f64::from(run.target_ms());
     result.write_optimization(&output.join("optimization.jsonl"))?;

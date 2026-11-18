@@ -30,7 +30,7 @@ assert np.array_equal(baux.ask(state, 2)[1].points, baux.ask(restored, 2)[1].poi
 print(f"Checkpoint freeze/thaw verified: bytes={len(raw)} epoch={restored.epoch} digest={baux.digest(restored)[:16]}...")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/state.py#L279)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/state.py#L220)}
 }
 
 \<section>[id]{baux.thaw}[class]{api-entry}[data-symbol]{baux.thaw}[data-kind]{function}[data-module]{baux.state}{
@@ -41,27 +41,27 @@ baux.thaw(state: OptimizerState, data: bytes) -> OptimizerState
   \p{Restore a checkpoint against a compatible state template.}
   \p{\code{state}: a state initialized with the expected domain and configuration. \code{data}: bytes from \code{freeze}. Returns the restored \code{OptimizerState}.}
   \p{Checks the format, integrity and compatibility; malformed or incompatible payloads are rejected. To reproduce subsequent proposals, preserve the evaluator results and their submission order too.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/state.py#L299)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/state.py#L231)}
 }
 
 \<section>[id]{baux.digest}[class]{api-entry}[data-symbol]{baux.digest}[data-kind]{function}[data-module]{baux.state}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.digest}](api-state.html#baux.digest)}}
   \pre{
-baux.digest(state: OptimizerState) -> str
+baux.digest(state: OptimizerState | FbtState) -> str
   }
   \p{Get the optimizer state's content digest.}
   \p{Returns a 64-character hexadecimal string identifying the optimizer state.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/state.py#L274)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/state.py#L215)}
 }
 
 \<section>[id]{baux.key}[class]{api-entry}[data-symbol]{baux.key}[data-kind]{function}[data-module]{baux.state}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.key}](api-state.html#baux.key)}}
   \pre{
-baux.key(source: Any = None) -> Any
+baux.key(source: SeedLike | np.ndarray | None = None) -> RustKey
   }
   \p{Create a random key or retrieve one from a state.}
   \p{\code{source} may be an integer seed, bytes, an array or an object exposing \code{key}. With \code{None}, draws fresh operating-system entropy. Returns a \code{Key}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L70)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_scan.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_scan.py#L38)}
 }
 
 \<section>[id]{baux.Key}[class]{api-entry}[data-symbol]{baux.Key}[data-kind]{class}[data-module]{baux.state}{
@@ -77,33 +77,40 @@ baux.Key(source = None)
 \<section>[id]{baux.split}[class]{api-entry}[data-symbol]{baux.split}[data-kind]{function}[data-module]{baux.state}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.split}](api-state.html#baux.split)}}
   \pre{
-baux.split(k: Any, n: int = 2) -> tuple[Any, ...]
+baux.split(k: RustKey, n: int = 2) -> tuple[RustKey, ...]
   }
   \p{Derive child keys from a parent key.}
   \p{Returns a tuple of \code{n} keys without changing \code{k}. Default \code{n=2}. Use a different child for each search branch or draw stream.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L81)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_scan.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_scan.py#L56)}
 }
 
 \<section>[id]{baux.fold}[class]{api-entry}[data-symbol]{baux.fold}[data-kind]{function}[data-module]{baux.state}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.fold}](api-state.html#baux.fold)}}
   \pre{
-baux.fold(k: Any, tag: int) -> Any
+baux.fold(k: RustKey, tag: int) -> RustKey
   }
   \p{Derive a key using an integer tag.}
   \p{Returns a new key. The tag is reduced modulo \code{2**64}; the parent is unchanged. Useful for giving a step or branch a repeatable key.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L90)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_scan.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_scan.py#L65)}
 }
 
 \<section>[id]{baux.scan}[class]{api-entry}[data-symbol]{baux.scan}[data-kind]{function}[data-module]{baux.state}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.scan}](api-state.html#baux.scan)}}
   \pre{
 baux.scan(
-    state: OptimizerState,
-    key: Any,
-    steps: int,
-    eval_fn: Callable[..., Any],
+    state: OptimizerState | PortfolioState | FbtState,
+    key: SeedLike | Iterable[Batch] | None = None,
+    steps: int | None = None,
+    eval_fn: Callable[..., ArrayLike] | None = None,
     num_arms: int = 1,
-) -> tuple[OptimizerState, Any, list[dict[str, Any]]]
+    *,
+    batches: Iterable[Batch] | None = None,
+    lr_scale: ScaleInput = None,
+    prefetch: bool = False,
+) -> (
+    tuple[FbtState, tuple[Metrics, ...]]
+    | tuple[OptimizerState | PortfolioState, RustKey, list[dict[str, object]]]
+)
   }
   \p{Run several sequential optimization rounds.}
   \p{Keyed form: \code{scan(state, key, steps, eval_fn, num_arms=1)} returns \code{(final_state, next_key, records)}. The evaluator receives the coordinate batch; records contain \code{step}, \code{best_y} and a lazily computed \code{digest}.}
@@ -143,21 +150,21 @@ assert [r[0] for r in results] == [0, 1, 2]
 print(f"step/scan/pmap verified: scan_obs={final_state.num_observations} best_y={final_state.best_y:.4f} pmap_batches={len(results)}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L425)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L419)}
 }
 
 \<section>[id]{baux.pmap}[class]{api-entry}[data-symbol]{baux.pmap}[data-kind]{function}[data-module]{baux.state}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.pmap}](api-state.html#baux.pmap)}}
   \pre{
-baux.pmap(
+baux.pmap[T](
     state: OptimizerState,
-    key: Any,
+    key: SeedLike | None,
     branches: int,
-    branch_fn: Callable[[int, OptimizerState, Any], Any],
-) -> list[Any]
+    branch_fn: Callable[[int, OptimizerState, RustKey], T],
+) -> list[T]
   }
   \p{Run independent search branches in worker threads.}
   \p{Calls \code{branch_fn(index, branch_state, branch_key)} once per branch and returns results in branch-index order. Each branch starts from \code{state.fork(child_key)}.}
   \p{\code{branches} must be non-negative; zero returns an empty list. This is a local thread pool, not a device mapping or distributed scheduler. Evaluator thread safety remains the caller's responsibility.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L462)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_scan.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_scan.py#L148)}
 }

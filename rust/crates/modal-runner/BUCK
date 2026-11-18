@@ -1,7 +1,12 @@
 load("//admin/buck2:baux_targets.bzl", "baux_program_targets")
 load("//admin:targets.bzl", "MODAL_RUNNER_PROGRAMS", "RUST_EDITION")
 
-baux_program_targets(MODAL_RUNNER_PROGRAMS, RUST_EDITION, glob(["src/**/*.rs"]))
+baux_program_targets(
+    MODAL_RUNNER_PROGRAMS,
+    RUST_EDITION,
+    glob(["src/**/*.rs"]),
+    mapped_srcs = {"//admin:pins.json": "src/pins.json"},
+)
 
 filegroup(
     name = "modal-source",

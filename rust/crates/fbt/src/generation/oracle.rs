@@ -1,6 +1,7 @@
 use super::generation::*;
 use crate::traits::Oracle;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn score(
     runtime: &Runtime,
     decoder: &decode::Decoder,
@@ -98,20 +99,19 @@ fn score_rollouts(
     tokenizer: Option<&ByteDecoder>,
     persist: bool,
 ) -> Result<Evaluation, String> {
-    if persist || diagnostics_required(&config.reward) {
-        if let Some(tokenizer) = tokenizer {
-            std::fs::create_dir_all(path).map_err(|error| error.to_string())?;
-            for (index, rollout) in rollouts.iter().enumerate() {
-                let bytes = tokenizer.decode_bytes(&rollout.tokens)?;
-                let text = String::from_utf8_lossy(&bytes);
-                let name = if index == 0 {
-                    "generated.txt".to_owned()
-                } else {
-                    format!("generated-{:04}.txt", index + 1)
-                };
-                std::fs::write(path.join(name), text.as_bytes())
-                    .map_err(|error| error.to_string())?;
-            }
+    if (persist || diagnostics_required(&config.reward))
+        && let Some(tokenizer) = tokenizer
+    {
+        std::fs::create_dir_all(path).map_err(|error| error.to_string())?;
+        for (index, rollout) in rollouts.iter().enumerate() {
+            let bytes = tokenizer.decode_bytes(&rollout.tokens)?;
+            let text = String::from_utf8_lossy(&bytes);
+            let name = if index == 0 {
+                "generated.txt".to_owned()
+            } else {
+                format!("generated-{:04}.txt", index + 1)
+            };
+            std::fs::write(path.join(name), text.as_bytes()).map_err(|error| error.to_string())?;
         }
     }
     let diagnostics = if persist || diagnostics_required(&config.reward) {
@@ -133,7 +133,6 @@ fn score_rollouts(
         observation,
         objectives: reward.vector,
         reward_seconds: start.elapsed().as_secs_f64(),
-        causal: None,
         paired: None,
     };
     if persist {
@@ -191,16 +190,7 @@ pub(super) struct FbtOracle<'a> {
     pub evaluator: Option<&'a mut Evaluator>,
     pub tokenizer: Option<&'a ByteDecoder>,
     pub audit: bool,
-    pub causal: Option<CausalObjective<'a>>,
-    pub vector_control: bool,
     pub persist: bool,
-}
-
-pub(super) struct CausalObjective<'a> {
-    pub scorer: &'a CausalScorer,
-    pub incumbent: CandidateRow<'a>,
-    pub batch: u32,
-    pub baseline: f32,
 }
 
 fn first_difference(block: &[u32], direct: &[u32]) -> Option<usize> {
@@ -272,7 +262,7 @@ impl Oracle for FbtOracle<'_> {
         let weights = self
             .weights
             .row_view(buffer, offset, candidate.row_bytes())?;
-        let mut evaluation = score(
+        let evaluation = score(
             self.runtime,
             self.decoder,
             self.verifier,
@@ -284,16 +274,6 @@ impl Oracle for FbtOracle<'_> {
             self.tokenizer,
             self.persist,
         )?;
-        if let Some(causal) = &self.causal {
-            let evidence = causal.scorer.paired(
-                self.runtime,
-                weights,
-                causal.incumbent,
-                causal.batch,
-                causal.baseline,
-            )?;
-            attach_causal(&mut evaluation, evidence, self.vector_control)?;
-        }
         if self.audit {
             audit_decode(
                 self.runtime,
@@ -335,8 +315,6 @@ pub(super) fn observe_base(
         evaluator,
         tokenizer,
         audit: false,
-        causal: None,
-        vector_control: false,
         persist: true,
     };
     Ok(oracle.observe(candidate)?.1)

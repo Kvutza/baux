@@ -10,7 +10,8 @@ fn context_chunks() -> Result<(), String> {
         let runtime = Runtime::shared()?;
         let regular = decode::Decoder::with_cache(&runtime, TEST_CONTEXT, false)?;
         let compact = decode::Decoder::with_cache(&runtime, TEST_CONTEXT, true)?;
-        let verifier = BlockDecoder::with_context(&runtime, TEST_CONTEXT)?;
+        let verifier =
+            BlockDecoder::with_architecture(&runtime, TEST_CONTEXT, ResidualArchitecture::Legacy)?;
         let model =
             CandidateWeights::seeded_for(&runtime, Some(17), ResidualArchitecture::LoopedMhc4);
         let row = runtime.buffer::<u16>(MHC_FULLPARAMS);
@@ -146,7 +147,8 @@ fn parallel_repairs() -> Result<(), String> {
     autoreleasepool(|| {
         let runtime = Runtime::shared()?;
         let decoder = decode::Decoder::new(&runtime)?;
-        let verifier = BlockDecoder::new(&runtime)?;
+        let verifier =
+            BlockDecoder::with_architecture(&runtime, CONTEXT, ResidualArchitecture::Legacy)?;
         let model = CandidateWeights::new(&runtime);
         let row = runtime.buffer::<u16>(FULL_PARAMETERS);
         let mut offset = 0usize;
@@ -253,7 +255,8 @@ fn generation_fixedpoint() -> Result<(), String> {
     autoreleasepool(|| {
         let runtime = Runtime::shared()?;
         let decoder = decode::Decoder::new(&runtime)?;
-        let verifier = BlockDecoder::new(&runtime)?;
+        let verifier =
+            BlockDecoder::with_architecture(&runtime, CONTEXT, ResidualArchitecture::Legacy)?;
         let model = CandidateWeights::new(&runtime);
         let row = runtime.buffer::<u16>(FULL_PARAMETERS);
         let mut offset = 0usize;
@@ -402,11 +405,13 @@ pub(super) fn router_mode(
                 hnet_w[d * d + col * d + col] = one;
             }
         }
-        // +1: degenerate all-closed router (W_q = 0, W_k = 0 -> cos = 0 -> p_t = 0.5 -> 1 chunk)
+        // +1: degenerate all-closed router (W_q = 0, W_k = 0 -> cos = 0 -> p_t
+        // = 0.5 -> 1 chunk)
         1 => {
             hnet_w[..2 * d * d].fill(0);
         }
-        // -1: degenerate all-open router (W_q = u u^T, W_k = -u u^T -> cos = -1 -> p_t = 1)
+        // -1: degenerate all-open router (W_q = u u^T, W_k = -u u^T -> cos = -1
+        // -> p_t = 1)
         -1 => {
             if let Some(enc_slice) = enc {
                 let rows = (enc_slice.len() / d).min(256);
@@ -545,7 +550,7 @@ fn hnet_parity() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let d = WIDTH as usize;
@@ -568,16 +573,15 @@ fn hnet_parity() -> Result<(), String> {
         )?;
         assert!(utf8_chunks > 1 && utf8_chunks < 512);
 
-        // 2. Irregular sequence length (n = 300, non-multiple of 128) on
-        //    pseudo-random bytes
+        // 2. Irregular sequence length (n = 300, non-multiple of 128) on pseudo-random
+        //    bytes
         let irreg_bytes: Vec<u8> = (0..=300).map(|i| ((i * 61 + 29) % 256) as u8).collect();
         let irreg_chunks =
             check_parity(&runtime, &scorer, &decoder, model.row(&flat)?, &irreg_bytes)?;
         drop(flat);
         assert!(irreg_chunks > 1 && irreg_chunks < 300);
 
-        // 3. All-open boundary regime (every byte opens a chunk: active_chunks
-        //    == n)
+        // 3. All-open boundary regime (every byte opens a chunk: active_chunks == n)
         let saved_irreg_enc = crate::apple_gpu::buffer_slice::<u16>(
             &scorer.buffers.hnet()?.encoder_streams,
             256 * d,
@@ -619,7 +623,7 @@ fn hnet_continuity() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let flat = model.flatten(&runtime)?;
@@ -762,7 +766,7 @@ fn hnet_causality() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let flat = model.flatten(&runtime)?;
@@ -811,7 +815,7 @@ fn hnet_interior() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let d = WIDTH as usize;
@@ -873,7 +877,7 @@ fn hnet_objective() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let decoder =
@@ -883,8 +887,8 @@ fn hnet_objective() -> Result<(), String> {
         let bytes: Vec<u8> = (0..=n).map(|i| ((i * 41 + 13) % 256) as u8).collect();
         let batch = hnet_batch(&bytes);
 
-        // 1. Ratio-objective test: compare calibrated (~4x) vs uncalibrated (I)
-        //    and degenerate routing
+        // 1. Ratio-objective test: compare calibrated (~4x) vs uncalibrated (I) and
+        //    degenerate routing
         let d = WIDTH as usize;
         let orig_hnet = crate::apple_gpu::buffer_slice::<u16>(&model.hnet, 3 * d * d + d)?.to_vec();
         let flat_bal = model.flatten(&runtime)?;
@@ -942,40 +946,42 @@ fn hnet_objective() -> Result<(), String> {
             / (n as f32);
         let _ = scorer.score_batch(&runtime, &decoder, model.row(&flat_open)?, &batch)?;
         drop(flat_open);
-        let raw_open2: f32 = crate::apple_gpu::buffer_slice::<f32>(&scorer.buffers.losses, n)?
+        let raw_open2: f32 = (crate::apple_gpu::buffer_slice::<f32>(&scorer.buffers.losses, n)?
             .iter()
-            .sum::<f32>()
-            / (n as f32);
+            .map(|&v| f64::from(v))
+            .sum::<f64>()
+            / (n as f64)) as f32;
         let _ = raw_open;
         assert!(
-            (score_open.quality.mean_nll - (raw_open2 + stats_open.ratio_penalty)).abs() < 1e-5
+            (score_open.quality.mean_nll - (raw_open2 + stats_open.ratio_penalty)).abs() < 1e-5,
+            "score_open={} raw_open2={} penalty={} diff={}",
+            score_open.quality.mean_nll,
+            raw_open2,
+            stats_open.ratio_penalty,
+            score_open.quality.mean_nll - (raw_open2 + stats_open.ratio_penalty)
         );
         assert!((score_open.observation.control().mean + score_open.quality.mean_nll).abs() < 1e-5);
 
-        // 2. Complete single-state-BO round (ask -> materialize -> score ->
-        //    tell -> commit -> sync)
+        // 2. Complete single-state-BO round (ask -> materialize -> score -> tell ->
+        //    commit -> sync)
         let run = crate::config::parse_tune(
-            "version = 4\nexperiment = \"pretrain\"\nmodel = \"pisa-hnet-mhc4-v1\"\n\
+            "version = 4\nexperiment = \"pretrain\"\nmodel = \"hnet\"\n\
              recipe = \"fineweb-bytes-100m-v1\"\nobjective = \"cross-entropy\"\n\
              window-tokens = 4096\nrounds = 4\nround-target-ms = 250\n\
              [optimizer]\nalgorithm = \"single-state-bo\"\n\
              distribution = \"gaussian\"\n\
              [optimizer.surrogate]\nneighbors = 8\nepistemic-scale = 0.1\n\
              aleatoric-scale = 0.05\ny-scale = 0.005\n\
-             [optimizer.trust-region]\nshape = \"tensor-family-static\"\n\
+             [optimizer.trust-region]\n\
              initial = 0.004\nmin = 0.001\nmax = 0.008\n",
         )?;
         let layout = Mhc4Layout::from_weights(&model, 0);
-        let (mut search, _updates) = model.search_shaped(
-            run.proposal_distribution(),
-            run.length(),
-            crate::config::TrustRegionShape::TensorFamilyStatic,
-        )?;
+        let (mut search, _updates) = model.search(run.proposal_distribution(), run.length())?;
         drop(model);
         let policy = run.resident_enn(run.acquisition_seed())?;
         search = search.configure_enn(policy)?;
         search = search.observe_objectives(score_bal.observation)?;
-        let mut surrogate = baux::semantics::optimizer::Surrogate::with_spec(
+        let surrogate = baux::semantics::optimizer::Surrogate::with_spec(
             -score_bal.quality.mean_nll,
             score_bal.quality.mean_nll_variance,
             run.acquisition_seed(),
@@ -996,7 +1002,7 @@ fn hnet_objective() -> Result<(), String> {
         let cand_score = scorer.score_batch(&runtime, &decoder, layout.view(&cand_buf), &batch)?;
         let st = scorer.buffers.hnet()?.last_stats.get();
         let tell_t0 = Instant::now();
-        let slot = surrogate.append(
+        let (_surrogate, slot) = surrogate.append(
             &geom[sel.selected],
             -cand_score.quality.mean_nll,
             cand_score.quality.mean_nll_variance,

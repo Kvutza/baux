@@ -4,7 +4,7 @@ use super::RawAny as Value;
 use super::compiler::{binary, call, integer, primitive};
 use super::element::{compute, load, select};
 use super::graph::Node;
-use crate::portable::Result;
+use crate::portable::tensor_layout::Result;
 
 fn ordered(value: Value, dtype: &str) -> Result<Value> {
     let (kind, mask) = match dtype {

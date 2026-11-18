@@ -1,0 +1,36 @@
+[package]
+name = "baux-artifact"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "baux_artifact"
+path = "lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+baux-semantics.workspace = true
+charming = { version = "=0.6.0", default-features = false, optional = true }
+deser.workspace = true
+deser-cbor = "=0.9.1"
+deser-json = { version = "=0.9.1", features = ["speedups"] }
+deser-toml = "=0.9.1"
+deser-value = "=0.9.1"
+jiff = "=0.2.38"
+kuva = { version = "=0.6.0", default-features = false, optional = true }
+redb = { version = "=2.6.4", optional = true }
+sha2 = "0.10"
+
+[features]
+default = ["host-db"]
+host-db = ["dep:charming", "dep:kuva", "dep:redb"]
+
+[dev-dependencies]
+tempfile = "3"

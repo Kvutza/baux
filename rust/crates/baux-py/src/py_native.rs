@@ -161,6 +161,20 @@ impl PyNativeSession {
     }
 }
 
+pub(crate) fn pending_ready<T>(slot: &Mutex<Option<Pending<T>>>) -> bool {
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(Pending::is_ready)
+}
+
+pub(crate) fn pending_take<T>(slot: &Mutex<Option<Pending<T>>>) -> PyResult<Pending<T>> {
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .ok_or_else(|| PyValueError::new_err("completion was already consumed"))
+}
+
 #[pyclass(name = "NativePending", frozen)]
 pub struct PyNativePending {
     pub(crate) inner: Mutex<Option<Pending>>,
@@ -168,19 +182,10 @@ pub struct PyNativePending {
 #[pymethods]
 impl PyNativePending {
     fn ready(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(Pending::is_ready)
+        pending_ready(&self.inner)
     }
     fn wait(&self, py: Python<'_>) -> PyResult<Vec<PyNativeBuffer>> {
-        let pending = self
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .ok_or_else(|| PyValueError::new_err("completion was already consumed"))?;
+        let pending = pending_take(&self.inner)?;
         py.detach(|| pending.wait())
             .map(results)
             .map_err(PyValueError::new_err)

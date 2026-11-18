@@ -1,6 +1,6 @@
 //! Native TVM compilation. Pass ordering follows TVM 0.27 s_tir/pipeline.py.
 use super::{RawAny as Value, TvmFunction, TvmModule};
-use crate::portable::Result;
+use crate::portable::tensor_layout::{Result, Tensor};
 
 pub(super) fn call(name: &str, args: &mut [Value]) -> Result<Value> {
     super::ensure_compiler()?;
@@ -130,7 +130,7 @@ pub(super) fn combine(dtype: &str, reducer: &str, lhs: Value, rhs: Value) -> Res
     }
 }
 
-fn identity(dtype: &str, reducer: &str) -> Result<Value> {
+pub(super) fn identity(dtype: &str, reducer: &str) -> Result<Value> {
     match reducer {
         "add" | "or" | "xor" => {
             if dtype.starts_with("float") || dtype == "bfloat16" {
@@ -183,6 +183,56 @@ pub(super) fn iteration(extent: i64, name: &str, kind: i64) -> Result<(Value, Va
     Ok((iteration, variable))
 }
 
+pub(super) fn reduce_tensor(
+    source: Value,
+    output_axes: &[Value],
+    reduction_axes: &[Value],
+    dtype: &str,
+    reducer: &str,
+    name: &str,
+) -> Result<Value> {
+    let lhs = variable(dtype, "lhs")?;
+    let rhs = variable(dtype, "rhs")?;
+    let result = combine(dtype, reducer, lhs.clone(), rhs.clone())?;
+    let combiner = call(
+        "te.CommReducer",
+        &mut [
+            array(&[lhs])?,
+            array(&[rhs])?,
+            array(&[result])?,
+            array(&[identity(dtype, reducer)?])?,
+            Value::none(),
+        ],
+    )?;
+    let condition = integer("bool", 1)?;
+    let reduced = call(
+        "te.Reduce",
+        &mut [
+            combiner,
+            array(&[source])?,
+            array(reduction_axes)?,
+            condition,
+            Value::integer(0),
+            array(&[])?,
+            Value::none(),
+        ],
+    )?;
+    let reduction_operation = call(
+        "te.ComputeOp",
+        &mut [
+            text(&format!("{name}_raw"))?,
+            text("")?,
+            Value::none(),
+            array(output_axes)?,
+            array(&[reduced])?,
+        ],
+    )?;
+    call(
+        "te.OpGetOutput",
+        &mut [reduction_operation, Value::integer(0)],
+    )
+}
+
 /// Build a bounded-size TE commutative reduction with StableHLO semantics.
 pub(super) fn reduction(
     data: Value,
@@ -226,46 +276,8 @@ pub(super) fn reduction(
         )?;
         return call("te.OpGetOutput", &mut [operation, Value::integer(0)]);
     }
-    let lhs = variable(dtype, "lhs")?;
-    let rhs = variable(dtype, "rhs")?;
-    let result = combine(dtype, reducer, lhs.clone(), rhs.clone())?;
-    let combiner = call(
-        "te.CommReducer",
-        &mut [
-            array(&[lhs])?,
-            array(&[rhs])?,
-            array(&[result])?,
-            array(&[identity(dtype, reducer)?])?,
-            Value::none(),
-        ],
-    )?;
-    let condition = integer("bool", 1)?;
-    let reduced = call(
-        "te.Reduce",
-        &mut [
-            combiner,
-            array(&[source])?,
-            array(&reduction_axes)?,
-            condition,
-            Value::integer(0),
-            array(&[])?,
-            Value::none(),
-        ],
-    )?;
-    let reduction_operation = call(
-        "te.ComputeOp",
-        &mut [
-            text(&format!("{name}_raw"))?,
-            text("")?,
-            Value::none(),
-            array(&output_axes)?,
-            array(&[reduced])?,
-        ],
-    )?;
-    let reduced_tensor = call(
-        "te.OpGetOutput",
-        &mut [reduction_operation, Value::integer(0)],
-    )?;
+    let reduced_tensor =
+        reduce_tensor(source, &output_axes, &reduction_axes, dtype, reducer, name)?;
 
     let mut final_axes = Vec::with_capacity(output_axes.len());
     let mut final_indices = Vec::with_capacity(output_axes.len());
@@ -441,29 +453,30 @@ pub(super) fn vm(
 
 pub(super) fn external(
     name: &str,
-    inputs: &[super::super::Tensor],
-    outputs: &[super::super::Tensor],
+    inputs: &[Tensor],
+    outputs: &[Tensor],
     device: i64,
 ) -> Result<TvmModule> {
-    let signature = |spec: &super::super::Tensor| {
-        let shape = spec
-            .shape
-            .iter()
-            .map(|&n| i64::try_from(n).map_err(|e| e.to_string()))
-            .collect::<Result<Vec<_>>>()?;
-        tensor_type(&shape, &spec.dtype)
-    };
-    let params = inputs
-        .iter()
-        .enumerate()
-        .map(|(i, spec)| {
-            call(
-                "ir.Var",
-                &mut [text(&format!("arg{i}"))?, signature(spec)?, Value::none()],
-            )
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let types = outputs.iter().map(signature).collect::<Result<Vec<_>>>()?;
+    let mut params = Vec::with_capacity(inputs.len());
+    for (i, spec) in inputs.iter().enumerate() {
+        let mut shape = Vec::with_capacity(spec.shape.len());
+        for &n in &spec.shape {
+            shape.push(i64::try_from(n).map_err(|e| e.to_string())?);
+        }
+        let ty = tensor_type(&shape, &spec.dtype)?;
+        params.push(call(
+            "ir.Var",
+            &mut [text(&format!("arg{i}"))?, ty, Value::none()],
+        )?);
+    }
+    let mut types = Vec::with_capacity(outputs.len());
+    for spec in outputs {
+        let mut shape = Vec::with_capacity(spec.shape.len());
+        for &n in &spec.shape {
+            shape.push(i64::try_from(n).map_err(|e| e.to_string())?);
+        }
+        types.push(tensor_type(&shape, &spec.dtype)?);
+    }
     let result = call("ir.TupleType", &mut [array(&types)?, Value::none()])?;
     let function = call(
         "relax.ExternFunc",
@@ -481,6 +494,53 @@ pub(super) fn external(
         ],
     )?;
     finish(None, params, body, device)
+}
+
+fn link_vm(builder: Value, kernel: Option<&TvmModule>, device: i64) -> Result<TvmModule> {
+    let target = call("target.Target", &mut [text("llvm")?])?;
+    let library = if let Some(kernel) = kernel {
+        let f = super::ffi()?;
+        super::status(unsafe { (f.increment)(kernel.0.as_ptr()) }, "retain kernel")?;
+        Value {
+            type_index: 73,
+            padding: 0,
+            value: super::RawValue {
+                pointer: kernel.0.as_ptr(),
+            },
+        }
+    } else {
+        Value::none()
+    };
+    let mut result = call(
+        "relax.VMLink",
+        &mut [
+            builder,
+            target,
+            library,
+            array(&[])?,
+            call("ffi.Map", &mut [])?,
+        ],
+    )?;
+    if result.type_index != 73 {
+        return Err("TVM linker returned a non-module".into());
+    }
+    let executable = TvmModule(std::ptr::NonNull::new(result.take()).ok_or("null VM executable")?);
+    let mut result = executable
+        .function("vm_load_executable")?
+        .ok_or("missing VM loader")?
+        .call(&mut [])?;
+    if result.type_index != 73 {
+        return Err("TVM loader returned a non-module".into());
+    }
+    let vm = TvmModule(std::ptr::NonNull::new(result.take()).ok_or("null VM")?);
+    let mut devices = vec![Value::integer(device), Value::integer(0), Value::integer(2)];
+    if device != 1 {
+        devices.extend([Value::integer(1), Value::integer(0), Value::integer(2)]);
+    }
+    vm.function("vm_initialization")?
+        .ok_or("missing VM initialization")?
+        .call(&mut devices)?;
+    Ok(vm)
 }
 
 pub(super) fn finish(
@@ -555,56 +615,13 @@ pub(super) fn finish(
     }
     let builder = call("relax.ExecBuilderCreate", &mut [])?;
     call("relax.VMCodeGen", &mut [builder.clone(), module])?;
-    let target = call("target.Target", &mut [text("llvm")?])?;
-    let library = if let Some(kernel) = kernel {
-        let f = super::ffi()?;
-        super::status(unsafe { (f.increment)(kernel.0.as_ptr()) }, "retain kernel")?;
-        Value {
-            type_index: 73,
-            padding: 0,
-            value: super::RawValue {
-                pointer: kernel.0.as_ptr(),
-            },
-        }
-    } else {
-        Value::none()
-    };
-    let mut result = call(
-        "relax.VMLink",
-        &mut [
-            builder,
-            target,
-            library,
-            array(&[])?,
-            call("ffi.Map", &mut [])?,
-        ],
-    )?;
-    if result.type_index != 73 {
-        return Err("TVM linker returned a non-module".into());
-    }
-    let executable = TvmModule(std::ptr::NonNull::new(result.take()).ok_or("null VM executable")?);
-    let mut result = executable
-        .function("vm_load_executable")?
-        .ok_or("missing VM loader")?
-        .call(&mut [])?;
-    if result.type_index != 73 {
-        return Err("TVM loader returned a non-module".into());
-    }
-    let vm = TvmModule(std::ptr::NonNull::new(result.take()).ok_or("null VM")?);
-    let mut devices = vec![Value::integer(device), Value::integer(0), Value::integer(2)];
-    if device != 1 {
-        devices.extend([Value::integer(1), Value::integer(0), Value::integer(2)]);
-    }
-    vm.function("vm_initialization")?
-        .ok_or("missing VM initialization")?
-        .call(&mut devices)?;
-    Ok(vm)
+    link_vm(builder, kernel, device)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::portable::{Tensor, TvmTensor};
+    use crate::portable::tvm::TvmTensor;
     #[test]
     fn llvm_kernel() {
         let a = placeholder(&[4], "float32", "a").unwrap();

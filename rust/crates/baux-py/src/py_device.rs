@@ -4,7 +4,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-#[pyclass(name = "Device", module = "baux", frozen)]
+#[pyclass(name = "Device", module = "baux", frozen, from_py_object)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PyDevice {
     pub(crate) kind: &'static str,
@@ -200,7 +200,7 @@ pub(crate) fn parse_storage(
     enn_storage: Option<&str>,
     storage: Option<&str>,
     work_dir: Option<&str>,
-    driver: baux::IndexDriver,
+    _driver: baux::IndexDriver,
 ) -> PyResult<baux::EnnStorage> {
     let choice = storage.or(enn_storage);
     match choice {

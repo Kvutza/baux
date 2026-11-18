@@ -12,7 +12,8 @@ output = Path(sys.argv[1])
 binary = root / ".cache/baux/ocaml-build/default/bin/benchmarks.exe"
 obj = (
     root
-    / ".cache/baux/ocaml-build/default/lib/.baux_benchmarks.objs/native/baux_benchmarks__Formulas.o"
+    / ".cache/baux/ocaml-build/default/lib/.baux_benchmarks.objs"
+    / "native/baux_benchmarks__Formulas.o"
 )
 assembly = subprocess.check_output(["otool", "-tvV", str(obj)], text=True)
 linked = subprocess.check_output(["nm", "-g", str(binary)], text=True)
@@ -67,7 +68,10 @@ report = {
     "vector_math": math_symbols,
     "formulas_object_sha256": hashlib.sha256(obj.read_bytes()).hexdigest(),
     "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-    "scope": "Formula-object instruction evidence with linked-symbol verification; not a formal proof of complete instruction coverage.",
+    "scope": (
+        "Formula-object instruction evidence with linked-symbol verification; "
+        "not a formal proof of complete instruction coverage."
+    ),
 }
 (output / "audit.json").write_text(json.dumps(report, indent=2) + "\n")
 print(f"Native SIMD audit passed for {len(rows)} catalogue entries.")

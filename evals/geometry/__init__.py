@@ -1,4 +1,4 @@
-"""Riemannian geometry, manifold embeddings, Stiefel Stein contraction, and WLS affine calibration evaluations."""
+"""Riemannian geometry, manifold embedding, Stiefel Stein, and WLS evaluations."""
 
 from __future__ import annotations
 

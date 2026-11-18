@@ -1,5 +1,5 @@
-#ifndef BAUX_NATIVE_FLAME_H
-#define BAUX_NATIVE_FLAME_H
+#ifndef FLAME_H
+#define FLAME_H
 
 #include <stddef.h>
 #include <stdint.h>

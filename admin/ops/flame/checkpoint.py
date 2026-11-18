@@ -101,7 +101,8 @@ class Source:
                     "Content-Range", ""
                 ).startswith(expected):
                     raise ValueError(
-                        "Server did not honor the exact byte range; refusing a full shard download"
+                        "Server did not honor the exact byte range; "
+                        "refusing a full shard download"
                     )
             body = response.raw.read(limit + 1)
             if len(body) > limit or (offset is not None and len(body) != length):

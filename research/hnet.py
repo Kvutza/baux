@@ -361,7 +361,11 @@ def main(upstream: Path, output: Path):
             str(p.relative_to(upstream)): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in paths
         },
-        "scope": "routing forward/step, chunk packing, upstream recurrent EMA, STE, byte tokenizer, ratio loss, and FP32 hierarchy adjoints with half-stored weights",
+        "scope": (
+            "routing forward/step, chunk packing, upstream recurrent EMA, STE, "
+            "byte tokenizer, ratio loss, and FP32 hierarchy adjoints with "
+            "half-stored weights"
+        ),
         "full_model_parity": False,
         "routing": routing_cases(api),
         "recurrent": recurrent_case(api),
@@ -372,7 +376,8 @@ def main(upstream: Path, output: Path):
     }
     output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     click.echo(
-        f"Captured upstream CPU components at {revision}; full model parity is not established."
+        f"Captured upstream CPU components at {revision}; "
+        "full model parity is not established."
     )
 
 

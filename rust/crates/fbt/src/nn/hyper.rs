@@ -51,12 +51,6 @@ impl Prepared {
     /// final step.
     #[inline(always)]
     pub(crate) fn discard(self) {}
-
-    /// Sublayer site this prepared token belongs to.
-    #[inline(always)]
-    pub(crate) fn site(&self) -> Site {
-        self.site
-    }
 }
 
 /// Layer-stacked parameters of one site: row `l` belongs to physical layer `l`.
@@ -250,5 +244,15 @@ impl Hyper<'_> {
             .write(output)
             .bytes(&self.shape())
             .groups(self.rows.count(), 128);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prepared_size() {
+        assert_eq!(std::mem::size_of::<Prepared>(), 1);
     }
 }

@@ -3,11 +3,10 @@
 
 use baux::acquisition::UCBAcquisition;
 use baux::{
-    ENN, ENNFitter, ENNParams, IndexDriver, PosteriorComputation, PosteriorFlags, row_loglik,
+    ENN, ENNFitter, ENNParams, IndexDriver, PosteriorComputation, PosteriorFlags, Prng, row_loglik,
     subsample_loglik,
 };
 use ndarray::{Array2, array};
-use rand::{SeedableRng, rngs::StdRng};
 
 fn model(x: Array2<f64>, y: Array2<f64>) -> ENN {
     ENN::new(x, y, None, false, IndexDriver::Exact).unwrap()
@@ -153,13 +152,13 @@ fn invalid_fit() {
             .chain(invalid.se.iter())
             .any(|v| !v.is_finite())
     );
-    let scores = subsample_loglik(
+    let (scores, _) = subsample_loglik(
         &model,
         &x.view(),
         &y.view(),
         &params,
         2,
-        &mut StdRng::seed_from_u64(42),
+        Prng::from_seed(42),
         None,
     )
     .unwrap();
@@ -168,27 +167,15 @@ fn invalid_fit() {
     assert!(scores[1] < scores[0]);
     let mut fitter = ENNFitter::new(1, false);
     fitter = fitter.tell(&x.view(), &y.view(), None).unwrap();
-    let (fitter, selected) = fitter
-        .ask(
-            &model,
-            8,
-            2,
-            Some(&params[1]),
-            &mut StdRng::seed_from_u64(42),
-        )
+    let (fitter, selected, _) = fitter
+        .ask(&model, 8, 2, Some(&params[1]), Prng::from_seed(42))
         .unwrap();
     assert!(selected.epistemic_scale < f64::MAX);
     let previous = *fitter.params().unwrap();
     assert!(
         fitter
             .clone()
-            .ask(
-                &model,
-                0,
-                2,
-                Some(&params[1]),
-                &mut StdRng::seed_from_u64(42)
-            )
+            .ask(&model, 0, 2, Some(&params[1]), Prng::from_seed(42))
             .is_err()
     );
     assert_eq!(*fitter.params().unwrap(), previous);
@@ -218,12 +205,12 @@ fn loo_leak() {
     let scale = array![1.0];
     let mut expected = vec![0.0; params.len()];
     for held in [2, 0, 1] {
-        let actual = row_loglik(
+        let (actual, _) = row_loglik(
             &model,
             &[held],
             &params,
             1,
-            &mut StdRng::seed_from_u64(42),
+            Prng::from_seed(42),
             Some(&scale.view()),
         )
         .unwrap();
@@ -260,13 +247,13 @@ fn loo_leak() {
             expected[i] += score;
         }
     }
-    let scores = subsample_loglik(
+    let (scores, _) = subsample_loglik(
         &model,
         &x.view(),
         &y.view(),
         &params,
         3,
-        &mut StdRng::seed_from_u64(42),
+        Prng::from_seed(42),
         Some(&scale.view()),
     )
     .unwrap();
@@ -353,7 +340,7 @@ fn ucb_trap() {
     let mut model = model(array![[0.0], [0.5], [1.0]], array![[0.0], [0.0], [1.0]]);
     let params = ENNParams::new(1, 1.0, 0.0).unwrap();
     let candidates = Array2::from_shape_fn((101, 1), |(i, _)| i as f64 / 100.0);
-    let mut rng = StdRng::seed_from_u64(42);
+    let mut rng = Prng::from_seed(42);
     let acquisition = UCBAcquisition::new(1.0);
     for _ in 0..32 {
         let post = model
@@ -372,9 +359,11 @@ fn ucb_trap() {
             .view()
             .into_dimensionality::<ndarray::Ix2>()
             .unwrap();
-        let selected = acquisition
-            .select(&means.column(0), &errors.column(0), 1, &mut rng)
-            .unwrap()[0];
+        let (picks, next_rng) = acquisition
+            .select(&means.column(0), &errors.column(0), 1, rng)
+            .unwrap();
+        rng = next_rng;
+        let selected = picks[0];
         let x = candidates[[selected, 0]];
         assert!(x > 0.5);
         assert!(objective(x) <= 1.0);

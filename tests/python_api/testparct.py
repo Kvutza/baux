@@ -64,7 +64,7 @@ class TestENNParamsContract:
             aleatoric_scale=0.0,
         )
         with pytest.raises((AttributeError, TypeError)):
-            p.k_neighbors = 3
+            p.k_neighbors = 3  # ty: ignore[invalid-assignment]
 
 
 class Test_001:

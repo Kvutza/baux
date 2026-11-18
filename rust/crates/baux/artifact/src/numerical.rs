@@ -523,7 +523,7 @@ mod native {
             // arguments are scalar ABI values, and the library remains loaded.
             let result = unsafe {
                 (self.check)(
-                    trace.kind as u8,
+                    trace.kind.code(),
                     trace.improvement,
                     trace.multiplier,
                     trace.left,

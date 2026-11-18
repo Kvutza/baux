@@ -108,12 +108,12 @@ impl ObjectiveParams {
                 params.stiefel_enabled = 1;
             }
         }
-        params.fill_observations(state, ask.acquisition.seed);
-        params.configure_mode(config, morbo);
         params
+            .fill_observations(state, ask.acquisition.seed)
+            .configure_mode(config, morbo)
     }
 
-    fn fill_observations(&mut self, state: &SearchState, seed: u64) {
+    fn fill_observations(mut self, state: &SearchState, seed: u64) -> Self {
         let y_bounds = state
             .manifold
             .as_ref()
@@ -135,11 +135,12 @@ impl ObjectiveParams {
                 self.maxima[metric] = self.maxima[metric].max(estimate.mean);
             }
         }
+        self
     }
 
-    fn configure_mode(&mut self, config: &ObjectivePolicy, morbo: Option<&ResidentMorbo>) {
+    fn configure_mode(mut self, config: &ObjectivePolicy, morbo: Option<&ResidentMorbo>) -> Self {
         let ObjectiveAcquisition::Morbo { alpha, .. } = &config.acquisition else {
-            return;
+            return self;
         };
         let morbo = morbo.expect("validated MORBO selector requires its state");
         let trust = morbo.trust();
@@ -155,5 +156,6 @@ impl ObjectiveParams {
                 self.maxima[metric] = maxima[metric] as f32;
             }
         }
+        self
     }
 }

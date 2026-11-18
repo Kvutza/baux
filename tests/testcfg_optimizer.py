@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo import config as cfg
-from baux.turbo.config import (
+from baux import config as cfg
+from baux.config import (
     AcquisitionKind,
     CandidateConfig,
     CandidateSampler,
@@ -162,6 +162,7 @@ def test_035():
         ValueError, match="ParetoAcquisitionConfig requires NDSOptimizerConfig"
     ):
         OptimizerConfig(
+            surrogate=ENNSurrogate(),
             acquisition=ParetoAcquisitionConfig(),
             acq_optimizer=RAASPOptimizerConfig(),
         )

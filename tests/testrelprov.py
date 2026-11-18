@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import io
+import json
+import struct
 import subprocess
+import tarfile
 import zipfile
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from tools import release
 from tools.release_provenance import (
     PLATFORM_TAGS,
     PYTHON_ABIS,
@@ -126,3 +132,115 @@ def test_command(repository, monkeypatch):
     result = runner.invoke(main, ["v1.2.3", "--commit", "0" * 40])
     assert result.exit_code == 1
     assert "tag moved" in result.output
+
+
+@pytest.fixture
+def staged_release(tmp_path):
+    version = "1.2.3"
+    identity = {"version": version, "revision": "1" * 40}
+    for tag in release.RELEASE_PLATFORMS:
+        for abi in PYTHON_ABIS:
+            write_wheel(tmp_path, version, abi, tag)
+    crate = tmp_path / f"baux-{version}.crate"
+    manifest = (
+        b'[package]\nname = "baux"\nversion = "1.2.3"\n'
+        b"[target.'cfg(unix)'.dev-dependencies]\n"
+        b'other = { package = "rand", version = "0.8", default-features = false }\n'
+    )
+    with tarfile.open(crate, "w:gz") as archive:
+        info = tarfile.TarInfo(f"baux-{version}/Cargo.toml")
+        info.size = len(manifest)
+        archive.addfile(info, io.BytesIO(manifest))
+    hashes = release.artifact_hashes(tmp_path, version)
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(release.bundle_manifest(identity, hashes))
+    )
+    return identity, crate, hashes
+
+
+def test_linux(staged_release):
+    identity, crate, _ = staged_release
+    next(crate.parent.glob("*manylinux*.whl")).unlink()
+    with pytest.raises(ValueError, match="expected set"):
+        release.verify_bundle(crate.parent, identity)
+
+
+def test_tamper(staged_release, monkeypatch):
+    identity, crate, _ = staged_release
+    wheel = next(crate.parent.glob("*.whl"))
+    with wheel.open("ab") as stream:
+        stream.write(b"changed")
+
+    def no_network(*args, **kwargs):
+        pytest.fail("an unverified bundle reached the network")
+
+    monkeypatch.setattr(release, "registry_read", no_network)
+    with pytest.raises(ValueError, match="hash mismatch"):
+        release.publish(crate.parent, identity)
+
+
+def test_retry(staged_release, monkeypatch):
+    identity, crate, hashes = staged_release
+    wheel = next(crate.parent.glob("*.whl"))
+    index = {"vers": identity["version"], "cksum": hashes[crate.name], "yanked": False}
+    pypi = {
+        "urls": [{"filename": wheel.name, "digests": {"sha256": hashes[wheel.name]}}]
+    }
+    monkeypatch.setattr(
+        release,
+        "registry_read",
+        lambda url, **_: json.dumps(index if "index.crates.io" in url else pypi),
+    )
+    monkeypatch.setenv("UV_PUBLISH_TOKEN", "fake-token")
+    monkeypatch.setenv("UV_PUBLISH_URL", "https://example.invalid")
+
+    def upload(command, *, env, check):
+        assert check
+        assert command[:7] == [
+            "uv",
+            "--no-config",
+            "publish",
+            "--trusted-publishing",
+            "never",
+            "--publish-url",
+            "https://upload.pypi.org/legacy/",
+        ]
+        assert {path.name for path in crate.parent.glob("*.whl") if path != wheel} == {
+            Path(path).name for path in command[7:]
+        }
+        assert env["UV_PUBLISH_TOKEN"] == "fake-token"
+        assert "UV_PUBLISH_URL" not in env
+
+    monkeypatch.setattr(release.subprocess, "run", upload)
+    release.publish(crate.parent, identity)
+
+
+def test_wire(staged_release, monkeypatch):
+    identity, crate, _ = staged_release
+    metadata = release.crate_metadata(
+        release.crate_manifest(crate, identity["version"])
+    )
+    (dependency,) = metadata["deps"]
+    assert (dependency["name"], dependency["explicit_name_in_toml"]) == (
+        "rand",
+        "other",
+    )
+    assert dependency["kind"] == "dev"
+    assert dependency["target"] == "cfg(unix)"
+    assert dependency["default_features"] is False
+
+    def receive(request, *, timeout):
+        assert request.get_method() == "PUT"
+        assert request.full_url == "https://crates.io/api/v1/crates/new"
+        assert request.headers["Authorization"] == "fake-token"
+        body = request.data
+        (header_size,) = struct.unpack_from("<I", body)
+        assert json.loads(body[4 : 4 + header_size]) == metadata
+        (payload_size,) = struct.unpack_from("<I", body, 4 + header_size)
+        payload = body[8 + header_size :]
+        assert payload_size == len(payload)
+        assert payload == crate.read_bytes()
+        return io.BytesIO(b'{"ok": true}')
+
+    monkeypatch.setattr(release, "open_registry", receive)
+    release.upload_crate(crate, metadata, "fake-token")

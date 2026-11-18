@@ -16,6 +16,7 @@ Academic & Open-Source Attribution:
   Zenodo archive https://doi.org/10.5281/zenodo.16621120.
 """
 
+import contextlib
 import copy
 import os
 import struct
@@ -56,9 +57,20 @@ OBS_KEYS = (
 )
 
 
+def _stubattr(name: str):
+    if name == "__version__":
+        return "0.0.0"
+    if name.startswith("__") and name.endswith("__"):
+        raise AttributeError(name)
+    return _Stubitem()
+
+
 class _Stubitem:
     def __init__(self, *args, **kwargs):
         pass
+
+    def __mro_entries__(self, bases):
+        return (object,)
 
     def __call__(self, *args, **kwargs):
         if args and callable(args[0]):
@@ -66,12 +78,19 @@ class _Stubitem:
         return self
 
     def __getattr__(self, name):
-        return _Stubitem
+        return _stubattr(name)
 
 
 class _Stubmod(types.ModuleType):
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.__version__ = "0.0.0"
+        self.__path__ = []
+        self.__file__ = None
+        self.__spec__ = None
+
     def __getattr__(self, name):
-        return _Stubitem
+        return _stubattr(name)
 
 
 STUB_MODULES = (
@@ -90,7 +109,8 @@ STUB_MODULES = (
 )
 
 
-def _stubmods() -> None:
+@contextlib.contextmanager
+def _stubmods():
     import tempfile
 
     os.environ["ML_DATA_DUMP"] = tempfile.gettempdir()
@@ -112,8 +132,22 @@ def _stubmods() -> None:
         import jax._src.nn.functions as jfunctions
 
         jfunctions.gelu = orig
+    import importlib.util
+
+    added: list[str] = []
+    roots = {m.split(".", 1)[0] for m in STUB_MODULES}
+    missing = {
+        r for r in roots if r not in sys.modules and importlib.util.find_spec(r) is None
+    }
     for modname in STUB_MODULES:
-        sys.modules.setdefault(modname, _Stubmod(modname))
+        if modname.split(".", 1)[0] in missing and modname not in sys.modules:
+            sys.modules[modname] = _Stubmod(modname)
+            added.append(modname)
+    try:
+        yield
+    finally:
+        for modname in added:
+            sys.modules.pop(modname, None)
 
 
 def _ensuretokagym() -> Path:
@@ -124,7 +158,6 @@ def _ensuretokagym() -> Path:
     if baux is not None and hasattr(baux, "verify_upstream_lock"):
         baux.verify_upstream_lock("tokagym")
     root = Path(__file__).resolve().parents[2] / ".cache/baux/upstream/tokagym/TokaGym"
-    _stubmods()
     cpath = str(root / "submodules/contrax")
     rpath = str(root)
     if cpath not in sys.path:
@@ -138,7 +171,7 @@ _ensure_tokagym = _ensuretokagym
 
 
 def kaiming_bounds() -> np.ndarray:
-    """Per-parameter Kaiming uniform intervals [-bound, +bound] for 11->256->256->256->8."""
+    """Kaiming uniform intervals [-bound, +bound] for 11->256->256->256->8."""
     blocks = []
     for fan_in, fan_out in MLP_LAYERS:
         wb = float(np.sqrt(3.0 / fan_in))
@@ -237,23 +270,24 @@ class TokaGymClosedLoopEnv:
 
     def __init__(self, scenario: str = "170kA"):
         root = _ensuretokagym()
-        import jax
-        import jax.numpy as jnp
-        import toka_gym.tcv_gym as tg
-        from toka_gym.es_fitness_model import ESFitnessModel
-        from toka_gym.tcv_env import TCVEnv
+        with _stubmods():
+            import jax
+            import jax.numpy as jnp
+            import toka_gym.tcv_gym as tg
+            from toka_gym.es_fitness_model import ESFitnessModel
+            from toka_gym.tcv_env import TCVEnv
 
-        jax.config.update("jax_enable_x64", False)
-        cpu = jax.devices("cpu")[0]
-        cfg_path = str(root / f"config/{scenario}.yaml")
-        with jax.default_device(cpu):
-            gym = tg.build_gym(cfg_path)
-            obs_norm, state_norm = _buildnorm(root)
-            env = TCVEnv(gym, obs_norm, state_norm)
-            fitness_model = ESFitnessModel(_fitcfg(gym.config))
-            keys = jax.random.split(jax.random.PRNGKey(0), TOKAGYM_ENVS)
-            init_stateobs, _ = jax.vmap(gym.reset)(keys)
-            zero_eps = jnp.zeros((TOKAGYM_STEPS, ACTION_DIM), dtype=jnp.float32)
+            jax.config.update("jax_enable_x64", False)
+            cpu = jax.devices("cpu")[0]
+            cfg_path = str(root / f"config/{scenario}.yaml")
+            with jax.default_device(cpu):
+                gym = tg.build_gym(cfg_path)
+                obs_norm, state_norm = _buildnorm(root)
+                env = TCVEnv(gym, obs_norm, state_norm)
+                fitness_model = ESFitnessModel(_fitcfg(gym.config))
+                keys = jax.random.split(jax.random.PRNGKey(0), TOKAGYM_ENVS)
+                init_stateobs, _ = jax.vmap(gym.reset)(keys)
+                zero_eps = jnp.zeros((TOKAGYM_STEPS, ACTION_DIM), dtype=jnp.float32)
 
         self.scenario = scenario
         self.gym = gym
@@ -376,7 +410,7 @@ class TokaGymClosedLoopEnv:
         return float(TOKAGYM_STEPS) * means
 
     def eval_traj(self, weights: np.ndarray, eps: np.ndarray):
-        """Evaluate a perturbed rollout trajectory and return score, observations, controls, and rewards."""
+        """Evaluate a perturbed rollout and return score, obs, controls, and rewards."""
         with self._jax.default_device(self._cpu):
             w = self._jnp.asarray(weights, dtype=self._jnp.float32)
             e = self._jnp.asarray(eps, dtype=self._jnp.float32).reshape(

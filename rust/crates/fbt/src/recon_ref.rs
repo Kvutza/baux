@@ -27,8 +27,12 @@ impl<T: Copy + Eq + std::hash::Hash> Reference<T> {
         self.length
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.length == 0
+    }
+
     pub fn distance(&self, tokens: &[T]) -> usize {
-        if self.length == 0 {
+        if self.is_empty() {
             return tokens.len();
         }
         let words = self.length.div_ceil(64);

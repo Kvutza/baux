@@ -1,5 +1,4 @@
 //! Generate/evaluate/tell with the existing full-coordinate resident ENN.
-pub(super) use super::causal::{CausalEvidence, CausalLog, CausalScorer};
 pub(super) use super::generation_reward::Evaluator;
 pub(super) use super::*;
 
@@ -28,7 +27,7 @@ pub(super) use super::{
     gen_checkpoint::*,
     gen_finish::*,
     gen_journal as journal,
-    gen_oracle::{CausalObjective, FbtOracle, observe_base, retain, score},
+    gen_oracle::{FbtOracle, observe_base, retain, score},
     gen_record::*,
     gen_reward as reward,
     gen_reward::evaluate,
@@ -51,8 +50,6 @@ pub(super) struct Evaluation {
     pub(super) objectives: Option<reward::VectorResult>,
     pub(super) reward_seconds: f64,
     pub(super) diagnostics: Vec<baux::artifact::json::Value>,
-    #[deser(skip_serializing_if = Option::is_none)]
-    pub(super) causal: Option<CausalEvidence>,
     #[deser(skip_serializing_if = Option::is_none)]
     pub(super) paired: Option<PairedGeneration>,
 }
@@ -112,23 +109,6 @@ pub(super) fn decoded_completion(
         std::fs::write(path.join("completion.txt"), &text).map_err(|error| error.to_string())?;
     }
     Ok(Some(text))
-}
-
-pub(super) fn attach_causal(
-    evaluation: &mut Evaluation,
-    evidence: CausalEvidence,
-    vector_control: bool,
-) -> Result<(), String> {
-    if !vector_control || !evaluation.observation.is_vector() {
-        evaluation.mean = evidence.optimizer_value;
-        evaluation.variance = evidence.variance;
-        evaluation.observation = crate::objective_observation::ObjectiveObservation::scalar(
-            evidence.optimizer_value,
-            evidence.variance,
-        )?;
-    }
-    evaluation.causal = Some(evidence);
-    Ok(())
 }
 
 pub fn run_generation(run: &RunConfig, output: &Path) -> Result<(), String> {
@@ -346,12 +326,7 @@ fn initialize_search(
             run.model.ok_or("generation model is required")?.id()
         );
     }
-    let (search, updates) = weights.search_shaped(
-        run.proposal_distribution(),
-        run.length(),
-        run.trust_region_shape
-            .unwrap_or(crate::config::TrustRegionShape::TensorFamilyStatic),
-    )?;
+    let (search, updates) = weights.search(run.proposal_distribution(), run.length())?;
     let search = configure_temperature(search, config)?;
     let policy = run.resident_enn(seeds.acquisition)?;
     let search = search.configure_enn(policy)?;
@@ -359,6 +334,7 @@ fn initialize_search(
     Ok((weights, search, updates, policy))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_preflight(
     runtime: &Runtime,
     decoder: &decode::Decoder,
@@ -398,6 +374,13 @@ fn run_preflight(
         .map_err(|error| error.to_string())
 }
 
+type LoopBootstrap = (
+    LoopState,
+    Vec<f32>,
+    Option<Vec<f32>>,
+    Option<baux::artifact::json::Value>,
+);
+
 fn build_state(
     run: &RunConfig,
     config: &GenerationConfig,
@@ -406,15 +389,7 @@ fn build_state(
     mut search: SearchState,
     updates: UpdateLog,
     initial: InitialReport,
-) -> Result<
-    (
-        LoopState,
-        Vec<f32>,
-        Option<Vec<f32>>,
-        Option<baux::artifact::json::Value>,
-    ),
-    String,
-> {
+) -> Result<LoopBootstrap, String> {
     search = search.observe_objectives(initial.observation.observation)?;
     search = search.configure_objectives(run.resident_objectives(0)?)?;
     let region_count = search.morbo_regions().max(1);
@@ -447,10 +422,6 @@ fn build_state(
         rank_audit: rank_audit(config, &initial.observation)?,
         pool_rank_audited: 0,
         pool_rank_report: None,
-        causal_value: initial
-            .observation
-            .causal
-            .map(|evidence| evidence.optimizer_value),
         condition_baselines: vec![None; region_count],
     };
     Ok((
@@ -514,11 +485,6 @@ pub(super) fn run_config(
             dataset.map(|_| crate::context::MAX_TOKENS),
         )
     })?;
-    let mut causal: Option<CausalScorer> = None;
-    let mut causal_log = causal
-        .as_ref()
-        .map(|_| CausalLog::new(output))
-        .transpose()?;
     let corpus_caps = dataset
         .map(|(_, caps)| (caps.prompt, caps.output))
         .unwrap_or((0, 0));
@@ -570,9 +536,6 @@ pub(super) fn run_config(
             evaluator: &mut evaluator,
             tokenizer,
             validation_tasks: &validation_tasks,
-            causal: causal.as_ref(),
-            causal_log: causal_log.as_mut(),
-            vector_control: run.objective_acquisition.is_some(),
             experiment_start,
         }
         .run()
@@ -598,8 +561,6 @@ pub(super) fn run_config(
             policy,
             proposal_seed: seeds.proposal,
             acquisition_seed: seeds.acquisition,
-            causal: &mut causal,
-            causal_log: &mut causal_log,
         }
         .run(&mut state)
     })?;
@@ -617,8 +578,6 @@ pub(super) fn run_config(
         tokenizer,
         validation_tasks: &validation_tasks,
         evaluator: &mut evaluator,
-        causal: &causal,
-        causal_log: &mut causal_log,
         seeds,
         experiment_start,
     }
@@ -681,6 +640,7 @@ mod tests {
 
     #[test]
     fn checkpoint_shapes() {
+        use super::weight_stats::checkpoint_layout;
         let layout = checkpoint_layout(ResidualArchitecture::Legacy);
         assert_eq!(layout.len(), 11);
         assert_eq!(
@@ -740,7 +700,6 @@ mod tests {
             objectives: None,
             reward_seconds: 0.0,
             diagnostics: Vec::new(),
-            causal: None,
             paired: None,
         }
     }
@@ -798,28 +757,5 @@ mod tests {
                 accepted.0.observation
             );
         });
-    }
-
-    #[test]
-    fn causal_vector() {
-        let mut evaluation = evaluated(2.0, 3.0);
-        let observation = evaluation.observation;
-        attach_causal(
-            &mut evaluation,
-            CausalEvidence {
-                batch: 0,
-                candidate_nll: 9.0,
-                incumbent_nll: 9.1,
-                improvement: 0.1,
-                optimizer_value: -9.0,
-                variance: 0.25,
-                gpu_seconds: 0.0,
-            },
-            true,
-        )
-        .unwrap();
-        assert_eq!(evaluation.observation, observation);
-        assert_eq!(evaluation.mean, 2.0);
-        assert_eq!(evaluation.causal.unwrap().optimizer_value, -9.0);
     }
 }

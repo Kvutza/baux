@@ -98,14 +98,6 @@ impl Decoder {
         }
     }
 
-    /// Single-token attention sublayer over the decoder's resident buffers.
-    pub(super) fn attention_sublayer<'a>(
-        &'a self,
-        weights: CandidateRow<'a>,
-    ) -> crate::nn::attention::AttentionSublayer<'a> {
-        crate::nn::attention::AttentionSublayer::Step(self.attention_layer(weights))
-    }
-
     pub(super) fn finish_mhc(
         &self,
         encoder: &ComputeCommandEncoderRef,
@@ -232,7 +224,7 @@ impl Decoder {
         );
     }
 
-    pub(crate) fn token(
+    pub(in crate::moe) fn token(
         &self,
         encoder: &ComputeCommandEncoderRef,
         weights: CandidateRow<'_>,

@@ -72,7 +72,7 @@ def test_004():
 
 
 def test_005():
-    """Byte-level guard on one deterministic draw (update only if ENN math intentionally changes)."""
+    """Byte-level guard on one deterministic draw (update only on ENN math change)."""
     train_x = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]], dtype=float)
     train_y = np.array([[0.0], [1.0], [1.0], [2.0]], dtype=float)
     model = baux.enn_init(train_x, train_y)

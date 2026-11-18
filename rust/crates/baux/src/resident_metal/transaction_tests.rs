@@ -191,13 +191,15 @@ fn seam_roundtrip() {
                 .materialize_selection(91 + step as u64, &selection)
                 .unwrap();
             let proposed = read::<u16>(&row, before.len());
-            let decision = trust_region
+            let (next_tr, decision) = trust_region
                 .evaluate_selection(value, 0.0, proposal.length, &selection)
                 .unwrap();
+            trust_region = next_tr;
             assert_eq!(decision.accepted, step == 0);
-            let target_slot = surrogate
+            let (next_surrogate, target_slot) = surrogate
                 .append(&geometry[selection.selected], value, 0.0, decision.accepted)
                 .unwrap();
+            surrogate = next_surrogate;
             let search_step = search_step
                 .commit_host(
                     &proposal,

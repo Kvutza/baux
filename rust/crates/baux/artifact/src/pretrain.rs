@@ -131,6 +131,9 @@ pub struct CausalBatch {
     pub offset: usize,
 }
 
+/// Prompt tokens, target continuation tokens, and corpus origin offset.
+pub type TaskWindow = (Vec<u32>, Vec<u32>, usize);
+
 fn read_tokens(
     path: &Path,
     file: &mut File,
@@ -164,8 +167,10 @@ fn read_tokens(
     file.read_exact(&mut body)
         .map_err(|error| format!("pretraining dataset {}: {error}", path.display()))?;
     Ok(TokenStore::Owned(
-        body.chunks_exact(2)
-            .map(|val| u32::from(u16::from_le_bytes([val[0], val[1]])))
+        body.as_chunks::<2>()
+            .0
+            .iter()
+            .map(|val| u32::from(u16::from_le_bytes(*val)))
             .collect(),
     ))
 }
@@ -218,10 +223,10 @@ fn check_tokens(
             "pretraining token {token} at offset {index} exceeds the vocabulary"
         ));
     }
-    if let Some(marker) = marker {
-        if std::fs::create_dir_all(cache_dir).is_ok() {
-            let _ = std::fs::write(&marker, b"ok");
-        }
+    if let Some(marker) = marker
+        && std::fs::create_dir_all(cache_dir).is_ok()
+    {
+        let _ = std::fs::write(&marker, b"ok");
     }
     Ok(key)
 }
@@ -410,7 +415,7 @@ impl PretrainDataset {
         output_cap: usize,
         seed: u64,
         round: u32,
-    ) -> Result<Option<(Vec<u32>, Vec<u32>, usize)>, String> {
+    ) -> Result<Option<TaskWindow>, String> {
         if let Some(index) = &self.index {
             return index.task(&self.tokens, prompt_cap, output_cap, seed, round);
         }
@@ -423,7 +428,7 @@ impl PretrainDataset {
         output_cap: usize,
         seed: u64,
         round: u32,
-    ) -> Result<(Vec<u32>, Vec<u32>, usize), String> {
+    ) -> Result<TaskWindow, String> {
         if let Some(task) = self.natural_task(prompt_cap, output_cap, seed, round)? {
             return Ok(task);
         }
@@ -467,6 +472,36 @@ fn has_magic(bytes: &[u8]) -> bool {
 /// Load one contiguous prefix from an BAUXPTN1 corpus for an accelerator run.
 pub fn load_tokens(path: &Path, count: usize) -> Result<Vec<u32>, String> {
     Ok(PretrainDataset::load(path)?.prefix(count)?.to_vec())
+}
+
+/// Look up a materialized corpus directory by preset name under
+/// `.cache/baux/corpora`.
+pub fn corpus_dir(preset: &str) -> Result<std::path::PathBuf, String> {
+    let base = Path::new(".cache/baux/corpora");
+    let entries = std::fs::read_dir(base).map_err(|e| format!("read {}: {e}", base.display()))?;
+    for entry in entries {
+        let dir = entry.map_err(|e| e.to_string())?.path();
+        let manifest_path = dir.join("manifest.json");
+        if !manifest_path.is_file() {
+            continue;
+        }
+        let Ok(raw) = std::fs::read_to_string(&manifest_path) else {
+            continue;
+        };
+        let Ok(doc) = crate::artifact::json::from_str::<crate::artifact::json::Value>(&raw) else {
+            continue;
+        };
+        if doc["recipe"]["preset"]
+            .as_str()
+            .is_some_and(|p| p == preset || p.replace('_', "-") == preset.replace('_', "-"))
+        {
+            return Ok(dir);
+        }
+    }
+    Err(format!(
+        "no materialized corpus for preset '{preset}' under {}",
+        base.display()
+    ))
 }
 
 #[cfg(test)]

@@ -16,7 +16,6 @@ mod composition;
 pub(crate) mod grad;
 pub(crate) use buffers::FineGrainedMoeBuffers;
 pub(crate) use buffers::{RouteStats, Top3RouteShape, tensor_encode, tensor_indirect};
-pub(super) const SHARED_EXPERTS: u32 = baux::semantics::shape::SHARED_COUNT as u32;
 pub(super) const SHARED_WIDTH: u32 = baux::semantics::shape::EXPERT_WIDTH as u32;
 pub(super) const ROUTED_EXPERTS: u32 = baux::semantics::shape::ROUTED_COUNT as u32;
 pub(super) const ROUTED_TOPK: u32 = baux::semantics::shape::ACTIVE_COUNT as u32;
@@ -47,8 +46,12 @@ pub(crate) struct FineGrainedMoePipelines {
     rank: ComputePipelineState,
     pack: ComputePipelineState,
     routed_gate: ComputePipelineState,
+    #[cfg(test)]
+    routed_cap: ComputePipelineState,
     routed_down: ComputePipelineState,
     shared_gate: ComputePipelineState,
+    #[cfg(test)]
+    shared_cap: ComputePipelineState,
     shared_down: ComputePipelineState,
     combine: ComputePipelineState,
     combine_residual_rms: ComputePipelineState,
@@ -94,6 +97,11 @@ impl FineGrainedMoePipelines {
                 "Metal 4 routed MoE gate/up",
                 "fbt_moe_routed_gate_fused_columns",
             )?,
+            #[cfg(test)]
+            routed_cap: tensorops(
+                "Metal 4 routed MoE gate/up capture",
+                "fbt_moe_routed_gate_capture",
+            )?,
             routed_down: tensorops(
                 "Metal 4 routed MoE down",
                 "fbt_moe_routed_down_fused_columns",
@@ -101,6 +109,11 @@ impl FineGrainedMoePipelines {
             shared_gate: tensorops(
                 "Metal 4 shared MoE gate/up",
                 "fbt_moe_shared_gate_fused_columns",
+            )?,
+            #[cfg(test)]
+            shared_cap: tensorops(
+                "Metal 4 shared MoE gate/up capture",
+                "fbt_moe_shared_gate_capture",
             )?,
             shared_down: tensorops(
                 "Metal 4 shared MoE down",
@@ -115,33 +128,6 @@ impl FineGrainedMoePipelines {
             int8_gate: false,
         })
     }
-}
-
-/// Encode token-choice top-3 selection and stable variable-count packing. The
-/// consumer receives contiguous expert segments plus exact offsets and counts.
-fn route_top3(
-    command: &CommandBufferRef,
-    pipelines: &FineGrainedMoePipelines,
-    buffers: &FineGrainedMoeBuffers,
-    input: &BufferRef,
-    input_offset: u64,
-    router: &BufferRef,
-    router_offset: u64,
-    shape: Top3RouteShape,
-) -> Result<(), String> {
-    let encoder = command.new_compute_command_encoder();
-    let result = route_command(
-        &encoder,
-        pipelines,
-        buffers,
-        input,
-        input_offset,
-        router,
-        router_offset,
-        shape,
-    );
-    encoder.end_encoding();
-    result
 }
 
 fn route_pack(
@@ -426,6 +412,65 @@ impl FineGrainedMoePipelines {
         )
     }
 
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn gate_cap(
+        &self,
+        encoder: &ComputeCommandEncoderRef,
+        buffers: &FineGrainedMoeBuffers,
+        input: &BufferRef,
+        input_offset: u64,
+        weights: &BufferRef,
+        gate_up_offset: u64,
+        rows: u32,
+        r_pre: &BufferRef,
+        s_pre: &BufferRef,
+    ) -> Result<(), String> {
+        let shape = Top3RouteShape::new(rows, WIDTH);
+        let shape_ptr = (&shape as *const Top3RouteShape).cast();
+        let shape_bytes = std::mem::size_of::<Top3RouteShape>() as u64;
+        tensor_indirect(
+            encoder,
+            &self.routed_cap,
+            &[
+                (&buffers.packed_input, 0),
+                (weights, gate_up_offset),
+                (&buffers.routed_tiles, 0),
+                (&buffers.routed_activation, 0),
+                (r_pre, 0),
+            ],
+            shape_ptr,
+            shape_bytes,
+            &buffers.routed_dispatch,
+            0,
+            self.gate_simdgroups,
+        )?;
+        tensor_encode(
+            encoder,
+            &self.shared_cap,
+            &[
+                (input, input_offset),
+                (weights, gate_up_offset),
+                (&buffers.shared_activation, 0),
+                (s_pre, 0),
+            ],
+            shape_ptr,
+            shape_bytes,
+            MTLSize {
+                width: u64::from(SHARED_WIDTH.div_ceil(self.shared_column_step)),
+                height: u64::from(shape.rows.div_ceil(128)),
+                depth: 1,
+            },
+        )?;
+        encoder.memory_barrier_with_resources(&[
+            &buffers.routed_activation,
+            &buffers.shared_activation,
+            r_pre,
+            s_pre,
+        ]);
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn gate_rows(
         &self,
@@ -690,7 +735,7 @@ impl FineGrainedMoePipelines {
     ) -> Result<(), String> {
         let encoder = command.new_compute_command_encoder();
         let result = self.shape_command(
-            &encoder,
+            encoder,
             buffers,
             input,
             input_offset,
@@ -727,7 +772,9 @@ mod tests {
             let router =
                 runtime.buffer_with(&vec![0x3c00u16; (shape.width * shape.experts) as usize]);
             let command = runtime.queue.new_command_buffer();
-            route_top3(command, &pipelines, &buffers, &input, 0, &router, 0, shape)?;
+            let encoder = command.new_compute_command_encoder();
+            route_command(encoder, &pipelines, &buffers, &input, 0, &router, 0, shape)?;
+            encoder.end_encoding();
             crate::tensor::complete(command)?;
 
             let assignments = shape.assignments() as usize;

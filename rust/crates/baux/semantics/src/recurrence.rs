@@ -1,3 +1,7 @@
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
 /// Weight-tied depth recurrence shared by all accelerator dispatchers.
 ///
 /// Layers before and after this half-open range execute once. Layers in the

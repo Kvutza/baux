@@ -151,7 +151,10 @@ pub fn map_point<T: super::real::Real>(a: T, b: T, c: T, mu: T, se: T) -> (T, T)
 
 /// Finite-sample split conformal quantile `s_{(ceil((N + 1)(1 - alpha)))}`
 /// clamped to `0..N - 1`.
-#[core::contracts::ensures(|ret: &Result<f64, String>| match ret { Ok(q) => q.is_finite() && *q >= 0.0, Err(_) => true })]
+#[core::contracts::ensures(|ret: &Result<f64, String>| match ret {
+    Ok(q) => q.is_finite() && *q >= 0.0,
+    Err(_) => true,
+})]
 pub fn conformal_quantile(scores: &[f64], alpha: f64) -> Result<f64, String> {
     if scores.is_empty() || scores.iter().any(|s| !s.is_finite()) {
         return Err("conformal scores must be non-empty and finite".to_string());
@@ -354,9 +357,9 @@ impl Affine {
         }
         let mut out = vec![0.0; rows * cols];
         for r in 0..rows {
-            for j in 0..cols {
+            for (j, &c) in self.c.iter().enumerate() {
                 let idx = r * cols + j;
-                out[idx] = self.c[j] * se[idx];
+                out[idx] = c * se[idx];
             }
         }
         Ok(out)

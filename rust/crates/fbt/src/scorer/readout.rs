@@ -7,7 +7,13 @@ impl Scorer<'_> {
         let pipelines = self.pipelines;
         let buffers = self.buffers;
         let loss_partials = buffers.loss_partials()?;
-        let shape = [self.rows, self.weights.architecture.vocabulary()];
+        let vocab = self.weights.architecture.vocabulary();
+        let tiles = if vocab.is_multiple_of(512) {
+            vocab / 512
+        } else {
+            vocab / 64
+        };
+        let shape = [self.rows, vocab];
         encoder.set_compute_pipeline_state(&self.tensorops.readout_loss_tiles);
         encoder.set_buffer(0, Some(&buffers.normalized), 0);
         encoder.set_buffer(1, Some(self.weights.buffer), self.weights.readout);
@@ -20,17 +26,16 @@ impl Scorer<'_> {
         );
         encoder.dispatch_thread_groups(
             MTLSize {
-                width: u64::from(self.weights.architecture.vocabulary() / 64),
+                width: u64::from(tiles),
                 height: u64::from(self.rows.div_ceil(128)),
                 depth: 1,
             },
-            thread_group(128),
+            thread_group(256),
         );
         encoder.memory_barrier_with_resources(&[&buffers.normalized, loss_partials]);
         encoder.set_compute_pipeline_state(&pipelines.readout_loss_reduce);
         encoder.set_buffer(0, Some(loss_partials), 0);
         encoder.set_buffer(1, Some(&buffers.losses), 0);
-        let tiles = self.weights.architecture.vocabulary() / 64;
         encoder.set_bytes(
             2,
             std::mem::size_of_val(&tiles) as u64,
@@ -103,13 +108,19 @@ impl Scorer<'_> {
         if let Some(input) = self.diffusion {
             encoder.set_buffer(9, Some(input.moments), 0);
         }
+        let vocab = self.weights.architecture.vocabulary();
+        let tiles = if self.diffusion.is_none() && vocab.is_multiple_of(512) {
+            vocab / 512
+        } else {
+            vocab / 64
+        };
         encoder.dispatch_thread_groups(
             MTLSize {
-                width: u64::from(self.weights.architecture.vocabulary() / 64),
+                width: u64::from(tiles),
                 height: u64::from(self.rows.div_ceil(128)),
                 depth: 1,
             },
-            thread_group(128),
+            thread_group(256),
         );
         if let Some(input) = self.diffusion {
             encoder.memory_barrier_with_resources(&[
@@ -125,7 +136,6 @@ impl Scorer<'_> {
                 proposal_partials,
             ]);
         }
-        let tiles = self.weights.architecture.vocabulary() / 64;
         let proposal_source = if score_targets && temperature == 0.0 && self.diffusion.is_none() {
             proposal_partials
         } else {
@@ -133,7 +143,7 @@ impl Scorer<'_> {
         };
         self.start_stage("proposal_reduce")?;
         let encoder = self.active_encoder();
-        self.proposal_reduce(&encoder, proposal_source, output, temperature, tiles);
+        self.proposal_reduce(encoder, proposal_source, output, temperature, tiles);
         if score_targets {
             self.start_stage("target_losses")?;
             self.target_losses(self.active_encoder(), proposal_partials, tiles);

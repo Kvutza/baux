@@ -2,9 +2,9 @@ use ndarray::{Array1, Array2, ArrayView2, Axis};
 
 pub use crate::error::IndexError;
 use crate::knn::KnnBackend;
+pub use crate::knn::driver::{IndexDriver, IndexKind, disk_driver};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 use crate::knn::{CudaParam, KnnBatch, KnnPosterior};
-pub use crate::knn::{IndexDriver, IndexKind, disk_driver};
 
 use std::sync::Arc;
 
@@ -76,10 +76,6 @@ impl Index {
         (*self.x_scale).clone()
     }
 
-    pub(crate) fn x_scale(&self) -> &Array1<f64> {
-        &self.x_scale
-    }
-
     pub(crate) fn scales_x(&self) -> bool {
         self.scale_x
     }
@@ -127,6 +123,7 @@ impl Index {
         })
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, x: &ArrayView2<f64>) -> Result<Self, IndexError> {
         if x.ncols() != self.num_dim {
             return Err(IndexError::InvalidShape {
@@ -648,7 +645,7 @@ mod tests {
 
     #[test]
     fn helpers_preserve() {
-        use crate::knn::{flatten_f32, pad_k, unpack_search};
+        use crate::knn::exact_backend::{flatten_f32, pad_k, unpack_search};
         let rows = array![[1.0, 2.0], [3.0, 4.0]];
         let f32v = flatten_f32(&rows.view());
         assert_eq!(f32v.len(), 4);

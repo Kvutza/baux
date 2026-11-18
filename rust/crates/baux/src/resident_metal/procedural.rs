@@ -30,7 +30,6 @@ impl SearchState {
             self.dimensions,
             self.blocks.len(),
             self.tiles.len(),
-            self.blocks.len() + 1,
             self.history_rows.len(),
             pool.count() as usize,
         )?;
@@ -44,7 +43,7 @@ impl SearchState {
         self.pool_distances = Arc::new(self.runtime.buffer::<f32>(plan.distance_count));
         self.pool_geometry = Arc::new(self.runtime.buffer::<f32>(plan.geometry_count));
         self.resident_bytes = plan.resident_bytes;
-        self.trust.set_arms(pool.arms() as usize);
+        self.trust = self.trust.set_arms(pool.arms() as usize);
         self.pool_layout = pool;
         Ok(self)
     }
@@ -66,7 +65,6 @@ impl SearchState {
                 self.dimensions,
                 self.blocks.len(),
                 self.tiles.len(),
-                self.blocks.len() + 1,
                 self.history_rows.len(),
                 pool.count() as usize,
             )?;
@@ -82,11 +80,13 @@ impl SearchState {
             self.pool_geometry = Arc::new(self.runtime.buffer::<f32>(plan.geometry_count));
             self.resident_bytes = plan.resident_bytes;
         }
-        if let Some(selector) = &mut self.objective_selector {
-            selector.ensure_vectors(&self.runtime, pool.count() as usize)?;
-            selector.set_arms(pool.arms() as usize);
+        if let Some(selector) = self.objective_selector.take() {
+            let selector = selector
+                .ensure_vectors(&self.runtime, pool.count() as usize)?
+                .set_arms(pool.arms() as usize);
+            self.objective_selector = Some(selector);
         }
-        self.trust.set_arms(pool.arms() as usize);
+        self.trust = self.trust.set_arms(pool.arms() as usize);
         self.pool_layout = pool;
         Ok(self)
     }

@@ -2,9 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::cli_cfg::BuildSystem;
-
-const RUNTIME_TARGET: &str = "//rust/crates/runner:baux-runner";
+const PARITY_SOURCE: &str = include_str!("templates/cabi_parity.rs");
 
 pub(super) fn ensure_cache(root: &Path) -> Result<(), String> {
     let lean_root = root.join("research/lean");
@@ -65,97 +63,9 @@ pub(super) fn verify_cabi(root: &Path) -> Result<(), String> {
     let harness_bin = cache.join("cabi_parity");
     fs::write(
         &harness_src,
-        format!(
-            r#"#![allow(dead_code, incomplete_features, internal_features)]
-#![feature(adt_const_params, contracts, portable_simd)]
-extern crate self as baux;
-pub mod semantics {{
-    pub use crate::*;
-    pub mod optimizer {{
-        pub use crate::*;
-        pub mod surrogate {{
-            pub use crate::radius::*;
-        }}
-    }}
-}}
-#[path = "{sem}/numerical.rs"]
-pub mod numerical;
-#[path = "{sem}/optimizer/trust_region/controller.rs"]
-pub mod radius;
-#[path = "{sem}/optimizer/provenance.rs"]
-pub mod provenance;
-#[path = "{sem}/shape.rs"]
-pub mod shape;
-#[path = "{sem}/optimizer/param_tree.rs"]
-pub mod param_tree;
-#[path = "{sem}/neighbor.rs"]
-pub mod neighbor;
-
-use param_tree::{{ParamTree, routed_count, total_count}};
-use provenance::{{exact_anchored, same_world}};
-use radius::accept_bits;
-
-unsafe extern "C" {{
-    fn baux_accept(improvement: u64, margin: u64) -> u8;
-    fn baux_world(left: u64, right: u64) -> u8;
-    fn baux_anchored(is_fixed: u8, from_step: u64, to_step: u64) -> u8;
-    fn baux_routed(patch: u64) -> u64;
-    fn baux_total(patch: u64) -> u64;
-    fn baux_window(planned: u64, prefilled: u64, scored: u64) -> u8;
-}}
-
-fn main() {{
-    let samples: [u64; 12] = [
-        0x0000_0000_0000_0000,
-        0x8000_0000_0000_0000,
-        0x0000_0000_0000_0001,
-        0x8000_0000_0000_0001,
-        0x3ff0_0000_0000_0000,
-        0xbff0_0000_0000_0000,
-        0x4000_0000_0000_0000,
-        0xc000_0000_0000_0000,
-        0x7ff0_0000_0000_0000,
-        0xfff0_0000_0000_0000,
-        0x7ff8_0000_0000_0001,
-        0xfff8_0000_0000_0001,
-    ];
-    for &imp in &samples {{
-        for &mar in &samples {{
-            let rust_acc = accept_bits(imp, mar);
-            let lean_acc = unsafe {{ baux_accept(imp, mar) != 0 }};
-            assert_eq!(rust_acc, lean_acc, "accept_bits mismatch for ({{imp:#x}}, {{mar:#x}})");
-        }}
-    }}
-    for &(l, r) in &[(0u64, 0u64), (42, 42), (42, 43), (u64::MAX, u64::MAX - 1)] {{
-        assert_eq!(same_world(l, r), unsafe {{ baux_world(l, r) != 0 }});
-        for fixed in [false, true] {{
-            assert_eq!(
-                exact_anchored(fixed, l, r),
-                unsafe {{ baux_anchored(u8::from(fixed), l, r) != 0 }}
-            );
-        }}
-    }}
-    assert_eq!(routed_count(), unsafe {{ baux_routed(1) }});
-    assert_eq!(total_count(), unsafe {{ baux_total(1) }});
-    assert_eq!(
-        ParamTree::<usize>::total_parameters(1) as u64,
-        unsafe {{ baux_total(1) }}
-    );
-    for &(planned, prefilled, scored) in &[
-        (0u64, 0u64, 0u64),
-        (4096, 0, 4096),
-        (1_048_576, 0, 1_048_576),
-        (1_048_576, 2048, 1024),
-        (4096, 0, 2048),
-    ] {{
-        assert_eq!(
-            planned > 0 && prefilled == 0 && scored == planned,
-            unsafe {{ baux_window(planned, prefilled, scored) != 0 }}
-        );
-    }}
-}}
-"#,
-            sem = sem_dir.display()
+        PARITY_SOURCE.replace(
+            "../../../../../../baux/semantics/src",
+            &sem_dir.display().to_string(),
         ),
     )
     .map_err(|error| format!("cannot write {}: {error}", harness_src.display()))?;
@@ -179,11 +89,7 @@ fn main() {{
     Ok(())
 }
 
-pub(super) fn check_contract(
-    root: &Path,
-    build_system: BuildSystem,
-    target: &str,
-) -> Result<(), String> {
+pub(super) fn check_contract(root: &Path, target: &str) -> Result<(), String> {
     let value = |key: &str| -> Result<&str, String> {
         target
             .lines()
@@ -197,27 +103,56 @@ pub(super) fn check_contract(
             .map_err(|error| format!("invalid Lean target value for `{key}`: {error}"))
     };
 
-    let args = vec![
-        "research-contract".to_owned(),
-        "performance/configs/mhc4-1m-causal-1000.toml".to_owned(),
-        "--parameters".to_owned(),
-        number("target.parameters: ")?.to_string(),
-        "--context-tokens".to_owned(),
-        number("target.context_tokens: ")?.to_string(),
-        "--candidates".to_owned(),
-        number("target.candidates: ")?.to_string(),
-        "--neighbors".to_owned(),
-        number("target.neighbors: ")?.to_string(),
-        "--target-ms".to_owned(),
-        number("target.transaction_target_ms: ")?.to_string(),
-        "--ceiling-ms".to_owned(),
-        number("target.transaction_ceiling_ms: ")?.to_string(),
-        "--dense-flops".to_owned(),
-        number("target.dense_flops: ")?.to_string(),
-        "--objective".to_owned(),
-        value("target.objective: ")?.to_owned(),
-        "--sampling".to_owned(),
-        value("target.sampling: ")?.to_owned(),
-    ];
-    build_system.run(root, RUNTIME_TARGET, &args)
+    use baux::config::{ExperimentSpec, ModelArchitecture, ObjectiveFunction, OptimizerSpec};
+
+    let context_tokens = u32::try_from(number("target.context_tokens: ")?)
+        .map_err(|_| "Lean target context_tokens does not fit u32")?;
+    let candidates = u32::try_from(number("target.candidates: ")?)
+        .map_err(|_| "Lean target candidates does not fit u32")?;
+    let neighbors = i32::try_from(number("target.neighbors: ")?)
+        .map_err(|_| "Lean target neighbors does not fit i32")?;
+    let target_ms = u32::try_from(number("target.transaction_target_ms: ")?)
+        .map_err(|_| "Lean target transaction_target_ms does not fit u32")?;
+    let ceiling_ms = u32::try_from(number("target.transaction_ceiling_ms: ")?)
+        .map_err(|_| "Lean target transaction_ceiling_ms does not fit u32")?;
+    let parameters = number("target.parameters: ")?;
+    let dense_flops = number("target.dense_flops: ")?;
+    let objective = value("target.objective: ")?;
+    let sampling = value("target.sampling: ")?;
+
+    let path = root.join("performance/configs/mhc4-1m-causal-1000.toml");
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let spec = ExperimentSpec::parse(&text)?;
+    let (spec_candidates, surrogate) = match &spec.optimizer {
+        OptimizerSpec::BayesianSearch {
+            candidates,
+            surrogate,
+            ..
+        } => (*candidates, surrogate),
+        _ => {
+            return Err("active Lean target requires optimizer.algorithm = bayesian-search".into());
+        }
+    };
+    let expected_flops = baux::experimental::MHC4_COEFFS
+        .checked_mul(2)
+        .and_then(|flops| {
+            flops.checked_mul(u64::from(context_tokens) / baux::experimental::MHC4_PATCH)
+        })
+        .ok_or("Lean target dense flops overflow")?;
+    let matches = parameters == baux::experimental::MHC4_PARAMS
+        && context_tokens == spec.window_tokens.unwrap_or_default()
+        && candidates == spec_candidates
+        && neighbors == surrogate.neighbors
+        && target_ms <= spec.round_target_ms
+        && spec.round_target_ms <= ceiling_ms
+        && dense_flops == expected_flops
+        && spec.model == Some(ModelArchitecture::Mhc4)
+        && spec.objective == Some(ObjectiveFunction::CrossEntropy)
+        && objective == "BauxResearch.ObjectiveMode.causalNll"
+        && sampling == "BauxResearch.SamplingMode.natural";
+    if !matches {
+        return Err("active Lean target disagrees with the typed experiment protocol".into());
+    }
+    Ok(())
 }

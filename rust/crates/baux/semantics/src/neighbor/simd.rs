@@ -31,6 +31,19 @@ impl MetricKind {
     /// Encode this [`MetricKind`] as its shared GPU ABI discriminant.
     #[inline(always)]
     pub const fn code(self) -> u32 {
+        #[cfg(not(cabi_parity))]
+        {
+            use crate::semantics::abi::{
+                METRIC_CONFORMAL, METRIC_EUCLIDEAN, METRIC_HYPERBOLIC, METRIC_WASSERSTEIN,
+            };
+            match self {
+                Self::Euclidean => METRIC_EUCLIDEAN,
+                Self::Conformal => METRIC_CONFORMAL,
+                Self::Hyperbolic => METRIC_HYPERBOLIC,
+                Self::Wasserstein => METRIC_WASSERSTEIN,
+            }
+        }
+        #[cfg(cabi_parity)]
         match self {
             Self::Euclidean => 0,
             Self::Conformal => 1,
@@ -42,6 +55,17 @@ impl MetricKind {
     /// Decode a GPU ABI discriminant into [`MetricKind`].
     #[inline(always)]
     pub const fn from_code(code: u32) -> Self {
+        #[cfg(not(cabi_parity))]
+        {
+            use crate::semantics::abi::{METRIC_CONFORMAL, METRIC_HYPERBOLIC, METRIC_WASSERSTEIN};
+            match code {
+                METRIC_CONFORMAL => Self::Conformal,
+                METRIC_HYPERBOLIC => Self::Hyperbolic,
+                METRIC_WASSERSTEIN => Self::Wasserstein,
+                _ => Self::Euclidean,
+            }
+        }
+        #[cfg(cabi_parity)]
         match code {
             1 => Self::Conformal,
             2 => Self::Hyperbolic,
@@ -104,7 +128,9 @@ pub fn refine_const<const M: MetricKind>(bound: MetricBound) -> f64 {
 
 /// Compile-time specialized candidate pool certification under metric `M`.
 #[core::contracts::requires(k <= cands.len())]
-#[core::contracts::ensures(move |ret: &Option<Vec<(f64, i64)>>| ret.as_ref().is_none_or(|v| v.len() == k))]
+#[core::contracts::ensures(move |ret: &Option<Vec<(f64, i64)>>| {
+    ret.as_ref().is_none_or(|v| v.len() == k)
+})]
 pub fn certify_const<const M: MetricKind>(
     cands: &[(f64, i64)],
     k: usize,
@@ -130,12 +156,11 @@ pub fn certify_const<const M: MetricKind>(
 #[core::contracts::ensures(|d: &f64| *d >= 0.0)]
 pub fn simd_l2(x: &[f64], y: &[f64]) -> f64 {
     let n = x.len().min(y.len());
-    let xc = x[..n].chunks_exact(4);
-    let yc = y[..n].chunks_exact(4);
-    let (xr, yr) = (xc.remainder(), yc.remainder());
+    let (xc, xr) = x[..n].as_chunks::<4>();
+    let (yc, yr) = y[..n].as_chunks::<4>();
     let mut acc = f64x4::splat(0.0);
-    for (a, b) in xc.zip(yc) {
-        let d = f64x4::from_slice(a) - f64x4::from_slice(b);
+    for (&a, &b) in xc.iter().zip(yc) {
+        let d = f64x4::from_array(a) - f64x4::from_array(b);
         acc += d * d;
     }
     let tail: f64 = xr
@@ -155,14 +180,13 @@ pub fn simd_l2(x: &[f64], y: &[f64]) -> f64 {
 #[core::contracts::ensures(|d: &f64| *d >= 0.0)]
 pub fn simd_scaled(x: &[f64], y: &[f64], scale: &[f64]) -> f64 {
     let n = x.len().min(y.len()).min(scale.len());
-    let xc = x[..n].chunks_exact(4);
-    let yc = y[..n].chunks_exact(4);
-    let sc = scale[..n].chunks_exact(4);
-    let (xr, yr, sr) = (xc.remainder(), yc.remainder(), sc.remainder());
+    let (xc, xr) = x[..n].as_chunks::<4>();
+    let (yc, yr) = y[..n].as_chunks::<4>();
+    let (sc, sr) = scale[..n].as_chunks::<4>();
     let mut acc = f64x4::splat(0.0);
-    for ((a, b), s) in xc.zip(yc).zip(sc) {
-        let vs = f64x4::from_slice(s);
-        let d = f64x4::from_slice(a) / vs - f64x4::from_slice(b) / vs;
+    for ((&a, &b), &s) in xc.iter().zip(yc).zip(sc) {
+        let vs = f64x4::from_array(s);
+        let d = f64x4::from_array(a) / vs - f64x4::from_array(b) / vs;
         acc += d * d;
     }
     let tail: f64 = xr
@@ -182,13 +206,12 @@ pub fn simd_scaled(x: &[f64], y: &[f64], scale: &[f64]) -> f64 {
 #[core::contracts::requires(a.len() == b.len() && a.len() == w.len())]
 pub fn simd_dot(a: &[f64], b: &[f64], w: &[f64]) -> f64 {
     let n = a.len().min(b.len()).min(w.len());
-    let ac = a[..n].chunks_exact(4);
-    let bc = b[..n].chunks_exact(4);
-    let wc = w[..n].chunks_exact(4);
-    let (ar, br, wr) = (ac.remainder(), bc.remainder(), wc.remainder());
+    let (ac, ar) = a[..n].as_chunks::<4>();
+    let (bc, br) = b[..n].as_chunks::<4>();
+    let (wc, wr) = w[..n].as_chunks::<4>();
     let mut acc = f64x4::splat(0.0);
-    for ((x, y), g) in ac.zip(bc).zip(wc) {
-        acc += f64x4::from_slice(g) * f64x4::from_slice(x) * f64x4::from_slice(y);
+    for ((&x, &y), &g) in ac.iter().zip(bc).zip(wc) {
+        acc += f64x4::from_array(g) * f64x4::from_array(x) * f64x4::from_array(y);
     }
     let tail: f64 = ar
         .iter()

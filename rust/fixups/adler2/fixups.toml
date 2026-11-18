@@ -1,0 +1,6 @@
+rustc_flags = [
+  "-Zalways-encode-mir",
+  "-Csymbol-mangling-version=v0",
+  "-Cdebug-assertions=off",
+  "-Copt-level=3",
+]

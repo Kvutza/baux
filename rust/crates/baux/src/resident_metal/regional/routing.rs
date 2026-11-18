@@ -28,7 +28,7 @@ pub(super) fn contains_resident(state: &SearchState, incoming: &Buffer) -> Resul
     let inc =
         unsafe { std::slice::from_raw_parts(incoming.contents().cast::<u16>(), state.dimensions) };
     let base = unsafe {
-        std::slice::from_raw_parts((&*state.base).contents().cast::<u16>(), state.dimensions)
+        std::slice::from_raw_parts(state.base.contents().cast::<u16>(), state.dimensions)
     };
     let len = state.length as f32;
     let fp16 = state.independent_fp16;
@@ -147,10 +147,11 @@ pub(super) fn flush_region(
                 .map_err(|error| error.to_string())?;
             state = next_state;
             if adopted {
-                search
+                let (ledger, _) = search
                     .ledger
                     .adopt_shared(slot, f64::from(observation.control().mean))
                     .map_err(|error| error.to_string())?;
+                search.ledger = ledger;
             }
         }
         search.states[slot] = state;

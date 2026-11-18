@@ -4,6 +4,7 @@
 //! <https://tvm.apache.org/ffi/reference/c_api.html>. Object and function
 //! handles below own one TVM reference and release it exactly once.
 
+use super::tensor_layout::Result;
 use std::ffi::{CString, c_char, c_void};
 use std::ptr::NonNull;
 mod callback;
@@ -12,6 +13,7 @@ mod compiler;
 mod contraction;
 mod device;
 mod element;
+mod error;
 mod gather;
 mod graph;
 mod lower;
@@ -22,50 +24,9 @@ mod network;
 mod session;
 mod tensor;
 mod transform;
+pub(super) use error::RawBytes;
 pub use lower::TvmExecutable;
 pub use tensor::TvmTensor;
-
-impl super::Executable {
-    /// Load an already compiled TVM artifact through the shared portable ABI.
-    pub fn load_tvm(
-        library: &str,
-        entry: &str,
-        device: &str,
-        inputs: Vec<super::Tensor>,
-        outputs: Vec<super::Tensor>,
-    ) -> super::Result<Self> {
-        for spec in inputs.iter().chain(&outputs) {
-            super::layout(spec)?;
-        }
-        let library = CString::new(library).map_err(|error| error.to_string())?;
-        let entry = CString::new(entry).map_err(|error| error.to_string())?;
-        let device = CString::new(device).map_err(|error| error.to_string())?;
-        let bridge = super::raw::tvm()?;
-        let mut pointer = std::ptr::null_mut();
-        let mut error = [0; 2048];
-        let code = unsafe {
-            (bridge.load)(
-                library.as_ptr(),
-                entry.as_ptr(),
-                device.as_ptr(),
-                &raw mut pointer,
-                error.as_mut_ptr(),
-                error.len(),
-            )
-        };
-        super::raw::status(code, &error)?;
-        Ok(Self {
-            owner: std::sync::Arc::new(super::Session(std::sync::Mutex::new(super::raw::Context(
-                pointer,
-                &bridge.api,
-            )))),
-            inputs: inputs.into(),
-            outputs: outputs.into(),
-            queue: super::pending::Queue::new()?,
-            kernel: None,
-        })
-    }
-}
 
 const TYPE_NONE: i32 = 0;
 const TYPE_INTEGER: i32 = 1;
@@ -76,41 +37,10 @@ const TYPE_FUNCTION: i32 = 68;
 const TYPE_MODULE: i32 = 73;
 
 #[repr(C)]
-struct RawVersion {
+pub(super) struct RawVersion {
     major: u32,
     minor: u32,
     patch: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct RawBytes {
-    data: *const c_char,
-    size: usize,
-}
-
-#[repr(C)]
-struct RawObject {
-    references: u64,
-    type_index: i32,
-    padding: u32,
-    deleter: usize,
-}
-
-#[repr(C)]
-struct RawErrorCell {
-    kind: RawBytes,
-    message: RawBytes,
-    backtrace: RawBytes,
-    update_backtrace: usize,
-    cause: *mut c_void,
-    context: *mut c_void,
-}
-
-#[repr(C)]
-struct RawError {
-    object: RawObject,
-    cell: RawErrorCell,
 }
 
 #[repr(C)]
@@ -125,7 +55,7 @@ union RawValue {
 }
 
 #[repr(C)]
-struct RawAny {
+pub(super) struct RawAny {
     type_index: i32,
     padding: u32,
     value: RawValue,
@@ -148,7 +78,7 @@ impl RawAny {
             },
         }
     }
-    fn string(value: &str) -> super::Result<Self> {
+    fn string(value: &str) -> Result<Self> {
         let f = ffi()?;
         let bytes = RawBytes {
             data: value.as_ptr().cast(),
@@ -231,21 +161,10 @@ pub(super) struct TvmFfi {
     pub raise_error: unsafe extern "C" fn(*const c_char, *const c_char),
 }
 
-pub(super) fn ffi() -> super::Result<&'static TvmFfi> {
-    static FFI: std::sync::OnceLock<super::Result<TvmFfi>> = std::sync::OnceLock::new();
+pub(super) fn ffi() -> Result<&'static TvmFfi> {
+    static FFI: std::sync::OnceLock<Result<TvmFfi>> = std::sync::OnceLock::new();
     FFI.get_or_init(|| {
-        let lib = crate::portable::dl::open_plugin(
-            "BAUX_TVM_FFI_LIB",
-            &["libtvm_ffi.dylib", "libtvm_ffi.so"],
-            &["tvm_ffi/lib", "baux/.dylibs"],
-            "Apache TVM FFI",
-        )?;
-        let _runtime = crate::portable::dl::open_plugin(
-            "BAUX_TVM_RUNTIME_LIB",
-            &["libtvm_runtime.dylib", "libtvm_runtime.so"],
-            &["tvm/lib", "baux/.dylibs"],
-            "Apache TVM runtime",
-        )?;
+        let lib = crate::portable::dl::tvm_runtime()?;
         Ok(TvmFfi {
             string: unsafe { lib.sym(c"TVMFFIStringFromByteArray")? },
             increment: unsafe { lib.sym(c"TVMFFIObjectIncRef")? },
@@ -265,13 +184,9 @@ pub(super) fn ffi() -> super::Result<&'static TvmFfi> {
     .map_err(Clone::clone)
 }
 
-pub(crate) fn ensure_runtime() -> super::Result<()> {
-    ffi().map(|_| ())
-}
-
-pub(super) fn ensure_compiler() -> super::Result<()> {
-    ensure_runtime()?;
-    static COMPILER: std::sync::OnceLock<super::Result<crate::portable::dl::Library>> =
+pub(super) fn ensure_compiler() -> Result<()> {
+    crate::portable::dl::tvm_runtime()?;
+    static COMPILER: std::sync::OnceLock<Result<crate::portable::dl::Library>> =
         std::sync::OnceLock::new();
     COMPILER
         .get_or_init(|| {
@@ -287,7 +202,7 @@ pub(super) fn ensure_compiler() -> super::Result<()> {
         .map_err(Clone::clone)
 }
 
-fn status(code: i32, operation: &str) -> super::Result<()> {
+fn status(code: i32, operation: &str) -> Result<()> {
     if code == 0 {
         Ok(())
     } else {
@@ -299,16 +214,7 @@ fn status(code: i32, operation: &str) -> super::Result<()> {
         let Some(pointer) = NonNull::new(pointer) else {
             return Err(format!("TVM {operation} failed with status {code}"));
         };
-        // The pinned ABI lays the public Error cell directly after its public
-        // object header. Its byte arrays remain valid until the final decref.
-        let error = unsafe { pointer.cast::<RawError>().as_ref() };
-        let bytes = error.cell.message;
-        let message = if bytes.data.is_null() {
-            format!("status {code}")
-        } else {
-            let bytes = unsafe { std::slice::from_raw_parts(bytes.data.cast(), bytes.size) };
-            String::from_utf8_lossy(bytes).into_owned()
-        };
+        let message = unsafe { error::read_message(pointer, code) };
         let _ = unsafe { (f.decrement)(pointer.as_ptr()) };
         Err(format!("TVM {operation} failed: {message}"))
     }
@@ -327,7 +233,7 @@ pub struct TvmFfiVersion {
 
 impl TvmFfiVersion {
     /// Read the version through TVM's stable C entry point.
-    pub fn linked() -> super::Result<Self> {
+    pub fn linked() -> Result<Self> {
         let f = ffi()?;
         let mut version = RawVersion {
             major: 0,
@@ -352,7 +258,7 @@ pub struct TvmFunction<'module>(
 
 impl TvmFunction<'_> {
     /// Look up a registered function without importing Python.
-    pub fn global(name: &str) -> super::Result<Option<Self>> {
+    pub fn global(name: &str) -> Result<Option<Self>> {
         let f = ffi()?;
         let name = RawBytes {
             data: name.as_ptr().cast(),
@@ -366,7 +272,7 @@ impl TvmFunction<'_> {
         Ok(NonNull::new(output).map(|pointer| Self(pointer, std::marker::PhantomData)))
     }
 
-    fn call(&self, arguments: &mut [RawAny]) -> super::Result<RawAny> {
+    fn call(&self, arguments: &mut [RawAny]) -> Result<RawAny> {
         let f = ffi()?;
         let count = i32::try_from(arguments.len()).map_err(|error| error.to_string())?;
         let mut result = RawAny {
@@ -389,7 +295,7 @@ impl TvmFunction<'_> {
         Ok(result)
     }
 
-    fn call_string(&self, value: &str) -> super::Result<RawAny> {
+    fn call_string(&self, value: &str) -> Result<RawAny> {
         let value = CString::new(value).map_err(|error| error.to_string())?;
         let argument = RawAny {
             type_index: RAW_STRING,
@@ -402,7 +308,7 @@ impl TvmFunction<'_> {
     }
 
     /// Invoke an integer function through TVM's native packed-call ABI.
-    pub fn call_i64(&self, value: i64) -> super::Result<i64> {
+    pub fn call_i64(&self, value: i64) -> Result<i64> {
         let argument = RawAny {
             type_index: TYPE_INTEGER,
             padding: 0,
@@ -433,7 +339,7 @@ pub struct TvmModule(NonNull<c_void>);
 
 impl TvmModule {
     /// Load a compiled TVM artifact through `ffi.ModuleLoadFromFile`.
-    pub fn load(path: &str) -> super::Result<Self> {
+    pub fn load(path: &str) -> Result<Self> {
         let loader = TvmFunction::global("ffi.ModuleLoadFromFile")?
             .ok_or("TVM module loader is not registered")?;
         let mut result = loader.call_string(path)?;
@@ -450,7 +356,7 @@ impl TvmModule {
     }
 
     /// Retrieve a callable exported by this module.
-    pub fn function(&self, name: &str) -> super::Result<Option<TvmFunction<'_>>> {
+    pub fn function(&self, name: &str) -> Result<Option<TvmFunction<'_>>> {
         let lookup = TvmFunction::global("ffi.ModuleGetFunction")?
             .ok_or("TVM module function lookup is not registered")?;
         let name = CString::new(name).map_err(|error| error.to_string())?;

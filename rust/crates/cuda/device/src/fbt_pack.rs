@@ -1,6 +1,6 @@
 use cuda_device::{DisjointSlice, SharedArray, thread};
 
-use super::fbt_math::reduce_max;
+use super::fbt_math::{half_bits, reduce_max};
 use super::fbt_types::VOCAB;
 
 #[inline(always)]
@@ -67,101 +67,6 @@ pub(crate) fn run_verify(
 }
 
 #[inline(always)]
-unsafe fn sample_max(logits: &[f32], scores: *mut f32, row: u32, temperature: f32) -> f32 {
-    if temperature <= 0.0 {
-        return 0.0;
-    }
-    let tid = thread::threadIdx_x();
-    let mut maximum = f32::NEG_INFINITY;
-    let mut token = tid;
-    while token < VOCAB {
-        let value = logits[row as usize * VOCAB as usize + token as usize];
-        if value.is_finite() {
-            maximum = maximum.max(value);
-        }
-        token += 256;
-    }
-    unsafe { scores.add(tid as usize).write(maximum) };
-    let maximum = unsafe { reduce_max(scores) };
-    thread::sync_threads();
-    maximum
-}
-
-#[inline(always)]
-unsafe fn sample_reduce(scores: *mut f32, ids: *mut u32, best: f32, selected: u32, tid: u32) {
-    unsafe {
-        scores.add(tid as usize).write(best);
-        ids.add(tid as usize).write(selected);
-    }
-    thread::sync_threads();
-    let mut stride = 128;
-    while stride > 0 {
-        if tid < stride {
-            let right = tid + stride;
-            let a = unsafe { scores.add(tid as usize).read() };
-            let b = unsafe { scores.add(right as usize).read() };
-            let x = unsafe { ids.add(tid as usize).read() };
-            let y = unsafe { ids.add(right as usize).read() };
-            if b > a || (b == a && y < x) {
-                unsafe {
-                    scores.add(tid as usize).write(b);
-                    ids.add(tid as usize).write(y);
-                }
-            }
-        }
-        thread::sync_threads();
-        stride /= 2;
-    }
-}
-
-#[inline(always)]
-pub(crate) fn run_sample(
-    logits: &[f32],
-    tokens: &mut DisjointSlice<u32>,
-    rows: u32,
-    temperature: f32,
-    seed: u64,
-    first_row: u32,
-) {
-    static mut SCORES: SharedArray<f32, 256> = SharedArray::UNINIT;
-    static mut IDS: SharedArray<u32, 256> = SharedArray::UNINIT;
-    let row = thread::blockIdx_x();
-    if row >= rows {
-        return;
-    }
-    let tid = thread::threadIdx_x();
-    let scores = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SCORES) };
-    let maximum = unsafe { sample_max(logits, scores, row, temperature) };
-    let mut best = f32::NEG_INFINITY;
-    let mut selected = u32::MAX;
-    let mut token = tid;
-    while token < VOCAB {
-        let logit = logits[row as usize * VOCAB as usize + token as usize];
-        if logit.is_finite() {
-            let mut score = logit;
-            if temperature > 0.0 {
-                let mut hash = seed ^ (u64::from(first_row + row) << 32) ^ u64::from(token);
-                hash = (hash ^ (hash >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-                hash = (hash ^ (hash >> 27)).wrapping_mul(0x94d049bb133111eb);
-                hash ^= hash >> 31;
-                let uniform = ((hash >> 41) as f32 + 0.5) / 8388608.0;
-                score = (logit - maximum) / temperature - (-uniform.ln()).ln();
-            }
-            if score > best || (score == best && token < selected) {
-                best = score;
-                selected = token;
-            }
-        }
-        token += 256;
-    }
-    let ids = unsafe { SharedArray::as_raw_mut_ptr(&raw mut IDS) };
-    unsafe { sample_reduce(scores, ids, best, selected, tid) };
-    if tid == 0 {
-        unsafe { *tokens.get_unchecked_mut((first_row + row) as usize) = ids.read() };
-    }
-}
-
-#[inline(always)]
 pub(crate) fn run_expand(
     macros: &[u32],
     readout: &[f32],
@@ -179,7 +84,8 @@ pub(crate) fn run_expand(
         let mut intra = 1_u32;
         while intra < 64 {
             let dimension = (intra * 17) % 512;
-            let weight = readout[dimension as usize * VOCAB as usize + previous as usize].to_bits();
+            let weight =
+                half_bits(readout[dimension as usize * VOCAB as usize + previous as usize]);
             let mut mixed = (u64::from(previous) << 32)
                 ^ (u64::from(macro_token) << 16)
                 ^ (u64::from(intra) << 8)

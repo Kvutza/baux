@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     AcquisitionKind,
     ENNSurrogate,
     SurrogateFit,
     turbo_enn,
     turbo_zero,
 )
-from baux.turbo.config.candidates import CandidateConfig, CandidateSampler
+from baux.config.candidates import CandidateConfig, CandidateSampler
 
 pytest.importorskip("baux._rust")
 

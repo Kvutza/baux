@@ -32,12 +32,14 @@ pub mod smnsrch;
 pub mod tuning;
 
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-pub use backend::{BpannBackend, PAPER_URL, soft_build, soft_publish};
+pub use backend::{
+    BpannBackend, PAPER_URL, resident_cache, search_pending, soft_build, soft_publish,
+};
 pub use error::BpannError;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub use index::{BpannIndex, IncrementalIndex};
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-pub use lgnsrch::{SearchPendingArgs, search_pending};
+pub use lgnsrch::{SearchPendingArgs, search_indexed};
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub use observation::{MAX_DIM, MAX_STRIDE, remove_store};
 #[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
@@ -52,7 +54,10 @@ pub fn remove_store(work_dir: &std::path::Path) -> std::io::Result<()> {
 }
 pub use residency::{Residency, ResidencyPolicy};
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-pub use smnsrch::{N_LIMIT, OrderedF32, ScoreQueriesFlat, resident_cache, score_queries, topk_l2};
+pub use smnsrch::{
+    N_LIMIT, OrderedF32, RankL2Args, ScoreQueriesFlat, load_cache, rank_l2, score_flat,
+    score_queries, topk_l2,
+};
 pub use tuning::{
     BpannTuning, EXHAUSTIVE_LIMIT, INDEX_MIN, PENDING_HARD, PENDING_SOFT, SKIP_LIMIT,
     STRUCTURED_LIMIT,

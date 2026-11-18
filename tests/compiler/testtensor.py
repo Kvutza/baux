@@ -81,27 +81,27 @@ def test_rounding():
     )
 
     def model(x):
-        return (
-            lax.floor(x),
-            lax.ceil(x),
-            lax.round(x, lax.RoundingMethod.TO_NEAREST_EVEN),
-            lax.round(x, lax.RoundingMethod.AWAY_FROM_ZERO),
-            lax.is_finite(x),
-        )
+        return {
+            "floor": lax.floor(x),
+            "ceil": lax.ceil(x),
+            "even": lax.round(x, lax.RoundingMethod.TO_NEAREST_EVEN),
+            "away": lax.round(x, lax.RoundingMethod.AWAY_FROM_ZERO),
+            "finite": lax.is_finite(x),
+        }
 
     actual = check(
         model,
         x,
-        (
-            np.floor(x),
-            np.ceil(x),
-            np.rint(x),
-            away,
-            np.isfinite(x),
-        ),
+        {
+            "floor": np.floor(x),
+            "ceil": np.ceil(x),
+            "even": np.rint(x),
+            "away": away,
+            "finite": np.isfinite(x),
+        },
     )
-    np.testing.assert_array_equal(actual[3], away)
-    np.testing.assert_array_equal(np.signbit(actual[3][5:7]), [True, False])
+    np.testing.assert_array_equal(actual["away"], away)
+    np.testing.assert_array_equal(np.signbit(actual["away"][5:7]), [True, False])
 
 
 def test_sign():
@@ -204,7 +204,10 @@ def test_indices(implicit):
     x = np.arange(30, dtype=np.float32).reshape(5, 6)
     if implicit:
         indices = np.array([3, -2, 99], np.int32)
-        dimensions = "offset_dims = [1], collapsed_slice_dims = [0], start_index_map = [0], index_vector_dim = 1"
+        dimensions = (
+            "offset_dims = [1], collapsed_slice_dims = [0], "
+            "start_index_map = [0], index_vector_dim = 1"
+        )
         sizes, output = "1, 6", (3, 6)
         expected = x[[3, 0, 4]]
     else:
@@ -216,12 +219,16 @@ def test_indices(implicit):
         expected = np.stack([x[1:3, 2:5], x[:2, :3], x[3:5, 3:6]])
     index_type = "tensor<" + "x".join(map(str, indices.shape)) + "xi32>"
     output_type = "tensor<" + "x".join(map(str, output)) + "xf32>"
-    code = f"""module {{ func.func @main(%x: tensor<5x6xf32>, %i: {index_type}) -> {output_type} {{
-      %r = "stablehlo.gather"(%x, %i) {{dimension_numbers = #stablehlo.gather<{dimensions}>,
-          slice_sizes = array<i64: {sizes}>, indices_are_sorted = false}}
-          : (tensor<5x6xf32>, {index_type}) -> {output_type}
-      return %r : {output_type}
-    }} }}"""
+    code = (
+        f"module {{ func.func @main(%x: tensor<5x6xf32>, %i: {index_type}) "
+        f"-> {output_type} {{\n"
+        f'      %r = "stablehlo.gather"(%x, %i) '
+        f"{{dimension_numbers = #stablehlo.gather<{dimensions}>,\n"
+        f"          slice_sizes = array<i64: {sizes}>, indices_are_sorted = false}}\n"
+        f"          : (tensor<5x6xf32>, {index_type}) -> {output_type}\n"
+        f"      return %r : {output_type}\n"
+        f"    }} }}"
+    )
     executable = compile(
         code,
         (TensorSpec(x.shape), TensorSpec(indices.shape, "int32")),
@@ -326,65 +333,73 @@ def test_boolean():
     )
 
 
-def test_decoder():
+def _jaxattn(normalized, qkv):
+    import jax.numpy as jnp
+
+    queries, keys, values = [
+        v.reshape(2, 5, 2, 4).transpose(0, 2, 1, 3)
+        for v in jnp.split(normalized @ qkv, 3, axis=-1)
+    ]
+    scores = (queries @ keys.swapaxes(-1, -2)) * np.float32(0.5)
+    positions = jnp.arange(5, dtype=jnp.int32)
+    scores = jnp.where(
+        positions[:, None] >= positions[None, :], scores, np.float32(-1e9)
+    )
+    probs = jnp.exp(scores - jnp.max(scores, axis=-1, keepdims=True))
+    probs = probs / jnp.sum(probs, axis=-1, keepdims=True)
+    return (probs @ values).transpose(0, 2, 1, 3).reshape(2, 5, 8)
+
+
+def _decodermodel(state):
     import jax.numpy as jnp
     from jax import lax
 
-    def model(state):
-        tokens, embedding, qkv, projection, up, down = state
-        dimensions = lax.GatherDimensionNumbers(
-            offset_dims=(2,), collapsed_slice_dims=(0,), start_index_map=(0,)
-        )
-        x = lax.gather(embedding, tokens[..., None], dimensions, (1, 8), mode="clip")
-        normalized = x * lax.rsqrt(
-            jnp.mean(x * x, axis=-1, keepdims=True) + np.float32(1e-5)
-        )
-        queries, keys, values = jnp.split(normalized @ qkv, 3, axis=-1)
-        queries, keys, values = [
-            v.reshape(2, 5, 2, 4).transpose(0, 2, 1, 3) for v in (queries, keys, values)
-        ]
-        scores = (queries @ keys.swapaxes(-1, -2)) * np.float32(0.5)
-        positions = jnp.arange(5, dtype=jnp.int32)
-        mask = positions[:, None] >= positions[None, :]
-        scores = jnp.where(mask, scores, np.float32(-1e9))
-        probabilities = jnp.exp(scores - jnp.max(scores, axis=-1, keepdims=True))
-        probabilities = probabilities / jnp.sum(probabilities, axis=-1, keepdims=True)
-        attended = (probabilities @ values).transpose(0, 2, 1, 3).reshape(2, 5, 8)
-        x = x + attended @ projection
-        x = x + jnp.tanh(x @ up) @ down
-        logits = x @ embedding.T
-        return logits, jnp.mean(logits * logits)
+    tokens, embedding, qkv, projection, up, down = state
+    dims = lax.GatherDimensionNumbers(
+        offset_dims=(2,), collapsed_slice_dims=(0,), start_index_map=(0,)
+    )
+    x = lax.gather(embedding, tokens[..., None], dims, (1, 8), mode="clip")
+    norm = x * lax.rsqrt(jnp.mean(x * x, axis=-1, keepdims=True) + np.float32(1e-5))
+    x = x + _jaxattn(norm, qkv) @ projection
+    x = x + jnp.tanh(x @ up) @ down
+    logits = x @ embedding.T
+    return logits, jnp.mean(logits * logits)
 
+
+def _decoderref(tokens, weights):
+    embedding, qkv, projection, up, down = weights
+    x = embedding[tokens]
+    norm = x / np.sqrt(np.mean(x * x, axis=-1, keepdims=True) + np.float32(1e-5))
+    queries, keys, values = [
+        v.reshape(2, 5, 2, 4).transpose(0, 2, 1, 3)
+        for v in np.split(norm @ qkv, 3, axis=-1)
+    ]
+    scores = (queries @ keys.swapaxes(-1, -2)) * np.float32(0.5)
+    scores = np.where(
+        np.arange(5)[:, None] >= np.arange(5)[None, :], scores, np.float32(-1e9)
+    )
+    probs = np.exp(scores - scores.max(axis=-1, keepdims=True))
+    probs /= probs.sum(axis=-1, keepdims=True)
+    attended = (probs @ values).transpose(0, 2, 1, 3).reshape(2, 5, 8)
+    x = x + attended @ projection
+    x = x + np.tanh(x @ up) @ down
+    return x @ embedding.T
+
+
+def test_decoder():
     rng = np.random.default_rng(2026)
     tokens = rng.integers(0, 11, (2, 5), dtype=np.int32)
     weights = tuple(
         rng.normal(0, 0.2, shape).astype(np.float32)
         for shape in [(11, 8), (8, 24), (8, 8), (8, 16), (16, 8)]
     )
-    executable = compile(model, specification((tokens, *weights)), backend="tvm")
+    executable = compile(
+        _decodermodel, specification((tokens, *weights)), backend="tvm"
+    )
     for perturbation in (0.0, 0.01):
-        embedding, qkv, projection, up, down = tuple(
-            w + np.float32(perturbation) for w in weights
-        )
-        x = embedding[tokens]
-        normalized = x / np.sqrt(
-            np.mean(x * x, axis=-1, keepdims=True) + np.float32(1e-5)
-        )
-        queries, keys, values = [
-            v.reshape(2, 5, 2, 4).transpose(0, 2, 1, 3)
-            for v in np.split(normalized @ qkv, 3, axis=-1)
-        ]
-        scores = (queries @ keys.swapaxes(-1, -2)) * np.float32(0.5)
-        scores = np.where(
-            np.arange(5)[:, None] >= np.arange(5)[None, :], scores, np.float32(-1e9)
-        )
-        probabilities = np.exp(scores - scores.max(axis=-1, keepdims=True))
-        probabilities /= probabilities.sum(axis=-1, keepdims=True)
-        attended = (probabilities @ values).transpose(0, 2, 1, 3).reshape(2, 5, 8)
-        x = x + attended @ projection
-        x = x + np.tanh(x @ up) @ down
-        reference = x @ embedding.T
-        resident = executable.put((tokens, embedding, qkv, projection, up, down))
+        shifted = tuple(w + np.float32(perturbation) for w in weights)
+        reference = _decoderref(tokens, shifted)
+        resident = executable.put((tokens, *shifted))
         actual, loss = executable.get(executable.submit(resident).wait())
         np.testing.assert_allclose(actual, reference, rtol=2e-5, atol=2e-5)
         np.testing.assert_allclose(

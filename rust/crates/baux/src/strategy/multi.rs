@@ -1,7 +1,6 @@
 //! Multi-trust-region ask and tell execution over `TrustRegionState::Multi`.
 
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2, Axis};
-use rand::RngCore;
 
 mod ask;
 pub(super) use ask::ask_multi;
@@ -10,6 +9,7 @@ use ask::restart_inactive;
 use super::Submission;
 use crate::config::InitStrategy;
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::optimizer::multi_tr::EvaluationStatus;
 use crate::optimizer::{BayesOptimizer, InitStrategyState, PendingProposal, TrustRegionState};
 use crate::posterior::materialize_selected;
@@ -22,12 +22,13 @@ pub(super) fn ask_init(
     state: &InitStrategyState,
     optimizer: BayesOptimizer,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(BayesOptimizer, Array2<f64>), ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Array2<f64>, Prng), ENNError> {
     let num_dim = optimizer.num_dim();
     let lower = vec![0.0; num_dim];
     let upper = vec![1.0; num_dim];
-    let key = Key::new(rng.next_u64());
+    let (rng, seed) = rng.next_u64();
+    let key = Key::new(seed);
     let pool = match state.strategy_type {
         InitStrategy::LHD => DelayedPool::Lhd {
             key,
@@ -44,18 +45,17 @@ pub(super) fn ask_init(
     };
     let indices: Vec<usize> = (0..num_arms).collect();
     let x = materialize_selected(&pool, &indices);
-    Ok((optimizer, x))
+    Ok((optimizer, x, rng))
 }
 
 /// Common tell logic: add observations, fit surrogate, update incumbent.
 pub(super) fn tell_common(
-    mut optimizer: BayesOptimizer,
+    optimizer: BayesOptimizer,
     x: &ArrayView2<f64>,
     y: &ArrayView2<f64>,
     yvar: Option<&ArrayView2<f64>>,
-    mut telemetry: Option<&mut crate::optimizer::Telemetry>,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     if optimizer.regions.is_morbo() {
         let metrics = optimizer.regions.num_metrics();
         if y.ncols() != metrics {
@@ -66,34 +66,32 @@ pub(super) fn tell_common(
         }
     }
 
-    let delta = optimizer.add_observations(x, y)?;
-    let (posterior, dt_fit) = optimizer.posterior.fit_delta(&delta, yvar, rng)?;
+    let (mut optimizer, delta) = optimizer.add_observations(x, y)?;
+    let (posterior, dt_fit, rng) = optimizer.posterior.fit_delta(&delta, yvar, rng)?;
     optimizer.posterior = posterior;
     if let Some(dt_fit) = dt_fit {
-        if let Some(tel) = telemetry.as_deref_mut() {
-            tel.dt_fit = dt_fit;
-        }
+        optimizer.telemetry.dt_fit = dt_fit;
     }
 
     if optimizer.regions.is_morbo() && delta.new_n > delta.old_n {
-        optimizer.map_regions(|r| r.morbo_only(&delta.y_view()))?;
+        optimizer = optimizer.map_regions(|r| r.morbo_only(&delta.y_view()))?;
     }
 
-    optimizer.update_incumbent(rng)?;
+    let (mut optimizer, rng) = optimizer.update_incumbent(rng)?;
 
     if optimizer.regions.is_morbo() && delta.new_n > 0 {
         let y_inc = optimizer
             .y_scalar()
             .ok_or_else(|| ENNError::InvalidParameter("Missing incumbent y".to_string()))?
             .to_owned();
-        optimizer.map_regions(|r| r.update_morbo(&y_inc.view(), delta.new_n))?;
+        optimizer = optimizer.map_regions(|r| r.update_morbo(&y_inc.view(), delta.new_n))?;
     }
 
     if x.nrows() >= 64 {
-        optimizer.posterior.release_pages()?;
+        optimizer.posterior = optimizer.posterior.release_pages()?;
     }
 
-    Ok(optimizer)
+    Ok((optimizer, rng))
 }
 
 /// Validate before changing the variance mode, observation store, or regions.
@@ -206,10 +204,10 @@ pub(super) fn select_pending(
 }
 
 fn record_pending(
-    proposal: &mut PendingProposal,
+    mut proposal: PendingProposal,
     y: &ArrayView1<f64>,
     submission: Submission<'_>,
-) -> Result<bool, ENNError> {
+) -> Result<PendingProposal, ENNError> {
     if let Submission::Identified { ids, .. } = submission {
         for (&id, &value) in ids.iter().zip(y.iter()) {
             let row = proposal
@@ -226,15 +224,15 @@ fn record_pending(
             *slot = EvaluationStatus::Observed(value);
         }
     }
-    Ok(proposal
-        .outcomes
-        .iter()
-        .all(|outcome| !matches!(outcome, EvaluationStatus::Pending)))
+    Ok(proposal)
 }
 
-fn finish_warmup(mut optimizer: BayesOptimizer) -> Result<BayesOptimizer, ENNError> {
-    let count = if let TrustRegionState::Multi { pending, .. } = optimizer.trust_mut() {
-        let proposal = pending.as_ref().ok_or_else(|| {
+fn finish_warmup(optimizer: BayesOptimizer) -> Result<BayesOptimizer, ENNError> {
+    let (mut optimizer, finished) = optimizer.fold_regions(|regions| {
+        let TrustRegionState::Multi { state, pending } = regions else {
+            unreachable!("warm-up completion requires a multi-region optimizer");
+        };
+        let proposal = pending.ok_or_else(|| {
             ENNError::InvalidParameter("warm-up completion lost its pending batch".into())
         })?;
         if proposal
@@ -242,33 +240,43 @@ fn finish_warmup(mut optimizer: BayesOptimizer) -> Result<BayesOptimizer, ENNErr
             .iter()
             .any(|outcome| matches!(outcome, EvaluationStatus::Pending))
         {
-            return Ok(optimizer);
+            return Ok((
+                TrustRegionState::Multi {
+                    state,
+                    pending: Some(proposal),
+                },
+                None,
+            ));
         }
         let count = proposal
             .outcomes
             .iter()
             .filter(|outcome| matches!(outcome, EvaluationStatus::Observed(_)))
             .count();
-        *pending = None;
-        count
-    } else {
-        unreachable!("warm-up completion requires a multi-region optimizer");
-    };
-    optimizer.warmup.advance_init(count);
-    optimizer.warmup.check_transition();
+        Ok((
+            TrustRegionState::Multi {
+                state,
+                pending: None,
+            },
+            Some(count),
+        ))
+    })?;
+    if let Some(count) = finished {
+        optimizer.warmup = optimizer.warmup.advance_init(count).check_transition();
+    }
     Ok(optimizer)
 }
 
 fn finish_multi(
-    mut optimizer: BayesOptimizer,
+    optimizer: BayesOptimizer,
     ls_ref: Option<&ArrayView1<f64>>,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
-    {
-        let TrustRegionState::Multi { state, pending } = optimizer.trust_mut() else {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let (mut optimizer, (still_pending, mut rng)) = optimizer.fold_regions(|regions| {
+        let TrustRegionState::Multi { mut state, pending } = regions else {
             unreachable!("regional completion requires a multi-region optimizer");
         };
-        let proposal = pending.as_mut().ok_or_else(|| {
+        let proposal = pending.ok_or_else(|| {
             ENNError::InvalidParameter("regional completion lost its pending batch".into())
         })?;
         let arms = proposal
@@ -308,7 +316,7 @@ fn finish_multi(
                 let rows = observed.iter().map(|(row, _)| *row).collect::<Vec<_>>();
                 let values = observed.iter().map(|(_, value)| *value).collect::<Vec<_>>();
                 let origins = vec![slot; rows.len()];
-                state
+                state = state
                     .tell_scaled(
                         &proposal.x.select(Axis(0), &rows).view(),
                         &Array1::from(values).view(),
@@ -316,11 +324,11 @@ fn finish_multi(
                         ls_ref,
                     )
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                state
+                state = state
                     .finish(ticket)
                     .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
             } else {
-                state
+                state = state
                     .retire(ticket)
                     .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
             }
@@ -330,30 +338,47 @@ fn finish_multi(
             .iter()
             .any(|outcome| matches!(outcome, EvaluationStatus::Pending))
         {
-            return Ok(optimizer);
+            return Ok((
+                TrustRegionState::Multi {
+                    state,
+                    pending: Some(proposal),
+                },
+                (true, rng),
+            ));
         }
-        *pending = None;
-        restart_inactive(state, rng)?;
+        let (state, rng) = restart_inactive(state, rng)?;
+        Ok((
+            TrustRegionState::Multi {
+                state,
+                pending: None,
+            },
+            (false, rng),
+        ))
+    })?;
+    if still_pending {
+        return Ok((optimizer, rng));
     }
     if let Some(models) = optimizer.local_models.take() {
         let TrustRegionState::Multi { state, .. } = optimizer.regions.as_ref() else {
             unreachable!("regional completion requires a multi-region optimizer");
         };
-        optimizer.local_models = Some(models.sync(state, rng)?);
+        let (synced, next_rng) = models.sync(state, rng)?;
+        optimizer.local_models = Some(synced);
+        rng = next_rng;
     }
-    Ok(optimizer)
+    Ok((optimizer, rng))
 }
 
 pub(super) fn cancel_pending(
-    mut optimizer: BayesOptimizer,
+    optimizer: BayesOptimizer,
     ids: &[crate::optimizer::EvaluationId],
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
-    {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let optimizer = optimizer.update_regions(|regions| {
         let TrustRegionState::Multi {
-            pending: Some(proposal),
-            ..
-        } = optimizer.trust_mut()
+            state,
+            pending: Some(mut proposal),
+        } = regions
         else {
             unreachable!("cancelled IDs were validated against a pending batch");
         };
@@ -365,9 +390,13 @@ pub(super) fn cancel_pending(
                 .expect("cancelled ID was validated before mutation");
             proposal.outcomes[row] = EvaluationStatus::Cancelled;
         }
-    }
+        TrustRegionState::Multi {
+            state,
+            pending: Some(proposal),
+        }
+    });
     if optimizer.warmup.in_init() {
-        finish_warmup(optimizer)
+        Ok((finish_warmup(optimizer)?, rng))
     } else {
         let lengthscales = optimizer.surrogate().and_then(|s| s.lengthscales());
         let ls_ref = lengthscales.as_ref().map(|ls| ls.view());
@@ -376,44 +405,51 @@ pub(super) fn cancel_pending(
 }
 
 pub(super) fn tell_warmup(
-    mut optimizer: BayesOptimizer,
+    optimizer: BayesOptimizer,
     x: &ArrayView2<f64>,
     y: &ArrayView2<f64>,
     yvar: Option<&ArrayView2<f64>>,
-    rng: &mut dyn RngCore,
+    rng: Prng,
     submission: Submission<'_>,
-) -> Result<BayesOptimizer, ENNError> {
-    optimizer = tell_common(optimizer, x, y, yvar, None, rng)?;
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let (mut optimizer, mut rng) = tell_common(optimizer, x, y, yvar, rng)?;
     if let Some(models) = optimizer.local_models.take() {
-        optimizer.local_models = Some(models.warmup(x, y, yvar, rng)?);
+        let (warmed, next_rng) = models.warmup(x, y, yvar, rng)?;
+        optimizer.local_models = Some(warmed);
+        rng = next_rng;
     }
     if matches!(submission, Submission::Imported) {
-        return Ok(optimizer);
+        return Ok((optimizer, rng));
     }
-    if let TrustRegionState::Multi { pending, .. } = optimizer.trust_mut() {
-        let proposal = pending.as_mut().ok_or_else(|| {
-            ENNError::InvalidParameter("warm-up completion lost its pending batch".into())
-        })?;
-        // Regional adaptation has one scalar control channel. Pareto
-        // acquisition retains every objective in the surrogate; the
-        // first objective is the explicit control value until the host
-        // API accepts a separate control.
-        record_pending(proposal, &y.column(0), submission)?;
-    }
-    finish_warmup(optimizer)
+    let optimizer = optimizer.map_regions(|regions| match regions {
+        TrustRegionState::Multi { state, pending } => {
+            let proposal = pending.ok_or_else(|| {
+                ENNError::InvalidParameter("warm-up completion lost its pending batch".into())
+            })?;
+            // Regional adaptation has one scalar control channel. Pareto
+            // acquisition retains every objective in the surrogate; the
+            // first objective is the explicit control value until the host
+            // API accepts a separate control.
+            let proposal = record_pending(proposal, &y.column(0), submission)?;
+            Ok(TrustRegionState::Multi {
+                state,
+                pending: Some(proposal),
+            })
+        }
+        other => Ok(other),
+    })?;
+    Ok((finish_warmup(optimizer)?, rng))
 }
 
 pub(super) fn tell_multi(
-    mut optimizer: BayesOptimizer,
+    optimizer: BayesOptimizer,
     x: &ArrayView2<f64>,
     y: &ArrayView2<f64>,
     yvar: Option<&ArrayView2<f64>>,
-    rng: &mut dyn RngCore,
+    rng: Prng,
     submission: Submission<'_>,
-) -> Result<BayesOptimizer, ENNError> {
-    let mut telemetry = std::mem::take(&mut optimizer.telemetry);
-    let mut optimizer = tell_common(optimizer, x, y, yvar, Some(&mut telemetry), rng)?;
-    optimizer.telemetry = telemetry;
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let (mut optimizer, mut rng) = tell_common(optimizer, x, y, yvar, rng)?;
 
     let pending_regions = match (optimizer.regions.as_ref(), submission) {
         (_, Submission::Identified { origins, .. }) => origins.map(<[usize]>::to_vec),
@@ -435,7 +471,7 @@ pub(super) fn tell_multi(
         let TrustRegionState::Multi { state, .. } = optimizer.regions.as_ref() else {
             unreachable!("tell_multi requires TrustRegionState::Multi");
         };
-        let updated = models.route(
+        let (updated, next_rng) = models.route(
             state,
             x,
             y,
@@ -445,28 +481,44 @@ pub(super) fn tell_multi(
             rng,
         )?;
         optimizer.local_models = Some(updated);
+        rng = next_rng;
     }
 
     // Imports have no generating region to credit, but shared and
     // nearest-center relevance can still update their regional incumbents.
     let Some(_pending_regions) = pending_regions else {
-        if let TrustRegionState::Multi { state, .. } = optimizer.trust_mut() {
-            if state.sharing_policy() != crate::optimizer::SharingPolicy::OriginOnly {
-                state
-                    .tell_scaled(x, &y.column(0), None, ls_ref.as_ref())
-                    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+        let optimizer = optimizer.map_regions(|regions| match regions {
+            TrustRegionState::Multi { state, pending } => {
+                let state = if state.sharing_policy() != crate::optimizer::SharingPolicy::OriginOnly
+                {
+                    state
+                        .tell_scaled(x, &y.column(0), None, ls_ref.as_ref())
+                        .map_err(|e| ENNError::InvalidParameter(e.to_string()))?
+                } else {
+                    state
+                };
+                Ok(TrustRegionState::Multi { state, pending })
             }
-        }
-        return Ok(optimizer);
+            other => Ok(other),
+        })?;
+        return Ok((optimizer, rng));
     };
 
-    if let TrustRegionState::Multi { pending, .. } = optimizer.trust_mut() {
-        let proposal = pending.as_mut().ok_or_else(|| {
-            ENNError::InvalidParameter("regional completion lost its pending batch".into())
-        })?;
-        // Preserve the full matrix above for the surrogate and Pareto selector;
-        // only the explicit first-objective control reaches region adaptation.
-        record_pending(proposal, &y.column(0), submission)?;
-    }
+    let optimizer = optimizer.map_regions(|regions| match regions {
+        TrustRegionState::Multi { state, pending } => {
+            let proposal = pending.ok_or_else(|| {
+                ENNError::InvalidParameter("regional completion lost its pending batch".into())
+            })?;
+            // Preserve the full matrix above for the surrogate and Pareto
+            // selector; only the explicit first-objective control reaches
+            // region adaptation.
+            let proposal = record_pending(proposal, &y.column(0), submission)?;
+            Ok(TrustRegionState::Multi {
+                state,
+                pending: Some(proposal),
+            })
+        }
+        other => Ok(other),
+    })?;
     finish_multi(optimizer, ls_ref.as_ref(), rng)
 }

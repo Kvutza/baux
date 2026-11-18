@@ -1,4 +1,5 @@
 import Mathlib.Algebra.Order.BigOperators.Ring.Finset
+import Mathlib.Analysis.InnerProductSpace.PiL2
 import Mathlib.Basic.Real.Basic
 import Mathlib.Tactic
 
@@ -217,12 +218,11 @@ theorem hellinger_sq {d : ℕ} (psi phi : Fin d → ℝ)
   unfold hellingerSq bhattacharyya
   have hExpand :
       (∑ i : Fin d, (psi i - phi i) ^ 2) =
-        (∑ i : Fin d, (psi i) ^ 2) + (∑ i : Fin d, (phi i) ^ 2) -
-          2 * (∑ i : Fin d, psi i * phi i) := by
-    rw [Finset.mul_sum, ← Finset.sum_add_distrib, ← Finset.sum_sub_distrib]
-    apply Finset.sum_congr rfl
-    intro i _
-    ring
+        (∑ i : Fin d, (psi i) ^ 2) -
+          2 * (∑ i : Fin d, psi i * phi i) + (∑ i : Fin d, (phi i) ^ 2) := by
+    simpa [dotProduct, EuclideanSpace.real_norm_sq_eq,
+      EuclideanSpace.inner_toLp_toLp, mul_comm] using
+        (norm_sub_sq_real (WithLp.toLp 2 psi) (WithLp.toLp 2 phi))
   rw [hExpand, hPsi, hPhi]
   ring
 

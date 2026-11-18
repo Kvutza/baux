@@ -335,134 +335,6 @@ kernel void fbt_pisa1_select(
     }
 }
 
-kernel void fbt_pisa1_attention(
-    device const half* qkv [[buffer(0)]],
-    device const uint* blocks [[buffer(1)]],
-    device half* output [[buffer(2)]],
-    uint row [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]],
-    uint simdgroup [[simdgroup_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]]) {
-    threadgroup float scores[kQueryHeads][kBlock + 1];
-    threadgroup half probabilities[kQueryHeads][kBlock + 1];
-    threadgroup float scratch[kQueryHeads][kHeadDim];
-    threadgroup float maxima[kQueryHeads];
-    threadgroup float totals[kQueryHeads];
-    threadgroup float alphas[kQueryHeads];
-    if (row >= kRows) return;
-
-    if (tid < kQueryHeads) {
-        maxima[tid] = -INFINITY;
-        totals[tid] = 0.0f;
-    }
-    simdgroup_float8x8 result[2] = {
-        simdgroup_float8x8(0.0f),
-        simdgroup_float8x8(0.0f),
-    };
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    const uint sequence = row / kContext;
-    const uint position = row % kContext;
-    for (uint selected = 0; selected < kSelected; ++selected) {
-        const uint block = blocks[ulong(row) * kSelected + selected];
-        if (block == UINT_MAX) continue;
-        for (uint tile = simdgroup; tile < 8; tile += 4) {
-            simdgroup_float8x8 value(0.0f);
-            for (uint dim = 0; dim < kHeadDim; dim += 8) {
-                simdgroup_half8x8 q;
-                simdgroup_half8x8 k;
-                simdgroup_load(
-                    q,
-                    qkv + ulong(row) * kQkvWidth + dim,
-                    kHeadDim,
-                    ulong2(0, 0));
-                const uint source = sequence * kContext + block * kBlock + tile * 8;
-                simdgroup_load(
-                    k,
-                    qkv + ulong(source) * kQkvWidth + kQueryWidth + dim,
-                    kQkvWidth,
-                    ulong2(0, 0),
-                    true);
-                simdgroup_multiply_accumulate(value, q, k, value);
-            }
-            simdgroup_store(value, &scores[0][tile * 8], kBlock + 1, ulong2(0, 0));
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint head = simdgroup; head < kQueryHeads; head += 4) {
-            const uint token0 = lane;
-            const uint token1 = lane + 32;
-            const bool valid0 = block * kBlock + token0 <= position;
-            const bool valid1 = block * kBlock + token1 <= position;
-            const float value0 = valid0 ? scores[head][token0] * 0.125f : -INFINITY;
-            const float value1 = valid1 ? scores[head][token1] * 0.125f : -INFINITY;
-            const float next_max = max(maxima[head], simd_max(max(value0, value1)));
-            const float diff = next_max > -INFINITY ? (maxima[head] - next_max) : 0.0f;
-            const float alpha = exp(max(diff, -80.0f));
-            const float probability0 = valid0 ? exp(max(value0 - next_max, -80.0f)) : 0.0f;
-            const float probability1 = valid1 ? exp(max(value1 - next_max, -80.0f)) : 0.0f;
-            const float total = totals[head] * alpha + simd_sum(probability0 + probability1);
-            probabilities[head][token0] = half(probability0);
-            probabilities[head][token1] = half(probability1);
-            if (lane == 0) {
-                maxima[head] = next_max;
-                totals[head] = total;
-                alphas[head] = alpha;
-            }
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint local = 0; local < 2; ++local) {
-            const uint tile = simdgroup + 4 * local;
-            simdgroup_store(
-                result[local],
-                &scratch[0][tile * 8],
-                kHeadDim,
-                ulong2(0, 0));
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint index = tid; index < kQueryWidth; index += 128)
-            scratch[index / kHeadDim][index % kHeadDim] *= alphas[index / kHeadDim];
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint local = 0; local < 2; ++local) {
-            const uint tile = simdgroup + 4 * local;
-            simdgroup_load(
-                result[local],
-                &scratch[0][tile * 8],
-                kHeadDim,
-                ulong2(0, 0));
-            for (uint token = 0; token < kBlock; token += 8) {
-                simdgroup_half8x8 probability;
-                simdgroup_half8x8 v;
-                simdgroup_load(
-                    probability,
-                    &probabilities[0][token],
-                    kBlock + 1,
-                    ulong2(0, 0));
-                const uint source = sequence * kContext + block * kBlock + token;
-                simdgroup_load(
-                    v,
-                    qkv + ulong(source) * kQkvWidth + kQueryWidth + kHeadDim + tile * 8,
-                    kQkvWidth,
-                    ulong2(0, 0));
-                simdgroup_multiply_accumulate(
-                    result[local],
-                    probability,
-                    v,
-                    result[local]);
-            }
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-
-    for (uint local = 0; local < 2; ++local) {
-        const uint tile = simdgroup + 4 * local;
-        simdgroup_store(result[local], &scratch[0][tile * 8], kHeadDim, ulong2(0, 0));
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint index = tid; index < kQueryWidth; index += 128)
-        output[ulong(row) * kQueryWidth + index] =
-            half(scratch[index / kHeadDim][index % kHeadDim] / totals[index / kHeadDim]);
-}
-
 // Numerically stable, full-context fallback for a future certified adaptive
 // path. One threadgroup owns one query/head; no node is omitted or approximated.
 kernel void fbt_pisa1_exact_attention(
@@ -913,16 +785,17 @@ kernel void fbt_pisa1_select_attention_q4(
                                 ulong2(0, 0));
                         }
                         simdgroup_barrier(mem_flags::mem_threadgroup);
+                        constexpr float kScaleLog2 = 0.125f * 1.4426950408889634f;
                         candidate_score = 0.0f;
                         for (uint head = 0; head < kQueryHeads; ++head) {
                             const float logit0 =
-                                scores[simdgroup][head][lane] * 0.125f;
+                                scores[simdgroup][head][lane] * kScaleLog2;
                             const float logit1 =
-                                scores[simdgroup][head][lane + 32] * 0.125f;
+                                scores[simdgroup][head][lane + 32] * kScaleLog2;
                             const float maximum = simd_max(max(logit0, logit1));
                             const float total = simd_sum(
-                                exp(logit0 - maximum) + exp(logit1 - maximum));
-                            candidate_score += maximum + log(total);
+                                exp2(logit0 - maximum) + exp2(logit1 - maximum));
+                            candidate_score += maximum + log2(total);
                         }
                     }
                 }
@@ -1018,6 +891,7 @@ kernel void fbt_pisa1_select_attention_q4(
         simdgroup_barrier(mem_flags::mem_threadgroup);
 
 #ifdef PISA_QUAD_SOFTMAX
+        constexpr float kSoftmaxScaleLog2 = 0.125f * 1.4426950408889634f;
         const uint head = lane / 4;
         const uint head_lane = lane % 4;
         float values[16];
@@ -1025,15 +899,15 @@ kernel void fbt_pisa1_select_attention_q4(
         for (uint i = 0; i < 16; ++i) {
             const uint token = i * 4 + head_lane;
             values[i] = token < valid_tokens
-                ? scores[simdgroup][head][token] * 0.125f : -INFINITY;
+                ? scores[simdgroup][head][token] * kSoftmaxScaleLog2 : -INFINITY;
             local_max = max(local_max, values[i]);
         }
         local_max = max(local_max, simd_shuffle_xor(local_max, 1));
         local_max = max(local_max, simd_shuffle_xor(local_max, 2));
         const float next_max = max(maxima[simdgroup][head], local_max);
-        const float alpha = exp(maxima[simdgroup][head] - next_max);
+        const float alpha = exp2(maxima[simdgroup][head] - next_max);
         for (uint i = 0; i < 16; ++i) {
-            const float probability = exp(values[i] - next_max);
+            const float probability = exp2(values[i] - next_max);
             scores[simdgroup][head][i * 4 + head_lane] = probability;
             probabilities[simdgroup][head][i * 4 + head_lane] = half(probability);
         }
@@ -1052,20 +926,21 @@ kernel void fbt_pisa1_select_attention_q4(
                     * alphas[simdgroup][reduced_head] + sum;
         }
 #else
+        constexpr float kSoftmaxScaleLog2 = 0.125f * 1.4426950408889634f;
         for (uint head = 0; head < kQueryHeads; ++head) {
             const uint token0 = lane;
             const uint token1 = lane + 32;
             const bool valid0 = block * kBlock + token0 <= position;
             const bool valid1 = block * kBlock + token1 <= position;
-            const float score0 = scores[simdgroup][head][token0] * 0.125f;
-            const float score1 = scores[simdgroup][head][token1] * 0.125f;
+            const float score0 = scores[simdgroup][head][token0] * kSoftmaxScaleLog2;
+            const float score1 = scores[simdgroup][head][token1] * kSoftmaxScaleLog2;
             const float value0 = select(-INFINITY, score0, valid0);
             const float value1 = select(-INFINITY, score1, valid1);
             const float next_max =
                 max(maxima[simdgroup][head], simd_max(max(value0, value1)));
-            const float alpha = exp(maxima[simdgroup][head] - next_max);
-            const float probability0 = select(0.0f, exp(value0 - next_max), valid0);
-            const float probability1 = select(0.0f, exp(value1 - next_max), valid1);
+            const float alpha = exp2(maxima[simdgroup][head] - next_max);
+            const float probability0 = select(0.0f, exp2(value0 - next_max), valid0);
+            const float probability1 = select(0.0f, exp2(value1 - next_max), valid1);
             const float total = totals[simdgroup][head] * alpha
                 + simd_sum(probability0 + probability1);
 #ifdef PISA_REUSE_SCORES

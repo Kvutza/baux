@@ -268,7 +268,7 @@ def test_013():
 
 
 def test_014():
-    """Regression: incremental append with scale_x=True must match fresh construction."""
+    """Regression: incremental append with scale_x=True matches fresh build."""
     rng = np.random.default_rng(42)
     d = 3
     x_init = rng.standard_normal((10, d))

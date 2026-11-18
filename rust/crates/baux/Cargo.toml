@@ -12,9 +12,6 @@ description = "Black-box optimization library"
 readme = false
 include = [
   "src/**",
-  "semantics/src/**",
-  "neighbor-index/src/**",
-  "artifact/src/**",
   "examples/**",
   "tests/**",
   "Cargo.toml",
@@ -28,6 +25,9 @@ workspace = true
 [dependencies]
 anstream = "1.0"
 anstyle = "1.0"
+baux-artifact.workspace = true
+baux-neighbor-index.workspace = true
+baux-semantics.workspace = true
 charming = { version = "=0.6.0", default-features = false, optional = true }
 deser.workspace = true
 deser-cbor = "=0.9.1"
@@ -55,9 +55,8 @@ cuda-core = { workspace = true, optional = true }
 
 [features]
 default = ["host-db", "disk-bpann"]
-host-db = ["dep:redb", "dep:charming", "dep:kuva"]
-disk-bpann = ["dep:memmap2"]
-buck2-test-data = []
+host-db = ["baux-artifact/host-db", "dep:redb", "dep:charming", "dep:kuva"]
+disk-bpann = ["baux-neighbor-index/disk-bpann", "dep:memmap2"]
 cuda = ["dep:cuda-core"]
 extraction = []
 native-flame = ["cuda"]

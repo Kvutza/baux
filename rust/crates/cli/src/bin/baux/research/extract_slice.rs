@@ -138,19 +138,11 @@ pub(super) fn resolve_tools(
 ) -> Result<(baux_tooling::extract_ext::ToolRevs, PathBuf, PathBuf), String> {
     let revs = baux_tooling::extract_ext::pinned_revs(root)?;
     let aeneas = if opts.float_backend() {
-        if opts.dyn_traits {
-            baux_tooling::extract_ext::build_dyn(root)?
-        } else {
-            baux_tooling::extract_ext::build_float(root)?
-        }
+        baux_tooling::extract_ext::build_float(root)?
     } else {
         baux_tooling::extract_ext::build_base(root)?
     };
-    let charon = if opts.charon_callsite {
-        baux_tooling::extract_ext::build_callsite(root)?
-    } else {
-        baux_tooling::extract_ext::build_charon(root)?
-    };
+    let charon = baux_tooling::extract_ext::build_charon(root)?;
     require_tool(&aeneas, "Aeneas", &revs.aeneas)?;
     require_tool(&charon, "Charon", &revs.charon)?;
     Ok((revs, aeneas, charon))
@@ -158,16 +150,7 @@ pub(super) fn resolve_tools(
 
 fn probe_ext(root: &Path, opts: &ExtractOpts) -> Result<String, String> {
     let builder = root.join("rust/crates/tooling/src/extract_ext.rs");
-    let base = if opts.dyn_traits {
-        format!(
-            "float_patch_sha256={}\ndyn_patch_sha256={}\ndyn_dispatch_patch_sha256={}\ndyn_reborrow_patch_sha256={}\ndyn_builder_sha256={}\n",
-            file_sha(&root.join("research/extraction/aeneas-float.patch"))?,
-            file_sha(&root.join("research/extraction/aeneas-dyn.patch"))?,
-            file_sha(&root.join("research/extraction/aeneas-dyn-dispatch.patch"))?,
-            file_sha(&root.join("research/extraction/aeneas-dyn-reborrow.patch"))?,
-            file_sha(&builder)?,
-        )
-    } else if opts.floats {
+    let base = if opts.floats {
         format!(
             "float_patch_sha256={}\nfloat_builder_sha256={}\n",
             file_sha(&root.join("research/extraction/aeneas-float.patch"))?,
@@ -176,15 +159,7 @@ fn probe_ext(root: &Path, opts: &ExtractOpts) -> Result<String, String> {
     } else {
         String::new()
     };
-    if opts.charon_callsite {
-        Ok(format!(
-            "{base}charon_callsite_patch_sha256={}\ncharon_callsite_builder_sha256={}\n",
-            file_sha(&root.join("research/extraction/charon-callsite.patch"))?,
-            file_sha(&builder)?,
-        ))
-    } else {
-        Ok(base)
-    }
+    Ok(base)
 }
 
 fn jj_rev(root: &Path) -> Result<String, String> {
@@ -215,12 +190,6 @@ fn probe_source(
     opts: &ExtractOpts,
     slice_info: Option<&(PathBuf, String)>,
 ) -> Result<String, String> {
-    if opts.upstream {
-        return Ok(format!(
-            "upstream_harness_sha256={}\n",
-            file_sha(&root.join("research/extraction/enn_harness.rs"))?,
-        ));
-    }
     if opts.production {
         return Ok(format!(
             "local_revision={}\nproduction_source_tree_sha256={}\nproduction_manifest_sha256={}\nproduction_extraction_root_sha256={}\n",
@@ -295,13 +264,9 @@ pub(super) fn init_probe(
 pub(super) fn resolve_source(
     root: &Path,
     opts: &ExtractOpts,
-    probe_root: Option<&Path>,
+    _probe_root: Option<&Path>,
     slice_info: Option<&(PathBuf, String)>,
 ) -> Result<PathBuf, String> {
-    if opts.upstream {
-        let evidence = probe_root.ok_or("upstream extraction requires a probe")?;
-        return baux_tooling::enn_artifact::snapshot_upstream(root, evidence);
-    }
     if opts.production {
         return Ok(root.join("rust/crates/baux"));
     }

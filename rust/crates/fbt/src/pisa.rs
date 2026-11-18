@@ -16,7 +16,6 @@ use metal::{
 use std::time::Instant;
 
 mod cache;
-mod certify;
 mod dirty;
 mod fallback;
 mod grad;
@@ -45,15 +44,12 @@ pub(crate) struct PisaProbe {
     pub max_abs_error: f64,
 }
 
-pub(crate) type Pisa1Probe = PisaProbe;
-
 pub(crate) struct Pipelines {
     pub(super) leaf_means: ComputePipelineState,
     pub(super) leaf_range: ComputePipelineState,
     pub(super) upper_means: ComputePipelineState,
     pub(super) upper_range: ComputePipelineState,
     pub(super) select: ComputePipelineState,
-    pub(super) attention: ComputePipelineState,
     pub(super) select_attention: ComputePipelineState,
     pub(super) select_attention_q4: ComputePipelineState,
     pub(super) exact_attention: ComputePipelineState,
@@ -96,8 +92,6 @@ pub(crate) struct Pisa {
     pub(super) indexed: std::cell::OnceCell<Result<crate::context_metal::ContextKernels, String>>,
 }
 
-pub(crate) type Pisa1 = Pisa;
-
 impl std::ops::Deref for Pisa {
     type Target = ProbeOutputs;
 
@@ -128,7 +122,7 @@ pub(super) fn dispatch(
     threads: u64,
 ) {
     let encoder = command.new_compute_command_encoder();
-    dispatch_on(&encoder, pipeline, buffers, groups, threads);
+    dispatch_on(encoder, pipeline, buffers, groups, threads);
     encoder.end_encoding();
 }
 
@@ -179,7 +173,6 @@ impl Pipelines {
             upper_means: compile("fbt_pisa1_upper_means")?,
             upper_range: compile("fbt_pisa1_upper_range")?,
             select: compile("fbt_pisa1_select")?,
-            attention: compile("fbt_pisa1_attention")?,
             select_attention: compile("fbt_pisa1_select_attention")?,
             exact_attention: compile("fbt_pisa1_exact_attention")?,
             leaf_kv: compile("fbt_pisa1_leaf_kv_means")?,

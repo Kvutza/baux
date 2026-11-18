@@ -90,13 +90,13 @@ case "$cmd" in
         fi
         exec bash admin/tools/build-wheels "$out" smoke
         ;;
-    tune)
+    runs)
         case "${1:-}" in
             -h|--help)
                 cat <<'EOF'
-Run a configured Bayesian optimization experiment [legacy alias: opt run]
+Browse, diff, and serve saved experiment runs
 
-Usage: ./baux tune [OPTIONS] <CONFIG>
+Usage: ./baux runs [OPTIONS]
 EOF
                 exit 0
                 ;;
@@ -135,11 +135,9 @@ case " $* " in
 esac
 echo build >> events
 printf '%s\n' "$*" >> buck-invocations
-version=3.14
 report=
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --config) case "$2" in baux.python_version=*) version=${2#*=};; esac; shift;;
         --build-report) report=$2; shift;;
     esac
     shift
@@ -148,27 +146,36 @@ done
     echo "buck2w stub: missing --build-report" >&2
     exit 2
 }
-case "$version" in
-    3.14) abi=cp314;;
-    3.15) abi=cp315;;
-esac
 case "$(uname -s):$(uname -m)" in
     Darwin:arm64) tag=macosx_11_0_arm64;;
     Linux:x86_64) tag=manylinux_2_28_x86_64;;
     Linux:aarch64 | Linux:arm64) tag=manylinux_2_28_aarch64;;
 esac
-wheel="baux-0.0.0-$abi-$abi-$tag.whl"
-: > "$wheel"
-echo "$wheel" > "$report"
+w315="baux-0.0.0-cp315-cp315-$tag.whl"
+w314="baux-0.0.0-cp314-cp314-$tag.whl"
+w313="baux-0.0.0-cp313-cp313-$tag.whl"
+w312="baux-0.0.0-cp312-cp312-$tag.whl"
+: > "$w315"
+: > "$w314"
+: > "$w313"
+: > "$w312"
+cat > "$report" <<EOF
+{"results":{
+  "root//:wheel-py315":{"outputs":{"DEFAULT":["$w315"]}},
+  "root//:wheel-py314":{"outputs":{"DEFAULT":["$w314"]}},
+  "root//:wheel-py313":{"outputs":{"DEFAULT":["$w313"]}},
+  "root//:wheel-py312":{"outputs":{"DEFAULT":["$w312"]}}
+}}
+EOF
 """,
         )
         # The interpreter stub handles the readiness probe and report extraction.
         self.script(
             "python-stub",
-            """
+            f"""
 case "$2" in
     3.*) [ ! -f "$0.broken" ]; exit $?;;
-    *) cat "$2";;
+    *) exec "{sys.executable}" - "$2" "$3";;
 esac
 """,
         )
@@ -203,7 +210,7 @@ cp dotslash-stub .buck2-tools/bin/dotslash
         path.chmod(0o755)
 
     def prepare_python(self):
-        for name in ("baux-py315", "baux-py314"):
+        for name in ("baux-py315", "baux-py314", "baux-py313", "baux-py312"):
             directory = self.root / ".pixi/envs" / name / "bin"
             directory.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.root / "python-stub", directory / "python")
@@ -238,22 +245,26 @@ cp dotslash-stub .buck2-tools/bin/dotslash
                 for name in (
                     "baux-py315",
                     "baux-py314",
+                    "baux-py313",
+                    "baux-py312",
                 )
             ],
         )
         self.assertLess(events.index(installs[-1]), events.index("build"))
-        self.assertEqual(events.count("build"), 2)
+        self.assertEqual(events.count("build"), 1)
         assert_builds(self, self.buck_invocations())
         self.assertEqual(
             [line for line in events if line.startswith("verify:")],
             [
                 "verify:3.15:smoke",
                 "verify:3.14:smoke",
+                "verify:3.13:smoke",
+                "verify:3.12:smoke",
             ],
         )
         second = self.run_build()
         self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertEqual(self.events()[len(events) :].count("build"), 2)
+        self.assertEqual(self.events()[len(events) :].count("build"), 1)
         self.assertFalse(
             any(
                 "pixi" in line or "dotslash" in line
@@ -275,6 +286,8 @@ cp dotslash-stub .buck2-tools/bin/dotslash
             [
                 "verify:3.15:--tests",
                 "verify:3.14:--tests",
+                "verify:3.13:--tests",
+                "verify:3.12:--tests",
             ],
         )
 
@@ -317,7 +330,7 @@ sys.platform = "darwin"
 importlib.util.find_spec = lambda name: None if name == "requests" else object()
 exec(sys.stdin.read())
 ' "$2";;
-    *) cat "$2";;
+    *) exec "{sys.executable}" - "$2" "$3";;
 esac
 """,
         )
@@ -361,13 +374,14 @@ esac
         self.env["BAUX_PYTHON"] = str(self.root / "python-stub")
         result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.events().count("build"), 2)
+        self.assertEqual(self.events().count("build"), 1)
         self.assertFalse(any(line.startswith("pixi:") for line in self.events()))
 
     def test_linux(self):
         self.prepare_python()
         self.script("bin/uname", 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac')
-        for name in ("baux-py315", "baux-py314"):
+        envs = ("baux-py315", "baux-py314", "baux-py313", "baux-py312")
+        for name in envs:
             self.script(
                 f".pixi/envs/{name}/bin/auditwheel",
                 'echo "auditwheel:$0:$1" >> events',
@@ -386,10 +400,7 @@ esac
             ],
             [
                 event
-                for name in (
-                    "baux-py315",
-                    "baux-py314",
-                )
+                for name in envs
                 for event in (
                     f"auditwheel:.pixi/envs/{name}/bin/auditwheel:repair",
                     f"auditwheel:.pixi/envs/{name}/bin/auditwheel:show",
@@ -423,7 +434,7 @@ esac
 
     def test_help(self):
         result = subprocess.run(
-            [str(self.root / "baux"), "tune", "--help"],
+            [str(self.root / "baux"), "runs", "--help"],
             cwd=self.root,
             env=self.env,
             text=True,
@@ -431,20 +442,20 @@ esac
             timeout=30,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Bayesian optimization experiment", result.stdout)
-        self.assertIn("legacy alias: opt run", result.stdout)
+        self.assertIn("Browse, diff, and serve saved experiment runs", result.stdout)
+        self.assertIn("Usage: ./baux runs", result.stdout)
 
 
 def assert_builds(test, invocations):
-    test.assertEqual(len(invocations), 2)
-    test.assertTrue(all("//:wheel" in command for command in invocations))
-    test.assertEqual(
-        sum("//admin/buck2/tests:all" in command for command in invocations), 1
-    )
-    test.assertEqual(
-        sum("//rust/crates/cli:baux" in command for command in invocations),
-        1,
-    )
+    test.assertEqual(len(invocations), 1)
+    command = invocations[0]
+    for target in (
+        "//:wheel-py315",
+        "//:wheel-py314",
+        "//:wheel-py313",
+        "//:wheel-py312",
+    ):
+        test.assertIn(target, command)
 
 
 if __name__ == "__main__":

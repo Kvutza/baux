@@ -55,39 +55,6 @@ impl Backend {
             Self::WebGpu => cfg!(target_arch = "wasm32"),
         }
     }
-
-    /// Exercise the native neighbor implementation. This can initialize a GPU
-    /// runtime and compile kernels, so capability inspection does not call it
-    /// unless the caller explicitly requests a runtime probe.
-    pub fn probe(self) -> Result<(), String> {
-        use crate::index::IndexDriver;
-        use crate::knn::KnnIndex;
-        if !self.compiled() {
-            return Err(format!(
-                "{} backend was not compiled into this library",
-                self.name()
-            ));
-        }
-        let driver = match self {
-            Self::Cpu => IndexDriver::Exact,
-            Self::Cuda => IndexDriver::Cuda,
-            Self::Metal => IndexDriver::Metal,
-            Self::OpenCl => IndexDriver::OpenCl,
-            Self::WebGpu => IndexDriver::WebGpu,
-        };
-        let rows = ndarray::array![[0.0]];
-        let index = KnnIndex::new(&rows.view(), driver).map_err(|error| error.to_string())?;
-        let (distance, indices) = index
-            .search(&rows.view(), 1)
-            .map_err(|error| error.to_string())?;
-        if distance[[0, 0]] != 0.0 || indices[[0, 0]] != 0 {
-            return Err(format!(
-                "{} neighbor probe returned an incorrect result",
-                self.name()
-            ));
-        }
-        Ok(())
-    }
 }
 
 /// Library operation tracked for backend parity.
@@ -270,7 +237,6 @@ mod tests {
 
     #[test]
     fn compiled_support() {
-        Backend::Cpu.probe().unwrap();
         assert_eq!(Backend::WebGpu.name(), "webgpu");
         assert_eq!(Backend::WebGpu.compiled(), cfg!(target_arch = "wasm32"));
         for &backend in backends() {
@@ -285,7 +251,6 @@ mod tests {
                 }
             );
             if !backend.compiled() {
-                assert!(backend.probe().is_err());
                 assert!(
                     operations()
                         .iter()

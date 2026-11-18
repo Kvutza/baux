@@ -7,7 +7,7 @@ use super::dlpack::DLDataType;
 
 #[repr(u32)]
 #[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
-#[allow(non_camel_case_types)]
+#[allow(dead_code, non_camel_case_types)]
 pub enum cuvsError_t {
     CUVS_ERROR = 0,
     CUVS_SUCCESS = 1,

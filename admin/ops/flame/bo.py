@@ -61,7 +61,8 @@ def _initobjective(tokens, settings: Settings):
     is_native = settings.backend != "jax"
     if is_native and not isinstance(tokens, dict):
         raise ValueError(
-            "Native BO supports prepared solution-token corpora only; use --backend jax for legacy token batches"
+            "Native BO supports prepared solution-token corpora only; "
+            "use --backend jax for legacy token batches"
         )
     solution = (
         SolutionObjective.parse(tokens, Config()) if isinstance(tokens, dict) else None
@@ -144,7 +145,8 @@ def _checkmemory(native, solution, objective, settings: Settings):
     free = _freememory(native, settings.backend == "metal")
     if required > free:
         raise RuntimeError(
-            f"BO needs an estimated {required / 1024**3:.2f} GiB, but only {free / 1024**3:.2f} GiB is free; reduce history"
+            f"BO needs an estimated {required / 1024**3:.2f} GiB, "
+            f"but only {free / 1024**3:.2f} GiB is free; reduce history"
         )
     if not is_native:
         return None, required, free
@@ -154,7 +156,8 @@ def _checkmemory(native, solution, objective, settings: Settings):
     if required > free:
         raise RuntimeError(
             f"Native BO needs an estimated {required / 1024**3:.2f} GiB, "
-            f"but only {free / 1024**3:.2f} GiB was free; reduce sequence length or history"
+            f"but only {free / 1024**3:.2f} GiB was free; "
+            "reduce sequence length or history"
         )
     objective["native_workspace_bytes"] = evaluate.workspace_bytes
     objective["native_context_margin_bytes"] = native.CONTEXT_MARGIN_BYTES
@@ -231,7 +234,8 @@ def _compilejax(
         if required > free:
             raise RuntimeError(
                 f"Compiled coding BO needs an estimated {required / 1024**3:.2f} GiB, "
-                f"but only {free / 1024**3:.2f} GiB was free; reduce sequence length or history"
+                f"but only {free / 1024**3:.2f} GiB was free; "
+                "reduce sequence length or history"
             )
         objective["compiled_temporary_bytes"] = memory.temp_size_in_bytes
         objective["compiler_workspace_margin_bytes"] = 64 * 1024**2

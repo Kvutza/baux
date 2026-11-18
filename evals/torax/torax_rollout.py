@@ -1,9 +1,10 @@
-"""Stateful JIT-compiled closed-loop TORAX 2.0.0 2D MEQ + 4-PDE rollout for the 93->19 TCV policy.
+"""JIT-compiled closed-loop TORAX 2.0.0 2D MEQ + 4-PDE rollout for 93->19 TCV.
 
 Uses ``torax.experimental.make_step_fn`` with 2D ``MEQConfig`` (``GeometryType.MEQ``)
 and ``RuntimeParamsProvider.update_provider`` under ``jax.lax.scan`` to evolve
-coupled 2D Miller/MEQ flux-surface shaping (kappa, delta_u, delta_l, z_axis, R_in, R_out)
-and 4-channel radial transport PDEs (T_i, T_e, n_e, psi) driven by all 19 policy actuators.
+coupled 2D Miller/MEQ flux-surface shaping (kappa, delta_u, delta_l, z_axis,
+R_in, R_out) and 4-channel radial transport PDEs (T_i, T_e, n_e, psi) driven by
+all 19 policy actuators.
 """
 
 import copy
@@ -422,7 +423,7 @@ class ToraxClosedLoopEnv:
         return 100.0 * means
 
     def eval_traj(self, weights: np.ndarray, eps: np.ndarray):
-        """Evaluate a perturbed rollout trajectory and return score, observations, controls, and rewards."""
+        """Evaluate a perturbed rollout and return score, obs, controls, and rewards."""
         w = self._jnp.asarray(weights, dtype=self._jnp.float32)
         e = self._jnp.asarray(eps, dtype=self._jnp.float32).reshape((TORAX_STEPS, 19))
         obs, u, r, mean_r = self._traj(w, e)

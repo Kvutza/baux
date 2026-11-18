@@ -20,6 +20,191 @@ set_option maxRecDepth 2048
 
 namespace BauxResearch.Generated.Optimizer
 
+/-- [baux_semantics::arena::BlockLayout]
+    Source: 'src/arena.rs', lines 323:0-331:1
+    Visibility: public -/
+structure arena.BlockLayout where
+  elem_bits : Std.U8
+  group_size : Std.U16
+  scale_bytes : Std.U8
+
+/-- [baux_semantics::arena::ArenaLane]
+    Source: 'src/arena.rs', lines 411:0-416:1
+    Visibility: public -/
+@[discriminant isize]
+inductive arena.ArenaLane where
+| Compute : arena.ArenaLane
+| Copy : arena.ArenaLane
+| Collective : arena.ArenaLane
+
+/-- [baux_semantics::arena::ArenaSlot]
+    Source: 'src/arena.rs', lines 496:0-501:1
+    Visibility: public -/
+structure arena.ArenaSlot where
+  id : Std.U32
+  lane : arena.ArenaLane
+  offset : Std.U64
+  bytes : Std.U64
+
+/-- [baux_semantics::arena::ArenaPlan]
+    Source: 'src/arena.rs', lines 506:0-514:1
+    Visibility: public -/
+structure arena.ArenaPlan where
+  align : Std.U64
+  compute_peak : Std.U64
+  copy_peak : Std.U64
+  collective_peak : Std.U64
+  peak_bytes : Std.U64
+  raw_bytes : Std.U64
+  slots : alloc.vec.Vec arena.ArenaSlot
+
+/-- [baux_semantics::autotune::roofline::OpDtype]
+    Source: 'src/autotune/roofline.rs', lines 9:0-14:1
+    Visibility: public -/
+@[discriminant isize]
+inductive autotune.roofline.OpDtype where
+| F16 : autotune.roofline.OpDtype
+| Bf16 : autotune.roofline.OpDtype
+| Tf32 : autotune.roofline.OpDtype
+| F32 : autotune.roofline.OpDtype
+
+/-- [baux_semantics::autotune::HardwareCaps]
+    Source: 'src/autotune.rs', lines 34:0-46:1
+    Visibility: public -/
+structure autotune.HardwareCaps where
+  compute_units : Std.U32
+  l1_bytes : Std.U32
+  l2_bytes : Std.U32
+  smem_bytes : Std.U32
+  regs_per_cu : Std.U32
+  max_tg_per_cu : Std.U32
+  warp_size : Std.U32
+  max_threads : Std.U32
+  bw_gbs : Std.U32
+  peak_gflops : Std.U32
+  tf32_gflops : Std.U32
+
+/-- [baux_semantics::autotune::roofline::OpWorkload]
+    Source: 'src/autotune/roofline.rs', lines 34:0-42:1
+    Visibility: public -/
+structure autotune.roofline.OpWorkload where
+  flops : Std.U64
+  min_bytes : Std.U64
+  m : Std.U32
+  n : Std.U32
+  k : Std.U32
+  batch : Std.U32
+  dtype : autotune.roofline.OpDtype
+
+/-- [baux_semantics::autotune::HardwareProfile]
+    Source: 'src/autotune.rs', lines 23:0-30:1
+    Visibility: public -/
+@[discriminant isize]
+inductive autotune.HardwareProfile where
+| CpuNeon : autotune.HardwareProfile
+| CpuAvx512 : autotune.HardwareProfile
+| Metal4 : autotune.HardwareProfile
+| CudaSm80 : autotune.HardwareProfile
+| CudaSm90a : autotune.HardwareProfile
+| CudaSm100a : autotune.HardwareProfile
+
+/-- [baux_semantics::autotune::OpFamily]
+    Source: 'src/autotune.rs', lines 188:0-196:1
+    Visibility: public -/
+@[discriminant isize]
+inductive autotune.OpFamily where
+| Neighbor : autotune.OpFamily
+| Gemm : autotune.OpFamily
+| Readout : autotune.OpFamily
+| Attention : autotune.OpFamily
+| Update : autotune.OpFamily
+| Elementwise : autotune.OpFamily
+| Scan : autotune.OpFamily
+
+/-- [baux_semantics::autotune::ShapeContext]
+    Source: 'src/autotune.rs', lines 214:0-219:1
+    Visibility: public -/
+structure autotune.ShapeContext where
+  n : Std.U64
+  d : Std.U64
+  batch : Std.U64
+  k : Std.U64
+
+/-- [baux_semantics::autotune::GemmTile]
+    Source: 'src/autotune.rs', lines 306:0-313:1
+    Visibility: public -/
+structure autotune.GemmTile where
+  bm : Std.U32
+  bn : Std.U32
+  bk : Std.U32
+  stages : Std.U32
+  warps : Std.U32
+  swizzle : Std.U32
+
+/-- [baux_semantics::autotune::NeighborRoute]
+    Source: 'src/autotune.rs', lines 390:0-400:1
+    Visibility: public -/
+@[discriminant isize]
+inductive autotune.NeighborRoute where
+| CpuSingle : autotune.NeighborRoute
+| CpuMulti : autotune.NeighborRoute
+| MetalSplit : autotune.NeighborRoute
+| MetalFused : autotune.NeighborRoute
+| MetalTree : autotune.NeighborRoute
+| MetalTiled : autotune.NeighborRoute
+| MetalSimd : autotune.NeighborRoute
+| MetalGram : autotune.NeighborRoute
+| CudaKnn : autotune.NeighborRoute
+
+/-- [baux_semantics::autotune::NeighborSpec]
+    Source: 'src/autotune.rs', lines 421:0-430:1
+    Visibility: public -/
+structure autotune.NeighborSpec where
+  route : autotune.NeighborRoute
+  batch_tile : Std.U32
+  chunk_rows : Std.U32
+  index_max : Std.U32
+  exhaustive_cap : Std.U32
+  skip_cap : Std.U32
+  soft_rows : Std.U32
+  hard_rows : Std.U32
+
+/-- [baux_semantics::compute::Tensor]
+    Source: 'src/compute.rs', lines 16:0-19:1
+    Visibility: public -/
+structure compute.Tensor where
+  shape : alloc.vec.Vec Std.Usize
+  dtype : String
+
+/-- [baux_semantics::compute::Program]
+    Source: 'src/compute.rs', lines 55:0-60:1
+    Visibility: public -/
+structure compute.Program where
+  source : String
+  entry : String
+  inputs : alloc.vec.Vec compute.Tensor
+  outputs : alloc.vec.Vec compute.Tensor
+
+/-- [baux_semantics::context::Layout]
+    Source: 'src/context.rs', lines 16:0-19:1
+    Visibility: public -/
+structure context.Layout where
+  tokens : Std.U32
+  queries : Std.U32
+
+/-- [baux_semantics::cut::ArefState]
+    Source: 'src/cut.rs', lines 225:0-228:1
+    Visibility: public -/
+structure cut.ArefState where
+  full : Bool
+  empty : Bool
+
+/-- [baux_semantics::cut::ArefRing]
+    Source: 'src/cut.rs', lines 279:0-281:1
+    Visibility: public -/
+structure cut.ArefRing where
+  slots : alloc.vec.Vec cut.ArefState
+
 /-- [baux_semantics::hazard::Access]
     Source: 'src/hazard.rs', lines 7:0-12:1
     Visibility: public -/
@@ -29,6 +214,254 @@ structure hazard.Access where
   «end» : Std.U64
   write : Bool
 
+/-- [baux_semantics::ir::layout::Swizzle]
+    Source: 'src/ir/layout.rs', lines 170:0-175:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ir.layout.Swizzle where
+| None : ir.layout.Swizzle
+| B32 : ir.layout.Swizzle
+| B64 : ir.layout.Swizzle
+| B128 : ir.layout.Swizzle
+
+/-- [baux_semantics::ir::tile::TileTarget]
+    Source: 'src/ir/tile.rs', lines 29:0-38:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ir.tile.TileTarget where
+| Metal4 : Std.U32 → Std.U32 → ir.tile.TileTarget
+| HopperSm90 : Std.U32 → ir.tile.TileTarget
+| BlackwellSm100 : Std.U32 → Bool → ir.tile.TileTarget
+
+/-- [baux_semantics::ir::uop::DType]
+    Source: 'src/ir/uop.rs', lines 20:0-29:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ir.uop.DType where
+| F32 : ir.uop.DType
+| F16 : ir.uop.DType
+| Bf16 : ir.uop.DType
+| Fp8E4M3 : ir.uop.DType
+| Fp8E5M2 : ir.uop.DType
+| Fp4E2M1 : ir.uop.DType
+| U32 : ir.uop.DType
+| I32 : ir.uop.DType
+
+/-- [baux_semantics::ir::uop::Dim]
+    Source: 'src/ir/uop.rs', lines 100:0-104:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ir.uop.Dim where
+| Lit : Std.U32 → ir.uop.Dim
+| Sym : Str → ir.uop.Dim
+| Var : Std.U16 → ir.uop.Dim
+
+/-- [baux_semantics::ir::uop::Shape]
+    Source: 'src/ir/uop.rs', lines 191:0-196:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ir.uop.Shape where
+| Scalar : ir.uop.Shape
+| Vec : ir.uop.Dim → ir.uop.Shape
+| Mat : ir.uop.Dim → ir.uop.Dim → ir.uop.Shape
+| BatchedMat : ir.uop.Dim → ir.uop.Dim → ir.uop.Dim → ir.uop.Shape
+
+/-- [baux_semantics::ir::uop::Access]
+    Source: 'src/ir/uop.rs', lines 250:0-254:1
+    Visibility: public -/
+@[discriminant isize]
+inductive ir.uop.Access where
+| Read : ir.uop.Access
+| Write : ir.uop.Access
+| ReadWrite : ir.uop.Access
+
+/-- [baux_semantics::ir::uop::BufParam]
+    Source: 'src/ir/uop.rs', lines 258:0-263:1
+    Visibility: public -/
+structure ir.uop.BufParam where
+  «name» : Str
+  dtype : ir.uop.DType
+  shape : ir.uop.Shape
+  access : ir.uop.Access
+
+/-- [baux_semantics::ir::uop::ScalarParam]
+    Source: 'src/ir/uop.rs', lines 267:0-270:1
+    Visibility: public -/
+structure ir.uop.ScalarParam where
+  «name» : Str
+  dtype : ir.uop.DType
+
+/-- [baux_semantics::ir::uop::TileSchedule]
+    Source: 'src/ir/uop.rs', lines 292:0-342:1
+    Visibility: public -/
+structure ir.uop.TileSchedule where
+  bm : Std.U32
+  bn : Std.U32
+  bk : Std.U32
+  sg : Std.U32
+  split_k : Std.U32
+  threads : Std.U32
+  unroll : Std.U32
+  vec_width : Std.U32
+  use_tensorops : Bool
+  relax_fp : Bool
+  stage_dtype : ir.uop.DType
+  smem_pad : Std.U32
+  swizzle_log : Std.U32
+  load_latency : Std.U32
+  group_fuse : Std.U32
+  stages : Std.U32
+  epi_m : Std.U32
+  epi_n : Std.U32
+  collective : Std.U32
+  minor_m : Bool
+  wg_m : Bool
+  dynamic_grid : Bool
+  sched_barrier : Bool
+  compute_regs : Std.U32
+  bwd_bm : Std.U32
+  bwd_bn : Std.U32
+
+/-- [baux_semantics::kernel::Elem]
+    Source: 'src/kernel.rs', lines 23:0-29:1
+    Visibility: public -/
+@[discriminant isize]
+inductive kernel.Elem where
+| I8 : kernel.Elem
+| F16 : kernel.Elem
+| Bf16 : kernel.Elem
+| F32 : kernel.Elem
+| U32 : kernel.Elem
+
+/-- [baux_semantics::kernel::Scale]
+    Source: 'src/kernel.rs', lines 46:0-46:25
+    Visibility: public -/
+@[reducible]
+def kernel.Scale := Std.I8
+
+/-- [baux_semantics::kernel::Access]
+    Source: 'src/kernel.rs', lines 69:0-73:1
+    Visibility: public -/
+@[discriminant isize]
+inductive kernel.Access where
+| Read : kernel.Access
+| WriteUnique : kernel.Access
+| ReadWriteUnique : kernel.Access
+
+/-- [baux_semantics::key::Key]
+    Source: 'src/key.rs', lines 10:0-10:33
+    Visibility: public -/
+def key.Key := Std.U64 × Std.U64
+
+/-- [baux_semantics::mhc4::layout::Slot]
+    Source: 'src/mhc4/layout.rs', lines 6:0-9:1
+    Visibility: public -/
+structure mhc4.layout.Slot where
+  elements : Std.U64
+  offset : Std.U64
+
+/-- [baux_semantics::mhc4::layout::Mhc4Layout]
+    Source: 'src/mhc4/layout.rs', lines 30:0-47:1
+    Visibility: public -/
+structure mhc4.layout.Mhc4Layout where
+  router : mhc4.layout.Slot
+  qkv : mhc4.layout.Slot
+  output : mhc4.layout.Slot
+  gate_up : mhc4.layout.Slot
+  down : mhc4.layout.Slot
+  attn_norm : mhc4.layout.Slot
+  ffn_norm : mhc4.layout.Slot
+  readout : mhc4.layout.Slot
+  attn_pred : mhc4.layout.Slot
+  attn_bias : mhc4.layout.Slot
+  attn_ctrl : mhc4.layout.Slot
+  moe_pred : mhc4.layout.Slot
+  moe_bias : mhc4.layout.Slot
+  moe_ctrl : mhc4.layout.Slot
+  final_norm : mhc4.layout.Slot
+  total : Std.U64
+
+/-- [baux_semantics::muon::Shape]
+    Source: 'src/muon.rs', lines 34:0-38:1
+    Visibility: public -/
+structure muon.Shape where
+  rows : Std.U32
+  cols : Std.U32
+  batch : Std.U32
+
+/-- [baux_semantics::neighbor::simd::MetricKind]
+    Source: 'src/neighbor/simd.rs', lines 12:0-17:1
+    Visibility: public -/
+@[discriminant isize]
+inductive neighbor.simd.MetricKind where
+| Euclidean : neighbor.simd.MetricKind
+| Conformal : neighbor.simd.MetricKind
+| Hyperbolic : neighbor.simd.MetricKind
+| Wasserstein : neighbor.simd.MetricKind
+
+/-- [baux_semantics::neighbor::Dissimilarity]
+    Source: 'src/neighbor.rs', lines 252:0-265:1
+    Visibility: public -/
+@[discriminant isize]
+inductive neighbor.Dissimilarity where
+| Euclidean : neighbor.Dissimilarity
+| Conformal : Std.Usize → neighbor.Dissimilarity
+| Hyperbolic : Std.Usize → neighbor.Dissimilarity
+| Wasserstein : Std.Usize → neighbor.Dissimilarity
+
+/-- [baux_semantics::neighbor::UncertaintyLaw]
+    Source: 'src/neighbor.rs', lines 54:0-64:1
+    Visibility: public -/
+@[discriminant isize]
+inductive neighbor.UncertaintyLaw where
+| InversePrecision : neighbor.UncertaintyLaw
+| BiasVariance : neighbor.UncertaintyLaw
+| Geometric : neighbor.UncertaintyLaw
+
+/-- [baux_semantics::numerical::Kind]
+    Source: 'src/numerical.rs', lines 12:0-16:1
+    Visibility: public -/
+@[discriminant isize]
+inductive numerical.Kind where
+| Paired : numerical.Kind
+| Combined : numerical.Kind
+| Separate : numerical.Kind
+
+/-- [baux_semantics::numerical::Outcome]
+    Source: 'src/numerical.rs', lines 30:0-33:1
+    Visibility: public -/
+@[discriminant isize]
+inductive numerical.Outcome where
+| Unchecked : numerical.Outcome
+| Checked : numerical.Outcome
+
+/-- [baux_semantics::optimizer::portfolio::ticket::RegionId]
+    Source: 'src/optimizer/portfolio/ticket.rs', lines 6:0-9:1
+    Visibility: public -/
+structure optimizer.portfolio.ticket.RegionId where
+  slot : Std.Usize
+  generation : Std.U64
+
+/-- [baux_semantics::optimizer::portfolio::ticket::RegionTicket]
+    Source: 'src/optimizer/portfolio/ticket.rs', lines 12:0-16:1
+    Visibility: public -/
+structure optimizer.portfolio.ticket.RegionTicket where
+  owner : Std.U64
+  sequence : Std.U64
+  region : optimizer.portfolio.ticket.RegionId
+
+/-- [baux_semantics::optimizer::provenance::WorldId]
+    Source: 'src/optimizer/provenance.rs', lines 18:0-28:1
+    Visibility: public -/
+@[discriminant isize]
+inductive optimizer.provenance.WorldId where
+| FixedCorpus : Std.U64 → Std.Usize → optimizer.provenance.WorldId
+| RotatingCondition :
+  Std.U64 →
+  Std.U64 →
+  Std.Usize →
+  optimizer.provenance.WorldId
+
 /-- [baux_semantics::optimizer::transaction::RoundId]
     Source: 'src/optimizer/transaction.rs', lines 24:0-28:1
     Visibility: public -/
@@ -36,5 +469,72 @@ structure optimizer.transaction.RoundId where
   owner : Std.U64
   proposal : Std.U64
   incumbent : Std.I64
+
+/-- [baux_semantics::optimizer::transaction::TellDecision]
+    Source: 'src/optimizer/transaction.rs', lines 158:0-161:1
+    Visibility: public -/
+structure optimizer.transaction.TellDecision where
+  retained : Std.I64
+  accepted : Bool
+
+/-- [baux_semantics::optimizer::trust_region::controller::RadiusAction]
+    Source: 'src/optimizer/trust_region/controller.rs', lines 11:0-15:1
+    Visibility: public -/
+@[discriminant isize]
+inductive optimizer.trust_region.controller.RadiusAction where
+| Hold : optimizer.trust_region.controller.RadiusAction
+| Expand : optimizer.trust_region.controller.RadiusAction
+| Shrink : optimizer.trust_region.controller.RadiusAction
+
+/-- [baux_semantics::optimizer::trust_region::pool::PoolShape]
+    Source: 'src/optimizer/trust_region/pool.rs', lines 4:0-7:1
+    Visibility: public -/
+structure optimizer.trust_region.pool.PoolShape where
+  arms : Std.Usize
+  count : Std.Usize
+
+/-- [baux_semantics::recurrence::RecurrentCore]
+    Source: 'src/recurrence.rs', lines 10:0-16:1
+    Visibility: public -/
+structure recurrence.RecurrentCore where
+  first_layer : Std.Usize
+  layer_count : Std.Usize
+  training_visits : Std.Usize
+  min_inference_visits : Std.Usize
+  max_inference_visits : Std.Usize
+
+/-- [baux_semantics::shape::Mhc4Shape]
+    Source: 'src/shape.rs', lines 33:0-45:1
+    Visibility: public -/
+structure shape.Mhc4Shape where
+  patch : Std.U64
+  width : Std.U64
+  query : Std.U64
+  streams : Std.U64
+  heads : Std.U64
+  hidden : Std.U64
+  experts : Std.U64
+  active : Std.U64
+  visits : Std.U64
+  levels : Std.U64
+  radix : Std.U64
+
+/-- [baux_semantics::stiefel::Stiefel]
+    Source: 'src/stiefel.rs', lines 21:0-28:1
+    Visibility: public -/
+structure stiefel.Stiefel where
+  loadings : alloc.vec.Vec F64
+  proj : alloc.vec.Vec F64
+  p1 : alloc.vec.Vec F64
+  rows : Std.Usize
+  cols : Std.Usize
+  count : Std.Usize
+
+/-- [baux_semantics::target::PersistentMap]
+    Source: 'src/target.rs', lines 24:0-27:1
+    Visibility: public -/
+structure target.PersistentMap where
+  total : Std.U64
+  offsets : alloc.vec.Vec (Option Std.U64)
 
 end BauxResearch.Generated.Optimizer

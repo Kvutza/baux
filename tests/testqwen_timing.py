@@ -154,6 +154,20 @@ def test_roundtime(monkeypatch, tmp_path, refresh, expected_evaluations):
     settings = report["settings"]
     assert_settings(settings, report)
     assert_timing(timing)
+    _checkrounds(timing, expected_evaluations)
+    _checkevents(report, settings)
+    assert json.loads((output / "run.json").read_text())["timing"] == timing
+
+
+def _checkrounds(timing, expected_evaluations):
+    stages = [
+        "incumbent_seconds",
+        "proposal_and_score_seconds",
+        "decision_submit_seconds",
+        "decision_sync_seconds",
+        "logging_seconds",
+        "other_host_seconds",
+    ]
     for row, evaluations in zip(timing["rounds"], expected_evaluations, strict=True):
         assert row["objective_evaluations"] == evaluations
         assert row["acquisition_candidates"] == 4
@@ -161,15 +175,10 @@ def test_roundtime(monkeypatch, tmp_path, refresh, expected_evaluations):
         assert row["decision_sync_seconds"] == pytest.approx(0.3)
         assert row["logging_seconds"] == pytest.approx(0.4)
         assert row["round_seconds"] == pytest.approx(2.4 + (evaluations - 1))
-        stages = [
-            "incumbent_seconds",
-            "proposal_and_score_seconds",
-            "decision_submit_seconds",
-            "decision_sync_seconds",
-            "logging_seconds",
-            "other_host_seconds",
-        ]
         assert sum(row[key] for key in stages) == pytest.approx(row["round_seconds"])
+
+
+def _checkevents(report, settings):
     for event in report["events"]:
         assert event["controller"] == settings["controller"]
         assert event["perturbation"] == {
@@ -244,7 +253,6 @@ def test_roundtime(monkeypatch, tmp_path, refresh, expected_evaluations):
                 },
             ],
         }
-    assert json.loads((output / "run.json").read_text())["timing"] == timing
 
 
 def assert_settings(settings, report):

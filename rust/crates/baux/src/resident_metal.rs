@@ -37,11 +37,11 @@ pub use inspection::{MetalMemoryInfo, memory_info, upload};
 mod layout;
 mod leaf;
 mod manifold;
+mod materialize;
 mod objective_acquisition;
 mod objectives;
 mod procedural;
 pub use manifold::{ResidentManifold, ResidentSampler};
-#[allow(unused_imports)]
 pub use objective_acquisition::{ObjectiveAcquisition, ObjectivePolicy};
 mod axis;
 mod observations;
@@ -50,6 +50,7 @@ mod parity;
 mod propose;
 mod publication;
 mod regional;
+mod row;
 mod selection;
 mod shapes;
 mod state;
@@ -58,17 +59,19 @@ use layout::*;
 use leaf::*;
 pub use regional::routing::restarts as regional_restarts;
 pub use regional::{RegionalProposal, RegionalSearch};
+pub use row::DeviceRow;
 mod regional_trial;
 pub use regional_trial::{RegionalEvidence, RegionalTrial, regional_trial};
 pub mod engine;
 pub use engine::MetalEngine;
 use shapes::*;
+#[cfg(test)]
 const TILE_ELEMENTS: usize = baux::semantics::dispatch::TILE_ELEMENTS as usize;
 const MAX_HISTORY: usize = crate::objective_observation::OBJECTIVE_CAPACITY;
 // Production decisions consume only the four proposal norms.  The remaining
 // six full-vector dot products are retained in test builds as an oracle for
 // the geometry tests, but must not tax every optimizer round.
-const POOL_METRICS: usize = if cfg!(test) { 10 } else { 4 };
+#[cfg(test)]
 const POOL_PAIRS: [(usize, usize); 6] = [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3)];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,63 +161,6 @@ impl ParamBlock {
 pub type ProposalDescription = (u64, f32, f32, Vec<(u64, f64)>);
 pub type PoolDescription = (usize, u64, f32, f32, Vec<(i64, f32)>);
 pub type PoolGeometry = ([f32; 4], [Option<f32>; 6]);
-
-/// Fenced write-once GPU parameter row backed by `Arc<metal::Buffer>`.
-#[derive(Clone, Debug)]
-pub struct DeviceRow {
-    buffer: Arc<Buffer>,
-    fence: Option<Arc<CommandBuffer>>,
-    dimensions: usize,
-}
-
-impl DeviceRow {
-    pub(super) fn new(
-        buffer: Arc<Buffer>,
-        fence: Option<Arc<CommandBuffer>>,
-        dimensions: usize,
-    ) -> Self {
-        Self {
-            buffer,
-            fence,
-            dimensions,
-        }
-    }
-
-    /// Borrow the underlying Metal buffer immediately for pipelined GPU work
-    /// without blocking the host thread.
-    pub fn buffer(&self) -> &Buffer {
-        &self.buffer
-    }
-
-    /// Shared write-once buffer handle.
-    pub fn arc(&self) -> &Arc<Buffer> {
-        &self.buffer
-    }
-
-    pub fn dimensions(&self) -> usize {
-        self.dimensions
-    }
-
-    /// Wait for any pending GPU producer fence before reading on the CPU.
-    pub fn wait(&self) -> Result<&Buffer, String> {
-        if let Some(command) = &self.fence {
-            command.wait_until_completed();
-            if command.status() != MTLCommandBufferStatus::Completed {
-                return Err(format!(
-                    "Metal DeviceRow command failed: {:?}",
-                    command.status()
-                ));
-            }
-        }
-        Ok(&self.buffer)
-    }
-
-    /// Synchronize the producer fence and copy the `u16` row to host memory.
-    pub fn read_u16(&self) -> Result<Vec<u16>, String> {
-        let buf = self.wait()?;
-        Ok(read::<u16>(buf, self.dimensions))
-    }
-}
 
 /// Immutable selected metadata, independent of reusable GPU scratch storage.
 #[derive(Clone, Debug)]
@@ -394,7 +340,7 @@ impl SearchState {
             );
             let command = runtime.queue.new_command_buffer();
             let blit = command.new_blit_command_encoder();
-            blit.copy_from_buffer(&**buf, 0, &fresh, 0, length);
+            blit.copy_from_buffer(buf, 0, &fresh, 0, length);
             blit.end_encoding();
             finish(command)?;
             *buf = Arc::new(fresh);
@@ -402,39 +348,9 @@ impl SearchState {
         Ok(())
     }
 
-    pub(super) fn cow_base(&mut self) -> Result<(), String> {
-        Self::cow_buffer(&self.runtime, &mut self.base)
-    }
-
-    pub(super) fn cow_history(&mut self, slot: usize) -> Result<(), String> {
-        if let Some(buf) = self.history_rows.get_mut(slot) {
-            Self::cow_buffer(&self.runtime, buf)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn cow_proposal(&mut self) -> Result<(), String> {
-        Self::cow_buffer(&self.runtime, &mut self.proposal)
-    }
-
-    pub(super) fn cow_partials(&mut self) -> Result<(), String> {
-        Self::cow_buffer(&self.runtime, &mut self.partials)
-    }
-
-    pub(super) fn cow_aggregates(&mut self) -> Result<(), String> {
-        Self::cow_buffer(&self.runtime, &mut self.pool_aggregates)
-    }
-
-    pub(super) fn cow_decision(&mut self) -> Result<(), String> {
-        Self::cow_buffer(&self.runtime, &mut self.decision)
-    }
-
-    pub(super) fn cow_distances(&mut self) -> Result<(), String> {
-        Self::cow_buffer(&self.runtime, &mut self.pool_distances)
-    }
-
-    pub(super) fn cow_geometry(&mut self) -> Result<(), String> {
-        Self::cow_buffer(&self.runtime, &mut self.pool_geometry)
+    pub(super) fn cow_base(mut self) -> Result<Self, String> {
+        Self::cow_buffer(&self.runtime, &mut self.base)?;
+        Ok(self)
     }
 }
 
@@ -518,7 +434,6 @@ pub struct SearchState {
     tiles: Vec<Tile>,
     leaves_gpu: Buffer,
     tiles_gpu: Buffer,
-    offsets_gpu: Buffer,
     dummy_meta_gpu: Buffer,
     dummy_sobol_gpu: Buffer,
     sobol_dirs_gpu: Option<Arc<Buffer>>,
@@ -572,7 +487,7 @@ pub struct SearchState {
     fit_samples: usize,
     fit_params: bool,
     adapt_neighbors: bool,
-    fit_seed: u64,
+    fit_seed: Option<u64>,
     fitter: Option<ENNFitter>,
     fitted_enn: Option<(usize, f32, f32, f32)>,
     next_id: u64,
@@ -614,6 +529,10 @@ mod transaction_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn candidate_seed(root: u64, candidate: usize) -> u64 {
+        crate::procedural_pool::legacy_seed(root, candidate as u32)
+    }
 
     fn decode_fp16(bits: u16) -> f64 {
         let exponent = (bits >> 10) & 31;
@@ -801,8 +720,7 @@ mod tests {
         let root = 12_345;
         let candidate = 2;
         let (next_search, row) = search.begin_initial(root, candidate).unwrap();
-        let (next_search, proposal) = next_search.finish_ask().unwrap();
-        search = next_search;
+        let (_next_search, proposal) = next_search.finish_ask().unwrap();
         let values = read::<u16>(&row, base.len());
         assert_eq!(proposal.index, candidate);
         assert_eq!(proposal.seed, candidate_seed(root, candidate));
@@ -975,9 +893,8 @@ mod tests {
         let (next_search, decision) = next_search.tell_initial(&proposal, 0.1, 0.01).unwrap();
         assert!(decision.accepted);
         assert_eq!(decision.threshold, 0.0);
-        let (next_search, synced) = next_search.sync().unwrap();
+        let (_next_search, synced) = next_search.sync().unwrap();
         assert_eq!(synced, [true]);
-        search = next_search;
     }
 
     #[test]
@@ -1013,8 +930,7 @@ mod tests {
         let root = rand::random();
         let candidate = root as usize & 3;
         let (next_search, row) = search.begin_initial(root, candidate).unwrap();
-        let (next_search, proposal) = next_search.finish_ask().unwrap();
-        search = next_search;
+        let (_next_search, proposal) = next_search.finish_ask().unwrap();
         let values = read::<u16>(&row, base.len());
         assert_eq!(proposal.index, candidate);
         assert_eq!(proposal.seed, candidate_seed(root, candidate));
@@ -1345,10 +1261,9 @@ mod tests {
                 let bounds = TRLengthConfig::new(0.03125, 0.001953125, 0.125);
                 let mut s =
                     SearchState::new(&base, -3.0, 0.5, blocks, capacity, 1, bounds).unwrap();
-                let mut trust = TurboTrustRegion::new(n, bounds);
-                trust.set_arms(1);
+                let mut trust = TurboTrustRegion::new(n, bounds).set_arms(1);
                 let mut values = vec![-3.0];
-                trust
+                trust = trust
                     .update(&ndarray::ArrayView1::from(&values), values.len())
                     .unwrap();
                 let mut rows = std::collections::VecDeque::from([(base, -3.0f32, 0.5f32, 1i64)]);
@@ -1385,7 +1300,7 @@ mod tests {
                     assert_eq!(synced, vec![accept]);
                     s = next_s;
                     values.push(f64::from(value));
-                    trust
+                    trust = trust
                         .update(&ndarray::ArrayView1::from(&values), values.len())
                         .unwrap();
                     assert_eq!(s.length().unwrap(), trust.length());
@@ -1412,10 +1327,9 @@ mod tests {
             let (base, blocks) = fixture(3);
             let bounds = TRLengthConfig::new(0.03125, 0.015625, 0.125);
             let mut s = SearchState::new(&base, 0.0, 0.1, blocks, 3, 1, bounds).unwrap();
-            let mut trust = TurboTrustRegion::new(3, bounds);
-            trust.set_arms(1);
+            let mut trust = TurboTrustRegion::new(3, bounds).set_arms(1);
             let mut values = vec![0.0];
-            trust
+            trust = trust
                 .update(&ndarray::ArrayView1::from(&values), values.len())
                 .unwrap();
             let mut restarts = 0;
@@ -1425,14 +1339,13 @@ mod tests {
                 let (next_s, _) = next_s.sync().unwrap();
                 s = next_s;
                 values.push(-1.0);
-                trust
+                trust = trust
                     .update(&ndarray::ArrayView1::from(&values), values.len())
                     .unwrap();
                 if trust.needs_restart() {
-                    trust.restart();
-                    trust.set_watermark(0);
+                    trust = trust.restart().set_watermark(0);
                     values = vec![0.0];
-                    trust
+                    trust = trust
                         .update(&ndarray::ArrayView1::from(&values), values.len())
                         .unwrap();
                     restarts += 1;

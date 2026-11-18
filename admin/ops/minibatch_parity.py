@@ -42,8 +42,35 @@ __all__ = [
 ]
 
 
-def _updatestep(search, state, capacity, step, round_cfg):
+def _checksync(search, state, actual, expected, round_cfg, radii):
     value, variance, incumbent, inc_var, accept = round_cfg
+    old_radius, radius, capacity = radii
+    search, flags = search.sync()
+    search, empty_flags = search.sync()
+    assert (
+        flags == [accept]
+        and empty_flags == []
+        and search.best == (value if accept else incumbent)
+        and search.best_variance == (variance if accept else inc_var)
+        and search.restarts == 0
+        and search.length == (radius if accept else old_radius)
+    )
+    stored = search.read_reference()
+    if accept:
+        check_rounding(stored, expected[1], expected[2])
+        assert np.any(stored != state["ref"])
+        state["base"] = actual
+    else:
+        np.testing.assert_array_equal(stored, state["ref"])
+    state["ref"] = stored
+    np.testing.assert_array_equal(search.read_best(), state["base"])
+    state["hist"] = [*state["hist"], (actual.copy(), value, variance)][-capacity:]
+    assert search.history_len == len(state["hist"])
+    return search
+
+
+def _updatestep(search, state, capacity, step, round_cfg):
+    value, variance = round_cfg[:2]
     snapshot = search.incumbent()
     np.testing.assert_array_equal(read_proposals(snapshot), state["base"][None, :])
     fails(snapshot.__dlpack__, "already exported")
@@ -63,23 +90,9 @@ def _updatestep(search, state, capacity, step, round_cfg):
     search, _ = search.tell(proposals, value, variance)
     fails(search.incumbent, "sync")
     fails(partial(search.tell, proposals, value, variance))
-    search, flags = search.sync()
-    search, empty_flags = search.sync()
-    assert flags == [accept] and empty_flags == []
-    assert search.best == (value if accept else incumbent)
-    assert search.best_variance == (variance if accept else inc_var)
-    assert search.restarts == 0 and search.length == (radius if accept else old_radius)
-    stored = search.read_reference()
-    if accept:
-        check_rounding(stored, expected[1], expected[2])
-        assert np.any(stored != state["ref"])
-        state["base"] = actual
-    else:
-        np.testing.assert_array_equal(stored, state["ref"])
-    state["ref"] = stored
-    np.testing.assert_array_equal(search.read_best(), state["base"])
-    state["hist"] = [*state["hist"], (actual.copy(), value, variance)][-capacity:]
-    assert search.history_len == len(state["hist"])
+    search = _checksync(
+        search, state, actual, expected, round_cfg, (old_radius, radius, capacity)
+    )
     fails(proposals.__dlpack__, "outstanding")
     return search
 

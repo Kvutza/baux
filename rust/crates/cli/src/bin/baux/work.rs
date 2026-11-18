@@ -16,6 +16,7 @@ pub(crate) fn active_task(root: &Path) -> Result<Option<String>, String> {
 
 /// History can inspect an old binding; starting new work requires its live
 /// claim.
+#[cfg(test)]
 pub(crate) fn check_claim(root: &Path) -> Result<(), String> {
     let Some(binding) = store::load(root)? else {
         return Ok(());
@@ -104,7 +105,7 @@ fn print_evidence(evidence: &Value) {
     println!("  Recorded outcomes do not establish task completion or causal improvement.");
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 #[command(group(clap::ArgGroup::new("selection").args(["query", "task", "new", "claim"])))]
 #[command(group(clap::ArgGroup::new("queue").args(["claim", "scope"]).multiple(true)))]
 pub struct Context {

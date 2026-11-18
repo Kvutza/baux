@@ -17,7 +17,9 @@ impl PyDevicePosterior {
     }
     fn array(&self, error: bool) -> PyDeviceArray {
         PyDeviceArray {
-            _owner: ArrayOwner::Posterior(Arc::clone(&self.inner)),
+            _owner: ArrayOwner::Posterior {
+                _inner: Arc::clone(&self.inner),
+            },
             pointer: self.inner.pointer(error),
             rows: self.inner.rows,
             columns: self.inner.metrics,
@@ -50,7 +52,7 @@ impl PyDevicePosterior {
         Ok(PyDeviceArray {
             pointer: draw.pointer(),
             bits: draw.bits(),
-            _owner: ArrayOwner::Draw(draw),
+            _owner: ArrayOwner::Draw { _inner: draw },
             rows,
             columns: self.inner.metrics,
             device: self.inner.device(),
@@ -58,10 +60,9 @@ impl PyDevicePosterior {
     }
 }
 
-#[allow(dead_code)]
 enum ArrayOwner {
-    Posterior(Arc<DevicePosterior>),
-    Draw(DeviceDraw),
+    Posterior { _inner: Arc<DevicePosterior> },
+    Draw { _inner: DeviceDraw },
 }
 
 #[pyclass(name = "Tensor", frozen)]

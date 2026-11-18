@@ -44,7 +44,7 @@ rust_test(
         normal_dev = True,
         proc_macro_dev = True,
     ),
-    compile_data = FBT_SHADER_SRCS + ["//experiments:specs"],
+    compile_data = FBT_SHADER_SRCS,
     crate = ":fbt",
     deps = FBT_TEST_DEPS + [
         "//rust/crates/baux:baux_accelerators",

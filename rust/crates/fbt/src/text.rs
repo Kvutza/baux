@@ -129,11 +129,13 @@ impl ByteDecoder {
                 .get(token as usize)
                 .and_then(Option::as_deref)
                 .ok_or_else(|| format!("tokenizer has no vocabulary entry for ID {token}"))?;
-            if piece.starts_with("<0x") && piece.ends_with('>') && piece.len() == 6 {
-                if let Ok(byte) = u8::from_str_radix(&piece[3..5], 16) {
-                    decoded.push(byte);
-                    continue;
-                }
+            if piece.starts_with("<0x")
+                && piece.ends_with('>')
+                && piece.len() == 6
+                && let Ok(byte) = u8::from_str_radix(&piece[3..5], 16)
+            {
+                decoded.push(byte);
+                continue;
             }
             for character in piece.chars() {
                 if character == '\u{2581}' {

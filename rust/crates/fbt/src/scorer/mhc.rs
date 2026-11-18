@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::nn::Rows;
-use crate::nn::hyper::{Hyper, Kernels, Routed, State};
+use crate::nn::hyper::{Hyper, Kernels, Routed, Site, State};
 use crate::tensor::{F16, View};
 
 impl Scorer<'_> {
@@ -24,7 +24,7 @@ impl Scorer<'_> {
     }
 
     /// Hyper-connection layer over this scorer's active row window.
-    pub(super) fn hyper(&self) -> Hyper<'_> {
+    pub(in crate::moe) fn hyper(&self) -> Hyper<'_> {
         let start = self.scratch_start();
         let rows = self.active_rows();
         let streams = |stream: usize| {
@@ -49,7 +49,7 @@ impl Scorer<'_> {
     }
 
     /// `WIDTH`-wide activations of the active row window.
-    pub(super) fn activations<'b>(&self, buffer: &'b BufferRef) -> View<'b, F16> {
+    pub(in crate::moe) fn activations<'b>(&self, buffer: &'b BufferRef) -> View<'b, F16> {
         View::matrix(buffer, WIDTH).window(self.scratch_start(), self.active_rows())
     }
 
@@ -86,34 +86,7 @@ impl Scorer<'_> {
         crate::nn::attention::ChunkAttention {
             output_projection: &self.tensorops.output_projection_wide,
             weights: self.weights.attention(),
-            rows: self.active_rows(),
         }
-    }
-
-    /// Chunked attention projection sublayer over this scorer's active row
-    /// window.
-    pub(super) fn attention_sublayer(&self) -> crate::nn::attention::AttentionSublayer<'_> {
-        crate::nn::attention::AttentionSublayer::Chunk(self.attention_layer())
-    }
-
-    /// Unified Transformer block composing hyper-connection, attention, and
-    /// MoE.
-    pub(super) fn block(&self) -> Result<crate::nn::block::TransformerBlock<'_>, String> {
-        Ok(crate::nn::block::TransformerBlock::new(
-            self.hyper(),
-            crate::nn::attention::AttentionSublayer::Chunk(self.attention_layer()),
-            crate::nn::moe::MoeSublayer::Chunk(self.moe()?),
-        ))
-    }
-
-    /// Chunked readout and cross-entropy loss sublayer.
-    pub(super) fn loss_layer(&self) -> crate::nn::loss::ChunkLoss<'_> {
-        crate::nn::loss::ChunkLoss::new(
-            &self.tensorops.readout_loss_tiles,
-            &self.pipelines.readout_loss_reduce,
-            self.weights.readout_weights(),
-            self.active_rows(),
-        )
     }
 
     pub(super) fn feed_mhc(&self, layer: u32) -> Result<(), String> {
@@ -127,27 +100,56 @@ impl Scorer<'_> {
         moe.down(self.active_encoder(), layer)
     }
 
-    pub(super) fn mhc_attention(&self, layer: u32, execution: u32) -> Result<(), String> {
-        let block = self.block()?;
+    pub(in crate::moe) fn mhc_attention(&self, layer: u32, execution: u32) -> Result<(), String> {
+        let hyper = self.hyper();
         let normalized = self.activations(&self.buffers.normalized);
         self.start_stage("mhc_attention_input")?;
-        let attn = block.stage_attention(self.active_encoder(), layer, normalized.out());
+        let attn = hyper.prepare(
+            self.active_encoder(),
+            layer,
+            Site::Attention,
+            normalized.out(),
+        );
         self.attention(layer, execution)?;
         self.start_stage("mhc_attention_update")?;
         let projected = self.activations(&self.buffers.projected);
-        attn.update(self.active_encoder(), projected);
+        hyper.update(self.active_encoder(), attn, projected);
         Ok(())
     }
 
-    pub(super) fn mhc_moe(&self, layer: u32) -> Result<(), String> {
-        let block = self.block()?;
+    #[cfg(test)]
+    pub(in crate::moe) fn mhc_cap(
+        &self,
+        layer: u32,
+        r_pre: &BufferRef,
+        s_pre: &BufferRef,
+    ) -> Result<(), String> {
+        let hyper = self.hyper();
         let normalized = self.activations(&self.buffers.normalized);
         self.start_stage("mhc_moe_input")?;
-        let ffn = block.stage_moe(self.active_encoder(), layer, normalized.out());
+        let ffn = hyper.prepare(self.active_encoder(), layer, Site::Ffn, normalized.out());
+        let moe = self.moe()?;
+        let normalized = self.activations(&self.buffers.normalized);
+        self.start_stage("route")?;
+        moe.route(self.active_encoder(), layer, normalized)?;
+        self.start_stage("gate")?;
+        moe.gate_cap(self.active_encoder(), layer, normalized, r_pre, s_pre)?;
+        self.start_stage("down")?;
+        moe.down(self.active_encoder(), layer)?;
+        self.start_stage("mhc_moe_update")?;
+        let output = self.activations(&self.buffers.output);
+        hyper.combine(self.active_encoder(), ffn, output.out(), self.routed())
+    }
+
+    pub(in crate::moe) fn mhc_moe(&self, layer: u32) -> Result<(), String> {
+        let hyper = self.hyper();
+        let normalized = self.activations(&self.buffers.normalized);
+        self.start_stage("mhc_moe_input")?;
+        let ffn = hyper.prepare(self.active_encoder(), layer, Site::Ffn, normalized.out());
         self.feed_mhc(layer)?;
         self.start_stage("mhc_moe_update")?;
         let output = self.activations(&self.buffers.output);
-        ffn.combine(self.active_encoder(), output.out(), self.routed())
+        hyper.combine(self.active_encoder(), ffn, output.out(), self.routed())
     }
 
     pub(super) fn hnet_shape(&self) -> baux::semantics::hnet::HNetShape {
@@ -420,6 +422,7 @@ impl Scorer<'_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(in crate::moe) fn hnet_stage0(
     command: &CommandBufferRef,
     pipelines: &Pipelines,

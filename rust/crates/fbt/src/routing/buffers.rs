@@ -53,9 +53,9 @@ pub(crate) struct FineGrainedMoeBuffers {
     pub(super) route_mask: Buffer,
     pub(crate) packed_rows: Buffer,
     pub(crate) packed_input: Buffer,
-    pub(super) packed_tokens: Buffer,
+    pub(crate) packed_tokens: Buffer,
     pub(crate) packed_experts: Buffer,
-    pub(super) packed_weights: Buffer,
+    pub(crate) packed_weights: Buffer,
     pub(crate) routed_activation: Buffer,
     pub(crate) routed_output: Buffer,
     pub(crate) shared_activation: Buffer,
@@ -63,10 +63,6 @@ pub(crate) struct FineGrainedMoeBuffers {
 }
 
 impl FineGrainedMoeBuffers {
-    pub(crate) fn new(runtime: &Runtime) -> Self {
-        Self::with_shape(runtime, Top3RouteShape::new(ROWS, WIDTH))
-    }
-
     pub(crate) fn for_rows(runtime: &Runtime, rows: u32) -> Self {
         Self::with_shape(runtime, Top3RouteShape::new(rows, WIDTH))
     }
@@ -89,7 +85,7 @@ impl FineGrainedMoeBuffers {
             expert_loads: runtime.buffer::<u32>(experts),
             routed_tiles: runtime.buffer::<u32>(max_tiles * TILE_WORDS),
             routed_dispatch: runtime.buffer::<u32>(DISPATCH_WORDS),
-            route_mask: runtime.buffer_with(&vec![0u32; MASK_WORDS]),
+            route_mask: runtime.buffer_with(&[0u32; MASK_WORDS]),
             packed_rows: runtime.buffer::<u32>(assignments),
             packed_input: runtime.buffer::<u16>(assignments * width),
             packed_tokens: runtime.buffer::<u32>(assignments),
@@ -101,39 +97,6 @@ impl FineGrainedMoeBuffers {
             shared_activation: runtime.buffer_with(&vec![0u16; rows * ACTIVATION_STRIDE as usize]),
             shared_output: runtime.buffer::<u16>(rows * width),
         }
-    }
-
-    pub(crate) fn validate_metadata(&self) -> Result<(), String> {
-        let shape = Top3RouteShape::new(ROWS, WIDTH);
-        let assignments = shape.assignments() as usize;
-        let read = |buffer: &BufferRef, elements: usize| unsafe {
-            std::slice::from_raw_parts(buffer.contents().cast::<u32>(), elements)
-        };
-        let experts = read(&self.route_experts, assignments);
-        let packed_rows = read(&self.packed_rows, assignments);
-        let tokens = read(&self.packed_tokens, assignments);
-        let packed_experts = read(&self.packed_experts, assignments);
-        let mut seen = vec![false; assignments];
-        for assignment in 0..assignments {
-            let expert = experts[assignment] as usize;
-            let packed = packed_rows[assignment] as usize;
-            if packed >= assignments || seen[packed] {
-                return Err(format!(
-                    "fused route pack produced invalid or duplicate row {packed} for assignment \
-                     {assignment}"
-                ));
-            }
-            seen[packed] = true;
-            if tokens[packed] as usize != assignment / shape.top_k as usize
-                || packed_experts[packed] as usize != expert
-            {
-                return Err(format!(
-                    "fused route pack metadata mismatch at assignment {assignment}, packed row \
-                     {packed}"
-                ));
-            }
-        }
-        Ok(())
     }
 
     /// Counts describe the final site; the mask is the union over every MoE

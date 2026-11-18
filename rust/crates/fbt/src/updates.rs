@@ -1,4 +1,4 @@
-use baux::semantics::optimizer::param_tree::{ParamFamily, ParamTree};
+use baux::semantics::optimizer::param_tree::ParamFamily;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
@@ -36,22 +36,6 @@ pub(super) struct BlockStats {
 }
 
 impl BlockStats {
-    pub fn proposed_rms(&self) -> f64 {
-        if self.proposed_rounds == 0 || self.elements == 0 {
-            return 0.0;
-        }
-        (self.proposed_sq_change / (f64::from(self.proposed_rounds) * f64::from(self.elements)))
-            .sqrt()
-    }
-
-    pub fn accepted_rms(&self) -> f64 {
-        if self.accepted_rounds == 0 || self.elements == 0 {
-            return 0.0;
-        }
-        (self.accepted_sq_change / (f64::from(self.accepted_rounds) * f64::from(self.elements)))
-            .sqrt()
-    }
-
     fn to_bytes(self) -> [u8; RECORD_BYTES] {
         let mut out = [0u8; RECORD_BYTES];
         out[0..4].copy_from_slice(&self.offset.to_le_bytes());
@@ -71,46 +55,6 @@ impl BlockStats {
         out[72..80].copy_from_slice(&self.net_sq_change.to_le_bytes());
         out
     }
-
-    fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != RECORD_BYTES {
-            return Err("invalid BAUXUPD1 block record size".into());
-        }
-        let u32_le = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        let u64_le = |off: usize| u64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
-        let f32_le = |off: usize| f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        let f64_le = |off: usize| f64::from_le_bytes(bytes[off..off + 8].try_into().unwrap());
-        Ok(Self {
-            offset: u32_le(0),
-            elements: u32_le(4),
-            family: bytes[8],
-            reserved: [bytes[9], bytes[10], bytes[11]],
-            proposed_rounds: u32_le(12),
-            accepted_rounds: u32_le(16),
-            initial_rms: f32_le(20),
-            final_rms: f32_le(24),
-            last_scale: f32_le(28),
-            scale_sum: f64_le(32),
-            proposed_changed: u64_le(40),
-            accepted_changed: u64_le(48),
-            proposed_sq_change: f64_le(56),
-            accepted_sq_change: f64_le(64),
-            net_sq_change: f64_le(72),
-        })
-    }
-}
-
-/// Aggregated sufficient statistics folded over the 17-family [`ParamTree`]
-/// algebra.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(super) struct FamilyStats {
-    pub blocks: u32,
-    pub elements: u64,
-    pub proposed_changed: u64,
-    pub accepted_changed: u64,
-    pub proposed_sq_change: f64,
-    pub accepted_sq_change: f64,
-    pub net_sq_change: f64,
 }
 
 /// Fixed-size `O(B)` online parameter update accumulator serialized as
@@ -161,18 +105,6 @@ impl UpdateLog {
         Ok(())
     }
 
-    pub fn push(
-        &mut self,
-        index: u32,
-        seed: u64,
-        radius: f32,
-        accepted: bool,
-        changes: &[(u64, f64)],
-    ) -> Result<(), String> {
-        let scales: Vec<f32> = self.blocks.iter().map(|b| b.last_scale).collect();
-        self.push_scaled(index, seed, radius, accepted, changes, &scales)
-    }
-
     pub fn push_scaled(
         &mut self,
         _index: u32,
@@ -217,23 +149,6 @@ impl UpdateLog {
         Ok(())
     }
 
-    /// Fold block-level accumulators into the 17-family [`ParamTree`] algebra.
-    pub fn family_tree(&self) -> ParamTree<FamilyStats> {
-        let mut tree = ParamTree::from_fn(|_| FamilyStats::default());
-        for block in &self.blocks {
-            if let Some(slot) = tree.values.get_mut(usize::from(block.family)) {
-                slot.blocks += 1;
-                slot.elements += u64::from(block.elements);
-                slot.proposed_changed += block.proposed_changed;
-                slot.accepted_changed += block.accepted_changed;
-                slot.proposed_sq_change += block.proposed_sq_change;
-                slot.accepted_sq_change += block.accepted_sq_change;
-                slot.net_sq_change += block.net_sq_change;
-            }
-        }
-        tree
-    }
-
     pub fn write(&self, path: &Path) -> Result<(), String> {
         let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
         let mut writer = BufWriter::new(file);
@@ -257,42 +172,6 @@ impl UpdateLog {
         }
         Ok(())
     }
-
-    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() < HEADER_BYTES || &bytes[0..8] != MAGIC {
-            return Err("invalid BAUXUPD1 header".into());
-        }
-        let u32_le = |off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
-        let version = u32_le(8);
-        if version != VERSION {
-            return Err(format!("unsupported BAUXUPD1 version {version}"));
-        }
-        let rounds = u32_le(12);
-        let accepted_rounds = u32_le(16);
-        let count = u32_le(20) as usize;
-        let expected = HEADER_BYTES
-            .checked_add(
-                count
-                    .checked_mul(RECORD_BYTES)
-                    .ok_or("BAUXUPD1 size overflow")?,
-            )
-            .ok_or("BAUXUPD1 size overflow")?;
-        if bytes.len() != expected {
-            return Err(format!(
-                "BAUXUPD1 byte length {} does not match expected {expected}",
-                bytes.len()
-            ));
-        }
-        let blocks = bytes[HEADER_BYTES..]
-            .chunks_exact(RECORD_BYTES)
-            .map(BlockStats::from_bytes)
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self {
-            rounds,
-            accepted_rounds,
-            blocks,
-        })
-    }
 }
 
 #[cfg(test)]
@@ -305,34 +184,37 @@ mod tests {
         log.push_block(0, 4, ParamFamily::RoutedDown, 2.0, 2.0)
             .unwrap();
         // Realized changes [0, 0, 0.5, -0.5] -> changed = 2, squared = 0.5.
-        log.push(1, 17, 0.25, false, &[(2, 0.5)]).unwrap();
-        log.push(2, 18, 0.25, true, &[(0, 0.0)]).unwrap();
-        log.push(3, 19, 0.25, true, &[(2, 0.5)]).unwrap();
+        log.push_scaled(1, 17, 0.25, false, &[(2, 0.5)], &[2.0])
+            .unwrap();
+        log.push_scaled(2, 18, 0.25, true, &[(0, 0.0)], &[2.0])
+            .unwrap();
+        log.push_scaled(3, 19, 0.25, true, &[(2, 0.5)], &[2.0])
+            .unwrap();
 
         let mut bytes = Vec::new();
         log.write_to(&mut bytes).unwrap();
         assert_eq!(bytes.len(), HEADER_BYTES + RECORD_BYTES);
+        assert_eq!(&bytes[0..8], MAGIC);
+        assert_eq!(
+            u32::from_le_bytes(bytes[8..12].try_into().unwrap()),
+            VERSION
+        );
+        assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 3);
+        assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 2);
+        assert_eq!(u32::from_le_bytes(bytes[20..24].try_into().unwrap()), 1);
 
-        let decoded = UpdateLog::decode(&bytes).unwrap();
-        assert_eq!(decoded, log);
-        assert_eq!(decoded.rounds, 3);
-        assert_eq!(decoded.accepted_rounds, 2);
-
-        let block = &decoded.blocks[0];
+        let block = &log.blocks[0];
         assert_eq!(block.proposed_rounds, 2);
         assert_eq!(block.accepted_rounds, 1);
         assert_eq!(block.proposed_changed, 4);
         assert_eq!(block.accepted_changed, 2);
         assert!((block.proposed_sq_change - 1.0).abs() < 1e-12);
         assert!((block.accepted_sq_change - 0.5).abs() < 1e-12);
-        assert!((block.proposed_rms() - 0.125f64.sqrt()).abs() < 1e-12);
-        assert!((block.accepted_rms() - 0.125f64.sqrt()).abs() < 1e-12);
+        assert_eq!(&bytes[HEADER_BYTES..], &block.to_bytes());
 
-        let tree = decoded.family_tree();
-        assert_eq!(tree.get(ParamFamily::RoutedDown).blocks, 1);
-        assert_eq!(tree.get(ParamFamily::RoutedDown).accepted_changed, 2);
-        assert_eq!(tree.get(ParamFamily::TokenEmbed).blocks, 0);
-
-        assert!(log.push(4, 20, 0.25, false, &[(5, 0.0)]).is_err());
+        assert!(
+            log.push_scaled(4, 20, 0.25, false, &[(5, 0.0)], &[2.0])
+                .is_err()
+        );
     }
 }

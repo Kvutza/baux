@@ -9,7 +9,7 @@ load(
     "python_extension_suffix_for",
 )
 load("//admin/buck2/cuda:defs.bzl", "cuda_oxide")
-load("//admin/buck2/wheel:wheel.bzl", "python_wheel")
+load("//admin/buck2/wheel:wheel.bzl", "python_site_tree", "python_wheel")
 load("@toolchains//:wasm.bzl", "baux_py_wasm")
 
 http_file(
@@ -143,24 +143,172 @@ filegroup(
     name = "optimizer-python-source",
     srcs = glob([
         "python/baux/**/*.py",
+        "tests/python_api/testsubmission.py",
+        "tests/*fixtures*.py",
+        "tests/fixtures/**/*.toml",
+    ]),
+    visibility = ["//admin/buck2/tests:optimizer-python"],
+)
+
+filegroup(
+    name = "python-test-support",
+    srcs = glob([
+        "python/baux/**/*.py",
+        "tests/*fixtures*.py",
+        "tests/enn_helpers.py",
+        "tests/morbo_objectives.py",
+        "tests/fixtures/**/*.toml",
+    ]),
+    visibility = ["//admin/buck2/tests/..."],
+)
+
+filegroup(
+    name = "lean-source",
+    srcs = glob([
+        "research/lean/BauxResearch/**/*.lean",
+        "research/lean/lakefile.toml",
+        "research/lean/lean-toolchain",
+    ], exclude = ["research/lean/.lake/**"]),
+    visibility = ["//admin/buck2/tests/..."],
+)
+
+filegroup(
+    name = "extraction-source",
+    srcs = glob(["research/extraction/*"]),
+    visibility = ["//admin/buck2/tests/..."],
+)
+
+filegroup(
+    name = "python-api-source",
+    srcs = glob([
         "tests/python_api/*.py",
-        "tests/interop/*.py",
+        "evals/python/*.py",
+        "pyproject.toml",
+    ]),
+    visibility = ["//admin/buck2/tests:python-api"],
+)
+
+filegroup(
+    name = "python-parity-source",
+    srcs = glob([
+        "tests/parity/**/*.py",
+        "admin/ops/*.py",
+    ]),
+    visibility = ["//admin/buck2/tests:python-parity"],
+)
+
+filegroup(
+    name = "python-interop-source",
+    srcs = glob([
+        "tests/interop/test_ax.py",
+        "tests/interop/test_botorch.py",
+        "tests/interop/test_dowker.py",
+        "tests/interop/test_optuna.py",
+        "tests/interop/test_trials.py",
+        "evals/geometry/*.py",
+    ]),
+    visibility = ["//admin/buck2/tests:python-interop"],
+)
+
+filegroup(
+    name = "resident-python-source",
+    srcs = glob([
+        "tests/interop/test_resident.py",
         "evals/torax/*.py",
         "evals/tokagym/*.py",
-        "evals/geometry/*.py",
         "evals/python/*.py",
         "research/upstream/*.lock.toml",
+    ]),
+    visibility = [
+        "//admin/buck2/tests:python-tokagym",
+        "//admin/buck2/tests:python-torax",
+        "//admin/buck2/tests:resident-python",
+    ],
+)
+
+filegroup(
+    name = "python-flame-source",
+    srcs = glob([
+        "tests/testflame*.py",
         "rust/crates/fbt/src/hnet/*.toml",
         "rust/crates/fbt/src/muon/*.toml",
-        "rust/crates/baux/src/trust_region/*.toml",
     ]),
-    visibility = ["//admin/buck2/tests:optimizer-python", "//admin/buck2/tests:resident-python"],
+    visibility = ["//admin/buck2/tests:python-flame"],
+)
+
+filegroup(
+    name = "python-qwen-source",
+    srcs = glob([
+        "tests/testqwen*.py",
+        "tests/testgemma4tok.py",
+    ]),
+    visibility = ["//admin/buck2/tests:python-qwen"],
+)
+
+filegroup(
+    name = "python-pretrain-source",
+    srcs = glob([
+        "tests/testpretrain*.py",
+        "admin/ops/pretrain*.py",
+    ]),
+    visibility = ["//admin/buck2/tests:python-pretrain"],
+)
+
+filegroup(
+    name = "python-ops-source",
+    srcs = glob([
+        "tests/testops*.py",
+        "tests/opsstress*.py",
+        "tests/testauditwhl.py",
+        "tests/testbuildbootstrap.py",
+        "tests/testcmpxvers.py",
+        "tests/testcuda*.py",
+        "tests/testrel*.py",
+        "tests/testbenchdtsel.py",
+        "tests/testcorpus.py",
+        "tests/testagentcorpus.py",
+        "admin/ops/*.py",
+        "admin/tools/*",
+        "admin/buck2/**/*.bzl",
+        "Cargo.toml",
+        "pyproject.toml",
+    ]),
+    visibility = ["//admin/buck2/tests:python-ops"],
+)
+
+filegroup(
+    name = "python-core-source",
+    srcs = glob(
+        [
+            "tests/test*.py",
+            "performance/configs/*.toml",
+            "rust/crates/baux/src/trust_region/*.toml",
+        ],
+        exclude = [
+            "tests/test_pages.py",
+            "tests/test_repl.py",
+            "tests/testflame*.py",
+            "tests/testqwen*.py",
+            "tests/testgemma4tok.py",
+            "tests/testpretrain*.py",
+            "tests/testops*.py",
+            "tests/testauditwhl.py",
+            "tests/testbuildbootstrap.py",
+            "tests/testcmpxvers.py",
+            "tests/testcuda*.py",
+            "tests/testrel*.py",
+            "tests/testbenchdtsel.py",
+            "tests/testcorpus*.py",
+            "tests/testagentcorpus.py",
+        ],
+    ),
+    visibility = ["//admin/buck2/tests:python-core"],
 )
 
 filegroup(
     name = "compiler-source",
     srcs = glob(["python/baux/**/*.py", "tests/compiler/*.py"]),
-    visibility = ["//admin/buck2/tests:compiler-python", "//admin/buck2/tests:fbt-research"],
+    visibility = ["//admin/buck2/tests/..."],
 )
 
 filegroup(
@@ -182,20 +330,25 @@ filegroup(
 cuda_oxide(
     name = "cuda",
     package = ":cuda-package",
-    workspace = ":cargo-workspace",
-    crates = {
-        "corpus": "//rust/crates/corpus:source",
-        "cli": "//rust/crates/cli:source",
-        "runner": "//rust/crates/runner:source",
-        "tooling": "//rust/crates/tooling:source",
+    extension = "//rust/crates/baux-py:baux-py[shared]",
+    spine = "//rust/crates/cuda:baux-cuda-bin",
+    runner = "//rust/crates/cli:baux",
+    corpus = "//rust/crates/corpus:corpus",
+    sources = {
         "baux": "//rust/crates/baux:baux-source",
-        "baux-py": "//rust/crates/baux-py:python-source",
+        "baux_artifact": "//rust/crates/baux/artifact:source",
+        "baux_neighbor_index": "//rust/crates/baux/neighbor-index:source",
+        "baux_semantics": "//rust/crates/baux/semantics:source",
+        "baux_py": "//rust/crates/baux-py:python-source",
+        "cli": "//rust/crates/cli:source",
+        "corpus": "//rust/crates/corpus:source",
+        "cuda": "//rust/crates/cuda:source",
         "fbt": "//rust/crates/fbt:source",
         "modal-runner": "//rust/crates/modal-runner:modal-source",
         "properties": "//rust/crates/properties:source",
         "tokamak": "//rust/crates/tokamak:source",
+        "tooling": "//rust/crates/tooling:source",
     },
-    cuda = "//rust/crates/cuda:source",
     parity = "//admin:ops/bf16_parity.py",
     click = ":click-wheel",
     python_abi = PYTHON_ABI,
@@ -220,7 +373,7 @@ python_wheel(
         "prelude//cpu/constraints:arm64",
         "prelude//os/constraints:linux",
     ],
-    version = read_config("baux", "release_version", "0.0.6"),
+    version = read_config("baux", "release_version", "0.0.7"),
 )
 
 python_wheel(
@@ -241,7 +394,7 @@ python_wheel(
         "prelude//cpu/constraints:x86_64",
         "prelude//os/constraints:linux",
     ],
-    version = read_config("baux", "release_version", "0.0.6"),
+    version = read_config("baux", "release_version", "0.0.7"),
 )
 
 python_wheel(
@@ -257,14 +410,12 @@ python_wheel(
     python_requires = PYTHON_REQUIRES,
     python_srcs = glob(["python/baux/**/*.py"]),
     readme = "README.md",
-    runtime_libraries = [
-        "//admin/buck2/native:openmp-build[lib]",
-    ],
+    runtime_libraries = [],
     target_compatible_with = [
         "prelude//cpu/constraints:arm64",
         "prelude//os/constraints:macos",
     ],
-    version = read_config("baux", "release_version", "0.0.6"),
+    version = read_config("baux", "release_version", "0.0.7"),
 )
 
 python_wheel(
@@ -301,7 +452,7 @@ python_wheel(
         "prelude//cpu/constraints:arm64",
         "prelude//os/constraints:macos",
     ],
-    version = read_config("baux", "release_version", "0.0.6"),
+    version = read_config("baux", "release_version", "0.0.7"),
 )
 
 configured_alias(
@@ -320,6 +471,30 @@ configured_alias(
     name = "wheel-macos-arm64-release",
     actual = ":wheel-macos-arm64",
     platform = ":release-macos-arm64-platform",
+)
+
+python_site_tree(
+    name = "python-site",
+    extension = "//rust/crates/baux-py:baux-py[shared]",
+    extension_suffix = select({
+        ":linux-arm64": python_extension_suffix("linux-aarch64"),
+        ":linux-x86_64": python_extension_suffix("linux-x86_64"),
+        ":macos-arm64": python_extension_suffix("macos-arm64"),
+    }),
+    fixture_srcs = glob(["tests/fixtures/optimizer/*.toml", "tests/fixtures/morbo/*.toml"]),
+    package = "baux",
+    python_srcs = glob(["python/baux/**/*.py"]),
+    visibility = ["PUBLIC"],
+)
+
+alias(
+    name = "wheel-dev",
+    actual = select({
+        ":linux-arm64": ":wheel-linux-arm64",
+        ":linux-x86_64": ":wheel-linux-x86_64",
+        ":macos-arm64": ":wheel-macos-arm64",
+    }),
+    visibility = ["PUBLIC"],
 )
 
 alias(
@@ -359,7 +534,7 @@ alias(
             readme = "README.md",
             runtime_libraries = rt_libs,
             target_compatible_with = [cpu_c, os_c],
-            version = read_config("baux", "release_version", "0.0.6"),
+            version = read_config("baux", "release_version", "0.0.7"),
         ),
         configured_alias(
             name = "wheel-" + plat_name + "-" + python_abi_for(v) + "-release",
@@ -373,7 +548,7 @@ alias(
             "macosx_11_0_arm64",
             "prelude//cpu/constraints:arm64",
             "prelude//os/constraints:macos",
-            ["//admin/buck2/native:openmp-build[lib]"],
+            [],
         ),
         (
             "linux-arm64",

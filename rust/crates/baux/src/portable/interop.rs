@@ -1,6 +1,11 @@
 //! Native-kernel interoperability using retained IREE/Metal allocations.
-use super::*;
+use super::pending;
+use super::raw;
+use super::session::{Buffer, Executable, Session, Storage};
+use super::tensor_layout::{Result, Tensor, layout};
 use std::any::Any;
+use std::ffi::{CString, c_void};
+use std::sync::{Arc, Mutex};
 
 impl Executable {
     /// Wrap existing device kernels in the same checked call/queue interface.
@@ -92,46 +97,6 @@ impl Executable {
             spec,
             leases: vec![lease],
         })))
-    }
-
-    pub(super) fn check_outputs(&self, outputs: &[Buffer]) -> Result<()> {
-        if outputs.len() != self.outputs.len() {
-            return Err("native output count differs from signature".into());
-        }
-        for (value, spec) in outputs.iter().zip(self.outputs.iter()) {
-            if !Arc::ptr_eq(&self.owner, &value.0.owner) || value.spec() != spec {
-                return Err("native output owner or tensor differs from signature".into());
-            }
-        }
-        Ok(())
-    }
-
-    // A compiled/native result may alias any input. Carry external mutation
-    // leases through all results, including pass-throughs, without retaining
-    // complete chains of input allocations. Deduplicate by Arc identity.
-    pub(super) fn inherit(&self, inputs: &[Buffer], outputs: &mut [Buffer]) {
-        for output in outputs {
-            let mut leases = output.0.leases.clone();
-            for lease in inputs.iter().flat_map(|v| &v.0.leases) {
-                if !leases.iter().any(|other| Arc::ptr_eq(other, lease)) {
-                    leases.push(lease.clone());
-                }
-            }
-            if leases.len() == output.0.leases.len() {
-                continue;
-            }
-            // Each new Storage must own a retained native view reference.
-            let context = self.owner.0.lock().unwrap_or_else(|e| e.into_inner());
-            unsafe { (context.1.retain)(output.0.pointer) };
-            let replacement = Buffer(Arc::new(Storage {
-                owner: self.owner.clone(),
-                pointer: output.0.pointer,
-                spec: output.spec().clone(),
-                leases,
-            }));
-            drop(context);
-            *output = replacement;
-        }
     }
 }
 

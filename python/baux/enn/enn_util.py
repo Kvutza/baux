@@ -1,10 +1,11 @@
-"""Utility functions for target standardization, Sobol sensitivity, and Pareto fronts."""
+"""Helpers for target standardization, Sobol sensitivity, and Pareto fronts."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from baux._rust import (
     pareto2d_max as _rust_pareto_front_2d_maximize,
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from numpy.random import Generator
 
 
-def standardize_y(y: np.ndarray | list[float] | Any) -> tuple[float, float]:
+def standardize_y(y: ArrayLike) -> tuple[float, float]:
     """Compute robust center and scale statistics for target values."""
     y_array = np.asarray(y, dtype=float)
     center, scale = _rust_standardize_y(y_array)
@@ -45,41 +46,42 @@ def sobol_indices(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     x_f64 = np.asarray(x, dtype=np.float64)
     y_f64 = np.asarray(y, dtype=np.float64)
     result = _rust_calculate_sobol_indices(x_f64, y_f64)
-    return np.asarray(result, dtype=x.dtype)
+    out_dtype = x.dtype if np.issubdtype(x.dtype, np.floating) else np.float64
+    return np.asarray(result, dtype=out_dtype)
 
 
 def pareto2d_max(
-    a: np.ndarray | Any, b: np.ndarray | Any, idx: np.ndarray | Any | None = None
+    a: ArrayLike, b: ArrayLike, idx: ArrayLike | None = None
 ) -> np.ndarray:
     """Compute 2D Pareto front (maximize both objectives) using Rust backend."""
-    a = np.asarray(a, dtype=float)
-    b = np.asarray(b, dtype=float)
-    if a.shape != b.shape or a.ndim != 1:
-        raise ValueError((a.shape, b.shape))
+    a_arr = np.asarray(a, dtype=float)
+    b_arr = np.asarray(b, dtype=float)
+    if a_arr.shape != b_arr.shape or a_arr.ndim != 1:
+        raise ValueError((a_arr.shape, b_arr.shape))
     if idx is None:
-        if not np.all(np.isfinite(a)) or not np.all(np.isfinite(b)):
+        if not np.all(np.isfinite(a_arr)) or not np.all(np.isfinite(b_arr)):
             raise ValueError("a and b must be finite")
-        return np.asarray(_rust_pareto_front_2d_maximize(a, b), dtype=int)
+        return np.asarray(_rust_pareto_front_2d_maximize(a_arr, b_arr), dtype=int)
     idx_arr = np.asarray(idx, dtype=int)
     if idx_arr.ndim != 1:
         raise ValueError(idx_arr.shape)
-    n = a.size
+    n = a_arr.size
     for i in idx_arr:
         if i < 0:
             raise ValueError(f"idx entry {i} is negative")
         if i >= n:
             raise ValueError(f"idx entry {i} is out of bounds for length {n}")
-        if not np.isfinite(a[i]) or not np.isfinite(b[i]):
+        if not np.isfinite(a_arr[i]) or not np.isfinite(b_arr[i]):
             raise ValueError("a and b must be finite")
-    return np.asarray(_rust_pareto_front_2d_maximize(a, b, idx_arr), dtype=int)
+    return np.asarray(_rust_pareto_front_2d_maximize(a_arr, b_arr, idx_arr), dtype=int)
 
 
 def pareto_arms(
-    x_cand: np.ndarray | Any,
-    mu: np.ndarray | Any,
-    se: np.ndarray | Any,
+    x_cand: ArrayLike,
+    mu: ArrayLike,
+    se: ArrayLike,
     num_arms: int,
-    rng: Generator | Any,
+    rng: Generator,
 ) -> np.ndarray:
     """Select candidate arms from mean-uncertainty Pareto fronts."""
     x_array = np.asarray(x_cand, dtype=np.float64)

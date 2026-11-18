@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from jaxlib.mlir import ir as mlir_ir
+
+    from ..baux_rust import NativeBuffer, NativePending, NativeSession, Program
 
 _DTYPES = {
     "i1": "bool",
@@ -19,14 +24,14 @@ _DTYPES = {
 }
 
 
-def parse(source: str) -> Any:
+def parse(source: str) -> mlir_ir.Module:
     from jax._src.interpreters import mlir
 
     context = mlir.make_ir_context()
     return mlir.ir.Module.parse(source, context)
 
 
-def function(module: Any, entry: str) -> Any:
+def function(module: mlir_ir.Module, entry: str) -> mlir_ir.OpView:
     from jaxlib.mlir import ir
 
     functions = [
@@ -40,7 +45,7 @@ def function(module: Any, entry: str) -> Any:
     return functions[0]
 
 
-def verify(program: Any) -> None:
+def verify(program: Program) -> None:
     from jaxlib.mlir import ir
 
     module = parse(program.source)
@@ -66,27 +71,27 @@ def verify(program: Any) -> None:
 class Native:
     """Shared transfers and completion protocol for Rust-owned sessions."""
 
-    session: Any
+    session: NativeSession
 
-    def put(self, value: Any) -> Any:
+    def put(self, value: np.ndarray) -> NativeBuffer:
         return self.session.put(list(value.shape), str(value.dtype), value.tobytes())
 
-    def get(self, value: Any) -> Any:
+    def get(self, value: NativeBuffer) -> np.ndarray:
         return (
             np.frombuffer(value.read(), dtype=value.dtype).reshape(value.shape).copy()
         )
 
-    def run(self, values: list[Any]) -> list[Any]:
+    def run(self, values: list[NativeBuffer]) -> list[NativeBuffer]:
         return self.session.run(values)
 
-    def submit(self, values: list[Any]) -> Any:
+    def submit(self, values: list[NativeBuffer]) -> NativePending:
         return self.session.submit(values)
 
 
 class Iree(Native):
     """IREE compiler with execution owned by the shared Rust runtime."""
 
-    def __init__(self, program: Any, device: str) -> None:
+    def __init__(self, program: Program, device: str) -> None:
         import importlib.util
         import subprocess
         from pathlib import Path
@@ -152,7 +157,7 @@ class Iree(Native):
 class Tvm(Native):
     """Native StableHLO importer, TVM compiler and CPU Relax VM."""
 
-    def __init__(self, program: Any, device: str) -> None:
+    def __init__(self, program: Program, device: str) -> None:
         import os
         from pathlib import Path
 
@@ -183,7 +188,7 @@ class Tvm(Native):
 class Xla(Native):
     """Native XLA compiler and PJRT execution owned by the Rust runtime."""
 
-    def __init__(self, program: Any, device: str) -> None:
+    def __init__(self, program: Program, device: str) -> None:
         from .. import baux_rust
 
         if program.entry != "main":
@@ -193,7 +198,7 @@ class Xla(Native):
         )
 
 
-def create(program: Any, backend: str, device: str) -> Any:
+def create(program: Program, backend: str, device: str) -> Native:
     if backend == "iree":
         return Iree(program, device)
     if backend == "tvm":

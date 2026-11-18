@@ -4,7 +4,7 @@ from dataclasses import asdict
 from itertools import product
 
 import pytest
-from ops import corpus, pretrain
+from ops import corpus, pretrain, pretrain_base
 
 pa = pytest.importorskip("pyarrow")
 pq = pytest.importorskip("pyarrow.parquet")
@@ -55,9 +55,12 @@ def records():
                     file("null", content=None),
                     file("foreign", language="Go"),
                     file("shared"),
+                    file(split + "-bench", "benches/model.py", "Python"),
                     file(split + "-code", content="\u05d0" * 80),
                     file(split + "-test", "TESTS/TEST_MODEL.PY"),
+                    file(split + "-asciidoc", "notes.asciidoc", "AsciiDoc"),
                     file(split + "-doc", "Readme.custom", "Other"),
+                    file(split + "-cmake", "CMakeLists.txt", "CMake"),
                     file(split + "-config", "pyproject.toml", "TOML"),
                 ],
             }
@@ -70,6 +73,7 @@ def job(tmp_path, paths, targets):
         "root": str(tmp_path),
         "paths": paths,
         "targets": targets,
+        "languages": ["Python"],
         "max_file": pretrain.MAX_FILE_CHARS,
         "max_repository": pretrain.MAX_REPOSITORY_CHARS,
     }
@@ -84,6 +88,7 @@ def job(tmp_path, paths, targets):
 )
 def test_native(tmp_path, monkeypatch, row_group, repository_limit):
     monkeypatch.setattr(pretrain, "MAX_REPOSITORY_CHARS", repository_limit)
+    monkeypatch.setattr(pretrain_base, "MAX_REPOSITORY_CHARS", repository_limit)
     rows = records()
     rows += [
         {

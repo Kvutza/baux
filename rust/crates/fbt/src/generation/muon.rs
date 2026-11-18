@@ -22,11 +22,7 @@ pub(super) fn select(
     validation: &[GenerationTask],
     dataset: Option<(&Path, CorpusCaps)>,
 ) -> Option<Result<(), String>> {
-    matches!(
-        run.optimizer(),
-        crate::config::TrainingOptimizer::MuonV1 | crate::config::TrainingOptimizer::AdamwV1
-    )
-    .then(|| {
+    run.optimizer().is_matrix().then(|| {
         Session::new(
             run, config, output, objective, tokenizer, validation, dataset,
         )?
@@ -84,7 +80,7 @@ impl<'a> Session<'a> {
         verify_policy(config)?;
         let architecture = model_arch(run)?;
         if architecture != ResidualArchitecture::Mhc4 {
-            return Err("Matrix optimizer training currently requires pisa-mhc4-v1".into());
+            return Err("Matrix optimizer training currently requires mhc4".into());
         }
         let resources = prepare_resources(
             config,
@@ -162,8 +158,9 @@ impl<'a> Session<'a> {
 
     fn optimizer_name(&self) -> &'static str {
         match self.run.optimizer() {
-            crate::config::TrainingOptimizer::MuonV1 => "muon",
-            crate::config::TrainingOptimizer::AdamwV1 => "adamw-v1",
+            crate::config::TrainingOptimizer::Muon => "muon",
+            crate::config::TrainingOptimizer::MuonVs => "muon-vs",
+            crate::config::TrainingOptimizer::Adamw => "adamw",
             _ => "unknown",
         }
     }
@@ -384,8 +381,9 @@ impl<'a> Session<'a> {
         goal: bool,
     ) -> Result<(), String> {
         let schema = match self.run.optimizer() {
-            crate::config::TrainingOptimizer::MuonV1 => "baux.muon-pretraining.v1",
-            crate::config::TrainingOptimizer::AdamwV1 => "baux.adamw-pretraining.v1",
+            crate::config::TrainingOptimizer::Muon => "baux.muon-pretraining.v1",
+            crate::config::TrainingOptimizer::MuonVs => "baux.muon-vs-pretraining.v1",
+            crate::config::TrainingOptimizer::Adamw => "baux.adamw-pretraining.v1",
             _ => "baux.matrix-pretraining.v1",
         };
         let bytes = baux::artifact::cbor::to_vec(&baux::artifact::json::json!({

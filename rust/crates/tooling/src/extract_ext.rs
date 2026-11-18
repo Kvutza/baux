@@ -4,13 +4,23 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use baux::artifact::blake3::sha256_hex as digest;
-use baux::artifact::json::{self, Value, json};
+use baux_artifact::blake3::sha256_hex as digest;
+use baux_artifact::json::{self, Value, json};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolRevs {
     pub aeneas: String,
     pub charon: String,
+}
+
+fn aeneas_rev(parsed: &Value) -> Option<String> {
+    let pkgs = parsed.get("packages")?.as_seq()?;
+    for pkg in pkgs {
+        if pkg.get("name").and_then(|v| v.as_str()) == Some("aeneas") {
+            return pkg.get("rev").and_then(|v| v.as_str()).map(str::to_owned);
+        }
+    }
+    None
 }
 
 pub fn pinned_revs(root: &Path) -> Result<ToolRevs, String> {
@@ -22,18 +32,9 @@ pub fn pinned_revs(root: &Path) -> Result<ToolRevs, String> {
         )
     })?;
     let parsed: Value = json::from_str(&raw).map_err(|e| e.to_string())?;
-    let aeneas = parsed
-        .get("packages")
-        .and_then(|p| p.as_seq())
-        .and_then(|pkgs| {
-            pkgs.iter().find_map(|pkg| {
-                (pkg.get("name").and_then(|n| n.as_str()) == Some("aeneas"))
-                    .then(|| pkg.get("rev").and_then(|r| r.as_str()))
-                    .flatten()
-            })
-        })
-        .ok_or_else(|| "Aeneas package missing from research/lean/lake-manifest.json".to_string())?
-        .to_string();
+    let aeneas = aeneas_rev(&parsed).ok_or_else(|| {
+        "Aeneas package missing from research/lean/lake-manifest.json".to_string()
+    })?;
     let repo = aeneas_repo(root, &aeneas)?;
     let pin_out = Command::new("git")
         .args([
@@ -66,23 +67,8 @@ pub fn build_float(root: &Path) -> Result<PathBuf, String> {
     build_aeneas(root, "float", "Float extension", &patches)
 }
 
-pub fn build_dyn(root: &Path) -> Result<PathBuf, String> {
-    let patches = vec![
-        root.join("research/extraction/aeneas-float.patch"),
-        root.join("research/extraction/aeneas-dyn.patch"),
-        root.join("research/extraction/aeneas-dyn-dispatch.patch"),
-        root.join("research/extraction/aeneas-dyn-reborrow.patch"),
-    ];
-    build_aeneas(root, "dyn", "Dynamic trait extension", &patches)
-}
-
 pub fn build_charon(root: &Path) -> Result<PathBuf, String> {
     charon_ext(root, "base", "Base Charon", &[])
-}
-
-pub fn build_callsite(root: &Path) -> Result<PathBuf, String> {
-    let patches = vec![root.join("research/extraction/charon-callsite.patch")];
-    charon_ext(root, "callsite", "Charon callsite extension", &patches)
 }
 
 fn aeneas_repo(root: &Path, rev: &str) -> Result<PathBuf, String> {
@@ -442,7 +428,7 @@ fn seed_target(parent: &Path, target: &Path, root: &Path) -> Result<(), String> 
             candidates.push((mtime, cand));
         }
     }
-    candidates.sort_by(|a, b| b.0.cmp(&a.0));
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
     let fallback = root.join(".cache/baux/tools/aeneas/charon-staging/target");
     let bootstrap = candidates
         .into_iter()

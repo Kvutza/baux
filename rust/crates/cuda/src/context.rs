@@ -117,23 +117,37 @@ impl layout::probe::Cache for ContextCache {
             return Err("KV write must extend or repair a contiguous in-range prefix".into());
         }
         let values_f32: Vec<f32> = values.iter().map(|&v| f16::from_bits(v).to_f32()).collect();
-        // SAFETY: the checked contiguous range lies in this allocated buffer.
-        unsafe {
+        self.context.bind_to_thread().map_err(cuda_error)?;
+        // SAFETY: the checked contiguous range lies in this allocated buffer,
+        // and we always synchronize before returning so `values_f32` outlives
+        // DMA.
+        let copy_res = unsafe {
             cuda_core::simt::memory::memcpy_htod_async(
                 self.kv.cu_deviceptr() + u64::from(start) * u64::from(2 * WIDTH) * 4,
                 values_f32.as_ptr(),
                 std::mem::size_of_val(values_f32.as_slice()),
                 self.stream.cu_stream(),
             )
-            .map_err(cuda_error)?;
+            .map_err(cuda_error)
+        };
+        if let Err(err) = copy_res {
+            let _ = self.stream.synchronize();
+            return Err(err);
         }
-        let begin = timing_event(&self.stream)?;
-        self.rebuild(start / BLOCK, end.div_ceil(BLOCK))?;
-        let finish = timing_event(&self.stream)?;
-        self.stream.synchronize().map_err(cuda_error)?;
-        self.context.check_err().map_err(cuda_error)?;
+        let res = (|| -> CudaResult<f64> {
+            let begin = timing_event(&self.stream)?;
+            self.rebuild(start / BLOCK, end.div_ceil(BLOCK))?;
+            let finish = timing_event(&self.stream)?;
+            self.stream.synchronize().map_err(cuda_error)?;
+            self.context.check_err().map_err(cuda_error)?;
+            Ok(f64::from(begin.elapsed_ms(&finish).map_err(cuda_error)?))
+        })();
+        if res.is_err() {
+            let _ = self.stream.synchronize();
+            return res;
+        }
         self.filled = self.filled.max(end);
-        Ok(f64::from(begin.elapsed_ms(&finish).map_err(cuda_error)?))
+        res
     }
 
     fn query(&mut self, start: u32, queries: &[u16]) -> CudaResult<Output> {
@@ -170,7 +184,7 @@ impl layout::probe::Cache for ContextCache {
             .map_err(cuda_error)?;
         let launch = self
             .module
-            .prepare_pisa_multihead(LaunchConfig1D::new(rows * 2, 256, 0))
+            .prepare_pisa_multihead(LaunchConfig1D::new(rows, 256, 0))
             .map_err(cuda_error)?;
         self.module
             .pisa_multihead(

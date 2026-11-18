@@ -249,7 +249,11 @@ module Formulas = struct
 
   let gramacy_lee (x : float array) =
     let a = x.(0) in
-    (Float.sin (10.0 *. Float.pi *. a) /. (2.0 *. a)) +. sq (sq (a -. 1.0))
+    let sinc =
+      if Float.abs a < 1.0e-12 then 5.0 *. Float.pi
+      else Float.sin (10.0 *. Float.pi *. a) /. (2.0 *. a)
+    in
+    sinc +. sq (sq (a -. 1.0))
 
   let holder_table (x : float array) =
     let a = x.(0) and b = x.(1) in

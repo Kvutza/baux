@@ -47,9 +47,6 @@ fn write_pretrain(
     let enn = run.resident_enn(run.acquisition_seeded(rep))?;
     let ask = enn.ask;
     let length = run.length();
-    let shape = run
-        .trust_region_shape
-        .unwrap_or(baux::config::TrustRegionShape::TensorFamilyStatic);
     let proposal_seed = run.proposal_seeded(rep);
     let acquisition_seed = run.acquisition_seeded(rep);
     let objective_reference = run.objective_reference();
@@ -93,7 +90,7 @@ fn write_pretrain(
              {}\nkernel = \"metal4_tensorops_m128_n64_plus_pisa1_q4\"\nattention_shape = \
              \"pisa1_q8_kv1_d64_c64_k8\"\nqkv_width = 640\nparameter_storage = \
              \"fp16\"\nnoise_generator = {:?}\nproposal_program = {:?}\nobjective_reference = \
-             {:?}\ntrust_region_shape = {:?}\ncontroller = {:?}\nparameters = \
+             {:?}\ncontroller = {:?}\nparameters = \
              {}\nsearch_dimensions = {}\nlogical_history_capacity = 128\nresident_weight_rows = \
              2\nacquisition = {:?}\nk_neighbors = {}\nk_neighbors_role = {:?}\nfit_params = \
              {}\nadapt_neighbors = {}\ndistance_metric = {:?}\nlocal_scale_neighbors = \
@@ -109,7 +106,6 @@ fn write_pretrain(
             run.proposal_distribution().name(),
             "independent",
             objective_reference.name(),
-            shape.name(),
             "turbo",
             result.parameters,
             result.parameters,

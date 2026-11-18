@@ -280,13 +280,13 @@ fn read_seal(record: &Record) -> Result<Option<GpuSet>, String> {
 /// authenticity nor execution; its checksum detects accidental modification.
 pub fn gpu_records(record: &Record) -> Result<GpuEvidence, String> {
     let root = Path::new(&record.output).join("gpu");
-    if record.status != "running" {
-        if let Some(seal) = read_seal(record)? {
-            return Ok(GpuEvidence {
-                sealed: true,
-                captures: baux::artifact::gpu::selected(&root, &seal.ids)?,
-            });
-        }
+    if record.status != "running"
+        && let Some(seal) = read_seal(record)?
+    {
+        return Ok(GpuEvidence {
+            sealed: true,
+            captures: baux::artifact::gpu::selected(&root, &seal.ids)?,
+        });
     }
     Ok(GpuEvidence {
         sealed: false,
@@ -538,8 +538,8 @@ fn baseline(root: &Path, anchor: Option<&Record>) -> Result<Value, String> {
 }
 
 const OPTIMIZER_PATHS: &[&str] = &[
+    "evals/python",
     "examples/tuning",
-    "experiments",
     "rust/crates/optimizer",
     "rust/crates/ennx/src/bf16_metal",
     "rust/crates/ennx/src/bf16_search.metal",

@@ -230,6 +230,70 @@ record! {
     }
 }
 
+record! {
+    ChartArg {
+        rows: u32,
+        charts: u32,
+        cutoff: u32,
+        scale_k: u32,
+        metric: u32,
+        s0_sq: f32,
+        c_e: f32,
+        gamma: f32,
+    }
+}
+
+record! {
+    GemmArg {
+        rows: u32,
+        m_dim: u32,
+        n_dim: u32,
+        k_dim: u32,
+        offset: u32,
+        aux: u32,
+        accum: u32,
+        scale: f32,
+    }
+}
+
+record! {
+    EmArg {
+        row_start: u32,
+        chunk_rows: u32,
+        kv_stride: u32,
+        kv_col_offset: u32,
+        scatter_kv: u32,
+        reserved: u32,
+    }
+}
+
+record! {
+    SpanArg {
+        start: u32,
+        len: u32,
+        seed_lo: u32,
+        seed_hi: u32,
+        amp: f32,
+    }
+}
+
+record! {
+    BeliefArg {
+        m_dim: u32,
+        n_dim: u32,
+        k_dim: u32,
+        batch: u32,
+        offset: u32,
+        aux: u32,
+        accum: u32,
+        rate: f32,
+        beta: f32,
+        ridge: f32,
+        decay: f32,
+        scale: f32,
+    }
+}
+
 /// Emit shared Metal constants, discriminants, and `static_assert`-checked
 /// tiled selection records (with zero fixed `[f32; 4]` arrays).
 #[cfg(not(target_os = "cuda"))]
@@ -267,13 +331,18 @@ pub fn metal_abi() -> String {
     out.push_str(&PoolDispatch::metal_decl());
     out.push_str(&SelectHeader::metal_decl());
     out.push_str(&ArmDecision::metal_decl());
+    out.push_str(&ChartArg::metal_decl());
+    out.push_str(&GemmArg::metal_decl());
+    out.push_str(&EmArg::metal_decl());
+    out.push_str(&SpanArg::metal_decl());
+    out.push_str(&BeliefArg::metal_decl());
     out
 }
 
 /// Prepend `<metal_stdlib>` and [`metal_abi`] to a Metal kernel source body.
 #[cfg(not(target_os = "cuda"))]
 pub fn metal_source(body: &str) -> String {
-    let mut source = String::from("#include <metal_stdlib>\nusing namespace metal;\n");
+    let mut source = String::from(include_str!("ir/prelude.metal"));
     source.push_str(&metal_abi());
     source.push_str(body);
     source
@@ -294,10 +363,22 @@ mod tests {
         assert_eq!(core::mem::align_of::<SelectHeader>(), 8);
         assert_eq!(core::mem::size_of::<ArmDecision>(), 72);
         assert_eq!(core::mem::align_of::<ArmDecision>(), 8);
+        assert_eq!(core::mem::size_of::<ChartArg>(), 32);
+        assert_eq!(core::mem::align_of::<ChartArg>(), 4);
+        assert_eq!(core::mem::size_of::<GemmArg>(), 32);
+        assert_eq!(core::mem::align_of::<GemmArg>(), 4);
+        assert_eq!(core::mem::size_of::<EmArg>(), 24);
+        assert_eq!(core::mem::align_of::<EmArg>(), 4);
+        assert_eq!(core::mem::size_of::<SpanArg>(), 20);
+        assert_eq!(core::mem::align_of::<SpanArg>(), 4);
+        assert_eq!(core::mem::size_of::<BeliefArg>(), 48);
+        assert_eq!(core::mem::align_of::<BeliefArg>(), 4);
         let msl = metal_abi();
         assert!(msl.contains("struct PoolDispatch"));
         assert!(msl.contains("struct SelectHeader"));
         assert!(msl.contains("struct ArmDecision"));
+        assert!(msl.contains("struct ChartArg"));
+        assert!(msl.contains("struct GemmArg"));
         assert!(!msl.contains("[4]"));
     }
 }

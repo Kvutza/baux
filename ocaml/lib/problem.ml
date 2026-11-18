@@ -220,40 +220,6 @@ let within_bounds t x =
     in
     loop 0
 
-module Prepared = struct
-  type problem = t
-  type t = { problem : problem; points : point iarray; pairs : point iarray }
-
-  let create problem points =
-    Iarray.iter (validate problem) points;
-    let count = Iarray.length points in
-    if problem.dimension > Sys.max_array_length / 2 then
-      invalid_arg "SIMD point dimension exceeds array capacity";
-    let pairs =
-      Iarray.init
-        ((count / 2) + (count mod 2))
-        (fun pair ->
-          let left = Iarray.get points (2 * pair) in
-          let right = Iarray.get points (min ((2 * pair) + 1) (count - 1)) in
-          Iarray.init (2 * problem.dimension) (fun coordinate ->
-              Iarray.get
-                (if coordinate mod 2 = 0 then left else right)
-                (coordinate / 2)))
-    in
-    { problem; points; pairs }
-
-  let length t = Iarray.length t.points
-  let pairs t = Iarray.length t.pairs
-
-  let scalar t i =
-    t.problem.entry.formula
-      (stack_ Numeric.Point (Iarray.get t.points i)) [@nontail]
-
-  let simd t i =
-    t.problem.entry.vector
-      (stack_ Numeric.Point (Iarray.get t.pairs i)) [@nontail]
-end
-
 module Packed = struct
   let scalar t data ~offset =
     t.entry.formula

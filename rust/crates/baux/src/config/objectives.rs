@@ -69,22 +69,20 @@ impl ObjectivePolicy {
             clip,
             ..
         } = &self.acquisition
-        {
-            if weights.len() != self.scales.len()
+            && (weights.len() != self.scales.len()
                 || *regions == 0
                 || weights
                     .iter()
                     .any(|weight| !weight.is_finite() || *weight <= 0.0)
                 || !alpha.is_finite()
                 || *alpha < 0.0
-                || !*clip
-            {
-                return Err(
-                    "MORBO requires one positive finite preference per objective, at least one \
-                     region, finite nonnegative alpha and clip=true for incumbent updates"
-                        .into(),
-                );
-            }
+                || !*clip)
+        {
+            return Err(
+                "MORBO requires one positive finite preference per objective, at least one \
+                 region, finite nonnegative alpha and clip=true for incumbent updates"
+                    .into(),
+            );
         }
         Ok(())
     }

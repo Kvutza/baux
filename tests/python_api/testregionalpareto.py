@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 from baux import ask, complete, init, tell
-from baux.turbo.config import (
+from baux.config import (
     ENNSurrogate,
     InitConfig,
     MorboTrustRegion,
@@ -13,7 +13,7 @@ from baux.turbo.config import (
     RegionalSearchPolicy,
     TrustRegionBounds,
 )
-from baux.turbo.config.encode import encode
+from baux.config.encode import encode
 
 
 def testregionalpareto():
@@ -29,6 +29,7 @@ def testregionalpareto():
         trust_region=policy,
     )
     cfg_encoded = encode(config)
+    assert cfg_encoded is not None
     assert cfg_encoded["region_acquisitions"] == ["pareto", "pareto"]
 
     # Test via pure functional baux.init / baux.ask / baux.tell / baux.complete
@@ -88,6 +89,7 @@ def test_morbotrust():
         trust_region=morbo,
     )
     cfg_encoded = encode(config)
+    assert cfg_encoded is not None
     assert cfg_encoded["trust_region"] == "morbo"
     assert cfg_encoded["num_metrics"] == 2
     assert cfg_encoded["alpha"] == 0.05

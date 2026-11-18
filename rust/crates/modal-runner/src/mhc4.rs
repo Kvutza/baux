@@ -29,12 +29,10 @@ pub(super) struct Config {
     surrogate: baux::semantics::optimizer::SurrogateSpec,
     window: Option<u32>,
     reference_seed: Option<u64>,
-    trust_shape: Option<String>,
 }
 
 fn apply_opt(config: &mut Config, flag: &str, val: &str) -> Result<bool> {
     match flag {
-        "--trust-shape" => config.trust_shape = Some(val.to_owned()),
         "--window-tokens" => config.window = Some(val.parse()?),
         "--reference-seed" => config.reference_seed = Some(val.parse()?),
         "--acquisition" => config.acquisition = val.to_owned(),
@@ -86,8 +84,7 @@ fn apply_flag(config: &mut Config, flag: &str, val: &str) -> Result<()> {
                  --acquisition-seed N --evaluation-seed N --validation-seed N --radius F \
                  --radius-min F --radius-max F --arms N --candidates N --beta F --rounds N \
                  --stage-samples N [--validation-interval N] [--window-tokens N --reference-seed \
-                 N] [--surrogate JSON] [--trust-shape \
-                 scalar|tensor-family-static]",
+                 N] [--surrogate JSON]",
             )
             .into());
         }
@@ -122,10 +119,6 @@ fn validate_config(config: &Config) -> Result<()> {
         || config.rounds < 128
         || !matches!(config.acquisition.as_str(), "thompson" | "ucb")
         || config.validation_interval == Some(0)
-        || config
-            .trust_shape
-            .as_deref()
-            .is_some_and(|name| !matches!(name, "scalar" | "tensor-family-static"))
     {
         return Err(io::Error::other("invalid mHC-4 objective parameters").into());
     }
@@ -156,7 +149,6 @@ pub(super) fn parse<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Resu
         validation_interval: None,
         window: None,
         reference_seed: None,
-        trust_shape: None,
         surrogate: baux::semantics::optimizer::SurrogateSpec {
             fit: true,
             ..Default::default()
@@ -204,26 +196,17 @@ fn command(config: &Config) -> String {
                 config.prompt
             )
         });
-    let trust_shape = config
-        .trust_shape
-        .as_deref()
-        .unwrap_or(if config.window.is_some() {
-            "tensor-family-static"
-        } else {
-            "scalar"
-        });
     let causal = config.window.map_or_else(String::new, |window| {
         let reference = config.reference_seed.unwrap_or(eval_seed);
         format!(" --window-tokens {window} --reference-seed {reference}")
     });
     let exports = env_exports();
     format!(
-        "set -euo pipefail; cd /opt/baux; {exports}CARGO_HOME=/cache/cargo \
-         CARGO_TARGET_DIR=/cache/target ./admin/tools/cuda-run build; rm -rf /tmp/baux-generation; \
+        "set -euo pipefail; cd /opt/baux; {exports}BAUX_CUDA_BIN=/cache/target/release/baux-cuda \
+         ./admin/tools/cuda-run build; rm -rf /tmp/baux-generation; \
          /cache/target/release/baux-cuda mhc4-bo-bench {} /tmp/baux-corpus/train/data.bauxptn {} \
          /tmp/baux-generation {} {} {} {} {} {} {} {acq_seed} {eval_seed} {} {} {} {} {} \
-         {val_seed} {}{validation} --surrogate '{surrogate}' \
-         --trust-shape {trust_shape}{causal}",
+         {val_seed} {}{validation} --surrogate '{surrogate}'{causal}",
         config.model_seed,
         config.prompt,
         config.generated,
@@ -267,7 +250,8 @@ pub(super) async fn run(
     }
     let archive = source_tar()?;
     let sandbox = make_sandbox(client, app).await?;
-    let result: Result<(Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>)> = async {
+    type MhcOutputs = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+    let result: Result<MhcOutputs> = async {
         upload_source(&sandbox, client, &archive).await?;
         upload_corpus(&sandbox, client, &train, "train").await?;
         if let Some(validation) = &validation {
@@ -434,8 +418,6 @@ mod tests {
                 "1",
                 "--reference-seed",
                 "137",
-                "--trust-shape",
-                "tensor-family-static",
                 "--validation-interval",
                 "1000",
             ]
@@ -447,12 +429,10 @@ mod tests {
         assert!(command.contains("/tmp/baux-corpus/train/data.bauxptn"));
         assert!(command.contains("/tmp/baux-corpus/validation/data.bauxptn"));
         assert!(command.contains("--window-tokens 1048576 --reference-seed 137"));
-        assert!(command.contains("--trust-shape tensor-family-static"));
         for args in [
             vec!["--window-tokens", "1048576", "--temperature", "1"],
             vec!["--window-tokens", "0"],
             vec!["--reference-seed", "137"],
-            vec!["--trust-shape", "unknown"],
         ] {
             assert!(parse(args.into_iter().map(std::ffi::OsString::from)).is_err());
         }

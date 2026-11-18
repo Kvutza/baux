@@ -5,11 +5,11 @@
 //! optional compiler toolchains. Plugins are opened with `RTLD_NOW |
 //! RTLD_GLOBAL` on first use and retained for the lifetime of the process.
 
-use super::Result;
 use std::ffi::{CStr, c_void};
 #[cfg(unix)]
 use std::ffi::{CString, c_char};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[cfg(unix)]
 #[repr(C)]
@@ -185,7 +185,7 @@ pub(super) fn open_plugin(
     sonames: &[&str],
     python_rel_dirs: &[&str],
     label: &str,
-) -> Result<Library> {
+) -> std::result::Result<Library, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = (env_var, sonames, python_rel_dirs);
@@ -240,9 +240,32 @@ pub(super) fn open_plugin(
     }
 }
 
+/// Load Apache TVM FFI and runtime libraries once into process global scope,
+/// returning the FFI library handle for symbol resolution.
+pub(super) fn tvm_runtime() -> std::result::Result<Library, String> {
+    static TVM_FFI: OnceLock<std::result::Result<Library, String>> = OnceLock::new();
+    TVM_FFI
+        .get_or_init(|| {
+            let lib = open_plugin(
+                "BAUX_TVM_FFI_LIB",
+                &["libtvm_ffi.dylib", "libtvm_ffi.so"],
+                &["tvm_ffi/lib", "baux/.dylibs"],
+                "Apache TVM FFI",
+            )?;
+            let _runtime = open_plugin(
+                "BAUX_TVM_RUNTIME_LIB",
+                &["libtvm_runtime.dylib", "libtvm_runtime.so"],
+                &["tvm/lib", "baux/.dylibs"],
+                "Apache TVM runtime",
+            )?;
+            Ok(lib)
+        })
+        .clone()
+}
+
 impl Library {
     /// Resolve a typed `extern "C"` function pointer from an opened library.
-    pub(super) unsafe fn sym<F: Copy>(&self, name: &CStr) -> Result<F> {
+    pub(super) unsafe fn sym<F: Copy>(&self, name: &CStr) -> std::result::Result<F, String> {
         #[cfg(not(unix))]
         {
             let _ = name;

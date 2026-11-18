@@ -28,67 +28,6 @@ METAL_FUNC float route_sigmoid(float value) {
     return max(probability, 1.0e-20f);
 }
 
-// Eight exact zeros permit a fixed K=224 TensorOps projection. Padding is
-// storage-only: the independent model parameters remain width 256.
-kernel void fbt_moe_select_top3_wide(
-    device const half* scores [[buffer(0)]],
-    device uint* route_experts [[buffer(1)]],
-    device half* route_weights [[buffer(2)]],
-    device float* route_margin [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 group [[threadgroup_position_in_grid]],
-    uint expert [[thread_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]],
-    uint simdgroup [[simdgroup_index_in_threadgroup]]) {
-    const uint token = group.y;
-    if (token >= p.rows || expert >= p.experts) return;
-
-    // Each SIMD group selects its four best experts, then SIMD group zero
-    // merges the resulting sixteen candidates. Every reduction resolves equal
-    // scores by the lower expert id, matching the former serial insertion sort.
-    threadgroup float local_scores[16];
-    threadgroup uint local_experts[16];
-    float score = float(scores[ulong(token) * p.experts + expert]);
-    for (uint position = 0; position < 4; ++position) {
-        const float best_score = simd_max(score);
-        const uint best_expert = simd_min(
-            score == best_score ? expert : UINT_MAX);
-        if (lane == 0) {
-            const uint slot = simdgroup * 4 + position;
-            local_scores[slot] = best_score;
-            local_experts[slot] = best_expert;
-        }
-        if (expert == best_expert) score = -INFINITY;
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-
-    if (simdgroup == 0) {
-        float candidate_score = lane < 16 ? local_scores[lane] : -INFINITY;
-        uint candidate_expert = lane < 16 ? local_experts[lane] : UINT_MAX;
-        float best_scores[4];
-        uint best_experts[4];
-        for (uint position = 0; position < 4; ++position) {
-            const float best_score = simd_max(candidate_score);
-            const uint best_expert = simd_min(
-                candidate_score == best_score ? candidate_expert : UINT_MAX);
-            best_scores[position] = best_score;
-            best_experts[position] = best_expert;
-            if (candidate_expert == best_expert) candidate_score = -INFINITY;
-        }
-        if (lane == 0) {
-            const float top3_denominator = route_sigmoid(best_scores[0])
-                + route_sigmoid(best_scores[1]) + route_sigmoid(best_scores[2]);
-            for (uint position = 0; position < p.top_k; ++position) {
-                const ulong route = ulong(token) * p.top_k + position;
-                route_experts[route] = best_experts[position];
-                route_weights[route] =
-                    half(route_sigmoid(best_scores[position]) / top3_denominator);
-            }
-            route_margin[token] = best_scores[2] - best_scores[3];
-        }
-    }
-}
-
 // One SIMD group owns a token. Each lane keeps twenty experts locally, exposing
 // only its current best to the SIMD-wide reduction. This produces the same
 // top-four ordering and lower-id tie break as the 128-thread implementation,
@@ -320,30 +259,6 @@ kernel void fbt_moe_route_pack_rows(
         *reinterpret_cast<device half4*>(packed_input + ulong(packed_row) * p.width + tid * 4) =
             *reinterpret_cast<device const half4*>(input + ulong(token) * p.width + tid * 4);
     }
-}
-
-// Gather instead of atomically scattering: every token-column pair owns one
-// output and reads its three routed assignments in their original route order.
-kernel void fbt_moe_combine(
-    device const half* route_weights [[buffer(0)]],
-    device const uint* packed_rows [[buffer(1)]],
-    device const half* routed_output [[buffer(2)]],
-    device const half* shared_output [[buffer(3)]],
-    device half* output [[buffer(4)]],
-    constant Top3RouteShape& p [[buffer(5)]],
-    uint gid [[thread_position_in_grid]]) {
-    const ulong elements = ulong(p.rows) * p.width;
-    if (gid >= elements) return;
-    const uint token = gid / p.width;
-    const uint column = gid % p.width;
-    float value = float(shared_output[gid]);
-    for (uint route = 0; route < p.top_k; ++route) {
-        const ulong assignment = ulong(token) * p.top_k + route;
-        const uint packed = packed_rows[assignment];
-        value = fma(float(route_weights[assignment]),
-                    float(routed_output[ulong(packed) * p.width + column]), value);
-    }
-    output[gid] = half(value);
 }
 
 // Row-oriented equivalent of fbt_moe_combine. Route metadata is invariant

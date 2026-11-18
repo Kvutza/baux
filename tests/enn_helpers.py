@@ -42,3 +42,38 @@ def enn_rows(model):
         n = len(model)
         return model.train_rows(list(range(n)))
     return model.x, model.y, model.y_var
+
+
+def _xobs(model):
+    import numpy as np
+
+    n = len(model)
+    if n == 0:
+        return np.empty((0, model.num_dim), dtype=float)
+    return model.train_rows(list(range(n)))[0]
+
+
+def _yobs(model):
+    import numpy as np
+
+    n = len(model)
+    if n == 0:
+        return np.empty((0, model.num_outputs), dtype=float)
+    return model.train_rows(list(range(n)))[1]
+
+
+def yvar_obs(model):
+    rows = list(range(len(model)))
+    try:
+        return model.train_rows(rows)[2]
+    except Exception:
+        return None
+
+
+def bind_obs(rust_enn) -> None:
+    if not hasattr(rust_enn, "x_obs"):
+        rust_enn.x_obs = _xobs
+    if not hasattr(rust_enn, "y_obs"):
+        rust_enn.y_obs = _yobs
+    if not hasattr(rust_enn, "yvar_obs"):
+        rust_enn.yvar_obs = yvar_obs

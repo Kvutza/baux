@@ -354,6 +354,7 @@ fn command_reward(
     .rewards)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn command_response(
     config: &GenerationConfig,
     rollouts: &[decode::Rollout],

@@ -26,10 +26,11 @@ fn qualify(runtime: &Runtime, logits: [f64; 3], upstream: [f32; 3]) -> Result<()
         "router reference",
         "fbt_moe_select_top3",
     )?;
-    let backward = runtime.precise(
+    let backward = runtime.metal4_precise(
         include_str!("../routing_grad.metal"),
         "router adjoint",
         "moe_router_score_grad",
+        &[],
     )?;
     let command = runtime.queue.new_command_buffer();
     let encoder = command.new_compute_command_encoder();

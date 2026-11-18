@@ -281,3 +281,37 @@ fn aleatoric_components() {
     let hypot = (se_epi * se_epi + se_ale * se_ale).sqrt();
     assert!((hypot - se).abs() < 1e-12);
 }
+
+#[test]
+fn cow_append() {
+    use crate::IndexDriver;
+    use crate::model::ENN;
+    use crate::params::{ENNParams, PosteriorFlags};
+    use crate::traits::PosteriorComputation;
+
+    let train_x = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
+    let train_y = array![[1.0, 2.0], [2.0, 4.0], [3.0, 6.0]];
+    let m1 = ENN::new(train_x, train_y, None, false, IndexDriver::Exact).unwrap();
+    let st = baux::semantics::stiefel::Stiefel::new(vec![1.0, 0.0], 2, 1).unwrap();
+    let aff = baux::semantics::affine::Affine::new(vec![0.5, -0.5], vec![2.0, 1.0], vec![1.5, 0.5])
+        .unwrap();
+    let m1 = m1.with_stiefel(st).unwrap().with_affine(aff).unwrap();
+    assert_eq!(m1.stiefel().unwrap().count(), 3);
+
+    let m2 = m1
+        .append_cow(&array![[1.0, 1.0]].view(), &array![[4.0, 8.0]].view(), None)
+        .unwrap();
+    assert_eq!(m1.len(), 3);
+    assert_eq!(m2.len(), 4);
+    assert_eq!(m1.stiefel().unwrap().count(), 3);
+    assert_eq!(m2.stiefel().unwrap().count(), 4);
+
+    let params = ENNParams::new(2, 1.0, 0.1).unwrap();
+    let flags = PosteriorFlags::new();
+    let q = array![[1.0, 1.0]];
+    let p1 = m1.posterior(&q.view(), &params, &flags).unwrap();
+    let p2 = m2.posterior(&q.view(), &params, &flags).unwrap();
+    assert_eq!(p1.mu.shape(), &[1, 2]);
+    assert_eq!(p2.mu.shape(), &[1, 2]);
+    assert!((p1.mu[[0, 0]] - p2.mu[[0, 0]]).abs() > 1e-6);
+}

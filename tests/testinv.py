@@ -3,7 +3,7 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     OptimizerConfig,
     turbo_enn,
     turbo_one,

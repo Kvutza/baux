@@ -208,7 +208,6 @@ impl AffineKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::RngCore;
 
     #[test]
     fn key_determinism() {
@@ -230,9 +229,9 @@ mod tests {
         assert!(k1.rademacher::<f32>().abs() == 1.0);
         assert!(k1.bounded_idx(7) < 7);
         assert_eq!(k1.bounded_idx(0), 0);
-        let mut r1 = k1.prng();
-        let mut r2 = k2.prng();
-        assert_eq!(r1.next_u64(), r2.next_u64());
+        let r1 = k1.prng();
+        let r2 = k2.prng();
+        assert_eq!(r1.next_u64().1, r2.next_u64().1);
     }
 
     #[test]
@@ -269,8 +268,8 @@ mod tests {
         let k1 = iter.next().unwrap();
         let k2 = iter.next().unwrap();
         assert_ne!(k0.seed(), k1.seed());
-        let mut rng = k0.prng();
-        assert_ne!(rng.next_u64(), k1.prng().next_u64());
+        let rng = k0.prng();
+        assert_ne!(rng.next_u64().1, k1.prng().next_u64().1);
         let _ = k2.into_key();
         assert_eq!(Key::from_bytes(&[1, 2, 3]), Key::from_bytes(&[1, 2, 3]));
         assert_ne!(Key::from_bytes(&[1, 2, 3]), Key::from_bytes(&[1, 2, 4]));

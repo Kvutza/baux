@@ -11,7 +11,7 @@ pytestmark = pytest.mark.skipif(
     reason="baux_rust extension unavailable",
 )
 
-EXPECTED_74_SYMBOLS: set[str] = {
+EXPECTED_SYMBOLS: set[str] = {
     "Affine",
     "AskBatch",
     "AskId",
@@ -20,6 +20,7 @@ EXPECTED_74_SYMBOLS: set[str] = {
     "DistanceMetric",
     "ENNParams",
     "ENNState",
+    "ENNSurrogate",
     "Key",
     "Log",
     "NeighborIndex",
@@ -28,19 +29,23 @@ EXPECTED_74_SYMBOLS: set[str] = {
     "Periodic",
     "Portfolio",
     "PyTreeSpec",
+    "Recipe",
     "Region",
     "RegionTrial",
     "RegionalSearchPolicy",
     "Simplex",
     "Space",
     "Stiefel",
+    "SurrogateFit",
     "Telemetry",
     "Tensor",
     "Transform",
     "Trial",
     "TrustRegionBounds",
     "Var",
+    "ablate",
     "append",
+    "arm",
     "ask",
     "calibrate",
     "cancel",
@@ -56,6 +61,8 @@ EXPECTED_74_SYMBOLS: set[str] = {
     "fold",
     "freeze",
     "gp",
+    "grid",
+    "history",
     "import_observations",
     "init",
     "key",
@@ -73,12 +80,15 @@ EXPECTED_74_SYMBOLS: set[str] = {
     "ravel",
     "regions",
     "restart_region",
+    "run",
     "sample",
     "scan",
     "sobol",
     "split",
     "stein",
     "step",
+    "study",
+    "task",
     "tell",
     "thaw",
     "thompson",
@@ -108,25 +118,52 @@ REMOVED_LEGACY_SYMBOLS: list[str] = [
     "enn_posterior",
     "enn_sample",
     "quantize_e2m1",
+    "PairedLcb",
 ]
 
 
+def _checkexpoptree(experimental):
+    if importlib.util.find_spec("optree") is not None:
+        assert inspect.isclass(experimental.Fbt)
+        assert callable(experimental.compile)
+        assert inspect.isclass(experimental.TensorSpec)
+        assert inspect.isclass(experimental.Executable)
+        assert inspect.isclass(experimental.Invocation)
+        assert inspect.isclass(experimental.ResidentModel)
+        assert inspect.isclass(experimental.ModelOutput)
+        assert inspect.isclass(experimental.ModelInvocation)
+    if experimental.Portfolio is not None:
+        assert inspect.isclass(experimental.Portfolio)
+    if experimental.Region is not None:
+        assert inspect.isclass(experimental.Region)
+
+
 class TestPublicAPIExports:
-    """Verify the exact 74-symbol pure functional API surface."""
+    """Verify the exact pure functional BO + FBT API surface."""
 
     def test_exactsymbols(self):
         import baux
 
-        assert len(EXPECTED_74_SYMBOLS) == 76
-        assert set(baux.__all__) == EXPECTED_74_SYMBOLS
-        assert set(baux._LAZY_ATTRS.keys()) == EXPECTED_74_SYMBOLS
+        assert set(baux.__all__) == EXPECTED_SYMBOLS
+        assert set(baux._LAZY_ATTRS.keys()) == EXPECTED_SYMBOLS
         assert set(baux.__all__) == set(baux._LAZY_ATTRS.keys())
-        assert len(baux.__all__) == 76
+        assert len(baux.__all__) == len(EXPECTED_SYMBOLS)
+        assert importlib.util.find_spec("baux.turbo") is None
+        assert baux.enn.ENNSurrogate is baux.ENNSurrogate
+        assert baux.enn.SurrogateFit is baux.SurrogateFit
+        assert baux.enn.init is baux.enn_init
+        assert inspect.isclass(baux.experimental.Transformer)
+        assert inspect.isclass(baux.experimental.Fbt)
+        assert callable(baux.experimental.boep)
+        assert callable(baux.experimental.muon)
+        assert baux.surrogate.ENNSurrogate is baux.ENNSurrogate
+        assert baux.config.OptimizerConfig is baux.OptimizerConfig
+        assert baux.region.RegionalSearchPolicy is baux.RegionalSearchPolicy
 
     def test_allimportable(self):
         import baux
 
-        for name in EXPECTED_74_SYMBOLS:
+        for name in EXPECTED_SYMBOLS:
             attr = getattr(baux, name)
             assert attr is not None, f"Attribute {name} resolved to None"
 
@@ -257,24 +294,7 @@ class TestPublicAPIExports:
         assert inspect.ismodule(experimental.multi_region)
         assert inspect.isclass(experimental.BayesOptimizer)
         assert inspect.isclass(experimental.MultiTrustRegion)
-
-        # Check optree-dependent program symbols if optree installed
-        import importlib.util
-
-        if importlib.util.find_spec("optree") is not None:
-            assert inspect.isclass(experimental.Fbt)
-            assert callable(experimental.compile)
-            assert inspect.isclass(experimental.TensorSpec)
-            assert inspect.isclass(experimental.Executable)
-            assert inspect.isclass(experimental.Invocation)
-            assert inspect.isclass(experimental.ResidentModel)
-            assert inspect.isclass(experimental.ModelOutput)
-            assert inspect.isclass(experimental.ModelInvocation)
-
-        if experimental.Portfolio is not None:
-            assert inspect.isclass(experimental.Portfolio)
-        if experimental.Region is not None:
-            assert inspect.isclass(experimental.Region)
+        _checkexpoptree(experimental)
 
     def test_multiregionerr(self):
         from baux.experimental.multi_region import RegionalSearchLoop
@@ -287,7 +307,7 @@ class TestPublicAPIExports:
                 raise TypeError("failure inside tell")
 
         state = BrokenState()
-        loop = RegionalSearchLoop(state)
+        loop = RegionalSearchLoop(state)  # ty: ignore[invalid-argument-type]
         with pytest.raises(TypeError, match="failure inside tell"):
             loop.tell(np.ones((1, 2)), np.ones((1, 1)), np.ones((1, 1)))
         assert state.calls == 1

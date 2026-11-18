@@ -4,9 +4,10 @@ use baux_cuda_device::{MoeShape, RouteShape, RoutedTile, fbt_model};
 use cuda_core::{
     CudaContext, CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D, simt::LaunchConfig2D,
 };
+use std::sync::Arc;
 
 impl FbtModel {
-    pub(super) fn moe(
+    pub(crate) fn moe(
         &mut self,
         layer: usize,
         events: &mut Option<&mut Vec<(Stage, CudaEvent)>>,
@@ -36,7 +37,7 @@ impl FbtModel {
         mark(events, &self.stream, Stage::MoeRouter)?;
         let launch = self
             .module
-            .prepare_routetopk(LaunchConfig1D::new(rows, 256, 0))
+            .prepare_routetopk(LaunchConfig1D::new(rows.div_ceil(8), 256, 0))
             .map_err(cuda_error)?;
         self.module
             .routetopk(
@@ -47,6 +48,20 @@ impl FbtModel {
                 &mut s.route_weights,
                 &mut s.margins,
                 route,
+            )
+            .map_err(cuda_error)?;
+        let launch = self
+            .module
+            .prepare_route_hist(LaunchConfig1D::new((rows * 3).div_ceil(256), 256, 0))
+            .map_err(cuda_error)?;
+        self.module
+            .route_hist(
+                &self.stream,
+                &launch,
+                &s.experts,
+                &mut s.prefixes,
+                &mut s.mapping,
+                rows * 3,
             )
             .map_err(cuda_error)?;
         let launch = self
@@ -80,7 +95,7 @@ impl FbtModel {
             .map_err(cuda_error)?;
         let launch = self
             .module
-            .prepare_route_pack(LaunchConfig1D::new(rows * 3, 256, 0))
+            .prepare_route_pack(LaunchConfig1D::new((rows * 3).div_ceil(2), 256, 0))
             .map_err(cuda_error)?;
         self.module
             .route_pack(
@@ -222,7 +237,7 @@ fn expert_project(
     } else {
         let launch = module
             .prepare_routed_project(LaunchConfig2D::new(
-                (columns.div_ceil(16), capacity as u32),
+                (columns.div_ceil(64), capacity as u32),
                 (256, 1),
                 0,
             ))
@@ -255,12 +270,29 @@ pub(super) fn check() -> CudaResult<()> {
     let input = DeviceBuffer::from_host(&stream, &input).map_err(cuda_error)?;
     let mut counts = DeviceBuffer::zeroed(&stream, EXPERTS).map_err(cuda_error)?;
     let mut prefixes =
-        DeviceBuffer::zeroed(&stream, EXPERTS * ASSIGNMENTS.div_ceil(1024)).map_err(cuda_error)?;
+        DeviceBuffer::zeroed(&stream, EXPERTS * ASSIGNMENTS.div_ceil(256)).map_err(cuda_error)?;
     let mut offsets = DeviceBuffer::zeroed(&stream, EXPERTS).map_err(cuda_error)?;
     let capacity = ASSIGNMENTS.div_ceil(16) + EXPERTS;
     let mut tiles = DeviceBuffer::<RoutedTile>::zeroed(&stream, capacity).map_err(cuda_error)?;
     let mut mapping = DeviceBuffer::zeroed(&stream, ASSIGNMENTS).map_err(cuda_error)?;
     let mut packed = DeviceBuffer::<f32>::zeroed(&stream, ASSIGNMENTS * 512).map_err(cuda_error)?;
+    let launch = module
+        .prepare_route_hist(LaunchConfig1D::new(
+            ASSIGNMENTS.div_ceil(256) as u32,
+            256,
+            0,
+        ))
+        .map_err(cuda_error)?;
+    module
+        .route_hist(
+            &stream,
+            &launch,
+            &experts,
+            &mut prefixes,
+            &mut mapping,
+            ASSIGNMENTS as u32,
+        )
+        .map_err(cuda_error)?;
     let launch = module
         .prepare_route_counts(LaunchConfig1D::new(EXPERTS as u32, 256, 0))
         .map_err(cuda_error)?;
@@ -289,7 +321,7 @@ pub(super) fn check() -> CudaResult<()> {
         )
         .map_err(cuda_error)?;
     let launch = module
-        .prepare_route_pack(LaunchConfig1D::new(ASSIGNMENTS as u32, 256, 0))
+        .prepare_route_pack(LaunchConfig1D::new(ASSIGNMENTS.div_ceil(2) as u32, 256, 0))
         .map_err(cuda_error)?;
     module
         .route_pack(
@@ -310,7 +342,7 @@ pub(super) fn check() -> CudaResult<()> {
     let packed_host = read_prefix(&packed, &stream, ASSIGNMENTS * 512)?;
     verify_pack(&routes, &counts, &mapping, &packed_host, ROWS)?;
     moe(&module, &stream, &packed, &tiles, capacity)?;
-    sampling(&module, &stream)?;
+    sampling(&context, &stream)?;
     context.check_err().map_err(cuda_error)?;
     println!(
         "ROUTE_PARITY ok=true experts=64 assignments=1200 high-ids=61,62,63 ties=stable \
@@ -342,7 +374,7 @@ fn check_topk(
         top_k: 3,
     };
     let launch = module
-        .prepare_routetopk(LaunchConfig1D::new(rows as u32, 256, 0))
+        .prepare_routetopk(LaunchConfig1D::new((rows as u32).div_ceil(8), 256, 0))
         .map_err(cuda_error)?;
     module
         .routetopk(
@@ -550,27 +582,14 @@ fn widen(value: u16) -> f32 {
     }
 }
 
-fn sampling(module: &fbt_model::LoadedModule, stream: &CudaStream) -> CudaResult<()> {
+fn sampling(ctx: &Arc<CudaContext>, stream: &CudaStream) -> CudaResult<()> {
     let logits =
         DeviceBuffer::from_host(stream, &vec![widen(0x6000); 32 * VOCAB]).map_err(cuda_error)?;
     let mut sampled = DeviceBuffer::zeroed(stream, 32).map_err(cuda_error)?;
-    let launch = module
-        .prepare_sample(LaunchConfig1D::new(32, 256, 0))
-        .map_err(cuda_error)?;
+    let core = super::diffusion::SampleCore::new(ctx, stream)?;
     let mut reference = Vec::new();
     for temperature in [0.8, 1.0e-8] {
-        module
-            .sample(
-                stream,
-                &launch,
-                &logits,
-                &mut sampled,
-                32,
-                temperature,
-                17,
-                0,
-            )
-            .map_err(cuda_error)?;
+        core.run(stream, &logits, &mut sampled, temperature, 17, 0, 32, None)?;
         let actual = read_prefix(&sampled, stream, 32)?;
         if reference.is_empty() {
             reference = actual;
@@ -581,9 +600,7 @@ fn sampling(module: &fbt_model::LoadedModule, stream: &CudaStream) -> CudaResult
     if reference.iter().all(|&token| token == reference[0]) {
         return Err("uniform stochastic sampler collapsed".into());
     }
-    module
-        .sample(stream, &launch, &logits, &mut sampled, 32, 0.0, 17, 0)
-        .map_err(cuda_error)?;
+    core.run(stream, &logits, &mut sampled, 0.0, 17, 0, 32, None)?;
     if read_prefix(&sampled, stream, 32)?
         .iter()
         .any(|&token| token != 0)

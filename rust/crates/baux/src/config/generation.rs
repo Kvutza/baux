@@ -263,14 +263,14 @@ impl GenerationConfig {
                         .into(),
                 );
             }
-            if self.max_tokens % diffusion.block != 0
+            if !self.max_tokens.is_multiple_of(diffusion.block)
                 || self
                     .tasks
                     .iter()
-                    .any(|task| task.prompt.len() % diffusion.block as usize != 0)
+                    .any(|task| !task.prompt.len().is_multiple_of(diffusion.block as usize))
                 || self
                     .corpus_prompt_tokens
-                    .is_some_and(|tokens| tokens % diffusion.block != 0)
+                    .is_some_and(|tokens| !tokens.is_multiple_of(diffusion.block))
                 || !self
                     .corpus_prompt
                     .len()
@@ -431,30 +431,26 @@ impl GenerationConfig {
         if verify.audit_candidate && verify.mode != VerifyMode::AcceptedPrefix {
             return Err("candidate decode auditing requires accepted_prefix verification".into());
         }
-        if let Some(gate) = &self.signal_gate {
-            if gate.rounds == 0
+        if let Some(gate) = &self.signal_gate
+            && (gate.rounds == 0
                 || gate.min_distinct_rewards < 2
                 || gate.min_distinct_rewards > gate.rounds as usize + 1
                 || !gate.min_reward_span.is_finite()
-                || gate.min_reward_span <= 0.0
-            {
-                return Err(
-                    "signal_gate requires positive rounds/span and at least two distinct rewards"
-                        .into(),
-                );
-            }
+                || gate.min_reward_span <= 0.0)
+        {
+            return Err(
+                "signal_gate requires positive rounds/span and at least two distinct rewards"
+                    .into(),
+            );
         }
         if !self.save_final_checkpoint && self.save_checkpoint.is_some() {
             return Err("save_checkpoint conflicts with save_final_checkpoint=false".into());
         }
         if let GenerationReward::CodeContrastive { max_ngram, decoys }
         | GenerationReward::DraftedCode { max_ngram, decoys } = self.reward
+            && (!(1..=4).contains(&max_ngram) || decoys == 0)
         {
-            if !(1..=4).contains(&max_ngram) || decoys == 0 {
-                return Err(
-                    "code_contrastive requires max_ngram in 1..4 and positive decoys".into(),
-                );
-            }
+            return Err("code_contrastive requires max_ngram in 1..4 and positive decoys".into());
         }
         if matches!(self.reward, GenerationReward::DraftedCode { .. }) && self.draft.is_none() {
             return Err("drafted-code requires generation.draft".into());
@@ -500,12 +496,9 @@ impl GenerationConfig {
             }
             if let GenerationReward::CodeContrastive { decoys, .. }
             | GenerationReward::DraftedCode { decoys, .. } = self.reward
+                && (task.decoys.len() != decoys || task.decoys.iter().any(Vec::is_empty))
             {
-                if task.decoys.len() != decoys || task.decoys.iter().any(Vec::is_empty) {
-                    return Err(
-                        "code_contrastive task requires the configured nonempty decoys".into(),
-                    );
-                }
+                return Err("code_contrastive task requires the configured nonempty decoys".into());
             }
         }
         if let GenerationReward::CodeObjectives { critical_window } = &self.reward
@@ -542,10 +535,9 @@ impl GenerationConfig {
             timeout_ms,
             ..
         } = &self.reward
+            && (program.as_os_str().is_empty() || *timeout_ms == 0)
         {
-            if program.as_os_str().is_empty() || *timeout_ms == 0 {
-                return Err("reward command requires a program and positive timeout_ms".into());
-            }
+            return Err("reward command requires a program and positive timeout_ms".into());
         }
         if let GenerationReward::FrozenQwen {
             checkpoint,
@@ -554,24 +546,22 @@ impl GenerationConfig {
             timeout_ms,
             ..
         } = &self.reward
-        {
-            if checkpoint.as_os_str().is_empty()
+            && (checkpoint.as_os_str().is_empty()
                 || tokenizer_program.as_os_str().is_empty()
                 || *max_tokens < 2
                 || *max_tokens > 32768
-                || *timeout_ms == 0
-            {
-                return Err(
-                    "frozen_qwen requires checkpoint, tokenizer_program, max_tokens in 2..32768, \
-                     and positive timeout_ms"
-                        .into(),
-                );
-            }
+                || *timeout_ms == 0)
+        {
+            return Err(
+                "frozen_qwen requires checkpoint, tokenizer_program, max_tokens in 2..32768, \
+                 and positive timeout_ms"
+                    .into(),
+            );
         }
         Ok(())
     }
 
-    pub fn resolve(&mut self, parent: &std::path::Path) -> Result<(), String> {
+    pub fn resolve(mut self, parent: &std::path::Path) -> Result<Self, String> {
         if let GenerationReward::CodeExecution {
             environment,
             interpreter,
@@ -632,7 +622,7 @@ impl GenerationConfig {
                 .canonicalize()
                 .map_err(|error| error.to_string())?;
         }
-        Ok(())
+        Ok(self)
     }
 }
 

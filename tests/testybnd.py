@@ -3,8 +3,8 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
+from baux.config import ENNSurrogate
 from baux.enn.enn_params import ENNParams
-from baux.turbo.config import ENNSurrogate
 from enn_helpers import enn_rows
 
 

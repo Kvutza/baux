@@ -40,7 +40,7 @@ impl<'a> Session<'a> {
         let initial = CandidateWeights::initialized(
             &runtime,
             run.model_seed(),
-            ModelInitialization::PisaMhc4,
+            ModelInitialization::Mhc4,
             architecture,
         )?;
         let trainer = train::Trainer::new(&runtime, &initial, CONTEXT)?;

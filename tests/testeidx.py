@@ -8,7 +8,7 @@ from baux.enn.enn_hash import (
     normal_philox,
 )
 from baux.enn.enn_params import ENNParams, PosteriorFlags
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.surrogate import NeighborIndex
 
 
 def _enn(train_x, *, scale_x=False, index_driver=NeighborIndex.FLAT, train_y=None):

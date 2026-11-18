@@ -166,6 +166,19 @@ def _telldecision(search, proposals, paired: dict) -> tuple[object, float, float
     return search, decision_seconds, sync_seconds, accepted
 
 
+def _logevent(step: int, event: dict, report: dict, events) -> float:
+    logging_started = time.perf_counter()
+    events.write(json.dumps(event, sort_keys=True) + "\n")
+    events.flush()
+    report["events"].append(event)
+    click.echo(
+        f"round={step + 1} accepted={str(event['accepted']).lower()} "
+        f"loss={event['candidate_loss']:.7f} "
+        f"objective_evaluations={report['objective_evaluations']}"
+    )
+    return time.perf_counter() - logging_started
+
+
 def _bostep(
     step: int,
     state: dict,
@@ -216,16 +229,7 @@ def _bostep(
         "objective_evaluations": report["objective_evaluations"],
         **paired,
     }
-    logging_started = time.perf_counter()
-    events.write(json.dumps(event, sort_keys=True) + "\n")
-    events.flush()
-    report["events"].append(event)
-    click.echo(
-        f"round={step + 1} accepted={str(accepted).lower()} "
-        f"loss={paired['candidate_loss']:.7f} "
-        f"objective_evaluations={report['objective_evaluations']}"
-    )
-    logging_seconds = time.perf_counter() - logging_started
+    logging_seconds = _logevent(step, event, report, events)
     round_seconds = time.perf_counter() - round_started
     return {
         "step": step,

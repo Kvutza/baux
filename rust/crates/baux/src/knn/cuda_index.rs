@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use ndarray::{Array2, Array3, ArrayView1, ArrayView2};
 
-use super::{CudaParam, KnnBatch, KnnPosterior, KnnProfile, flatten_f32, pad_k};
+use super::driver::{CudaParam, KnnBatch, KnnPosterior, KnnProfile};
+use super::exact_backend::{flatten_f32, pad_k};
 use crate::draw::DrawInternals;
 use crate::error::IndexError;
 

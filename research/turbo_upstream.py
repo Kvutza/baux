@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Verify TuRBO trust-region length adaptation from published paper equations (arXiv:1910.01739).
+"""Verify TuRBO trust-region length adaptation equations (arXiv:1910.01739).
 
 Clean-room mathematical reference implementation of the trust-region halving/doubling
-and restart rules defined in Section 2 of Eriksson et al. (NeurIPS 2019) and MIT-licensed
+and restart rules in Section 2 of Eriksson et al. (NeurIPS 2019) and MIT-licensed
 BoTorch (`pytorch/botorch`) / `yubo-research/enn`.
 
 Academic & Open-Source Attribution:
@@ -26,7 +26,7 @@ ENN_REVISION = "f8f6a5dada9e85d1a196b7281be4b1b070e0a3ef"
 
 
 class PaperTurbo1:
-    """Clean-room implementation of TuRBO-1 length adaptation (Eriksson et al., 2019, Sec. 2)."""
+    """Clean-room TuRBO-1 length adaptation (Eriksson et al., 2019, Sec. 2)."""
 
     def __init__(self, dim: int, batch_size: int = 1):
         self.dim = dim
@@ -58,7 +58,7 @@ class PaperTurbo1:
 
 
 class PaperTurboM:
-    """Clean-room implementation of TuRBO-M per-region length adaptation (Eriksson et al., 2019, Sec. 2)."""
+    """Clean-room TuRBO-M per-region adaptation (Eriksson et al., 2019, Sec. 2)."""
 
     def __init__(self, dim: int, n_trust_regions: int, batch_size: int = 1):
         self.dim = dim

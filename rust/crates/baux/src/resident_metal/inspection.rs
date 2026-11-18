@@ -47,9 +47,6 @@ impl SearchState {
     pub fn base_buffer(&self) -> Buffer {
         (*self.base).clone()
     }
-    pub fn best_buffer(&self) -> Buffer {
-        self.base_buffer()
-    }
 
     /// Selected BF16 row.
     pub fn proposal_buffer(&self) -> Result<Buffer, String> {
@@ -115,13 +112,13 @@ impl SearchState {
     /// sixth row. The binding must invalidate this snapshot before ask.
     pub fn snapshot(&self) -> Result<Buffer, String> {
         self.check_idle()?;
-        self.copy(&*self.base, &*self.proposal)?;
+        self.copy(&self.base, &self.proposal)?;
         Ok((*self.proposal).clone())
     }
 
     pub fn read_best(&self) -> Result<Vec<u16>, String> {
         self.check_healthy()?;
-        Ok(read(&*self.base, self.dimensions))
+        Ok(read(&self.base, self.dimensions))
     }
 
     pub fn len(&self) -> usize {
@@ -154,27 +151,7 @@ impl SearchState {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct MetalMemoryInfo {
-    pub name: String,
-    pub has_unified_memory: bool,
-    pub recommended_max_working_set_size: u64,
-    pub current_allocated_size: u64,
-    pub max_buffer_length: u64,
-}
-
-pub fn memory_info() -> Result<MetalMemoryInfo, String> {
-    autoreleasepool(|| {
-        let runtime = Runtime::shared()?;
-        Ok(MetalMemoryInfo {
-            name: runtime.device.name().to_owned(),
-            has_unified_memory: runtime.device.has_unified_memory(),
-            recommended_max_working_set_size: runtime.device.recommended_max_working_set_size(),
-            current_allocated_size: runtime.device.current_allocated_size(),
-            max_buffer_length: runtime.device.max_buffer_length(),
-        })
-    })
-}
+pub use crate::apple_gpu::{MetalMemoryInfo, memory_info};
 
 pub fn upload(weights: &[u16]) -> Result<Buffer, String> {
     autoreleasepool(|| {

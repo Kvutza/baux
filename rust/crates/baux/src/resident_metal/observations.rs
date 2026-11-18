@@ -102,9 +102,11 @@ impl SearchState {
                 false,
             )?;
             if self.history == self.initial_observations && !self.has_morbo() {
-                self.trust.restart();
+                self.trust = self
+                    .trust
+                    .restart()
+                    .seed_baseline(f64::from(self.best), self.history);
                 self.trust_observations = self.history;
-                self.trust.seed_baseline(f64::from(self.best), self.history);
                 self.length = self.trust.length();
             }
             Ok((
@@ -359,9 +361,9 @@ impl SearchState {
     /// # Improvement and Threshold Calculation
     ///
     /// For scalar control:
-    /// 1. **Control Improvement**: $$\text{control\_improvement} = \text{value}
-    ///    - \text{round.incumbent\_mean}$$ represents the scalar gain over the
-    ///    predicted incumbent baseline in nats/token.
+    /// 1. **Control Improvement**: The difference $$\text{control\_improvement}
+    ///    = \text{value} - \text{round.incumbent\_mean}$$ represents the scalar
+    ///    gain over the predicted incumbent baseline in nats/token.
     /// 2. **Control Threshold**: `control_threshold = 0.0` (standard
     ///    zero-margin TuRBO acceptance).
     /// 3. **Acceptance Rule**: The proposal is accepted if

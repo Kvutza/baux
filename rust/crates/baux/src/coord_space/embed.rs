@@ -3,7 +3,15 @@ use baux::semantics::categorical::{
     rademacher, simplex_decode, simplex_encode, snap_code,
 };
 
-use super::Embedding;
+pub trait Embedding: Send + Sync {
+    type Value;
+    fn latent_dim(&self) -> usize;
+    fn is_tied(&self) -> bool {
+        self.latent_dim() > 1
+    }
+    fn encode(&self, value: &Self::Value, out: &mut [f64]);
+    fn decode(&self, latent: &[f64], weights: Option<&[f64]>) -> Self::Value;
+}
 
 /// Isometric `S^1` periodic circle embedding mapping `[low, high)` into `[0,
 /// 1]^2`.

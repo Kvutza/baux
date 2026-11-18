@@ -10,7 +10,7 @@ use tokenizers::Tokenizer;
 
 pub(super) enum Encoding {
     Bytes,
-    Bpe(Tokenizer),
+    Bpe(Box<Tokenizer>),
 }
 
 impl Encoding {
@@ -26,10 +26,10 @@ impl Encoding {
                 }
                 Ok(Self::Bytes)
             }
-            Some("gemma4_bpe") => Ok(Self::Bpe(super::tokenizer::from_recipe(
+            Some("gemma4_bpe") => Ok(Self::Bpe(Box::new(super::tokenizer::from_recipe(
                 path.ok_or("BPE encoding requires a tokenizer file")?,
                 recipe,
-            )?)),
+            )?))),
             _ => Err("unsupported text encoding".into()),
         }
     }

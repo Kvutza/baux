@@ -1,47 +1,15 @@
 use std::sync::Arc;
 
-use baux::semantics::neighbor::simd::{simd_l2, simd_scaled};
 use baux::semantics::neighbor::{
     DistanceMetric, MetricBound, PoolBound, certify_metric, is_certified, local_scales,
     metric_delta,
 };
-use ndarray::{Array1, Array2, ArrayView1, ArrayView2, Axis};
+use ndarray::ArrayView1;
 
 use super::tie_break::topk_dists;
+pub use crate::distance::{ScaleInfo, distance_matrix, squared_l2};
 use crate::error::ENNError;
 use crate::model::ENN;
-
-pub type ScaleInfo = (Arc<[f64]>, usize, f64, f64);
-
-pub fn squared_l2(
-    x: ArrayView1<f64>,
-    y: ArrayView1<f64>,
-    scale_x: bool,
-    x_scale: ArrayView1<f64>,
-) -> f64 {
-    if let (Some(xs), Some(ys)) = (x.as_slice(), y.as_slice()) {
-        if !scale_x {
-            return simd_l2(xs, ys);
-        }
-        if let Some(ss) = x_scale.as_slice() {
-            return simd_scaled(xs, ys, ss);
-        }
-    }
-    let mut acc = 0.0;
-    if scale_x {
-        for i in 0..x.len() {
-            let sc = x_scale[i];
-            let d = x[i] / sc - y[i] / sc;
-            acc += d * d;
-        }
-    } else {
-        for (&xi, &yi) in x.iter().zip(y.iter()) {
-            let d = xi - yi;
-            acc += d * d;
-        }
-    }
-    acc.max(0.0)
-}
 
 pub(crate) fn row_query(model: &ENN, x_row: ArrayView1<f64>) -> Vec<f64> {
     let n_train = model.num_obs();
@@ -51,28 +19,6 @@ pub(crate) fn row_query(model: &ENN, x_row: ArrayView1<f64>) -> Vec<f64> {
             squared_l2(x_row, t.view(), model.scale_x, model.x_scale.view())
         })
         .collect()
-}
-
-pub(crate) fn distance_matrix(
-    x: &ArrayView2<f64>,
-    y: &ArrayView2<f64>,
-    scale: bool,
-    x_scale: &ArrayView1<f64>,
-) -> Array2<f64> {
-    let (x_s, y_s) = if scale {
-        (
-            x / &x_scale.view().insert_axis(Axis(0)),
-            y / &x_scale.view().insert_axis(Axis(0)),
-        )
-    } else {
-        (x.to_owned(), y.to_owned())
-    };
-    let xx: Array1<f64> = x_s.map_axis(Axis(1), |r| r.dot(&r));
-    let yy: Array1<f64> = y_s.map_axis(Axis(1), |r| r.dot(&r));
-    let xy = x_s.dot(&y_s.t());
-    let d2 = xx.view().insert_axis(Axis(1)).to_owned() + yy.view().insert_axis(Axis(0)).to_owned()
-        - 2.0 * xy;
-    d2.mapv(|v| v.max(0.0))
 }
 
 pub(crate) fn train_scales(
@@ -85,10 +31,10 @@ pub(crate) fn train_scales(
         | DistanceMetric::Hyperbolic { local_k }
         | DistanceMetric::Wasserstein { local_k } => local_k.max(1),
     };
-    if metric == model.dist_metric {
-        if let Some(cached) = model.scale_cache.get() {
-            return Ok(Some(cached.clone()));
-        }
+    if metric == model.dist_metric
+        && let Some(cached) = model.scale_cache.get()
+    {
+        return Ok(Some(cached.clone()));
     }
     let n = model.num_obs();
     let d2 = if let Some(tx) = model.x_opt() {
@@ -218,5 +164,81 @@ mod tests {
         let s3 = super::train_scales(&grown, m).unwrap().unwrap();
         assert!(!Arc::ptr_eq(&s1.0, &s3.0));
         assert_eq!(s3.0.len(), 4);
+    }
+
+    #[test]
+    fn scale_incremental() {
+        let rows = array![
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 2.0, -1.0],
+            [3.0, 1.0, 0.5],
+            [-2.0, 0.5, 2.0],
+            [0.25, 0.1, 1.1]
+        ];
+        let ys = array![[0.0], [1.0], [1.0], [2.0], [3.0], [4.0], [5.0]];
+        for metric in [
+            DistanceMetric::Conformal { local_k: 2 },
+            DistanceMetric::Hyperbolic { local_k: 3 },
+            DistanceMetric::Wasserstein { local_k: 2 },
+        ] {
+            for scale_x in [false, true] {
+                let batch = ENN::new(rows.clone(), ys.clone(), None, scale_x, IndexDriver::Exact)
+                    .unwrap()
+                    .with_geometry(metric);
+                let mut inc = ENN::new(
+                    rows.slice(ndarray::s![0..2, ..]).to_owned(),
+                    ys.slice(ndarray::s![0..2, ..]).to_owned(),
+                    None,
+                    scale_x,
+                    IndexDriver::Exact,
+                )
+                .unwrap()
+                .with_geometry(metric);
+                for r in 2..rows.nrows() {
+                    inc = inc
+                        .append_cow(
+                            &rows.slice(ndarray::s![r..r + 1, ..]),
+                            &ys.slice(ndarray::s![r..r + 1, ..]),
+                            None,
+                        )
+                        .unwrap();
+                }
+                let sb = super::train_scales(&batch, metric).unwrap().unwrap();
+                let si = super::train_scales(&inc, metric).unwrap().unwrap();
+                assert_eq!(sb.0.len(), si.0.len());
+                for (a, b) in sb.0.iter().zip(si.0.iter()) {
+                    assert!(
+                        (a - b).abs() <= 1e-12,
+                        "mismatch {a} vs {b} for {metric:?} scale_x={scale_x}"
+                    );
+                }
+            }
+        }
+        // Verify RadiiTable f32 incremental extension matches full rebuild.
+        let pts: Vec<f32> = vec![0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 2.0, 3.0, 1.0, -2.0, 0.5];
+        let w = [1.0_f32, 2.5_f32];
+        let n = pts.len() / 2;
+        let full = baux::semantics::neighbor::RadiiTable::build(n, 3, |i, j| {
+            baux::semantics::neighbor::ard_dist::<f32>(
+                &pts[i * 2..(i + 1) * 2],
+                &pts[j * 2..(j + 1) * 2],
+                &w,
+            )
+        });
+        let mut inc = baux::semantics::neighbor::RadiiTable::empty(3);
+        for step in 0..n {
+            let cur = step + 1;
+            inc = inc.extend(1, |i, j| {
+                debug_assert!(i < cur && j < cur);
+                baux::semantics::neighbor::ard_dist::<f32>(
+                    &pts[i * 2..(i + 1) * 2],
+                    &pts[j * 2..(j + 1) * 2],
+                    &w,
+                )
+            });
+        }
+        assert_eq!(full.radii(), inc.radii());
     }
 }

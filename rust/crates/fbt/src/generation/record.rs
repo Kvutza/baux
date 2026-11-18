@@ -80,18 +80,11 @@ fn response_observation(
         ResponseReference::Initial
     } else if context.run.objective_acquisition.is_some() {
         ResponseReference::VectorPolicy
-    } else if evaluation.causal.is_some() {
-        ResponseReference::PairedIncumbent
     } else {
         ResponseReference::SurrogateIncumbent
     };
-    let improvement_variance = evaluation.paired.map_or_else(
-        || {
-            evaluation.causal.map_or_else(
-                || evaluation.variance + decision.incumbent_variance,
-                |causal| causal.variance,
-            )
-        },
+    let improvement_variance = evaluation.paired.map_or(
+        evaluation.variance + decision.incumbent_variance,
         |paired| paired.improvement_variance,
     );
     let coordinates = u64::try_from(context.weights.architecture.parameter_count())
@@ -227,7 +220,7 @@ impl LoopContext<'_> {
             "drafted_tokens": rollouts.iter().filter_map(|r| r.draft.as_ref()).map(|draft| draft.generated_tokens).sum::<usize>(),
             "scored_tokens": if code.tokens == 0 && matches!(self.config.reward, GenerationReward::SequenceKernel) { rollouts.iter().map(|r| r.token_count).sum::<usize>() } else { code.tokens },
             "codelength_bits": (code.tokens != 0).then_some(code.bits),
-            "bits_per_token": (code.tokens != 0).then(|| code.bits / code.tokens as f64),
+            "bits_per_token": (code.tokens != 0).then_some(code.bits / code.tokens as f64),
             "codelength_scope": "complete-reference-continuation-under-true-causal-prefix",
             "evaluated_core_positions": eval_pos,
             "evaluated_tokens": eval_pos,
@@ -417,25 +410,7 @@ pub(super) struct InitialContext<'a> {
     pub(super) evaluator: &'a mut Option<Evaluator>,
     pub(super) tokenizer: Option<&'a ByteDecoder>,
     pub(super) validation_tasks: &'a [GenerationTask],
-    pub(super) causal: Option<&'a CausalScorer>,
-    pub(super) causal_log: Option<&'a mut CausalLog>,
-    pub(super) vector_control: bool,
     pub(super) experiment_start: Instant,
-}
-
-fn initial_causal(
-    scorer: Option<&CausalScorer>,
-    runtime: &Runtime,
-    weights: &CandidateWeights,
-    base: &metal::Buffer,
-    initial: &mut Evaluation,
-    vector_control: bool,
-) -> Result<(), String> {
-    let Some(scorer) = scorer else {
-        return Ok(());
-    };
-    let evidence = scorer.initial(runtime, weights.row(base)?)?;
-    attach_causal(initial, evidence, vector_control)
 }
 
 impl InitialContext<'_> {
@@ -452,12 +427,9 @@ impl InitialContext<'_> {
             evaluator,
             tokenizer,
             validation_tasks,
-            causal,
-            causal_log,
-            vector_control,
             experiment_start,
         } = self;
-        let mut observation = observe_base(
+        let observation = observe_base(
             runtime,
             decoder,
             verifier,
@@ -469,17 +441,6 @@ impl InitialContext<'_> {
             evaluator.as_mut(),
             tokenizer,
         )?;
-        initial_causal(
-            causal,
-            runtime,
-            weights,
-            base,
-            &mut observation,
-            vector_control,
-        )?;
-        if let (Some(scorer), Some(log)) = (causal, causal_log) {
-            log.observe(scorer, runtime, weights.row(base)?, 0)?;
-        }
         display_initial(tokenizer, &observation, &config.reward, output)?;
         let (reference_reward, reward_audit) =
             reference_controls(&observation, config, output, evaluator, tokenizer)?;
@@ -523,8 +484,6 @@ pub(super) struct FinalContext<'a> {
     pub(super) tokenizer: Option<&'a ByteDecoder>,
     pub(super) validation_tasks: &'a [GenerationTask],
     pub(super) evaluator: &'a mut Option<Evaluator>,
-    pub(super) causal: &'a Option<CausalScorer>,
-    pub(super) causal_log: &'a mut Option<CausalLog>,
     pub(super) seeds: GenerationSeeds,
     pub(super) experiment_start: Instant,
 }
@@ -539,21 +498,13 @@ impl FinalContext<'_> {
     ) -> Result<(), String> {
         let final_weights =
             state.finalize_state(self.config.record_tensor_updates, self.output, self.weights)?;
-        if let (Some(scorer), Some(log)) = (self.causal.as_ref(), self.causal_log.as_mut()) {
-            log.observe(
-                scorer,
-                self.runtime,
-                self.weights.row(&final_weights)?,
-                self.run.rounds(),
-            )?;
-        }
         let validation_start = Instant::now();
         let final_validation = validate_final(
             self.runtime,
             self.decoder,
             self.verifier.as_ref(),
             self.weights,
-            &state.search.base_buffer(),
+            &final_weights,
             self.config,
             state.temperature,
             self.seeds.sampling,

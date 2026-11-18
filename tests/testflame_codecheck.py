@@ -127,10 +127,18 @@ def test_workdir(sandbox, tmp_path, operation):
     [
         "import socket\nsocket.socket().connect(('127.0.0.1', 9))",
         "import socket\nsocket.socket().bind(('127.0.0.1', 0))",
-        "import socket\nsocket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b'x', ('127.0.0.1', 9))",
+        (
+            "import socket\n"
+            "socket.socket(socket.AF_INET, socket.SOCK_DGRAM)"
+            ".sendto(b'x', ('127.0.0.1', 9))"
+        ),
         "import os\nos.fork()",
         "import subprocess\nsubprocess.run(['/usr/bin/true'], check=True)",
-        "import os, sys\nos.posix_spawn(sys.executable, [sys.executable, '-I', '-S', '-c', 'pass'], {})",
+        (
+            "import os, sys\n"
+            "os.posix_spawn(sys.executable, "
+            "[sys.executable, '-I', '-S', '-c', 'pass'], {})"
+        ),
         "import os\nos.execv('/usr/bin/true', ['true'])",
     ],
 )

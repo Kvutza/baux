@@ -3,7 +3,7 @@
 
 \p{Resident objects encapsulate acceleration buffers, Metal search state, and multi-region portfolios. The functional interface (such as \code{baux.init}, \code{baux.ask}, and \code{baux.tell}) manipulates immutable \code{OptimizerState} values; these resident objects provide direct handle semantics for high-throughput GPU workflows and native buffers.}
 
-\<section>[id]{baux.Telemetry}[class]{api-entry}[data-symbol]{baux.Telemetry}[data-kind]{class}[data-module]{baux.turbo.optimizer_types}{
+\<section>[id]{baux.Telemetry}[class]{api-entry}[data-symbol]{baux.Telemetry}[data-kind]{class}[data-module]{baux.bo}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.Telemetry}](api-objects.html#baux.Telemetry)}}
   \pre{
 baux.Telemetry(
@@ -32,7 +32,7 @@ assert telem.num_candidates >= 0
 print("telemetry:", telem.dt_fit, telem.dt_sel, telem.num_candidates)
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/turbo/optimizer_types.py}](https://github.com/Kvutza/baux/blob/main/python/baux/turbo/optimizer_types.py#L26)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/bo.py}](https://github.com/Kvutza/baux/blob/main/python/baux/bo.py#L26)}
 }
 
 \<section>[id]{baux.Region}[class]{api-entry}[data-symbol]{baux.Region}[data-kind]{class}{
@@ -82,7 +82,7 @@ class baux.Tensor
   }
   \p{Device-resident multi-backend buffer with DLPack export.}
   \p{Represents contiguous multi-dimensional arrays resident on accelerator backends (CPU, Metal, CUDA). Supports zero-copy DLPack protocol export via \code{__dlpack__()} and \code{__dlpack_device__()} to PyTorch, JAX, or NumPy.}
-  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_posterior.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_posterior.rs#L68)}
+  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_posterior.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_posterior.rs#L69)}
 }
 
 \<section>[id]{baux.Var}[class]{api-entry}[data-symbol]{baux.Var}[data-kind]{class}{

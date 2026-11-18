@@ -100,6 +100,17 @@ fn file_magic(path: &Path) -> Result<bool, String> {
 }
 
 impl CorpusSet {
+    pub fn vocabulary(&self) -> Result<u32, String> {
+        let first = self
+            .parts
+            .first()
+            .ok_or_else(|| "corpus set contains no splits".to_owned())?
+            .data
+            .vocabulary();
+        self.require_vocabulary(first)?;
+        Ok(first)
+    }
+
     pub fn require_vocabulary(&self, vocabulary: u32) -> Result<(), String> {
         if self
             .parts

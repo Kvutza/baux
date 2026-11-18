@@ -1,14 +1,15 @@
 from dataclasses import replace
 
 import pytest
-from baux.turbo.config import RegionalSearchPolicy, RestartCenterPolicy, turbo_zero
-from baux.turbo.config.encode import encode
+from baux.config import RegionalSearchPolicy, RestartCenterPolicy, turbo_zero
+from baux.config.encode import encode
 
 
 def testcenterdefault():
     policy = RegionalSearchPolicy()
     assert policy.restart_center == RestartCenterPolicy()
     encoded = encode(replace(turbo_zero(), trust_region=policy))
+    assert encoded is not None
     assert encoded["region_restart_candidates"] == 1
     assert encoded["region_restart_center_selection"] == "first"
 
@@ -18,6 +19,7 @@ def testcenternondefault():
         restart_center=RestartCenterPolicy(candidates=32, selection="maximin")
     )
     encoded = encode(replace(turbo_zero(), trust_region=policy))
+    assert encoded is not None
     assert encoded["region_restart_candidates"] == 32
     assert encoded["region_restart_center_selection"] == "maximin"
 
@@ -36,9 +38,9 @@ def testcenterinteger(candidates):
 
 def testcenterselection():
     with pytest.raises(ValueError, match="selection"):
-        RestartCenterPolicy(selection="unknown")
+        RestartCenterPolicy(selection="unknown")  # ty: ignore[invalid-argument-type]
 
 
 def testregioncenterrequired():
     with pytest.raises(TypeError, match="RestartCenterPolicy"):
-        RegionalSearchPolicy(restart_center=None)
+        RegionalSearchPolicy(restart_center=None)  # ty: ignore[invalid-argument-type]

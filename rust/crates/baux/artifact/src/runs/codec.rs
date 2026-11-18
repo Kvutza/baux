@@ -1,6 +1,8 @@
 //! New records use CBOR; previously saved JSON remains a read format.
 
-use baux::artifact::json::{self, Value};
+#[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
+use baux::artifact::json;
+use baux::artifact::json::Value;
 use deser::{Deserialize, Serialize};
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
 use std::collections::BTreeMap;

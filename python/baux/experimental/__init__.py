@@ -1,9 +1,9 @@
-"""Experimental native evaluators, multi-region search loops, and resident GPU sessions."""
+"""Experimental native evaluators, multi-region loops, and resident GPU sessions."""
 
 from __future__ import annotations
 
 import sys
-from typing import Any
+from types import ModuleType
 
 from .._lazy import module_attr
 
@@ -25,8 +25,6 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "Portfolio": (".._rust", "Portfolio"),
     "Trial": (".._rust", "Trial"),
     "RegionTrial": (".._rust", "RegionTrial"),
-    "ModelPackage": (".._rust", "ModelPackage"),
-    "NativeKdaModel": (".._rust", "NativeKdaModel"),
     "FlameEvaluator": (".._rust", "FlameEvaluator"),
     "MetalFlameEvaluator": (".._rust", "MetalFlameEvaluator"),
     "MetalQwenEvaluator": (".._rust", "MetalQwenEvaluator"),
@@ -34,7 +32,6 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "BayesOptimizer": (".._rust", "BayesOptimizer"),
     "Telemetry": (".._rust", "Telemetry"),
     "MultiTrustRegion": (".._rust", "MultiTrustRegion"),
-    "BpannHistory": (".._rust", "BpannHistory"),
     "SharingPolicy": (".multi_region", "SharingPolicy"),
     "RegionBatch": (".multi_region", "RegionBatch"),
     "RegionCandidate": (".multi_region", "RegionCandidate"),
@@ -46,26 +43,52 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "select_candidates": (".multi_region", "select_candidates"),
     "multi_region": (".multi_region", "multi_region"),
     "enn_tr": (".._rust", "enn_tr"),
-    "weight_select_ucb": (".._rust", "weight_select_ucb"),
     "dense_apply": (".._rust", "dense_apply"),
     "dense_dist2": (".._rust", "dense_dist2"),
-    "dense_linear": (".._rust", "dense_linear"),
     "DenseLinear": (".._rust", "DenseLinear"),
     "NeighborIndex": ("..index", "NeighborIndex"),
     "Storage": ("..index", "Storage"),
     "ENNSurrogate": ("..surrogate", "ENNSurrogate"),
+    "Transformer": (".train", "Transformer"),
+    "Mhc": (".train", "Mhc"),
+    "Optimizer": (".train", "Optimizer"),
+    "Schedule": (".train", "Schedule"),
+    "State": (".train", "State"),
+    "Pending": (".train", "Pending"),
+    "Metrics": (".train", "Metrics"),
+    "WeightStats": (".train", "WeightStats"),
+    "StepGuard": (".._rust", "StepGuard"),
+    "boep": (".train", "boep"),
+    "muon": (".train", "muon"),
+    "warmup_decay": (".train", "warmup_decay"),
+    "cosine_decay": (".train", "cosine_decay"),
+    "sqrt_decay": (".train", "sqrt_decay"),
+    "init": (".train", "init"),
+    "step": (".train", "step"),
+    "scan": (".train", "scan"),
+    "submit": (".train", "submit"),
+    "loss": (".train", "loss"),
+    "stats": (".train", "stats"),
+    "save": (".train", "save"),
+    "save_all": (".train", "save_all"),
+    "dumps": (".train", "dumps"),
+    "load": (".train", "load"),
+    "load_all": (".train", "load_all"),
+    "checkpoints": (".train", "checkpoints"),
+    "latest_step": (".train", "latest_step"),
+    "rollback": (".train", "rollback"),
+    "digest": (".train", "digest"),
 }
 
-experimental: Any = sys.modules[__name__]
+experimental: ModuleType = sys.modules[__name__]
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     return module_attr(name, globals())
 
 
 __all__: list[str] = [
     "BayesOptimizer",
-    "BpannHistory",
     "CandidateProposal",
     "DenseLinear",
     "Device",
@@ -76,12 +99,14 @@ __all__: list[str] = [
     "Invocation",
     "MetalFlameEvaluator",
     "MetalQwenEvaluator",
+    "Metrics",
+    "Mhc",
     "ModelInvocation",
     "ModelOutput",
-    "ModelPackage",
     "MultiTrustRegion",
-    "NativeKdaModel",
     "NeighborIndex",
+    "Optimizer",
+    "Pending",
     "Portfolio",
     "Posterior",
     "Region",
@@ -92,23 +117,46 @@ __all__: list[str] = [
     "RegionalSearchLoop",
     "ResidentBoSession",
     "ResidentModel",
+    "Schedule",
     "SharingPolicy",
     "Span",
+    "State",
+    "StepGuard",
     "Storage",
     "Telemetry",
     "Tensor",
     "TensorSpec",
+    "Transformer",
     "Trial",
     "Var",
+    "WeightStats",
     "allocate_batches",
+    "boep",
+    "checkpoints",
     "compile",
+    "cosine_decay",
     "dense_apply",
     "dense_dist2",
-    "dense_linear",
+    "digest",
+    "dumps",
     "enn_tr",
     "experimental",
+    "init",
+    "latest_step",
+    "load",
+    "load_all",
+    "loss",
     "make_region",
     "multi_region",
+    "muon",
+    "rollback",
+    "save",
+    "save_all",
+    "scan",
     "select_candidates",
-    "weight_select_ucb",
+    "sqrt_decay",
+    "stats",
+    "step",
+    "submit",
+    "warmup_decay",
 ]

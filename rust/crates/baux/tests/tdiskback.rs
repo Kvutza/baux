@@ -8,10 +8,8 @@ use baux::index::IndexDriver;
 use baux::optimizer::BayesOptimizer;
 use baux::strategy::Strategy;
 use baux::surrogate::ENNSurrogateConfig;
-use baux::{ENNError, InitStrategy};
+use baux::{ENNError, InitStrategy, Prng};
 use ndarray::{Array2, ArrayView2};
-use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
 use std::path::PathBuf;
 use tempfile::TempDir;
 
@@ -55,14 +53,16 @@ fn turbo_config2(storage: EnnStorage, work_dir: Option<PathBuf>) -> OptimizerCon
     cfg
 }
 
-fn synthetic_y(x: &ArrayView2<f64>, rng: &mut StdRng) -> Array2<f64> {
+fn synthetic_y(x: &ArrayView2<f64>, mut rng: Prng) -> (Array2<f64>, Prng) {
     let n = x.nrows();
     let mut y = Array2::zeros((n, 1));
     for i in 0..n {
         let sq = x.row(i).iter().map(|v| v * v).sum::<f64>();
-        y[[i, 0]] = sq + 0.01 * rng.r#gen::<f64>();
+        let (next_rng, u) = rng.next_f64();
+        rng = next_rng;
+        y[[i, 0]] = sq + 0.01 * u;
     }
-    y
+    (y, rng)
 }
 
 fn record_schedule(
@@ -73,25 +73,29 @@ fn record_schedule(
     num_rounds: usize,
 ) -> Result<TellSchedule, ENNError> {
     let bounds = ndarray::array![[0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(seed);
+    let rng = Prng::from_seed(seed);
     let strategy = Strategy::hybrid(InitStrategy::LHD, num_init);
-    let mut opt = BayesOptimizer::new_strategy(bounds, config, strategy, &mut rng)?;
+    let (mut opt, mut rng) = BayesOptimizer::new_strategy(bounds, config, strategy, rng)?;
 
     let mut xs = Vec::new();
     let mut ys = Vec::new();
 
     while opt.init_progress().is_some() {
-        let (next_opt, x) = opt.ask(num_arms, &mut rng)?;
-        let y = synthetic_y(&x.view(), &mut rng);
-        opt = next_opt.tell(&x.view(), &y.view(), None, &mut rng)?;
+        let (next_opt, x, next_rng) = opt.ask(num_arms, rng)?;
+        let (y, next_rng) = synthetic_y(&x.view(), next_rng);
+        let (next_opt, next_rng) = next_opt.tell(&x.view(), &y.view(), None, next_rng)?;
+        opt = next_opt;
+        rng = next_rng;
         xs.push(x);
         ys.push(y);
     }
 
     for _ in 0..num_rounds {
-        let (next_opt, x) = opt.ask(num_arms, &mut rng)?;
-        let y = synthetic_y(&x.view(), &mut rng);
-        opt = next_opt.tell(&x.view(), &y.view(), None, &mut rng)?;
+        let (next_opt, x, next_rng) = opt.ask(num_arms, rng)?;
+        let (y, next_rng) = synthetic_y(&x.view(), next_rng);
+        let (next_opt, next_rng) = next_opt.tell(&x.view(), &y.view(), None, next_rng)?;
+        opt = next_opt;
+        rng = next_rng;
         xs.push(x);
         ys.push(y);
     }
@@ -107,12 +111,14 @@ fn replay_tells(
     ys: &[Array2<f64>],
 ) -> Result<IncumbentReplay, ENNError> {
     let bounds = ndarray::array![[0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(seed);
+    let rng = Prng::from_seed(seed);
     let strategy = Strategy::hybrid(InitStrategy::LHD, num_init);
-    let mut opt = BayesOptimizer::new_strategy(bounds, config, strategy, &mut rng)?;
+    let (mut opt, mut rng) = BayesOptimizer::new_strategy(bounds, config, strategy, rng)?;
 
     for (x, y) in xs.iter().zip(ys.iter()) {
-        opt = opt.tell(&x.view(), &y.view(), None, &mut rng)?;
+        let (next_opt, next_rng) = opt.tell(&x.view(), &y.view(), None, rng)?;
+        opt = next_opt;
+        rng = next_rng;
     }
 
     let obs_count = opt.obs_count();

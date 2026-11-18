@@ -59,7 +59,10 @@ impl BasePolicyManifest {
 
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != POLICY_SCHEMA
-            || (self.model != "fbt-pisa-legacy-v1" && self.model != "fbt-pisa1-legacy-v1")
+            || !matches!(
+                self.model.as_str(),
+                "legacy" | "fbt-pisa-legacy-v1" | "fbt-pisa1-legacy-v1"
+            )
             || self.objective != "causal_next_token"
         {
             return Err("base-policy schema, model, or training objective is unsupported".into());
@@ -108,7 +111,7 @@ fn is_sha256(value: &str) -> bool {
 fn file_sha256(path: &Path) -> Result<String, String> {
     let mut file = File::open(path).map_err(|error| format!("open checkpoint: {error}"))?;
     let mut digest = Sha256::new();
-    let mut buffer = [0u8; 1024 * 1024];
+    let mut buffer = vec![0u8; 1024 * 1024];
     loop {
         let count = file
             .read(&mut buffer)

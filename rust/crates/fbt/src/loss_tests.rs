@@ -60,7 +60,7 @@ impl LossCase {
                 height: TEST_ROWS.div_ceil(128) as u64,
                 depth: 1,
             },
-            thread_group(128),
+            thread_group(256),
         );
         encoder.memory_barrier_with_resources(&[&self.partials]);
     }
@@ -108,6 +108,33 @@ fn reference_loss(row: usize) -> f64 {
 fn vocabulary_loss() -> Result<(), String> {
     autoreleasepool(|| {
         let runtime = Runtime::shared()?;
+        let (_, loss_stats) = baux::autotune::compile_audited(
+            &runtime,
+            include_str!("loss_tensorops.metal"),
+            &[],
+            "fbt_readout_loss_tiles",
+            "fbt_readout_loss_tiles",
+            baux::apple_gpu::PipeSpec::default(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        let (_, prop_stats) = baux::autotune::compile_audited(
+            &runtime,
+            include_str!("loss_tensorops.metal"),
+            &[],
+            "fbt_readout_proposal_tiles",
+            "fbt_readout_proposal_tiles",
+            baux::apple_gpu::PipeSpec::default(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        eprintln!(
+            "READOUT_AUDIT loss_tiles: regs={} smem={}B spill={}B | proposal_tiles: regs={} smem={}B spill={}B",
+            loss_stats.regs,
+            loss_stats.smem,
+            loss_stats.spill_bytes,
+            prop_stats.regs,
+            prop_stats.smem,
+            prop_stats.spill_bytes,
+        );
         let tiles = runtime.metal4_precise(
             include_str!("loss_tensorops.metal"),
             "complete-vocabulary loss",
@@ -179,7 +206,7 @@ fn vocabulary_proposals() -> Result<(), String> {
                 height: TEST_ROWS.div_ceil(128) as u64,
                 depth: 1,
             },
-            thread_group(128),
+            thread_group(256),
         );
         encoder.memory_barrier_with_resources(&[&case.partials]);
         encoder.set_compute_pipeline_state(&reduce);
@@ -255,7 +282,7 @@ fn confident_loss() -> Result<(), String> {
                 height: 1,
                 depth: 1,
             },
-            thread_group(128),
+            thread_group(256),
         );
         encoder.memory_barrier_with_resources(&[&partials_buf]);
         encoder.set_compute_pipeline_state(&reduce);

@@ -53,70 +53,7 @@ pub fn capacity(reads: u32, writes: u32, add_reads: u32, add_writes: u32) -> boo
     add_reads > 32 - reads || add_writes > 32 - writes
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn modes() {
-        for first_write in [false, true] {
-            for second_write in [false, true] {
-                let first = Access {
-                    buffer: 1,
-                    start: 0,
-                    end: 8,
-                    write: first_write,
-                };
-                let second = Access {
-                    buffer: 1,
-                    start: 4,
-                    end: 12,
-                    write: second_write,
-                };
-                assert_eq!(flush(&[first], &[second]), first_write || second_write);
-                assert!(!conflict(
-                    first,
-                    Access {
-                        buffer: 2,
-                        ..second
-                    }
-                ));
-                assert!(!conflict(first, Access { start: 8, ..second }));
-                assert!(!conflict(
-                    first,
-                    Access {
-                        start: 4,
-                        end: 4,
-                        ..second
-                    }
-                ));
-            }
-        }
-    }
-
-    #[test]
-    fn scan() {
-        let read = Access {
-            buffer: 1,
-            start: 0,
-            end: 8,
-            write: false,
-        };
-        let write = Access {
-            write: true,
-            ..read
-        };
-        let other = Access { buffer: 2, ..read };
-        assert!(!flush(&[], &[write]));
-        assert!(!flush(&[write], &[]));
-        assert!(flush(&[other, read], &[other, write]));
-        assert!(flush(&[write], &[read]));
-        assert!(flush(&[write], &[write]));
-        assert!(!flush(&[read, other], &[read, other]));
-        assert!(!capacity(32, 32, 0, 0));
-        assert!(capacity(32, 0, 1, 0));
-        assert!(capacity(0, 32, 0, 1));
-        assert!(capacity(u32::MAX, 0, 0, 0));
-        assert!(capacity(0, 0, u32::MAX, 0));
-    }
-}
+// The former finite `modes`/`scan` tests are instances of the forall
+// characterizations of the extracted functions in Lean `Semantics.Wave`
+// (`conflictMatch`, `flushMatch`, `capacityMatch`), so they are not
+// duplicated here.

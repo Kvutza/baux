@@ -2,87 +2,81 @@
 
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod auto;
-mod exact_backend;
+pub(crate) mod driver;
+pub(crate) mod exact_backend;
 
 #[cfg(any(feature = "usearch", feature = "usearch-native"))]
 mod usearch_backend;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 pub(crate) mod cuda_index;
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
+mod cuda_ops;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 pub(crate) mod metal_index;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod metal_plan;
 
 use ndarray::{Array2, ArrayView2};
-#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-use ndarray::{Array3, ArrayView1};
-use std::time::Duration;
 
+use crate::capability::Backend;
+use crate::device::Device;
 use crate::error::IndexError;
 
 #[cfg(all(target_os = "macos", feature = "metal"))]
 pub(crate) use auto::AutoIndex;
-pub(crate) use exact_backend::{ExactBackend, check_rows, flatten_f32, pad_k, unpack_search};
-pub use exact_backend::{IndexDriver, IndexKind, disk_driver};
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
+pub(crate) use driver::{CudaParam, KnnBatch, KnnPosterior};
+pub use driver::{IndexDriver, IndexKind, KnnPlan, KnnProfile, disk_driver};
+pub(crate) use exact_backend::ExactBackend;
+#[cfg(any(
+    all(target_os = "macos", feature = "metal"),
+    all(target_os = "linux", target_arch = "x86_64", feature = "cuda"),
+    target_arch = "wasm32",
+    test
+))]
+pub(crate) use exact_backend::flatten_f32;
 
 pub type IndexPlan = KnnPlan;
 pub type IndexProfile = KnnProfile;
 
-/// KNN execution diagram used by the experimental parity surface.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum KnnPlan {
-    /// Validate equivalent diagrams and retain the fastest measured plan.
-    Measured,
-    /// Materialize tile distances before selecting local neighbors.
-    Split,
-    /// Fuse tile distance and local top-k computation.
-    Fused,
-    /// Batch fused tile scans and reduce their neighbor lists as a tree.
-    Tree,
-    /// Use shared query tiles inside the fused tree scan.
-    Tiled,
-    /// Cooperatively reduce dimensions before tree top-k selection.
-    Simd,
-    /// Tile the Gram identity across query and row blocks before tree
-    /// selection.
-    Gram,
-    /// Fuse general tile top-k and pairwise-reduce lists through `k=2048`.
-    Wide,
+impl Backend {
+    /// Exercise the native neighbor implementation. This can initialize a GPU
+    /// runtime and compile kernels, so capability inspection does not call it
+    /// unless the caller explicitly requests a runtime probe.
+    pub fn probe(self) -> Result<(), String> {
+        if !self.compiled() {
+            return Err(format!(
+                "{} backend was not compiled into this library",
+                self.name()
+            ));
+        }
+        let driver = match self {
+            Self::Cpu => IndexDriver::Exact,
+            Self::Cuda => IndexDriver::Cuda,
+            Self::Metal => IndexDriver::Metal,
+            Self::OpenCl => IndexDriver::OpenCl,
+            Self::WebGpu => IndexDriver::WebGpu,
+        };
+        let rows = ndarray::array![[0.0]];
+        let index = KnnIndex::new(&rows.view(), driver).map_err(|error| error.to_string())?;
+        let (distance, indices) = index
+            .search(&rows.view(), 1)
+            .map_err(|error| error.to_string())?;
+        if distance[[0, 0]] != 0.0 || indices[[0, 0]] != 0 {
+            return Err(format!(
+                "{} neighbor probe returned an incorrect result",
+                self.name()
+            ));
+        }
+        Ok(())
+    }
 }
 
-/// Device-stage timing summary for the latest accelerated KNN search.
-#[derive(Clone, Debug)]
-pub struct KnnProfile {
-    pub rows: usize,
-    pub queries: usize,
-    pub dims: usize,
-    pub k: usize,
-    pub plan: &'static str,
-    pub gpu: Duration,
-    pub scan: Duration,
-    pub select: Duration,
-    pub reduce: Duration,
-}
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-pub(crate) type KnnPosterior = (
-    Array2<f64>,
-    Array2<f64>,
-    Array2<f64>,
-    Array2<f64>,
-    Array2<i64>,
-);
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-pub(crate) type KnnBatch = (Array3<f64>, Array3<f64>, Array3<f64>, Array3<f64>);
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CudaParam {
-    pub used_k: usize,
-    pub epistemic_scale: f64,
-    pub aleatoric_scale: f64,
+impl Device {
+    pub fn probe(self) -> Result<(), String> {
+        self.backend().probe()
+    }
 }
 
 /// Unstable low-level KNN surface for accelerator parity and performance work.
@@ -111,6 +105,11 @@ impl KnnIndex {
     /// Returns the number of indexed rows.
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+
+    /// Returns `true` when the index holds no rows.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// Finds the `k` exact nearest neighbors for each query row.
@@ -178,6 +177,7 @@ impl KnnBackend {
     pub(crate) fn with_log(self, rows: crate::scratch::ImLog) -> Self {
         match self {
             Self::Exact(inner) => Self::Exact(inner.with_log(rows)),
+            #[allow(unreachable_patterns)]
             other => other,
         }
     }
@@ -191,6 +191,7 @@ impl KnnBackend {
     ) -> Result<(Array2<f64>, Array2<i64>), IndexError> {
         match self {
             Self::Exact(inner) => inner.search_scaled(queries, x_scale, k_eff, search_k),
+            #[allow(unreachable_patterns)]
             _ => Err(IndexError::InvalidParameter(
                 "unscaled search requires ExactBackend".to_string(),
             )),
@@ -231,7 +232,7 @@ impl KnnBackend {
             IndexDriver::USearch => {
                 #[cfg(any(feature = "usearch", feature = "usearch-native"))]
                 {
-                    return Ok(Self::USearch(USearchBackend::new(num_dim, train_scaled)?));
+                    Ok(Self::USearch(USearchBackend::new(num_dim, train_scaled)?))
                 }
                 #[cfg(not(any(feature = "usearch", feature = "usearch-native")))]
                 {
@@ -245,11 +246,11 @@ impl KnnBackend {
             IndexDriver::Metal => {
                 #[cfg(all(target_os = "macos", feature = "metal"))]
                 {
-                    return Ok(Self::Metal(MetalIndex::new_plan(
+                    Ok(Self::Metal(MetalIndex::new_plan(
                         num_dim,
                         train_scaled,
                         plan,
-                    )?));
+                    )?))
                 }
                 #[cfg(not(all(target_os = "macos", feature = "metal")))]
                 {
@@ -265,10 +266,10 @@ impl KnnBackend {
             IndexDriver::WebGpu => {
                 #[cfg(target_arch = "wasm32")]
                 {
-                    return Ok(Self::WebGpu(Arc::new(Mutex::new(WebGpuIndex::new(
+                    Ok(Self::WebGpu(Arc::new(Mutex::new(WebGpuIndex::new(
                         num_dim,
                         train_scaled,
-                    )?))));
+                    )?))))
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -279,35 +280,42 @@ impl KnnBackend {
                 }
             }
             IndexDriver::Cuda | IndexDriver::Cuvs | IndexDriver::CuvsCagra => {
-                #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-                {
-                    let index = match driver {
-                        IndexDriver::Cuda => CudaIndex::new(num_dim, train_scaled)?,
-                        IndexDriver::Cuvs => CudaIndex::new_mode(
-                            num_dim,
-                            train_scaled,
-                            baux_cuda::CudaKnnMode::CuvsBruteForce,
-                        )?,
-                        IndexDriver::CuvsCagra => CudaIndex::new_mode(
-                            num_dim,
-                            train_scaled,
-                            baux_cuda::CudaKnnMode::CuvsCagra,
-                        )?,
-                        _ => unreachable!(),
-                    };
-                    return Ok(Self::Cuda(index));
-                }
-                #[cfg(not(all(target_os = "linux", target_arch = "x86_64", feature = "cuda")))]
-                {
-                    Err(IndexError::InvalidParameter(
-                        "CUDA/cuVS index is unavailable; build on Linux x86_64 with the cuda feature"
-                            .to_string(),
-                    ))
-                }
+                Self::new_cuda(num_dim, driver, train_scaled)
             }
             IndexDriver::BpAnnDisk => Err(IndexError::InvalidParameter(
                 "IndexDriver::BpAnnDisk is disk-only; use DiskBpannEnnBackend".to_string(),
             )),
+        }
+    }
+
+    fn new_cuda(
+        num_dim: usize,
+        driver: IndexDriver,
+        train_scaled: &ArrayView2<f64>,
+    ) -> Result<Self, IndexError> {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
+        {
+            let index = match driver {
+                IndexDriver::Cuda => CudaIndex::new(num_dim, train_scaled)?,
+                IndexDriver::Cuvs => CudaIndex::new_mode(
+                    num_dim,
+                    train_scaled,
+                    baux_cuda::CudaKnnMode::CuvsBruteForce,
+                )?,
+                IndexDriver::CuvsCagra => {
+                    CudaIndex::new_mode(num_dim, train_scaled, baux_cuda::CudaKnnMode::CuvsCagra)?
+                }
+                _ => unreachable!(),
+            };
+            Ok(Self::Cuda(index))
+        }
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64", feature = "cuda")))]
+        {
+            let _ = (num_dim, driver, train_scaled);
+            Err(IndexError::InvalidParameter(
+                "CUDA/cuVS index is unavailable; build on Linux x86_64 with the cuda feature"
+                    .to_string(),
+            ))
         }
     }
 
@@ -451,210 +459,6 @@ impl KnnBackend {
                 })?
                 .search(queries_scaled, k_eff, search_k),
         }
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn cuda_posterior(
-        &self,
-        queries: &ArrayView2<f64>,
-        outcomes: &ArrayView2<f64>,
-        scales: &ArrayView1<f64>,
-        input_k: usize,
-        used_k: usize,
-        skip: usize,
-        epistemic_scale: f64,
-        aleatoric_scale: f64,
-    ) -> Result<KnnPosterior, IndexError> {
-        let Self::Cuda(inner) = self else {
-            return Err(IndexError::InvalidParameter(
-                "CUDA posterior requires IndexDriver::Cuda".to_string(),
-            ));
-        };
-        inner.posterior(
-            queries,
-            outcomes,
-            scales,
-            input_k,
-            used_k,
-            skip,
-            epistemic_scale,
-            aleatoric_scale,
-        )
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn cuda_weighted(
-        &self,
-        queries: &ArrayView2<f64>,
-        outcomes: &ArrayView2<f64>,
-        variances: Option<&ArrayView2<f64>>,
-        scales: &ArrayView1<f64>,
-        input_k: usize,
-        used_k: usize,
-        skip: usize,
-        epistemic_scale: f64,
-        aleatoric_scale: f64,
-        observation_noise: bool,
-    ) -> Result<crate::draw::DrawInternals, IndexError> {
-        let Self::Cuda(inner) = self else {
-            return Err(IndexError::InvalidParameter(
-                "CUDA weighted posterior requires IndexDriver::Cuda".to_string(),
-            ));
-        };
-        inner.weighted(
-            queries,
-            outcomes,
-            variances,
-            scales,
-            input_k,
-            used_k,
-            skip,
-            epistemic_scale,
-            aleatoric_scale,
-            observation_noise,
-        )
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn cuda_batch(
-        &self,
-        queries: &ArrayView2<f64>,
-        outcomes: &ArrayView2<f64>,
-        variances: Option<&ArrayView2<f64>>,
-        scales: &ArrayView1<f64>,
-        input_k: usize,
-        skip: usize,
-        values: &[CudaParam],
-        observation_noise: bool,
-    ) -> Result<KnnBatch, IndexError> {
-        let Self::Cuda(inner) = self else {
-            return Err(IndexError::InvalidParameter(
-                "CUDA batch posterior requires IndexDriver::Cuda".to_string(),
-            ));
-        };
-        inner.batch(
-            queries,
-            outcomes,
-            variances,
-            scales,
-            input_k,
-            skip,
-            values,
-            observation_noise,
-        )
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn cuda_draws(
-        &self,
-        queries: &ArrayView2<f64>,
-        outcomes: &ArrayView2<f64>,
-        variances: Option<&ArrayView2<f64>>,
-        scales: &ArrayView1<f64>,
-        input_k: usize,
-        used_k: usize,
-        skip: usize,
-        epistemic_scale: f64,
-        aleatoric_scale: f64,
-        observation_noise: bool,
-        seeds: &[i64],
-    ) -> Result<(Array3<f64>, Vec<Vec<usize>>), IndexError> {
-        let Self::Cuda(inner) = self else {
-            return Err(IndexError::InvalidParameter(
-                "CUDA draws require IndexDriver::Cuda".to_string(),
-            ));
-        };
-        inner.draws(
-            queries,
-            outcomes,
-            variances,
-            scales,
-            input_k,
-            used_k,
-            skip,
-            epistemic_scale,
-            aleatoric_scale,
-            observation_noise,
-            seeds,
-        )
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn cuda_conditional(
-        &self,
-        queries: &ArrayView2<f64>,
-        extra_rows: &ArrayView2<f64>,
-        outcomes: &ArrayView2<f64>,
-        variances: Option<&ArrayView2<f64>>,
-        scales: &ArrayView1<f64>,
-        input_k: usize,
-        used_k: usize,
-        skip: usize,
-        epistemic_scale: f64,
-        aleatoric_scale: f64,
-        observation_noise: bool,
-    ) -> Result<crate::draw::DrawInternals, IndexError> {
-        let Self::Cuda(inner) = self else {
-            return Err(IndexError::InvalidParameter(
-                "CUDA conditional posterior requires IndexDriver::Cuda".to_string(),
-            ));
-        };
-        inner.conditional(
-            queries,
-            extra_rows,
-            outcomes,
-            variances,
-            scales,
-            input_k,
-            used_k,
-            skip,
-            epistemic_scale,
-            aleatoric_scale,
-            observation_noise,
-        )
-    }
-
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn condition_draws(
-        &self,
-        queries: &ArrayView2<f64>,
-        extra_rows: &ArrayView2<f64>,
-        outcomes: &ArrayView2<f64>,
-        variances: Option<&ArrayView2<f64>>,
-        scales: &ArrayView1<f64>,
-        input_k: usize,
-        used_k: usize,
-        skip: usize,
-        epistemic_scale: f64,
-        aleatoric_scale: f64,
-        observation_noise: bool,
-        seeds: &[i64],
-    ) -> Result<(Array3<f64>, Vec<Vec<usize>>), IndexError> {
-        let Self::Cuda(inner) = self else {
-            return Err(IndexError::InvalidParameter(
-                "CUDA conditional draws require IndexDriver::Cuda".to_string(),
-            ));
-        };
-        inner.conditional_draws(
-            queries,
-            extra_rows,
-            outcomes,
-            variances,
-            scales,
-            input_k,
-            used_k,
-            skip,
-            epistemic_scale,
-            aleatoric_scale,
-            observation_noise,
-            seeds,
-        )
     }
 }
 

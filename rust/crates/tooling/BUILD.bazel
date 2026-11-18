@@ -9,7 +9,8 @@ exports_files(["Cargo.toml"])
 
 rust_library(
     name = "tooling",
-    srcs = glob(["src/**/*.rs"], exclude = ["src/bin/**"]),
+    srcs = glob(["src/**/*.rs"], exclude = ["src/bin/**", "src/**/templates/**"]),
+    compile_data = glob(["src/**/templates/*.rs"]),
     aliases = aliases(),
     crate_name = "baux_tooling",
     crate_root = "src/lib.rs",

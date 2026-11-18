@@ -5,9 +5,13 @@ import pytest
 from baux.experimental import TensorSpec, compile
 
 
-@pytest.mark.parametrize("backend", ["tvm", "xla"])
 @pytest.mark.parametrize(
-    "kind,element,bits", [("float32", "f32", 32), ("float64", "f64", 64)]
+    ("backend", "kind", "element", "bits"),
+    [
+        (backend, kind, element, bits)
+        for backend in ("tvm", "xla")
+        for kind, element, bits in (("float32", "f32", 32), ("float64", "f64", 64))
+    ],
 )
 def test_order(backend, kind, element, bits):
     unsigned = np.dtype(f"uint{bits}")
@@ -30,12 +34,18 @@ def test_order(backend, kind, element, bits):
     boolean = "tensor<9x9xi1>"
     directions = ["EQ", "NE", "LT", "LE", "GT", "GE"]
     statements = "\n".join(
-        f'%r{i} = "stablehlo.compare"(%a, %b) {{comparison_direction = #stablehlo<comparison_direction {direction}>, compare_type = #stablehlo<comparison_type TOTALORDER>}} : ({tensor}, {tensor}) -> {boolean}'
+        f'%r{i} = "stablehlo.compare"(%a, %b) '
+        f"{{comparison_direction = #stablehlo<comparison_direction {direction}>, "
+        f"compare_type = #stablehlo<comparison_type TOTALORDER>}} "
+        f": ({tensor}, {tensor}) -> {boolean}"
         for i, direction in enumerate(directions)
     )
     returns = ", ".join(f"%r{i}" for i in range(6))
     outputs = ", ".join([boolean] * 6)
-    source = f"module {{ func.func @main(%a: {tensor}, %b: {tensor}) -> ({outputs}) {{ {statements} return {returns} : {outputs} }} }}"
+    source = (
+        f"module {{ func.func @main(%a: {tensor}, %b: {tensor}) -> ({outputs}) "
+        f"{{ {statements} return {returns} : {outputs} }} }}"
+    )
     executable = compile(
         source,
         (TensorSpec((9, 9), kind),) * 2,

@@ -14,8 +14,3 @@ pub const fn to_unit(value: f64, lower: f64, upper: f64) -> f64 {
         0.5
     }
 }
-
-#[inline(always)]
-pub const fn clamp_unit(value: f64) -> f64 {
-    value.clamp(0.0, 1.0)
-}

@@ -1,5 +1,6 @@
 load(":suite.bzl", "test_suite")
-load("//admin/buck2:python.bzl", "PYTHON_COMPILER_ENVIRONMENT", "PYTHON_ENVIRONMENT")
+load("//admin/buck2:python.bzl", "test_python")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_test")
 
 _COMPILER_RESOURCES = [
     "//admin/buck2/iree:build[library]",
@@ -27,28 +28,37 @@ _COMPILER_ENV = {
     "BAUX_PJRT_LIBRARY": "$(location //admin/buck2/pjrt:build[library])",
 }
 
-sh_test(
-    name = "compiler-python",
-    test = "compiler.sh",
-    args = ["-k", read_config("baux", "compiler_filter", ""), "-o", "faulthandler_timeout=30"],
-    resources = ["//:compiler-source", "//:wheel-macos-arm64"] + _COMPILER_RESOURCES,
-    env = {
-        "BAUX_TEST_PYTHON": ".pixi/envs/" + PYTHON_COMPILER_ENVIRONMENT + "/bin/python",
-        "BAUX_TEST_WHEEL": "$(location //:wheel-macos-arm64)",
-    } | _COMPILER_ENV,
-    target_compatible_with = ["prelude//os/constraints:macos"],
-)
+[
+    sh_test(
+        name = compiler_name,
+        test = "compiler.sh",
+        args = ["-k", read_config("baux", "compiler_filter", ""), "-o", "faulthandler_timeout=" + timeout_s],
+        labels = compiler_labels,
+        resources = ["//:compiler-source", "//:python-site"] + _COMPILER_RESOURCES,
+        env = {
+            "BAUX_TEST_SUITE": suite_key,
+            "BAUX_TEST_PYTHON": test_python(),
+            "BAUX_TEST_SITE": "$(location //:python-site)",
+        } | _COMPILER_ENV,
+        target_compatible_with = ["prelude//os/constraints:macos"],
+    )
+    for compiler_name, suite_key, timeout_s, compiler_labels in [
+        ("compiler-python", "compiler", "30", []),
+        ("compiler-fbt", "compiler-fbt", "60", ["slow"]),
+        ("compiler-model", "compiler-model", "90", ["slow"]),
+    ]
+]
 
 sh_test(
     name = "fbt-research",
     test = "compiler.sh",
     args = ["-s", "-k", read_config("baux", "fbt_filter", "")],
     labels = ["research"],
-    resources = ["//:compiler-source", "//:wheel-macos-arm64"] + _COMPILER_RESOURCES,
+    resources = ["//:compiler-source", "//:python-site"] + _COMPILER_RESOURCES,
     env = {
         "BAUX_TEST_SUITE": "fbt",
-        "BAUX_TEST_PYTHON": ".pixi/envs/" + PYTHON_COMPILER_ENVIRONMENT + "/bin/python",
-        "BAUX_TEST_WHEEL": "$(location //:wheel-macos-arm64)",
+        "BAUX_TEST_PYTHON": test_python(),
+        "BAUX_TEST_SITE": "$(location //:python-site)",
     } | _COMPILER_ENV,
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
@@ -58,43 +68,67 @@ sh_test(
     test = "native.sh",
     resources = ["//:wheel-compiler-macos-arm64", "//admin/buck2/iree:round-source"],
     env = {
-        "BAUX_TEST_PYTHON": ".pixi/envs/" + PYTHON_COMPILER_ENVIRONMENT + "/bin/python",
+        "BAUX_TEST_PYTHON": test_python(),
         "BAUX_TEST_WHEEL": "$(location //:wheel-compiler-macos-arm64)",
         "BAUX_STABLEHLO": "$(location //admin/buck2/iree:round-source)",
     },
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
-sh_test(
-    name = "resident-python",
-    test = "resident.sh",
-    resources = ["//:optimizer-python-source", "//:wheel-macos-arm64"],
-    env = {
-        "BAUX_TEST_PYTHON": ".pixi/envs/" + PYTHON_ENVIRONMENT + "/bin/python",
-        "BAUX_TEST_WHEEL": "$(location //:wheel-macos-arm64)",
-    },
-    target_compatible_with = ["prelude//os/constraints:macos"],
-)
+[
+    sh_test(
+        name = shard_name,
+        test = "resident.sh",
+        labels = shard_labels,
+        resources = [
+            "//admin:pins.json",
+            "//:python-test-support",
+            shard_src,
+            "//:python-site",
+            "//rust/crates/cli:baux",
+        ] + (["//:lean-source", "//:extraction-source"] if shard_name == "python-core" else []),
+        env = {
+            "BAUX_PYTEST_SHARD": shard_key,
+            "BAUX_TEST_PYTHON": test_python(),
+            "BAUX_TEST_SITE": "$(location //:python-site)",
+            "BAUX_RUNNER_EXECUTABLE": "$(location //rust/crates/cli:baux)",
+        },
+    )
+    for shard_name, shard_key, shard_src, shard_labels in [
+        ("python-api", "api", "//:python-api-source", []),
+        ("python-parity", "parity", "//:python-parity-source", []),
+        ("python-interop", "interop", "//:python-interop-source", []),
+        ("python-ops", "ops", "//:python-ops-source", []),
+        ("python-core", "core", "//:python-core-source", []),
+        ("python-flame", "flame", "//:python-flame-source", []),
+        ("python-qwen", "qwen", "//:python-qwen-source", []),
+        ("python-pretrain", "pretrain", "//:python-pretrain-source", []),
+        ("python-tokagym", "tokagym", "//:resident-python-source", ["slow"]),
+        ("python-torax", "torax", "//:resident-python-source", ["slow"]),
+        ("resident-python", "resident", "//:resident-python-source", []),
+    ]
+]
 
-rust_test(
+app_rust_test(
     name = "resident-regions",
     srcs = ["portfolio.rs"],
     crate_root = "portfolio.rs",
     edition = "2024",
     deps = ["//rust/crates/baux:baux", "//admin/buck2/native:openmp-macos"],
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
 sh_test(
     name = "optimizer-python",
     test = "submission.sh",
-    resources = ["//:optimizer-python-source"],
-    env = {"BAUX_TEST_PYTHON": ".pixi/envs/" + PYTHON_ENVIRONMENT + "/bin/python"},
+    resources = ["//:optimizer-python-source", "//:wheel-dev"],
+    env = {
+        "BAUX_TEST_PYTHON": test_python(),
+        "BAUX_TEST_WHEEL": "$(location //:wheel-dev)",
+    },
 )
 
-rust_test(
+app_rust_test(
     name = "optimizer-provenance",
     srcs = ["provenance.rs", "provenance/overlap.rs"],
     crate_root = "provenance.rs",
@@ -102,16 +136,13 @@ rust_test(
     deps = [
         "//rust/crates/baux:baux",
         "//rust:ndarray",
-        "//rust:rand",
     ] + select({
         "//:macos-arm64": ["//admin/buck2/native:openmp-macos"],
         "DEFAULT": [],
     }),
-    rpath = True,
-    runtime_dependency_handling = "symlink",
 )
 
-rust_test(
+app_rust_test(
     name = "metal",
     srcs = ["metal.rs"],
     crate_root = "metal.rs",
@@ -121,12 +152,10 @@ rust_test(
         "//rust/crates/baux:baux",
         "//rust:ndarray",
     ],
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
-rust_test(
+app_rust_test(
     name = "neighbor-index",
     srcs = ["neighbor_index.rs"],
     crate_root = "neighbor_index.rs",
@@ -136,8 +165,6 @@ rust_test(
         ],
         "DEFAULT": [],
     }),
-    rpath = True,
-    runtime_dependency_handling = "symlink",
 )
 
 _TESTS = [
@@ -145,19 +172,31 @@ _TESTS = [
     ":optimizer-provenance",
     ":neighbor-index",
     "//rust/crates/cli:baux-test",
-    "//rust/crates/runner:baux-runner-test",
     "//rust/crates/tooling:tooling-unit",
     "//rust/crates/corpus:corpus-test",
     "//rust/crates/properties:properties-unit",
+    "//rust/crates/baux/semantics:semantics-unit",
+    "//rust/crates/baux/artifact:artifact-unit",
+    "//rust/crates/baux/neighbor-index:neighbor-index-unit",
     "//rust/crates/baux:baux-unit",
     "//rust/crates/baux:baux-tune-test",
     "//rust/crates/baux:integration",
+    ":python-api",
+    ":python-parity",
+    ":python-interop",
+    ":python-ops",
+    ":python-core",
+    ":python-flame",
+    ":python-qwen",
+    ":python-pretrain",
+    ":python-tokagym",
+    ":python-torax",
+    ":resident-python",
 ] + select({
     "//:macos-arm64": [
         "//ocaml:test",
         ":metal",
         ":resident-regions",
-        ":resident-python",
         "//rust/crates/baux:region-metal",
         "//rust/crates/fbt:fbt-unit",
     ],
@@ -170,7 +209,7 @@ test_suite(
     visibility = ["PUBLIC"],
 )
 
-rust_test(
+app_rust_test(
     name = "program",
     srcs = ["program.rs"],
     crate_root = "program.rs",
@@ -181,15 +220,22 @@ rust_test(
         "BAUX_STABLEHLO": "$(location //admin/buck2/iree:round-source)",
         "BAUX_VMFB_CPU": "$(location //admin/buck2/iree:round-cpu)",
         "BAUX_VMFB_METAL": "$(location //admin/buck2/iree:round-metal)",
+        "RUST_TEST_THREADS": "1",
     },
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
 test_suite(
     name = "compiler",
-    tests = [":program", ":compiler-python", ":native-package", "//ocaml:program", "//rust/crates/baux:compute-test"],
+    tests = [
+        ":program",
+        ":compiler-python",
+        ":compiler-fbt",
+        ":compiler-model",
+        ":native-package",
+        "//ocaml:program",
+        "//rust/crates/baux/semantics:compute-test",
+    ],
     visibility = ["PUBLIC"],
 )
 
@@ -207,7 +253,7 @@ sh_test(
     env = {
         "BAUX_WASM_SO": "$(location //:baux-py-wasm)",
         "BAUX_BIN": "$(location //rust/crates/cli:baux)",
-        "BAUX_PY_ENV": PYTHON_ENVIRONMENT,
+        "BAUX_TEST_PYTHON": test_python(),
     },
 )
 
@@ -217,16 +263,15 @@ sh_test(
     labels = ["pages"],
     resources = [
         "//:baux-py-wasm",
-        "//:wheel",
+        "//:wheel-dev",
         "//rust/crates/cli:baux",
         "//admin/ui:sources",
         "//forest:sources",
     ],
     env = {
         "BAUX_BIN": "$(location //rust/crates/cli:baux)",
-        "BAUX_PY_ENV": PYTHON_ENVIRONMENT,
-        "BAUX_TEST_PYTHON": ".pixi/envs/" + PYTHON_ENVIRONMENT + "/bin/python",
-        "BAUX_TEST_WHEEL": "$(location //:wheel)",
+        "BAUX_TEST_PYTHON": test_python(),
+        "BAUX_TEST_WHEEL": "$(location //:wheel-dev)",
         "BAUX_WASM_SO": "$(location //:baux-py-wasm)",
     },
 )

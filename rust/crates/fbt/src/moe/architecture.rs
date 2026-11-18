@@ -75,27 +75,16 @@ const FULL_STACK: [LayerStep; 10] = [
 static SELECTIVE_CORE: std::sync::OnceLock<Vec<LayerStep>> = std::sync::OnceLock::new();
 
 impl ResidualArchitecture {
-    const BY_MODEL: [Self; 8] = [
-        Self::Legacy,
-        Self::Residual1,
-        Self::ProjectedBoundary,
-        Self::Hc4,
-        Self::Mhc4,
-        Self::LoopedMhc4,
-        Self::DiffusionMhc4,
-        Self::HnetMhc4,
-    ];
-
     pub(super) const fn from_model(model: crate::config::ModelArchitecture) -> Self {
         match model {
-            crate::config::ModelArchitecture::FbtPisaLegacyV1 => Self::Legacy,
-            crate::config::ModelArchitecture::PisaResidual1V1 => Self::Residual1,
-            crate::config::ModelArchitecture::FbtPisaProjectedBoundaryV1 => Self::ProjectedBoundary,
-            crate::config::ModelArchitecture::PisaHc4V1 => Self::Hc4,
-            crate::config::ModelArchitecture::PisaMhc4V1 => Self::Mhc4,
-            crate::config::ModelArchitecture::PisaLoopedMhc4V1 => Self::LoopedMhc4,
-            crate::config::ModelArchitecture::PisaDiffusionMhc4V1 => Self::DiffusionMhc4,
-            crate::config::ModelArchitecture::PisaHnetMhc4V1 => Self::HnetMhc4,
+            crate::config::ModelArchitecture::Legacy => Self::Legacy,
+            crate::config::ModelArchitecture::Res1 => Self::Residual1,
+            crate::config::ModelArchitecture::Proj => Self::ProjectedBoundary,
+            crate::config::ModelArchitecture::Hc4 => Self::Hc4,
+            crate::config::ModelArchitecture::Mhc4 => Self::Mhc4,
+            crate::config::ModelArchitecture::Loop => Self::LoopedMhc4,
+            crate::config::ModelArchitecture::Diff => Self::DiffusionMhc4,
+            crate::config::ModelArchitecture::Hnet => Self::HnetMhc4,
         }
     }
 

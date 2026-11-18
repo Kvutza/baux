@@ -1,0 +1,9 @@
+id: in-iter-impl
+language: Rust
+rule:
+  inside:
+    kind: impl_item
+    stopBy: end
+    has:
+      field: trait
+      regex: '\bIterator$'

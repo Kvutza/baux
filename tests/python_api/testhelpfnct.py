@@ -11,13 +11,13 @@ class TestHypervolumeContract:
 
     def test_001(self):
         """hypervolume2d_max must exist and be callable."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         assert callable(hypervolume2d_max)
 
     def test_signaturecontract3(self):
         """Function signature must match contract: (y, ref_point) -> float."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         sig = inspect.signature(hypervolume2d_max)
         params = list(sig.parameters.keys())
@@ -27,7 +27,7 @@ class TestHypervolumeContract:
 
     def test_002(self):
         """Valid 2D input returns non-negative float."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[1.0, 0.5], [0.5, 1.0]])
         ref = np.array([0.0, 0.0])
@@ -37,7 +37,7 @@ class TestHypervolumeContract:
 
     def test_003(self):
         """Empty input array returns 0.0."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([]).reshape(0, 2)
         ref = np.array([0.0, 0.0])
@@ -46,7 +46,7 @@ class TestHypervolumeContract:
 
     def test_004(self):
         """When no points dominate ref_point, returns 0.0."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[-1.0, -1.0], [-0.5, -0.5]])  # All below ref
         ref = np.array([0.0, 0.0])
@@ -55,7 +55,7 @@ class TestHypervolumeContract:
 
     def test_invalidyndimraises(self):
         """1D y array raises ValueError."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([1.0, 0.5])
         ref = np.array([0.0, 0.0])
@@ -64,7 +64,7 @@ class TestHypervolumeContract:
 
     def test_invalidyshaperaises(self):
         """Y with wrong second dimension raises ValueError."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[1.0, 0.5, 0.3]])  # 3D instead of 2D
         ref = np.array([0.0, 0.0])
@@ -73,7 +73,7 @@ class TestHypervolumeContract:
 
     def test_005(self):
         """ref_point with wrong shape raises ValueError."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[1.0, 0.5]])
         ref = np.array([0.0])  # Wrong shape
@@ -204,7 +204,7 @@ class Test_001:
 
         # Attempting to modify should raise
         with pytest.raises((AttributeError, TypeError)):
-            ws.mu = np.array([1.0])
+            ws.mu = np.array([1.0])  # ty: ignore[invalid-assignment]
 
 
 class TestEnnUtilContract:

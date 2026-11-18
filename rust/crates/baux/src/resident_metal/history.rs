@@ -83,7 +83,7 @@ impl SearchState {
             let (next_self, zero_copy) = self.commit_weights(round, accept, &command)?;
             self = next_self.archive_proposal(slot, zero_copy)?;
             self = record_resident(self, &command, accept, slot, identity, commit.retained())?;
-            self.record_axis(round, target_slot, accept);
+            self = self.record_axis(round, target_slot, accept);
             self = self.record_observation(
                 identity,
                 target_slot,
@@ -214,7 +214,7 @@ impl SearchState {
                 self.identities[0] = identity;
             }
             self.history = 1;
-            self.objective_history.record(identity, observation, accept);
+            self.objective_history = self.objective_history.record(identity, observation, accept);
             return Ok(self);
         }
         if self.implicit_history {
@@ -230,12 +230,13 @@ impl SearchState {
             if self.history < MAX_HISTORY {
                 self.history += 1;
             }
-            self.objective_history
-                .record_slot(next, identity, observation, accept);
+            self.objective_history =
+                self.objective_history
+                    .record_slot(next, identity, observation, accept);
             if self.fit_params && self.history >= self.initial_observations {
                 self = self.fit_enn()?;
             }
-            self.refresh_manifold()?;
+            self = self.refresh_manifold()?;
         } else {
             self.outcomes[slot] = value;
             self.variances[slot] = variance;
@@ -245,7 +246,7 @@ impl SearchState {
                 self.pairwise_distances[previous * MAX_HISTORY + slot] = distance;
             }
             self.pairwise_distances[slot * MAX_HISTORY + slot] = 0.0;
-            self.objective_history.record(identity, observation, accept);
+            self.objective_history = self.objective_history.record(identity, observation, accept);
             if self.history == self.history_rows.len() {
                 let h = self.history;
                 if h > 1 {
@@ -268,7 +269,7 @@ impl SearchState {
             } else {
                 self.history += 1;
             }
-            self.refresh_manifold()?;
+            self = self.refresh_manifold()?;
         }
         Ok(self)
     }
@@ -369,7 +370,7 @@ pub(super) fn cow_buffer(runtime: &Runtime, buf: &mut Arc<Buffer>) -> Result<(),
         let fresh = runtime.buffer::<u8>(buf.length() as usize);
         let command = runtime.queue.new_command_buffer();
         let blit = command.new_blit_command_encoder();
-        blit.copy_from_buffer(&**buf, 0, &fresh, 0, buf.length());
+        blit.copy_from_buffer(buf, 0, &fresh, 0, buf.length());
         blit.end_encoding();
         finish(command)?;
         *buf = Arc::new(fresh);
@@ -388,7 +389,7 @@ fn store_host(
     accept: bool,
     implicit_distances: &Option<Vec<(usize, f32)>>,
 ) -> Result<SearchState, String> {
-    state.store_axis(round, target_slot, accept);
+    state = state.store_axis(round, target_slot, accept);
     state.outcomes[target_slot] = value;
     state.variances[target_slot] = variance;
     state.identities[target_slot] = identity;
@@ -402,9 +403,10 @@ fn store_host(
     if state.history < MAX_HISTORY && target_slot == state.history {
         state.history += 1;
     }
-    state
-        .objective_history
-        .record_slot(target_slot, identity, observation, accept);
+    state.objective_history =
+        state
+            .objective_history
+            .record_slot(target_slot, identity, observation, accept);
     Ok(state)
 }
 

@@ -108,6 +108,11 @@ pub fn metal_tables() -> String {
 mod tests {
     use super::*;
 
+    // Only the generated-table assertion remains: the former per-coordinate
+    // boundary/boundary+1 flips are instances of the forall characterization
+    // of the extracted `normal_bounds` in Lean `Semantics.Sampler.boundsMatch`.
+    // Table generation itself is not extracted, so its output is still
+    // checked here against the gate.
     #[test]
     fn table_bounds() {
         let actual = [
@@ -117,17 +122,5 @@ mod tests {
             ZIGGURAT.thresholds[221],
         ];
         assert!(normal_bounds(actual[0], actual[1], actual[2], actual[3]));
-        let boundary = [0, 1_753_845_952, 787_275_391, 1_408_362_973];
-        for index in 0..4 {
-            let mut changed = actual;
-            changed[index] = boundary[index];
-            assert!(!normal_bounds(
-                changed[0], changed[1], changed[2], changed[3]
-            ));
-            changed[index] += 1;
-            assert!(normal_bounds(
-                changed[0], changed[1], changed[2], changed[3]
-            ));
-        }
     }
 }

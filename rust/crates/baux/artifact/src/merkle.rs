@@ -286,3 +286,35 @@ pub fn verify_lock(root: &Path, name: &str, override_dir: Option<&Path>) -> Resu
     check_inputs(&target, &lock)?;
     Ok(lock)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::verify_lock;
+
+    #[test]
+    fn upstream_locks() {
+        let Ok(root) = std::env::current_dir() else {
+            return;
+        };
+        if !root.join("research/upstream/muon.lock.toml").is_file() {
+            return;
+        }
+        for (name, rel) in [
+            ("muon", ".cache/baux/upstream/Muon"),
+            ("polar_express", ".cache/baux/upstream/PolarExpress"),
+            ("mhc", ".cache/baux/upstream/mHC"),
+            ("acme", ".cache/baux/upstream/acme"),
+            ("hnet", ".cache/baux/upstream/hnet"),
+            (
+                "torax",
+                ".pixi/envs/baux-py314/lib/python3.14/site-packages/torax",
+            ),
+        ] {
+            let dir = root.join(rel);
+            if dir.is_dir() {
+                verify_lock(&root, name, None)
+                    .unwrap_or_else(|e| panic!("verify_lock({name}) failed: {e}"));
+            }
+        }
+    }
+}

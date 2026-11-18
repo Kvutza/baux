@@ -13,21 +13,20 @@
     portable_simd
 )]
 
+extern crate alloc;
 extern crate self as baux;
 
 pub mod acquisition;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
 pub mod apple_gpu;
-#[path = "../artifact/src/lib.rs"]
-pub mod artifact;
-pub use artifact as baux_artifact;
+pub use baux_artifact as artifact;
+pub use baux_artifact;
+pub use baux_artifact::wire_json;
+pub mod autotune;
 pub mod backend;
-#[path = "../neighbor-index/src/lib.rs"]
-pub mod baux_neighbor_index;
+pub use baux_neighbor_index;
 pub use baux_neighbor_index as neighbor_index;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
 pub mod resident_metal;
 pub use baux::semantics::optimizer::SurrogateSpec;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
@@ -39,6 +38,7 @@ mod candidates_fast;
 // streams, posterior updates, ENN fitting, acceptance, and radius trajectories
 // are verified in the ordinary cross-backend test suite.
 pub mod capability;
+pub mod checkpoint;
 pub mod config;
 pub mod coord_space;
 mod coordinate;
@@ -49,6 +49,7 @@ pub mod device_posterior;
 pub use baux::semantics::context;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod disk_bpann;
+pub mod distance;
 pub mod draw;
 pub mod error;
 pub mod experimental;
@@ -57,7 +58,7 @@ pub mod extraction;
 pub mod file_config;
 pub mod fit;
 pub mod fitter;
-#[allow(dead_code)]
+pub mod flow;
 pub mod forward_program;
 pub mod hash;
 pub mod hypervolume;
@@ -67,9 +68,7 @@ pub mod knn;
 pub mod layout;
 pub mod metric_auto;
 pub mod metric_loo;
-pub mod metric_provider;
 mod metric_rng;
-#[allow(dead_code)]
 mod metric_rows;
 mod metric_seed;
 mod metric_sobol;
@@ -79,7 +78,6 @@ pub mod morbo;
 pub mod ndtri;
 pub use baux::semantics::neighbor as neighbor_rule;
 pub mod objective_observation;
-pub mod obs_view;
 pub mod optimizer;
 pub mod optimizer_config;
 mod optimizer_dispatch;
@@ -90,7 +88,6 @@ pub mod pipeline;
 #[cfg(target_os = "macos")]
 pub mod portable;
 pub mod posterior;
-pub mod predictor;
 pub mod prelude;
 pub mod procedural_pool;
 pub mod proposal_distribution;
@@ -99,9 +96,9 @@ pub mod quantization;
 pub mod response_observation;
 pub mod scratch;
 pub mod search;
-#[path = "../semantics/src/lib.rs"]
-pub mod semantics;
-pub use semantics as baux_semantics;
+pub use baux_semantics;
+pub use baux_semantics as semantics;
+pub use baux_semantics::{abi_record, metal_field, metal_kind};
 pub mod sense;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod shm_slab;
@@ -184,9 +181,11 @@ pub use optimizer::obs_access::ObsAccess;
 pub use optimizer::{BayesOptimizer, Telemetry};
 pub use optimizer_config::{
     AcquisitionConfig, CandidateConfig, InitStrategy, LookaheadSpec, OptimizerConfig,
-    SurrogateConfig, lhd_only, turbo_enn, turbo_zero,
+    SurrogateConfig, lhd_only, turbo_coreset, turbo_enn, turbo_krig, turbo_zero,
 };
-pub use optimizer_factory::{create_lhd, create_optimizer, enn_optimizer};
+pub use optimizer_factory::{
+    coreset_optimizer, create_lhd, create_optimizer, enn_optimizer, krig_optimizer,
+};
 pub use params::{ENNNormal, ENNParams, ParamsError, PosteriorFlags};
 pub use pipeline::{
     AcqStage, Active, AnyBackend, CpuBackend, CudaBackend, DesignPipe, Fitted, InitStage,
@@ -196,10 +195,7 @@ pub use pipeline::{
 };
 pub use posterior::{Pool, TopK, WeightedPosteriorData, compute_internals, conditional_internals};
 pub use proposal_distribution::{CoordSystem, ProposalDistribution, ProposalKernel};
-pub use scratch::{
-    AlignedBuffer, CacheLine, CandidateSoa, PageBlock, ScratchArena, ScratchScope, UnifiedBuffer,
-    UnifiedRead, UnifiedWrite,
-};
+pub use scratch::{AlignedBuffer, CacheLine};
 pub use semantics::affine::Affine;
 pub use semantics::categorical::{CatEncoding, CatSpec};
 pub use semantics::stiefel::Stiefel;
@@ -210,7 +206,9 @@ pub use sense::{
 pub use stats::WeightedStats;
 pub use strategy::Strategy;
 pub use surrogate::{
-    ENNSurrogate, ENNSurrogateConfig, MetricLearning, Surrogate, SurrogatePrediction,
+    ConeBound, ENNSurrogate, ENNSurrogateConfig, KrigConfig, KrigKernel, KrigSurrogate,
+    MetricLearning, SignedCoreset, SignedCoresetConfig, SignedCoresetSurrogate, Surrogate,
+    SurrogateKind, SurrogatePrediction,
 };
 pub use surrogate_api::{LengthscaleProvider, ObservationView, Predictor};
 pub use traits::PosteriorComputation;

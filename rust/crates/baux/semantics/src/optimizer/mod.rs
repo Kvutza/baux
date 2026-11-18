@@ -9,13 +9,19 @@
 
 #[cfg(feature = "cuda-host")]
 pub use baux_cuda_device::semantics::optimizer::{
-    core, param_tree, portfolio, provenance, settings, surrogate, transaction, trust_region,
+    core, krig, lean_kernels, param_tree, portfolio, provenance, settings, signed_coreset,
+    surrogate, transaction, trust_region,
 };
 
 #[cfg(not(feature = "cuda-host"))]
 pub mod core {
     pub use super::surrogate::ValuePrediction;
 }
+#[cfg(not(feature = "cuda-host"))]
+pub mod krig;
+#[cfg(not(feature = "cuda-host"))]
+#[allow(unused_parens)]
+pub mod lean_kernels;
 #[cfg(not(feature = "cuda-host"))]
 pub mod param_tree;
 #[cfg(not(feature = "cuda-host"))]
@@ -27,12 +33,17 @@ pub mod settings {
     pub use super::surrogate::SurrogateSpec;
 }
 #[cfg(not(feature = "cuda-host"))]
+pub mod signed_coreset;
+#[cfg(not(feature = "cuda-host"))]
 pub mod surrogate;
 #[cfg(not(feature = "cuda-host"))]
 pub mod transaction;
 #[cfg(not(feature = "cuda-host"))]
 pub mod trust_region;
 
+pub use krig::{
+    KrigConfig, KrigKernel, KrigPred, LocalKrig, LooStats, MAX_K as KRIG_MAX_K, tune_local,
+};
 pub use param_tree::{ParamFamily, ParamTree};
 pub use portfolio::{
     Allocation, AllocationPolicy, Portfolio, RegionBatch, RegionController, RegionId,
@@ -41,6 +52,9 @@ pub use portfolio::{
     joint_select, maximin_idx, retain_mask,
 };
 pub use provenance::{ChainedObservation, PairedImprovement, WorldId, WorldMismatchError};
+pub use signed_coreset::{
+    ConeBound, SignedCoreset, SignedCoresetConfig, kernel_distance, rbf_kernel,
+};
 pub use surrogate::{
     AcquisitionRule, BetterScore, DEFAULT_BETA, Dissimilarity, DistanceMetric, FitState,
     MetricKind, NeighborValueEstimator, PoolSelection, Posterior, Surrogate, SurrogateSpec, TopK,

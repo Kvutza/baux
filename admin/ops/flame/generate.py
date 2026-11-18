@@ -125,7 +125,10 @@ def _initresult(
 
     return {
         "status": "running",
-        "scope": "Fixed TRAIN prefix sanity check; public tests in prompts, not hidden-test accuracy",
+        "scope": (
+            "Fixed TRAIN prefix sanity check; "
+            "public tests in prompts, not hidden-test accuracy"
+        ),
         "backend": "metal",
         "device": metal.metal_device(),
         "parameters": layout.size,
@@ -479,7 +482,10 @@ main.add_command(
                 default=4,
                 type=click.IntRange(1, 16),
                 show_default=True,
-                help="Distinct first-token paths to complete; candidate 0 remains greedy.",
+                help=(
+                    "Distinct first-token paths to complete; "
+                    "candidate 0 remains greedy."
+                ),
             ),
         ],
     )

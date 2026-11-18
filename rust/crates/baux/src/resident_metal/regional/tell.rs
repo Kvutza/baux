@@ -1,4 +1,5 @@
 use super::*;
+use crate::objective_observation::ObjectiveObservation;
 use std::sync::Arc;
 
 pub(super) struct TellPlan {
@@ -25,11 +26,14 @@ pub(super) fn retire_aftertell(
             *state_ref = cancelled;
         }
     }
-    let retirement = ledger.retire(ticket);
+    let retirement = ledger.clone().retire(ticket);
     pending_proposals[slot] = None;
     pending_tickets[slot] = None;
     let detail = match retirement {
-        Ok(()) => format!("{error}; ticket retired without poisoning resident engine"),
+        Ok(retired) => {
+            *ledger = retired;
+            format!("{error}; ticket retired without poisoning resident engine")
+        }
         Err(retire_error) => {
             format!("{error}; ticket retirement also failed: {retire_error}")
         }
@@ -40,7 +44,7 @@ pub(super) fn retire_aftertell(
 fn prepare(
     search: &RegionalSearch,
     proposal: &RegionalProposal,
-    observation: crate::objective_observation::ObjectiveObservation,
+    observation: ObjectiveObservation,
 ) -> Result<TellPlan, TellFailure> {
     let source = proposal.ticket.region.slot;
     if search.pending_tickets.get(source).copied().flatten() != Some(proposal.ticket) {
@@ -96,92 +100,72 @@ fn prepare(
     })
 }
 
-pub(super) fn complete(
-    mut search: RegionalSearch,
-    proposal: &RegionalProposal,
-    observation: crate::objective_observation::ObjectiveObservation,
-) -> Result<(RegionalSearch, NoisyDecision), TellFailure> {
-    let TellPlan {
-        source,
-        routes,
-        staged,
-        archive_copy,
-    } = prepare(&search, proposal, observation)?;
-    if source >= search.states.len() {
-        return Err(TellFailure::Retryable("unknown region".into()));
-    }
-    let state = search.states.remove(source);
-    let backup = state.clone();
-    let outcome = if state.implicit_history && state.history < state.initial_observations {
-        state.initial_objectives(&proposal.proposal, observation)
+fn apply_tell(
+    state: SearchState,
+    proposal: &Proposals,
+    observation: ObjectiveObservation,
+) -> Result<(SearchState, NoisyDecision), String> {
+    if state.implicit_history && state.history < state.initial_observations {
+        state.initial_objectives(proposal, observation)
     } else if state.implicit_history {
-        state.modeled_objectives(&proposal.proposal, observation)
+        state.modeled_objectives(proposal, observation)
     } else {
-        state.noisy_objectives(&proposal.proposal, observation)
-    };
-    let (state, decision) = match outcome {
-        Ok((state, decision)) => (state, decision),
-        Err(error) => {
-            search.states.insert(source, backup);
-            return Err(TellFailure::Retryable(error));
-        }
-    };
-    let pre_sync = backup;
-    let state = match state.sync() {
-        Ok((synced, _queued)) => synced,
+        state.noisy_objectives(proposal, observation)
+    }
+}
+
+fn sync_state(
+    mut search: RegionalSearch,
+    source: usize,
+    proposal: &RegionalProposal,
+    state: SearchState,
+    pre_sync: SearchState,
+) -> Result<(RegionalSearch, SearchState), TellFailure> {
+    match state.sync() {
+        Ok((synced, _queued)) => Ok((search, synced)),
         Err(error) => {
             let restored = pre_sync
                 .clone()
                 .cancel_round(&proposal.proposal)
                 .unwrap_or(pre_sync);
             search.states.insert(source, restored);
-            search
+            let _ = search
                 .ledger
                 .retire(proposal.ticket)
-                .map_err(|error| TellFailure::Retired(error.to_string()))?;
+                .map_err(|retire| TellFailure::Retired(retire.to_string()))?;
             search.pending_proposals[source] = None;
             search.pending_tickets[source] = None;
-            return Err(TellFailure::Retired(format!(
+            Err(TellFailure::Retired(format!(
                 "{error}; resident tell failed sync and its ticket was retired"
-            )));
+            )))
         }
-    };
-    let vector = observation.is_vector();
-    let incumbent = if vector {
-        search.ledger.best(source).unwrap_or(0.0) + decision.improvement.max(0.0)
-    } else {
-        match state.best() {
-            Ok(best) => f64::from(best),
-            Err(error) => {
-                search.states.insert(source, state);
-                return Err(TellFailure::Retired(format!(
-                    "{error}; resident tell completed but ticket must be retired"
-                )));
-            }
-        }
-    };
-    search.states.insert(source, state);
-    let utility = if vector {
-        decision.improvement
-    } else {
-        f64::from(observation.control().mean)
-    };
-    if let Err(error) = search
-        .ledger
-        .complete(proposal.ticket, &[utility], incumbent)
-    {
-        return Err(retire_aftertell(
-            &mut search.ledger,
-            &mut search.states,
-            &mut search.pending_proposals,
-            &mut search.pending_tickets,
-            source,
-            proposal.ticket,
-            error.to_string(),
-        ));
     }
-    search.pending_proposals[source] = None;
-    search.pending_tickets[source] = None;
+}
+
+fn incumbent_value(
+    ledger: &RegionalLedger,
+    source: usize,
+    state: &SearchState,
+    vector: bool,
+    improvement: f64,
+) -> Result<f64, TellFailure> {
+    if vector {
+        return Ok(ledger.best(source).unwrap_or(0.0) + improvement.max(0.0));
+    }
+    state.best().map(f64::from).map_err(|error| {
+        TellFailure::Retired(format!(
+            "{error}; resident tell completed but ticket must be retired"
+        ))
+    })
+}
+
+fn enqueue_outputs(
+    mut search: RegionalSearch,
+    observation: ObjectiveObservation,
+    routes: Vec<usize>,
+    staged: Option<Buffer>,
+    archive_copy: Option<Arc<Buffer>>,
+) -> RegionalSearch {
     if let Some(arc_row) = archive_copy {
         if search.retained_archive.len() >= 2 * MAX_HISTORY {
             search.retained_archive.remove(0);
@@ -197,5 +181,69 @@ pub(super) fn complete(
             });
         }
     }
+    search
+}
+
+pub(super) fn complete(
+    mut search: RegionalSearch,
+    proposal: &RegionalProposal,
+    observation: ObjectiveObservation,
+) -> Result<(RegionalSearch, NoisyDecision), TellFailure> {
+    let TellPlan {
+        source,
+        routes,
+        staged,
+        archive_copy,
+    } = prepare(&search, proposal, observation)?;
+    if source >= search.states.len() {
+        return Err(TellFailure::Retryable("unknown region".into()));
+    }
+    let state = search.states.remove(source);
+    let backup = state.clone();
+    let (state, decision) = match apply_tell(state, &proposal.proposal, observation) {
+        Ok(pair) => pair,
+        Err(error) => {
+            search.states.insert(source, backup);
+            return Err(TellFailure::Retryable(error));
+        }
+    };
+    let (mut search, state) = sync_state(search, source, proposal, state, backup)?;
+    let vector = observation.is_vector();
+    let incumbent =
+        match incumbent_value(&search.ledger, source, &state, vector, decision.improvement) {
+            Ok(value) => value,
+            Err(failure) => {
+                search.states.insert(source, state);
+                return Err(failure);
+            }
+        };
+    search.states.insert(source, state);
+    let utility = if vector {
+        decision.improvement
+    } else {
+        f64::from(observation.control().mean)
+    };
+    let backup_ledger = search.ledger.clone();
+    match search
+        .ledger
+        .complete(proposal.ticket, &[utility], incumbent)
+    {
+        Ok(ledger) => search.ledger = ledger,
+        Err(error) => {
+            search.ledger = backup_ledger;
+            return Err(retire_aftertell(
+                &mut search.ledger,
+                &mut search.states,
+                &mut search.pending_proposals,
+                &mut search.pending_tickets,
+                source,
+                proposal.ticket,
+                error.to_string(),
+            ));
+        }
+    }
+    search.pending_proposals[source] = None;
+    search.pending_tickets[source] = None;
+    let search = enqueue_outputs(search, observation, routes, staged, archive_copy);
     Ok((search, decision))
 }

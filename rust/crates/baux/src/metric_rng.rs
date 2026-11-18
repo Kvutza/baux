@@ -2,7 +2,6 @@
 //! 506e98c506eeb849cffbf53d9ddf3a3a799c6830. NumPy `Generator(PCG64(seed))` for
 //! `integers(0, high)`.
 
-use crate::hash::Key;
 use crate::metric_seed::seed_quad;
 
 const MULT_HI: u128 = 2549297995355413924;
@@ -33,11 +32,6 @@ impl MetricRng {
             has_u32: false,
             u32_buf: 0,
         }
-    }
-
-    #[inline(always)]
-    pub fn from_key(key: Key) -> Self {
-        Self::from_seed(key.seed())
     }
 
     pub(crate) const fn snapshot(&self) -> (u128, u128, bool, u32) {
@@ -92,19 +86,6 @@ impl MetricRng {
             return (next, u64::from(val));
         }
         self.lemire_wide(rng)
-    }
-
-    pub fn next_u64(&mut self) -> u64 {
-        let (next, word) = self.step_word();
-        *self = next;
-        word
-    }
-
-    /// `Generator.integers(0, high)` for `high >= 1` (exclusive upper bound).
-    pub fn integers_high(&mut self, high: u64) -> u64 {
-        let (next, val) = self.step_high(high);
-        *self = next;
-        val
     }
 
     fn lemire_low(mut self, rng: u32) -> (Self, u32) {

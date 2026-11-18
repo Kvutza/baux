@@ -87,19 +87,10 @@ pub struct PyTvmPending {
 #[pymethods]
 impl PyTvmPending {
     fn ready(&self) -> bool {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .is_some_and(Pending::is_ready)
+        crate::py_native::pending_ready(&self.inner)
     }
     fn wait(&self, py: Python<'_>) -> PyResult<Vec<PyTvmBuffer>> {
-        let pending = self
-            .inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .ok_or_else(|| PyValueError::new_err("completion was already consumed"))?;
+        let pending = crate::py_native::pending_take(&self.inner)?;
         py.detach(|| pending.wait())
             .map(results)
             .map_err(PyValueError::new_err)

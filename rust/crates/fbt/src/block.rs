@@ -17,16 +17,7 @@ mod hnet2;
 #[path = "block/tests.rs"]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PairToken {
-    owner: u64,
-    generation: u64,
-    tokens: usize,
-}
-
 pub(super) struct BlockDecoder {
-    owner: u64,
-    pair_gen: std::cell::Cell<u64>,
     pub(super) context: u32,
     pub(super) pipelines: Pipelines,
     pub(super) tensorops: TensorOpsPipelines,
@@ -37,7 +28,6 @@ pub(super) struct BlockDecoder {
     pub(super) coarse: Buffer,
     pub(super) expanded: Buffer,
     pub(super) expected: Buffer,
-    paired_patches: Buffer,
     paired_losses: Buffer,
     paired_losses_ready: std::cell::Cell<bool>,
     pub(super) profile: std::cell::RefCell<Option<Profile>>,
@@ -51,7 +41,6 @@ pub(super) struct Profile {
 pub(super) struct CausalScore {
     pub(super) quality: decode::TargetQuality,
     pub(super) gpu_seconds: f64,
-    pub(super) patch_gains: Vec<f32>,
     pub(super) observation: crate::objective_observation::ObjectiveObservation,
 }
 
@@ -224,14 +213,6 @@ impl BlockDecoder {
         Ok(stats)
     }
 
-    pub fn new(runtime: &Runtime) -> Result<Self, String> {
-        Self::with_context(runtime, CONTEXT)
-    }
-
-    pub(super) fn with_context(runtime: &Runtime, context: u32) -> Result<Self, String> {
-        Self::with_architecture(runtime, context, ResidualArchitecture::Legacy)
-    }
-
     pub(super) fn with_architecture(
         runtime: &Runtime,
         context: u32,
@@ -251,10 +232,7 @@ impl BlockDecoder {
             context as usize * WIDTH as usize
         };
         let proposals = runtime.buffer::<u32>(context as usize);
-        let owner = proposals.contents() as u64;
         Ok(Self {
-            owner,
-            pair_gen: std::cell::Cell::new(0),
             context,
             pipelines: Pipelines::new(runtime)?,
             tensorops: TensorOpsPipelines::new(runtime)?,
@@ -265,7 +243,6 @@ impl BlockDecoder {
             coarse: runtime.buffer::<u16>(coarse_count),
             expanded: runtime.buffer::<u32>(expanded_count),
             expected: runtime.buffer::<u32>(expanded_count),
-            paired_patches: runtime.buffer::<f32>(context as usize),
             paired_losses: runtime.buffer::<f32>(expanded_count),
             paired_losses_ready: std::cell::Cell::new(false),
             profile: std::cell::RefCell::new(None),
@@ -468,6 +445,7 @@ impl BlockDecoder {
         Ok(progress)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn verify(
         &self,
         runtime: &Runtime,

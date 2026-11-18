@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 pub(super) struct ImportGeometry {
     pub(super) distances: Vec<(usize, f32)>,
-    pub(super) center: f32,
 }
 
 impl SearchState {
@@ -69,7 +68,7 @@ impl SearchState {
         reducer.end_encoding();
         finish(command)?;
 
-        let values = read::<f32>(&*self.pool_distances, 2 * MAX_HISTORY + 1);
+        let values = read::<f32>(&self.pool_distances, 2 * MAX_HISTORY + 1);
         let center = values[2 * MAX_HISTORY];
         if !center.is_finite() || center < 0.0 {
             return Err("Resident import produced an invalid incumbent distance".into());
@@ -140,7 +139,7 @@ impl SearchState {
         reducer.end_encoding();
         finish(command)?;
 
-        let values = read::<f32>(&*self.pool_distances, 2 * MAX_HISTORY + 1);
+        let values = read::<f32>(&self.pool_distances, 2 * MAX_HISTORY + 1);
         self.map_import(&values)
     }
 
@@ -181,25 +180,12 @@ impl SearchState {
         if !self.implicit_history && matched != self.history {
             return Err("Explicit resident history has unmapped weight rows".into());
         }
-        Ok(ImportGeometry { distances, center })
+        Ok(ImportGeometry { distances })
     }
 
     /// Retain a foreign evaluated row as local model evidence. Its reward and
     /// geometry enter history, while the local incumbent, proposal ledger, and
     /// trust-region success/failure counters remain owned by this region.
-    pub(super) fn import_observation(
-        self,
-        incoming: &Buffer,
-        value: f32,
-        variance: f32,
-    ) -> Result<Self, String> {
-        self.check_idle()?;
-        check_scores(&[value], &[variance])?;
-        let observation =
-            crate::objective_observation::ObjectiveObservation::scalar_adapter(value, variance);
-        self.import_objectives(incoming, observation)
-    }
-
     pub(super) fn import_objectives(
         mut self,
         incoming: &Buffer,
@@ -228,7 +214,7 @@ impl SearchState {
             self.history_rows[slot] = Arc::new(self.runtime.buffer::<u16>(self.dimensions));
         }
         cow_buffer(&self.runtime, &mut self.history_rows[slot])?;
-        self.copy(incoming, &*self.history_rows[slot])?;
+        self.copy(incoming, &self.history_rows[slot])?;
         self.observation = identity;
         self.resident_identities[slot] = identity;
         if self.resident_history == self.history_rows.len() {
@@ -243,20 +229,26 @@ impl SearchState {
             self.resident_history - 1
         };
         if let Some(mut selector) = self.objective_selector.take() {
-            if let Some(morbo) = selector.morbo.as_mut()
-                && morbo.rescalarize == crate::morbo::Rescalarize::OnPropose
-                && !self.history_rows.is_empty()
-            {
-                let res = morbo.record_archive(
-                    &self,
-                    identity,
-                    &self.history_rows[archive_slot],
-                    observation,
-                );
-                if let Err(err) = res {
-                    self.objective_selector = Some(selector);
-                    return Err(err);
-                }
+            if let Some(morbo) = selector.morbo.take() {
+                let morbo = if morbo.rescalarize == crate::morbo::Rescalarize::OnPropose
+                    && !self.history_rows.is_empty()
+                {
+                    match morbo.record_archive(
+                        &self,
+                        identity,
+                        &self.history_rows[archive_slot],
+                        observation,
+                    ) {
+                        Ok(next) => next,
+                        Err(err) => {
+                            self.objective_selector = Some(selector);
+                            return Err(err);
+                        }
+                    }
+                } else {
+                    morbo
+                };
+                selector.morbo = Some(morbo);
             }
             self.objective_selector = Some(selector);
         }
@@ -273,9 +265,11 @@ impl SearchState {
             && self.history == self.initial_observations
             && !self.has_morbo()
         {
-            self.trust.restart();
+            self.trust = self
+                .trust
+                .restart()
+                .seed_baseline(f64::from(self.best), self.history);
             self.trust_observations = self.history;
-            self.trust.seed_baseline(f64::from(self.best), self.history);
             self.length = self.trust.length();
         }
         Ok(self)
@@ -310,7 +304,7 @@ impl SearchState {
             self.base = Arc::new(self.runtime.buffer::<u16>(self.dimensions));
         }
         cow_buffer(&self.runtime, &mut self.base)?;
-        self.copy(incoming, &*self.base)?;
+        self.copy(incoming, &self.base)?;
         self.base_id = self.observation;
         self.best = value;
         self.best_variance = variance;
@@ -320,8 +314,8 @@ impl SearchState {
             self.identities[0] = self.observation;
             self.resident_identities[0] = self.observation;
         }
-        self.trust.set_best(f64::from(value));
-        self.objective_history.adopt(self.observation, observation);
+        self.trust = self.trust.set_best(f64::from(value));
+        self.objective_history = self.objective_history.adopt(self.observation, observation);
         Ok((self, true))
     }
 }
@@ -343,7 +337,7 @@ mod tests {
             .unwrap()
             .buffer_with(&[0x4000_u16, 0x4040, 0x4000, 0x4040]);
         let geometry = state.measure_import(&incoming).unwrap();
-        assert!((geometry.center - 7.5).abs() < 1.0e-4);
+        assert!((state.measure_center(&incoming).unwrap() - 7.5).abs() < 1.0e-4);
         assert_eq!(geometry.distances.len(), 1);
         assert!((geometry.distances[0].1 - 7.5).abs() < 1.0e-4);
     }
@@ -357,7 +351,12 @@ mod tests {
         let incoming = Runtime::shared().unwrap().buffer_with(&[0x4000_u16; 4]);
         let controller = state.controller_info().unwrap();
         let incumbent = state.read_best().unwrap();
-        let state = state.import_observation(&incoming, 5.0, 0.0).unwrap();
+        let state = state
+            .import_objectives(
+                &incoming,
+                crate::objective_observation::ObjectiveObservation::scalar_adapter(5.0, 0.0),
+            )
+            .unwrap();
         assert_eq!(state.history, 2);
         assert_eq!(state.outcomes[1], 5.0);
         assert_eq!(state.best().unwrap(), 1.0);
@@ -370,7 +369,12 @@ mod tests {
             state.controller_info().unwrap().failure_counter,
             controller.failure_counter
         );
-        let state = state.import_observation(&incoming, 6.0, 0.0).unwrap();
+        let state = state
+            .import_objectives(
+                &incoming,
+                crate::objective_observation::ObjectiveObservation::scalar_adapter(6.0, 0.0),
+            )
+            .unwrap();
         assert_eq!(state.history, 2);
         assert_eq!(state.outcomes[..2], [5.0, 6.0]);
         assert_eq!(state.read_best().unwrap(), incumbent);

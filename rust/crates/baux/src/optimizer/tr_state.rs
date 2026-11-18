@@ -1,12 +1,15 @@
 use ndarray::{Array1, ArrayView1, ArrayView2};
-use rand::RngCore;
 
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::morbo::{MorboTrustRegion, Rescalarize};
 use crate::optimizer::multi_tr::{MultiTrustRegionState, PendingProposal};
 use crate::trust_region::{TrustRegionConfig, TrustRegionError, TurboTrustRegion};
 
+mod wire;
+
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum TrustRegionState {
     Turbo(TurboTrustRegion),
     Morbo(Box<MorboTrustRegion>),
@@ -20,15 +23,17 @@ impl TrustRegionState {
     pub fn from_config(
         num_dim: usize,
         config: &TrustRegionConfig,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, TrustRegionError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), TrustRegionError> {
         match config {
-            TrustRegionConfig::Turbo(cfg) => Ok(TrustRegionState::Turbo(TurboTrustRegion::new(
-                num_dim, *cfg,
-            ))),
-            TrustRegionConfig::Morbo(settings) => Ok(TrustRegionState::Morbo(Box::new(
-                MorboTrustRegion::new(num_dim, settings.clone(), rng)?,
-            ))),
+            TrustRegionConfig::Turbo(cfg) => Ok((
+                TrustRegionState::Turbo(TurboTrustRegion::new(num_dim, *cfg)),
+                rng,
+            )),
+            TrustRegionConfig::Morbo(settings) => {
+                let (morbo, rng) = MorboTrustRegion::new(num_dim, settings.clone(), rng)?;
+                Ok((TrustRegionState::Morbo(Box::new(morbo)), rng))
+            }
         }
     }
 
@@ -47,13 +52,6 @@ impl TrustRegionState {
     pub fn morbo(&self) -> Option<&MorboTrustRegion> {
         match self {
             TrustRegionState::Morbo(m) => Some(m.as_ref()),
-            _ => None,
-        }
-    }
-
-    pub fn morbo_mut(&mut self) -> Option<&mut MorboTrustRegion> {
-        match self {
-            TrustRegionState::Morbo(m) => Some(m.as_mut()),
             _ => None,
         }
     }
@@ -77,35 +75,24 @@ impl TrustRegionState {
 
     pub fn set_obs(mut self, prev_obs: usize) -> Self {
         if let TrustRegionState::Turbo(t) = &mut self {
-            t.set_watermark(prev_obs);
+            *t = t.set_watermark(prev_obs);
         }
         self
     }
 
-    pub fn with_obs(self, prev_obs: usize) -> Self {
-        self.set_obs(prev_obs)
-    }
-
     pub fn seed_baseline(mut self, best_value: f64, prev_obs: usize) -> Self {
         if let TrustRegionState::Turbo(t) = &mut self {
-            t.seed_baseline(best_value, prev_obs);
+            *t = t.seed_baseline(best_value, prev_obs);
         }
         self
     }
 
     pub fn set_arms(self, num_arms: usize) -> Self {
         match self {
-            TrustRegionState::Turbo(mut t) => {
-                t.set_arms(num_arms);
-                TrustRegionState::Turbo(t)
-            }
+            TrustRegionState::Turbo(t) => TrustRegionState::Turbo(t.set_arms(num_arms)),
             TrustRegionState::Morbo(m) => TrustRegionState::Morbo(Box::new(m.set_arms(num_arms))),
             TrustRegionState::Multi { .. } => self,
         }
-    }
-
-    pub fn with_arms(self, num_arms: usize) -> Self {
-        self.set_arms(num_arms)
     }
 
     pub fn compute_bounds(
@@ -128,43 +115,36 @@ impl TrustRegionState {
         }
     }
 
-    pub fn restart(self, rng: Option<&mut dyn RngCore>) -> Self {
+    pub fn restart(self, rng: Option<Prng>) -> (Self, Option<Prng>) {
         match self {
-            TrustRegionState::Turbo(mut t) => {
-                t.restart();
-                TrustRegionState::Turbo(t)
+            TrustRegionState::Turbo(t) => (TrustRegionState::Turbo(t.restart()), rng),
+            TrustRegionState::Morbo(m) => {
+                let (next_m, rng) = m.restart(rng);
+                (TrustRegionState::Morbo(Box::new(next_m)), rng)
             }
-            TrustRegionState::Morbo(m) => TrustRegionState::Morbo(Box::new(m.restart(rng))),
-            TrustRegionState::Multi { .. } => self,
+            TrustRegionState::Multi { .. } => (self, rng),
         }
-    }
-
-    pub fn with_restart(self, rng: Option<&mut dyn RngCore>) -> Self {
-        self.restart(rng)
     }
 
     pub fn restart_local(self) -> Self {
         match self {
-            TrustRegionState::Turbo(mut t) => {
-                t.restart_local();
-                TrustRegionState::Turbo(t)
-            }
-            TrustRegionState::Morbo(m) => TrustRegionState::Morbo(Box::new(m.restart(None))),
+            TrustRegionState::Turbo(t) => TrustRegionState::Turbo(t.restart_local()),
+            TrustRegionState::Morbo(m) => TrustRegionState::Morbo(Box::new(m.restart(None).0)),
             TrustRegionState::Multi { .. } => self,
         }
     }
 
-    pub fn resample_propose(self, rng: &mut dyn RngCore) -> (Self, bool) {
+    pub fn resample_propose(self, rng: Prng) -> (Self, bool, Prng) {
         match self {
             TrustRegionState::Morbo(m) => {
                 if m.rescalarize() == Rescalarize::OnPropose {
-                    let next_m = m.resample_weights(rng);
-                    (TrustRegionState::Morbo(Box::new(next_m)), true)
+                    let (next_m, rng) = m.resample_weights(rng);
+                    (TrustRegionState::Morbo(Box::new(next_m)), true, rng)
                 } else {
-                    (TrustRegionState::Morbo(m), false)
+                    (TrustRegionState::Morbo(m), false, rng)
                 }
             }
-            other => (other, false),
+            other => (other, false, rng),
         }
     }
 
@@ -241,16 +221,17 @@ impl TrustRegionState {
         num_obs: usize,
     ) -> Result<Self, ENNError> {
         match self {
-            TrustRegionState::Turbo(mut t) => {
+            TrustRegionState::Turbo(t) => {
                 if y_all.ncols() != 1 || y_incumbent.len() != 1 {
                     return Err(ENNError::InvalidParameter(
                         "Turbo TR expects 1 objective column and 1 incumbent scalar".to_string(),
                     ));
                 }
                 let y_1d = y_all.column(0);
-                t.update_history(&y_1d, num_obs, y_incumbent[0])
+                let next_t = t
+                    .update_history(&y_1d, num_obs, y_incumbent[0])
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(TrustRegionState::Turbo(t))
+                Ok(TrustRegionState::Turbo(next_t))
             }
             TrustRegionState::Morbo(m) => {
                 let next_m = m
@@ -262,15 +243,6 @@ impl TrustRegionState {
         }
     }
 
-    pub fn update_history(
-        self,
-        y_all: &ArrayView2<f64>,
-        y_incumbent: &ArrayView1<f64>,
-        num_obs: usize,
-    ) -> Result<Self, ENNError> {
-        self.tell_update(y_all, y_incumbent, num_obs)
-    }
-
     /// TuRBO trust-region update from the newly told batch only (O(batch), not
     /// O(history)).
     pub fn update_batch(
@@ -280,16 +252,17 @@ impl TrustRegionState {
         num_obs: usize,
     ) -> Result<Self, ENNError> {
         match self {
-            TrustRegionState::Turbo(mut t) => {
+            TrustRegionState::Turbo(t) => {
                 if y_new.ncols() != 1 || y_incumbent.len() != 1 {
                     return Err(ENNError::InvalidParameter(
                         "Turbo TR expects 1 objective column and 1 incumbent scalar".to_string(),
                     ));
                 }
                 let y_1d = y_new.column(0);
-                t.update_batch(&y_1d, num_obs, y_incumbent[0])
+                let next_t = t
+                    .update_batch(&y_1d, num_obs, y_incumbent[0])
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(TrustRegionState::Turbo(t))
+                Ok(TrustRegionState::Turbo(next_t))
             }
             TrustRegionState::Morbo(m) => {
                 let next_m = m
@@ -299,15 +272,6 @@ impl TrustRegionState {
             }
             TrustRegionState::Multi { .. } => Ok(self),
         }
-    }
-
-    pub fn tell_batch(
-        self,
-        y_new: &ArrayView2<f64>,
-        y_incumbent: &ArrayView1<f64>,
-        num_obs: usize,
-    ) -> Result<Self, ENNError> {
-        self.update_batch(y_new, y_incumbent, num_obs)
     }
 
     pub fn update_posterior(
@@ -322,80 +286,12 @@ impl TrustRegionState {
             Ok(self)
         }
     }
-
-    pub(crate) fn freeze_regions(&self, buf: &mut Vec<u8>) {
-        match self {
-            TrustRegionState::Turbo(t) => {
-                buf.push(0);
-                t.freeze_turbo(buf);
-            }
-            TrustRegionState::Morbo(m) => {
-                buf.push(1);
-                m.freeze_morbo(buf);
-            }
-            TrustRegionState::Multi { state, pending } => {
-                buf.push(2);
-                state.freeze_multi(pending.as_ref(), buf);
-            }
-        }
-    }
-
-    pub(crate) fn thaw_regions(
-        self,
-        reader: &mut crate::snapshot_io::WireReader<'_>,
-    ) -> Result<Self, ENNError> {
-        use crate::snapshot_io::bad_state;
-        let tag = reader.read_byte()?;
-        match (tag, self) {
-            (0, TrustRegionState::Turbo(mut t)) => {
-                t.thaw_turbo(reader)?;
-                Ok(TrustRegionState::Turbo(t))
-            }
-            (1, TrustRegionState::Morbo(m)) => {
-                let next_m = (*m).thaw_morbo(reader)?;
-                Ok(TrustRegionState::Morbo(Box::new(next_m)))
-            }
-            (2, TrustRegionState::Multi { mut state, .. }) => {
-                let pending = state.thaw_multi(reader)?;
-                Ok(TrustRegionState::Multi { state, pending })
-            }
-            _ => Err(bad_state(
-                "frozen trust-region variant does not match template optimizer",
-            )),
-        }
-    }
-
-    pub(crate) fn thaw(
-        self,
-        reader: &mut crate::snapshot_io::WireReader<'_>,
-    ) -> Result<Self, ENNError> {
-        self.thaw_regions(reader)
-    }
-
-    pub(crate) fn hash_state(&self, buf: &mut Vec<u8>) {
-        match self {
-            TrustRegionState::Turbo(t) => {
-                buf.push(0);
-                t.hash_turbo(buf);
-            }
-            TrustRegionState::Morbo(m) => {
-                buf.push(1);
-                m.hash_morbo(buf);
-            }
-            TrustRegionState::Multi { state, pending } => {
-                buf.push(2);
-                state.hash_multi(pending.as_ref(), buf);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ndarray::{Array2, array};
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
 
     use crate::morbo::{MorboTRSettings, Rescalarize};
     use crate::trust_region::{TRLengthConfig, TrustRegionConfig};
@@ -412,26 +308,26 @@ mod tests {
 
     #[test]
     fn morbo_config() {
-        let mut rng = StdRng::seed_from_u64(99);
-        let tr =
-            TrustRegionState::from_config(3, &morbo_cfg(Rescalarize::OnPropose), &mut rng).unwrap();
+        let rng = Prng::from_seed(99);
+        let (tr, rng) =
+            TrustRegionState::from_config(3, &morbo_cfg(Rescalarize::OnPropose), rng).unwrap();
         assert!(tr.is_morbo());
         assert_eq!(tr.num_metrics(), 2);
-        let (next_tr, resampled) = tr.resample_propose(&mut rng);
+        let (next_tr, resampled, _) = tr.resample_propose(rng);
         assert!(resampled);
         let _ = next_tr;
     }
 
     #[test]
     fn morbo_propose2() {
-        let mut rng = StdRng::seed_from_u64(11);
-        let tr =
-            TrustRegionState::from_config(2, &morbo_cfg(Rescalarize::OnPropose), &mut rng).unwrap();
+        let rng = Prng::from_seed(11);
+        let (tr, rng) =
+            TrustRegionState::from_config(2, &morbo_cfg(Rescalarize::OnPropose), rng).unwrap();
         let w0 = tr.morbo().expect("morbo").weights().to_owned();
-        let (tr, resampled1) = tr.resample_propose(&mut rng);
+        let (tr, resampled1, rng) = tr.resample_propose(rng);
         assert!(resampled1);
         let w1 = tr.morbo().expect("morbo").weights().to_owned();
-        let (tr, resampled2) = tr.resample_propose(&mut rng);
+        let (tr, resampled2, _) = tr.resample_propose(rng);
         assert!(resampled2);
         let w2 = tr.morbo().expect("morbo").weights().to_owned();
         assert_ne!(w0, w1);
@@ -460,15 +356,15 @@ mod tests {
 
     #[test]
     fn morbo_restart() {
-        let mut rng = StdRng::seed_from_u64(12);
-        let tr =
-            TrustRegionState::from_config(2, &morbo_cfg(Rescalarize::OnRestart), &mut rng).unwrap();
+        let rng = Prng::from_seed(12);
+        let (tr, rng) =
+            TrustRegionState::from_config(2, &morbo_cfg(Rescalarize::OnRestart), rng).unwrap();
         let w0 = tr.morbo().expect("morbo").weights().to_owned();
-        let (tr, resampled) = tr.resample_propose(&mut rng);
+        let (tr, resampled, rng) = tr.resample_propose(rng);
         assert!(!resampled);
         let w1 = tr.morbo().expect("morbo").weights().to_owned();
         assert_eq!(w0, w1);
-        let tr = tr.restart(Some(&mut rng));
+        let (tr, _) = tr.restart(Some(rng));
         let w2 = tr.morbo().expect("morbo").weights().to_owned();
         assert_ne!(w1, w2);
     }

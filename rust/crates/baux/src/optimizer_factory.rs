@@ -1,14 +1,16 @@
 //! Factory functions for creating optimizers with preset configs.
 
 use ndarray::Array2;
-use rand::RngCore;
 
 use crate::config::{
-    InitStrategy, OptimizerSpec, RunConfig, SurrogateConfig, lhd_only, turbo_enn, turbo_zero,
+    InitStrategy, OptimizerSpec, RunConfig, SurrogateConfig, lhd_only, turbo_coreset, turbo_enn,
+    turbo_krig, turbo_zero,
 };
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::optimizer::BayesOptimizer;
 use crate::strategy::Strategy;
+use crate::surrogate::{KrigConfig, SignedCoresetConfig};
 
 fn validate_k(k: i32) -> Result<(), ENNError> {
     if k < 1 {
@@ -24,8 +26,8 @@ pub fn spec_optimizer(
     bounds: Array2<f64>,
     spec: &OptimizerSpec,
     num_init: usize,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     BayesOptimizer::from_spec(bounds, spec, num_init, rng)
 }
 
@@ -34,8 +36,8 @@ pub fn enn_optimizer(
     bounds: Array2<f64>,
     k: i32,
     num_init: usize,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     enn_configured(bounds, k, num_init, rng, None)
 }
 
@@ -45,8 +47,8 @@ pub fn enn_tr(
     k: i32,
     num_init: usize,
     num_regions: usize,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     region_configured(bounds, k, num_init, num_regions, rng, None)
 }
 
@@ -55,9 +57,9 @@ pub fn enn_configured(
     bounds: Array2<f64>,
     k: i32,
     num_init: usize,
-    rng: &mut dyn RngCore,
+    rng: Prng,
     settings: Option<&RunConfig>,
-) -> Result<BayesOptimizer, ENNError> {
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     validate_k(k)?;
     let mut config = turbo_enn();
     if let SurrogateConfig::ENN(enn_cfg) = &mut config.surrogate {
@@ -76,9 +78,9 @@ pub fn region_configured(
     k: i32,
     num_init: usize,
     num_regions: usize,
-    rng: &mut dyn RngCore,
+    rng: Prng,
     settings: Option<&RunConfig>,
-) -> Result<BayesOptimizer, ENNError> {
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     validate_k(k)?;
     let mut config = turbo_enn();
     if let SurrogateConfig::ENN(enn_cfg) = &mut config.surrogate {
@@ -87,7 +89,33 @@ pub fn region_configured(
     if let Some(settings) = settings {
         config = settings.apply_to(config);
     }
-    let strategy = Strategy::experimental(bounds.nrows(), num_regions, num_init, rng)?;
+    let (strategy, rng) = Strategy::experimental(bounds.nrows(), num_regions, num_init, rng)?;
+    BayesOptimizer::new_strategy(bounds, config, strategy, rng)
+}
+
+/// Create an optimizer backed by Local Ordinary Kriging (`laGP`).
+pub fn krig_optimizer(
+    bounds: Array2<f64>,
+    krig: KrigConfig,
+    num_init: usize,
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let mut config = turbo_krig();
+    config.surrogate = SurrogateConfig::Krig(krig);
+    let strategy = Strategy::hybrid(InitStrategy::LHD, num_init);
+    BayesOptimizer::new_strategy(bounds, config, strategy, rng)
+}
+
+/// Create an optimizer backed by [`crate::surrogate::SignedCoresetSurrogate`].
+pub fn coreset_optimizer(
+    bounds: Array2<f64>,
+    coreset: SignedCoresetConfig,
+    num_init: usize,
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let mut config = turbo_coreset();
+    config.surrogate = SurrogateConfig::SignedCoreset(coreset);
+    let strategy = Strategy::hybrid(InitStrategy::LHD, num_init);
     BayesOptimizer::new_strategy(bounds, config, strategy, rng)
 }
 
@@ -95,8 +123,8 @@ pub fn region_configured(
 pub fn create_optimizer(
     bounds: Array2<f64>,
     num_init: usize,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     create_configured(bounds, num_init, rng, None)
 }
 
@@ -104,9 +132,9 @@ pub fn create_optimizer(
 pub fn create_configured(
     bounds: Array2<f64>,
     num_init: usize,
-    rng: &mut dyn RngCore,
+    rng: Prng,
     settings: Option<&RunConfig>,
-) -> Result<BayesOptimizer, ENNError> {
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     let mut config = turbo_zero();
     if let Some(settings) = settings {
         config = settings.apply_to(config);
@@ -119,8 +147,8 @@ pub fn create_configured(
 pub fn create_lhd(
     bounds: Array2<f64>,
     num_init: usize,
-    rng: &mut dyn RngCore,
-) -> Result<BayesOptimizer, ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     lhd_configured(bounds, num_init, rng, None)
 }
 
@@ -128,9 +156,9 @@ pub fn create_lhd(
 pub fn lhd_configured(
     bounds: Array2<f64>,
     num_init: usize,
-    rng: &mut dyn RngCore,
+    rng: Prng,
     settings: Option<&RunConfig>,
-) -> Result<BayesOptimizer, ENNError> {
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     let mut config = lhd_only();
     if let Some(settings) = settings {
         config = settings.apply_to(config);
@@ -146,9 +174,8 @@ mod tests {
         AcquisitionSpec, DistanceMetric, OptimizerSpec, RunConfig, SurrogateFit, SurrogateRecipe,
         TrustRegionBounds,
     };
+    use crate::hash::Prng;
     use ndarray::{Array2, array};
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
 
     #[derive(Debug, PartialEq)]
     struct Trajectory {
@@ -178,8 +205,8 @@ mod tests {
             max_candidates: Some(32),
             ..Default::default()
         };
-        let mut rng = StdRng::seed_from_u64(seed);
-        let mut optimizer = enn_configured(bounds, 3, 4, &mut rng, Some(&overrides)).unwrap();
+        let rng = Prng::from_seed(seed);
+        let (mut optimizer, mut rng) = enn_configured(bounds, 3, 4, rng, Some(&overrides)).unwrap();
         let mut candidates = Vec::new();
         let mut incumbents = Vec::new();
         let mut expected_observations = 0;
@@ -187,8 +214,9 @@ mod tests {
         for round in 0..16 {
             let arms = 1 + (round + seed as usize) % 4;
             let generation = optimizer.restart_generation();
-            let (next_opt, x) = optimizer.ask(arms, &mut rng).unwrap();
+            let (next_opt, x, next_rng) = optimizer.ask(arms, rng).unwrap();
             optimizer = next_opt;
+            rng = next_rng;
             if optimizer.restart_generation() != generation {
                 expected_observations = 0;
             }
@@ -203,9 +231,9 @@ mod tests {
             let y = Array2::from_shape_fn((arms, 1), |(row, _)| {
                 objective(x.row(row).as_slice().unwrap(), round)
             });
-            optimizer = optimizer
-                .tell(&x.view(), &y.view(), None, &mut rng)
-                .unwrap();
+            let (next_opt, next_rng) = optimizer.tell(&x.view(), &y.view(), None, rng).unwrap();
+            optimizer = next_opt;
+            rng = next_rng;
             expected_observations += arms;
 
             assert_eq!(optimizer.obs_count(), expected_observations);
@@ -243,8 +271,8 @@ mod tests {
     fn rejects_badk() {
         let bounds = array![[0.0, 1.0], [0.0, 1.0]];
         for k in [0, -3] {
-            let mut rng = StdRng::seed_from_u64(0);
-            let error = enn_configured(bounds.clone(), k, 3, &mut rng, None)
+            let rng = Prng::from_seed(0);
+            let error = enn_configured(bounds.clone(), k, 3, rng, None)
                 .err()
                 .expect("k < 1 must be rejected at construction");
             assert_eq!(
@@ -261,15 +289,15 @@ mod tests {
             noise_aware: Some(true),
             ..Default::default()
         };
-        let mut rng = StdRng::seed_from_u64(57);
-        let mut optimizer = enn_configured(bounds, 3, 4, &mut rng, Some(&overrides)).unwrap();
+        let rng = Prng::from_seed(57);
+        let (mut optimizer, mut rng) = enn_configured(bounds, 3, 4, rng, Some(&overrides)).unwrap();
 
         for round in 0..64 {
             let x = array![[0.1 + 0.01 * round as f64, 0.2]];
             let y = array![[-(round as f64)]];
-            optimizer = optimizer
-                .tell(&x.view(), &y.view(), None, &mut rng)
-                .unwrap();
+            let (next_opt, next_rng) = optimizer.tell(&x.view(), &y.view(), None, rng).unwrap();
+            optimizer = next_opt;
+            rng = next_rng;
             assert_eq!(
                 optimizer.incumbent.observation_count(),
                 optimizer.obs_count(),
@@ -277,7 +305,7 @@ mod tests {
             );
         }
         assert_eq!(optimizer.restart_generation(), 0);
-        let (next_opt, restart_sample) = optimizer.ask(1, &mut rng).unwrap();
+        let (next_opt, restart_sample, _) = optimizer.ask(1, rng).unwrap();
         optimizer = next_opt;
         assert_eq!(restart_sample.nrows(), 1);
         assert_eq!(optimizer.restart_generation(), 1);
@@ -305,22 +333,50 @@ mod tests {
                 fit: SurrogateFit::LeaveOneOut,
                 fit_candidates: Some(8),
                 fit_samples: Some(4),
+                ..SurrogateRecipe::default()
             },
             trust_region: TrustRegionBounds::default(),
             regional_search: None,
         };
-        let mut rng = StdRng::seed_from_u64(99);
-        let mut opt = spec_optimizer(bounds, &spec, 2, &mut rng).unwrap();
-        let (next_opt, x0) = opt.ask_natural(2, &mut rng).unwrap();
-        opt = next_opt;
+        let rng = Prng::from_seed(99);
+        let (opt, rng) = spec_optimizer(bounds, &spec, 2, rng).unwrap();
+        let (opt, x0, rng) = opt.ask_natural(2, rng).unwrap();
         assert_eq!(x0.shape(), &[2, 2]);
-        opt = opt
-            .tell_natural(&x0.view(), &array![[1.0], [2.0]].view(), None, &mut rng)
+        let (opt, rng) = opt
+            .tell_natural(&x0.view(), &array![[1.0], [2.0]].view(), None, rng)
             .unwrap();
-        let (next_opt, x1) = opt.ask_natural(2, &mut rng).unwrap();
-        opt = next_opt;
-        let _ = opt;
+        let (_opt, x1, rng) = opt.ask_natural(2, rng).unwrap();
         assert_eq!(x1.shape(), &[2, 2]);
-        assert!(spec_optimizer(array![[0.0, 1.0]], &OptimizerSpec::Muon, 2, &mut rng).is_err());
+        assert!(spec_optimizer(array![[0.0, 1.0]], &OptimizerSpec::Muon, 2, rng).is_err());
+    }
+
+    #[test]
+    fn spec_regional() {
+        let text = "\
+version=4
+experiment='end-to-end'
+[optimizer]
+algorithm='bayesian-search'
+arms=1
+candidates=4
+acquisition='thompson'
+[optimizer.surrogate]
+neighbors=3
+fit='fixed'
+[optimizer.regional-search]
+count=3
+sharing='nearest-center'
+allocation='least-trials'
+failure-tolerance=4
+";
+        let spec = crate::config::ExperimentSpec::parse(text).unwrap();
+        let rng = Prng::from_seed(41);
+        let (optimizer, _) =
+            spec_optimizer(array![[0.0, 1.0], [0.0, 1.0]], &spec.optimizer, 2, rng).unwrap();
+        let crate::optimizer::TrustRegionState::Multi { state, .. } = optimizer.trust_region()
+        else {
+            panic!("regional recipe did not construct regional host search");
+        };
+        assert_eq!(state.num_regions(), 3);
     }
 }

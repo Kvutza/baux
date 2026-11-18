@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo import config as cfg
-from baux.turbo.config import (
+from baux import config as cfg
+from baux.config import (
     CandidateConfig,
     CandidateSampler,
     HybridInit,
@@ -34,7 +34,7 @@ def test_turbotrconfigcustom():
 
 
 def test_002():
-    with pytest.raises(ValueError, match="length_init must be > 0"):
+    with pytest.raises(ValueError, match="length_init must be finite and > 0"):
         cfg.TrustRegionBounds(length_init=0)
     with pytest.raises(ValueError, match="length_min must be < length_max"):
         cfg.TrustRegionBounds(length_min=1.0, length_max=0.5)
@@ -69,7 +69,7 @@ def test_006():
 
 
 def test_007():
-    with pytest.raises(ValueError, match="alpha must be > 0"):
+    with pytest.raises(ValueError, match="alpha must be finite and > 0"):
         MorboTrustRegion(multi_objective=MultiObjectiveConfig(num_metrics=2, alpha=0))
 
 

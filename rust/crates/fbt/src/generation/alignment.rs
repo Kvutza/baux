@@ -130,6 +130,7 @@ impl Probe {
         self.trainer.weights()
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn update(
         &mut self,
         runtime: &Runtime,

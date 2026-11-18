@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING
 
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -20,6 +21,9 @@ cuda = getattr(_ext, "cuda", None)
 hypervolume2d_max = _ext.hypervolume.hypervolume2d_max
 normal_hash = _ext.hash.normal_hash
 Key = _ext.hash.Key
+StepGuard = _ext.fbt.StepGuard
+schedule_eta = _ext.fbt.schedule_eta
+FbtArena = getattr(_ext.fbt, "Arena", None)
 standardize_y = _ext.util.standardize_y
 pareto2d_max = _ext.util.pareto2d_max
 sobol_indices = _ext.util.sobol_indices
@@ -38,12 +42,10 @@ row_loglik = _ext.fit.row_loglik
 BayesOptimizer = _ext.optimizer.BayesOptimizer
 Telemetry = _ext.optimizer.Telemetry
 MultiTrustRegion = _ext.optimizer.MultiTrustRegion
-BpannHistory = getattr(_ext.optimizer, "BpannHistory", None)
 create_optimizer = _ext.optimizer.create_optimizer
 enn_tr = _ext.optimizer.enn_tr
 dense_apply = getattr(_ext.optimizer, "dense_apply", None)
 dense_dist2 = getattr(_ext.optimizer, "dense_dist2", None)
-dense_linear = getattr(_ext.optimizer, "dense_linear", None)
 DenseLinear = getattr(_ext.optimizer, "DenseLinear", None)
 
 
@@ -64,15 +66,20 @@ def _resident(name: str) -> object:
     return found if found is not None else _stub(name)
 
 
-Var = _resident("Var")
-Span = _resident("Span")
-Region = _resident("Region")
-Trial = _resident("Trial")
-Portfolio = _resident("Portfolio")
-RegionTrial = _resident("RegionTrial")
-weight_select_ucb = getattr(_ext.optimizer, "weight_select_ucb", None)
-ModelPackage = getattr(_ext.experimental, "ModelPackage", None)
-NativeKdaModel = getattr(_ext.experimental, "NativeKdaModel", None)
+if TYPE_CHECKING:
+    Var: type[_ext.Var]
+    Span: type[_ext.Span]
+    Region: type[_ext.Region]
+    Trial: type[_ext.Trial]
+    Portfolio: type[_ext.Portfolio]
+    RegionTrial: type[_ext.RegionTrial]
+else:
+    Var = _resident("Var")
+    Span = _resident("Span")
+    Region = _resident("Region")
+    Trial = _resident("Trial")
+    Portfolio = _resident("Portfolio")
+    RegionTrial = _resident("RegionTrial")
 FlameEvaluator = getattr(_ext.experimental, "FlameEvaluator", None)
 MetalFlameEvaluator = getattr(_ext.experimental, "MetalFlameEvaluator", None)
 MetalQwenEvaluator = getattr(_ext.experimental, "MetalQwenEvaluator", None)
@@ -82,23 +89,22 @@ ResidentBoSession = getattr(_ext.experimental, "ResidentBoSession", None)
 __all__ = [
     "ENN",
     "BayesOptimizer",
-    "BpannHistory",
     "DenseLinear",
     "Device",
     "ENNParams",
+    "FbtArena",
     "FlameEvaluator",
     "Key",
     "MetalFlameEvaluator",
     "MetalQwenEvaluator",
-    "ModelPackage",
     "MultiTrustRegion",
-    "NativeKdaModel",
     "Portfolio",
     "Posterior",
     "Region",
     "RegionTrial",
     "ResidentBoSession",
     "Span",
+    "StepGuard",
     "Telemetry",
     "Tensor",
     "Trial",
@@ -106,7 +112,6 @@ __all__ = [
     "create_optimizer",
     "dense_apply",
     "dense_dist2",
-    "dense_linear",
     "enn_tr",
     "ensure_config_file",
     "fit_model",
@@ -115,10 +120,10 @@ __all__ = [
     "pareto2d_max",
     "pareto_arms",
     "row_loglik",
+    "schedule_eta",
     "sobol_indices",
     "sobol_sequence",
     "standardize_y",
     "subsample_loglik",
     "verify_upstream_lock",
-    "weight_select_ucb",
 ]

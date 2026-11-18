@@ -111,6 +111,7 @@ def collect_native(targets):
             "root": "https://huggingface.co",
             "paths": paths,
             "targets": targets,
+            "languages": ["Python"],
             "max_file": MAX_FILE_CHARS,
             "max_repository": MAX_REPOSITORY_CHARS,
         }

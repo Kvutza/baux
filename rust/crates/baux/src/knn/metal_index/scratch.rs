@@ -222,33 +222,6 @@ impl Scratch {
         encoder.end_encoding();
         Ok(())
     }
-
-    pub(super) fn result_values(&self, queries: usize, k: usize) -> (Vec<f32>, Vec<u32>) {
-        unsafe {
-            (
-                std::slice::from_raw_parts(
-                    self.result_distances.contents().cast::<f32>(),
-                    queries * k,
-                )
-                .to_vec(),
-                std::slice::from_raw_parts(
-                    self.result_indices.contents().cast::<u32>(),
-                    queries * k,
-                )
-                .to_vec(),
-            )
-        }
-    }
-
-    pub(super) fn distance_values(&self, queries: usize) -> Vec<f32> {
-        unsafe {
-            std::slice::from_raw_parts(
-                self.tile_distances.contents().cast::<f32>(),
-                queries * TILE_ROWS,
-            )
-            .to_vec()
-        }
-    }
 }
 
 pub(super) fn dispatch_distance(
@@ -326,93 +299,6 @@ pub(super) fn dispatch(encoder: &metal::ComputeCommandEncoderRef, count: usize) 
     );
 }
 
-pub(super) fn same_distances(left: &[f32], right: &[f32]) -> bool {
-    left.iter()
-        .zip(right)
-        .all(|(&left, &right)| same_distance(left, right))
-}
-
-pub(super) fn same_distance(left: f32, right: f32) -> bool {
-    left == right
-        || (left.is_finite()
-            && right.is_finite()
-            && (left - right).abs() <= 1e-4 * (1.0 + left.abs()))
-}
-
-pub(super) fn same_topk(
-    left: &(Vec<f32>, Vec<u32>),
-    right: &(Vec<f32>, Vec<u32>),
-    queries: usize,
-    k: usize,
-    rows: usize,
-) -> bool {
-    if left.0.len() != queries * k
-        || left.1.len() != queries * k
-        || right.0.len() != queries * k
-        || right.1.len() != queries * k
-        || !same_distances(&left.0, &right.0)
-    {
-        return false;
-    }
-    for query in 0..queries {
-        let range = query * k..(query + 1) * k;
-        let left_distances = &left.0[range.clone()];
-        let left_indices = &left.1[range.clone()];
-        let right_distances = &right.0[range.clone()];
-        let right_indices = &right.1[range];
-        if left_indices
-            .iter()
-            .chain(right_indices)
-            .any(|&index| index != u32::MAX && index as usize >= rows)
-            || left_indices
-                .iter()
-                .enumerate()
-                .any(|(rank, &index)| index != u32::MAX && left_indices[..rank].contains(&index))
-            || right_indices
-                .iter()
-                .enumerate()
-                .any(|(rank, &index)| index != u32::MAX && right_indices[..rank].contains(&index))
-        {
-            return false;
-        }
-        for (&distance, &index) in left_distances.iter().zip(left_indices) {
-            if index == u32::MAX {
-                if distance.is_finite() {
-                    return false;
-                }
-                continue;
-            }
-            if let Some(rank) = right_indices.iter().position(|&right| right == index) {
-                if !same_distance(distance, right_distances[rank]) {
-                    return false;
-                }
-            } else if !same_distance(distance, left_distances[k - 1])
-                || !same_distance(distance, right_distances[k - 1])
-            {
-                return false;
-            }
-        }
-        for (&distance, &index) in right_distances.iter().zip(right_indices) {
-            if index == u32::MAX {
-                if distance.is_finite() {
-                    return false;
-                }
-                continue;
-            }
-            if let Some(rank) = left_indices.iter().position(|&left| left == index) {
-                if !same_distance(distance, left_distances[rank]) {
-                    return false;
-                }
-            } else if !same_distance(distance, right_distances[k - 1])
-                || !same_distance(distance, left_distances[k - 1])
-            {
-                return false;
-            }
-        }
-    }
-    true
-}
-
 pub(super) fn write_buffer(buffer: &metal::Buffer, offset: usize, values: &[f32]) {
     if values.is_empty() {
         return;
@@ -453,8 +339,14 @@ pub(super) fn unpack_results(
     let mut out_idx = Array2::zeros((queries, k_eff));
     for q in 0..queries {
         for k in 0..k_eff {
-            out_dist[[q, k]] = f64::from(distances[q * k_eff + k]);
-            out_idx[[q, k]] = i64::from(indices[q * k_eff + k]);
+            let raw_idx = indices[q * k_eff + k];
+            if raw_idx == u32::MAX {
+                out_dist[[q, k]] = f64::INFINITY;
+                out_idx[[q, k]] = -1;
+            } else {
+                out_dist[[q, k]] = f64::from(distances[q * k_eff + k]);
+                out_idx[[q, k]] = i64::from(raw_idx);
+            }
         }
     }
     pad_k(out_dist, out_idx, search_k)
@@ -481,27 +373,4 @@ pub(super) fn direct_plan(request: super::KnnPlan, k: usize) -> Result<Option<Pl
         }
     };
     Ok(direct)
-}
-
-pub(super) fn plan_options(gram: bool, k: usize) -> &'static [Plan] {
-    if gram {
-        &[
-            Plan::Split,
-            Plan::Fused,
-            Plan::Tree,
-            Plan::Tiled,
-            Plan::Simd,
-            Plan::Gram,
-        ]
-    } else if k <= 16 {
-        &[
-            Plan::Split,
-            Plan::Fused,
-            Plan::Tree,
-            Plan::Tiled,
-            Plan::Simd,
-        ]
-    } else {
-        &[Plan::Split, Plan::Wide]
-    }
 }

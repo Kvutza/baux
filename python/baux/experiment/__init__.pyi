@@ -1,0 +1,70 @@
+"""Static type stubs for lazy re-exports in `baux.experiment`."""
+
+from __future__ import annotations
+
+from .boep_opts import BoepOpts as BoepOpts
+from .catalog import TaskCatalog as TaskCatalog
+from .catalog import ablate as ablate
+from .catalog import arm as arm
+from .catalog import grid as grid
+from .catalog import study as study
+from .catalog import task as task
+from .diff import apply_overrides as apply_overrides
+from .diff import diff_trees as diff_trees
+from .diff import format_diff as format_diff
+from .diff import study_diff as study_diff
+from .facets import MANIFEST_SCHEMA as MANIFEST_SCHEMA
+from .facets import ManifoldOpts as ManifoldOpts
+from .facets import MorboOpts as MorboOpts
+from .facets import RestartOpts as RestartOpts
+from .facets import SurrogateOpts as SurrogateOpts
+from .launch import history as history
+from .launch import run as run
+from .lower import dump_json as dump_json
+from .lower import lower_hardcaml as lower_hardcaml
+from .lower import lower_ocaml as lower_ocaml
+from .lower import lower_opt as lower_opt
+from .lower import lower_pretrain as lower_pretrain
+from .lower import lower_study as lower_study
+from .recipe import Arm as Arm
+from .recipe import OptInput as OptInput
+from .recipe import Recipe as Recipe
+from .recipe import TaskSpec as TaskSpec
+from .recipe import adamw as adamw
+from .recipe import boep as boep
+from .recipe import coerce_recipe as coerce_recipe
+from .recipe import gaussian as gaussian
+from .recipe import manifold_opts as manifold_opts
+from .recipe import morbo_opts as morbo_opts
+from .recipe import muon as muon
+from .recipe import muon_vs as muon_vs
+from .recipe import ppo as ppo
+from .recipe import restart_opts as restart_opts
+from .recipe import single_state as single_state
+from .recipe import surrogate_opts as surrogate_opts
+from .reports import ArmDiff as ArmDiff
+from .reports import DiffItem as DiffItem
+from .reports import PlanRow as PlanRow
+from .reports import StudyDiff as StudyDiff
+from .results import ArmSummary as ArmSummary
+from .results import PairedReport as PairedReport
+from .results import RunResult as RunResult
+from .spec import ExperimentSpec as ExperimentSpec
+from .spec import HardcamlSpec as HardcamlSpec
+from .spec import OcamlSpec as OcamlSpec
+from .spec import PretrainSpec as PretrainSpec
+from .spec import StudySpec as StudySpec
+from .stats import active_arms as active_arms
+from .stats import flip_pval as flip_pval
+from .stats import holm_adjust as holm_adjust
+from .stats import paired_report as paired_report
+from .tasks import FuseTask as FuseTask
+from .tasks import OceanTask as OceanTask
+from .tasks import PythonTask as PythonTask
+from .tasks import TokamakTask as TokamakTask
+from .workloads import FlowModel as FlowModel
+from .workloads import FlowWorkload as FlowWorkload
+from .workloads import MatvecShape as MatvecShape
+from .workloads import MatvecWorkload as MatvecWorkload
+
+__all__: list[str]

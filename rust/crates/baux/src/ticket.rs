@@ -1,10 +1,10 @@
 //! Affine proposal ticket for compile-time single-resolution enforcement.
 
 use ndarray::{Array2, ArrayView2};
-use rand::RngCore;
 
 use crate::coord_space::{Coords, DomainSpace, OwnedCoords};
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::optimizer::{BayesOptimizer, EvaluationId, TrustRegionState};
 
 /// Affine proposal token representing an in-flight batch of candidate arms.
@@ -84,9 +84,9 @@ impl BayesOptimizer {
     pub fn ask_ticket(
         mut self,
         num_arms: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<(ProposalTicket, Self), ENNError> {
-        let (next, natural) = self.ask_natural(num_arms, rng)?;
+        rng: Prng,
+    ) -> Result<(ProposalTicket, Self, Prng), ENNError> {
+        let (next, natural, rng) = self.ask_natural(num_arms, rng)?;
         self = next;
         let ids = match self.regions.as_ref() {
             TrustRegionState::Multi {
@@ -106,67 +106,59 @@ impl BayesOptimizer {
         self.proposals.ticket_tag = Some(crate::artifact::blake3::hash(&raw));
         let origin_digest = Some(self.digest());
         Ok((
-            ProposalTicket {
-                x: OwnedCoords::new(natural),
-                ids,
-                origin_digest,
-            },
+            ProposalTicket::new_ticket(natural, ids, origin_digest),
             self,
+            rng,
         ))
     }
 
-    fn verify_ticket(&mut self, origin_digest: Option<[u8; 32]>) -> Result<(), ENNError> {
-        if let Some(expected) = origin_digest {
-            if self.digest() != expected {
-                return Err(ENNError::InvalidParameter(
-                    "ProposalTicket state digest mismatch: ticket belongs to a different optimizer branch or epoch"
-                        .to_string(),
-                ));
-            }
+    fn verify_ticket(mut self, origin_digest: Option<[u8; 32]>) -> Result<Self, ENNError> {
+        if let Some(expected) = origin_digest
+            && self.digest() != expected
+        {
+            return Err(ENNError::InvalidParameter(
+                "ProposalTicket state digest mismatch: ticket belongs to a different optimizer branch or epoch"
+                    .to_string(),
+            ));
         }
         self.proposals.ticket_tag = None;
-        Ok(())
+        Ok(self)
     }
 
     /// Consume an affine [`ProposalTicket`] by value and record its measured
     /// outcomes.
     pub fn tell_ticket(
-        mut self,
+        self,
         ticket: ProposalTicket,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
-        let ProposalTicket {
-            x,
-            ids,
-            origin_digest,
-        } = ticket;
-        self.verify_ticket(origin_digest)?;
-        if let Some(eval_ids) = ids {
-            if self.regions.is_multi() && y.ncols() == 1 {
-                return self.complete_ids(&eval_ids, y, yvar, rng);
-            }
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
+        let (x, ids, origin_digest) = ticket.into_parts();
+        let this = self.verify_ticket(origin_digest)?;
+        if let Some(eval_ids) = ids
+            && this.regions.is_multi()
+            && y.ncols() == 1
+        {
+            return this.complete_ids(&eval_ids, y, yvar, rng);
         }
-        self.tell_natural(&x.as_array().view(), y, yvar, rng)
+        this.tell_natural(&x.as_array().view(), y, yvar, rng)
     }
 
     /// Consume an affine [`ProposalTicket`] by value and retire its pending
     /// evaluations without controller penalty.
     pub fn cancel_ticket(
-        mut self,
+        self,
         ticket: ProposalTicket,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
-        let ProposalTicket {
-            ids, origin_digest, ..
-        } = ticket;
-        self.verify_ticket(origin_digest)?;
-        if let Some(eval_ids) = ids {
-            if self.regions.is_multi() {
-                return self.cancel_ids(&eval_ids, rng);
-            }
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
+        let (_, ids, origin_digest) = ticket.into_parts();
+        let this = self.verify_ticket(origin_digest)?;
+        if let Some(eval_ids) = ids
+            && this.regions.is_multi()
+        {
+            return this.cancel_ids(&eval_ids, rng);
         }
-        Ok(self)
+        Ok((this, rng))
     }
 }

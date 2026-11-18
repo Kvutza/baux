@@ -99,7 +99,8 @@ def main():
             handle.write("ok")
         os.unlink("work-probe")
     except BaseException as exc:
-        report({"event": "unavailable", "detail": type(exc).__name__ + ": " + str(exc)[:512]})
+        detail = type(exc).__name__ + ": " + str(exc)[:512]
+        report({"event": "unavailable", "detail": detail})
         return
 
     report({"event": "ready"})

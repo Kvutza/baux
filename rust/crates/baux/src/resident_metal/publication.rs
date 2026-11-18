@@ -96,12 +96,14 @@ fn block_changes(
         entry.1 += f64::from(partial.squared);
     }
     if state.implicit_history {
-        let flags = u32::from(invalid) * baux::semantics::proposal::INVALID
-            | u32::from(any_changed) * baux::semantics::proposal::CHANGED;
+        let flags = (u32::from(invalid) * baux::semantics::proposal::INVALID)
+            | (u32::from(any_changed) * baux::semantics::proposal::CHANGED);
         baux::semantics::proposal::validate(flags, false)?;
     }
     Ok(changes)
 }
+
+type PoolGeometry = (Vec<f32>, [f32; 4], [Option<f32>; 6]);
 
 impl SearchState {
     pub fn publish_ask(self) -> Result<(Self, Proposals), String> {
@@ -230,7 +232,7 @@ impl SearchState {
         Ok((self, plan))
     }
 
-    fn read_geometry(&self) -> Result<(Vec<f32>, [f32; 4], [Option<f32>; 6]), String> {
+    fn read_geometry(&self) -> Result<PoolGeometry, String> {
         let pool_count = self.pool_layout.count() as usize;
         let metric_count = initialization::metric_count(pool_count)?;
         let geometry = read::<f32>(&self.pool_geometry, metric_count * self.tiles.len());

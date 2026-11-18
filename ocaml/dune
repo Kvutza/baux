@@ -2,5 +2,5 @@
 
 (env
  (_
-  (flags (:standard -extension-universe beta))
+  (flags (:standard -extension-universe beta -w +26+27+32+33+34+37+38+60+66+69 -warn-error +26+27+32+33+34+37+38+60+66+69))
   (ocamlopt_flags (:standard -O3))))

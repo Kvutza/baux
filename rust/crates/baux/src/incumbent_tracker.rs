@@ -97,8 +97,8 @@ impl TrackerMode {
         }
     }
 
-    fn reset(&mut self) {
-        match self {
+    fn reset(mut self) -> Self {
+        match &mut self {
             Self::AllCandidates { indices } => Arc::make_mut(indices).clear(),
             Self::NoiselessBest { best } => *best = None,
             Self::ScalarTopM { heap, .. } => Arc::make_mut(heap).clear(),
@@ -108,6 +108,7 @@ impl TrackerMode {
                 }
             }
         }
+        self
     }
 }
 
@@ -156,10 +157,6 @@ impl<O: ObjectiveSense> GenericTracker<O> {
 
     pub fn tell(self, index: usize, y: &Array1<f64>) -> Self {
         self.tell_view(index, y.view())
-    }
-
-    pub fn with_tell(self, index: usize, y: &Array1<f64>) -> Self {
-        self.tell(index, y)
     }
 
     pub fn tell_slice(self, index: usize, y: &[f64]) -> Self {
@@ -234,12 +231,8 @@ impl<O: ObjectiveSense> GenericTracker<O> {
 
     pub fn reset(mut self) -> Self {
         self.observation_count = 0;
-        self.mode.reset();
+        self.mode = self.mode.reset();
         self
-    }
-
-    pub fn with_reset(self) -> Self {
-        self.reset()
     }
 
     /// Zero-copy rebuild over an observation matrix view without per-row heap
@@ -252,19 +245,15 @@ impl<O: ObjectiveSense> GenericTracker<O> {
         self
     }
 
-    pub fn with_rebuild(self, y_obs: &ArrayView2<f64>) -> Self {
-        self.rebuild(y_obs)
-    }
-
     #[inline]
     fn push_heap(heap: &mut BinaryHeap<WorstFirst>, id: ObsId, score: BetterScore, m: usize) {
         if heap.len() < m {
             heap.push(WorstFirst { score, id });
-        } else if let Some(&worst) = heap.peek() {
-            if WorstFirst::is_better(id, score, worst) {
-                heap.pop();
-                heap.push(WorstFirst { score, id });
-            }
+        } else if let Some(&worst) = heap.peek()
+            && WorstFirst::is_better(id, score, worst)
+        {
+            heap.pop();
+            heap.push(WorstFirst { score, id });
         }
     }
 

@@ -88,8 +88,8 @@ pub fn smooth_max(components: &[f64; 5], alpha: f64) -> f64 {
 #[inline]
 fn init_state() -> [f64; OBS_DIM] {
     let mut state = [0.0f64; OBS_DIM];
-    for i in 0..72 {
-        state[i] = (((i + 1) as f64) * 0.17).sin() * 0.06;
+    for (i, slot) in state.iter_mut().enumerate().take(72) {
+        *slot = (((i + 1) as f64) * 0.17).sin() * 0.06;
     }
     for k in 0..16 {
         state[72 + k] = 0.12 + 0.02 * ((k as f64) * 0.5).cos();
@@ -118,8 +118,8 @@ fn elu_layer(input: &[f64], weights: &[f64], bias: &[f64], out: &mut [f64]) {
 #[inline]
 fn step_reward(state: &[f64; OBS_DIM], action: &[f64; ACTION_DIM]) -> f64 {
     let mut shape_sq = 0.0;
-    for i in 0..72 {
-        shape_sq += state[i] * state[i];
+    for &val in state.iter().take(72) {
+        shape_sq += val * val;
     }
     let lcfs_dist = 0.05 * (shape_sq / 72.0).sqrt();
     let c_lcfs = softplus_component(lcfs_dist, LCFS_GOOD, LCFS_BAD);
@@ -134,8 +134,8 @@ fn step_reward(state: &[f64; OBS_DIM], action: &[f64; ACTION_DIM]) -> f64 {
     let c_pf = softplus_component(pf_sum / 16.0, PF_GOOD, PF_BAD);
 
     let mut volt_level = 0.0;
-    for j in 0..ACTION_DIM {
-        let u = action[j].abs();
+    for &act in action.iter().take(ACTION_DIM) {
+        let u = act.abs();
         volt_level += (u - 0.15).max(0.0) + 0.5 * u * u;
     }
     let c_volt = softplus_component(volt_level / (ACTION_DIM as f64), VOLT_GOOD, VOLT_BAD);
@@ -150,20 +150,20 @@ fn step_reward(state: &[f64; OBS_DIM], action: &[f64; ACTION_DIM]) -> f64 {
 #[inline]
 fn step_dynamics(state: &mut [f64; OBS_DIM], action: &[f64; ACTION_DIM], step: usize) {
     let mut pf_mean = 0.0;
-    for k in 0..16 {
-        pf_mean += action[k];
+    for &act in action.iter().take(16) {
+        pf_mean += act;
     }
     pf_mean /= 16.0;
 
-    for i in 0..72 {
+    for (i, slot) in state.iter_mut().enumerate().take(72) {
         let mode = (((i + 1) as f64) * 0.17).sin();
         let mut harmonic = 0.0;
-        for j in 0..ACTION_DIM {
+        for (j, &act) in action.iter().enumerate().take(ACTION_DIM) {
             let phase = ((i * 7 + j * 13) as f64) * 0.11;
-            harmonic += phase.cos() * action[j];
+            harmonic += phase.cos() * act;
         }
         harmonic /= ACTION_DIM as f64;
-        state[i] = 1.018 * state[i] + mode * (0.0045 - 0.045 * pf_mean) - 0.04 * harmonic;
+        *slot = 1.018 * *slot + mode * (0.0045 - 0.045 * pf_mean) - 0.04 * harmonic;
     }
     for k in 0..16 {
         state[72 + k] = 0.965 * state[72 + k] + 0.001 + 0.045 * action[k];
@@ -178,19 +178,19 @@ fn step_dynamics(state: &mut [f64; OBS_DIM], action: &[f64; ACTION_DIM], step: u
     state[92] = ((step + 1) as f64 * state[92] + state[91]) / t_next;
 }
 
+pub type MlpSlices<'a> = (
+    &'a [f64],
+    &'a [f64],
+    &'a [f64],
+    &'a [f64],
+    &'a [f64],
+    &'a [f64],
+    &'a [f64],
+    &'a [f64],
+);
+
 #[inline]
-pub fn unpack_params<'a>(
-    weights: &'a [f64],
-) -> (
-    &'a [f64],
-    &'a [f64],
-    &'a [f64],
-    &'a [f64],
-    &'a [f64],
-    &'a [f64],
-    &'a [f64],
-    &'a [f64],
-) {
+pub fn unpack_params(weights: &[f64]) -> MlpSlices<'_> {
     let w1 = &weights[..93 * 256];
     let mut offset = 93 * 256;
     let b1 = &weights[offset..offset + 256];
@@ -332,6 +332,12 @@ pub fn eval_metal(
     encoder.end_encoding();
     command.commit();
     command.wait_until_completed();
+    if command.status() != metal::MTLCommandBufferStatus::Completed {
+        return Err(format!(
+            "tokamak Metal command failed with status {:?}",
+            command.status()
+        ));
+    }
 
     let mut out = vec![0.0f32; count];
     unsafe {
@@ -395,24 +401,26 @@ controller = "turbo"
 "#,
         )
         .unwrap();
-        let mut rng = baux::prng(7);
-        let mut opt = baux::BayesOptimizer::from_domain(small, &spec, 0, &mut rng).unwrap();
-        if let baux::optimizer::TrustRegionState::Multi { state, .. } = opt.trust_mut() {
-            state.centers.row_mut(0).fill(1.5);
-            let (lb, ub) = state.compute_bounds(0, None);
-            assert!(
-                ub[0] > 1.8,
-                "unbounded region upper bound must not clamp to 1.0: {}",
-                ub[0]
-            );
-            assert!(
-                lb[0] > 1.0,
-                "unbounded region lower bound must track center > 1.0: {}",
-                lb[0]
-            );
-        } else {
-            panic!("expected multi trust region");
-        }
+        let rng = baux::prng(7);
+        let (opt, _rng) = baux::BayesOptimizer::from_domain(small, &spec, 0, rng).unwrap();
+        let _opt = opt.update_regions(|regions| match regions {
+            baux::optimizer::TrustRegionState::Multi { mut state, pending } => {
+                state.centers.row_mut(0).fill(1.5);
+                let (lb, ub) = state.compute_bounds(0, None);
+                assert!(
+                    ub[0] > 1.8,
+                    "unbounded region upper bound must not clamp to 1.0: {}",
+                    ub[0]
+                );
+                assert!(
+                    lb[0] > 1.0,
+                    "unbounded region lower bound must track center > 1.0: {}",
+                    lb[0]
+                );
+                baux::optimizer::TrustRegionState::Multi { state, pending }
+            }
+            _ => panic!("expected multi trust region"),
+        });
     }
 
     #[cfg(all(target_os = "macos", feature = "metal"))]
@@ -422,7 +430,8 @@ controller = "turbo"
         let runtime = Runtime::shared().expect("shared Apple GPU runtime");
         let zeros = vec![0.0f32; TOTAL_PARAMS];
         let results = eval_metal(&runtime, &zeros, 1).expect("Metal batch evaluation");
-        let host_reward = evaluate_policy(&vec![0.0f64; TOTAL_PARAMS]) as f32;
+        let host_zeros = vec![0.0f64; TOTAL_PARAMS];
+        let host_reward = evaluate_policy(&host_zeros) as f32;
         assert_eq!(results.len(), 1);
         assert!(results[0].is_finite());
         assert!((results[0] - host_reward).abs() < 1e-4);
@@ -445,10 +454,7 @@ controller = "turbo"
         let metal_rewards = eval_metal(&runtime, &weights, count).expect("Metal batch evaluation");
         assert_eq!(metal_rewards.len(), count);
 
-        let mut cpu_weights = vec![0.0f64; count * TOTAL_PARAMS];
-        for i in 0..weights.len() {
-            cpu_weights[i] = weights[i] as f64;
-        }
+        let cpu_weights: Vec<f64> = weights.iter().map(|&w| f64::from(w)).collect();
         let mut cpu_rewards = vec![0.0f64; count];
         evaluate_batch(&cpu_weights, count, &mut cpu_rewards);
 

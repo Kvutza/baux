@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import shutil
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 import baux
 import numpy as np
+import pytest
 from baux.benchmarks import synthetic
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("opam") is None, reason="OxCaml toolchain (opam) unavailable"
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -75,7 +81,7 @@ def test_scalable() -> None:
 def test_refcounts() -> None:
     token = ["modal", "probe", 42]
     # sys.getrefcount adds 1 temporary reference for its own call argument;
-    # inside py_refcount_probe (METH_O), borrowed_rc equals base - 1? Let's verify exact delta:
+    # inside py_refcount_probe (METH_O), verify the exact borrowed vs owned delta:
     probe = synthetic.refcount_probe(token)
     assert probe["owned_rc"] == probe["borrowed_rc"] + 1
     assert probe["after_release_rc"] == probe["borrowed_rc"]
@@ -87,7 +93,7 @@ def test_refcounts() -> None:
     assert rc_after == rc_before
 
     # Stolen @ unique bytearray has ob_refcnt == 1:
-    # - Python 3.14+ passes local variables to C builtins via LOAD_FAST_BORROW -> getrefcount == 1
+    # - Python 3.14+ passes locals to C builtins via LOAD_FAST_BORROW (refcount == 1)
     # - Earlier CPython increments arg refcount on call -> getrefcount == 2
     assert isinstance(raw, bytearray)
     assert synthetic.refcount_probe(raw)["borrowed_rc"] == sys.getrefcount(raw)

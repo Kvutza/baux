@@ -48,6 +48,8 @@ pub enum TensorLifetime {
     Model,
 }
 
+use alloc::vec::Vec;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extent {
     Fixed(usize),

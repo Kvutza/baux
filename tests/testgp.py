@@ -5,9 +5,9 @@ import pytest
 
 pytest.importorskip("gpytorch")
 
-from baux.turbo.gp import Surrogate
-from baux.turbo.gp.model import Noisy
-from baux.turbo.gp.train import fit
+from baux._gp import Surrogate
+from baux._gp.model import Noisy
+from baux._gp.train import fit
 
 pytestmark = [pytest.mark.slow, pytest.mark.gp]
 

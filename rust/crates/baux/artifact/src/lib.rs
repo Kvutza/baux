@@ -3,10 +3,16 @@
 
 #[path = "attestation.rs"]
 pub mod attestation;
+#[path = "autotune.rs"]
+pub mod autotune;
 #[path = "blake3.rs"]
 pub mod blake3;
+#[path = "boep.rs"]
+pub mod boep;
 #[path = "cbor.rs"]
 pub mod cbor;
+#[path = "digest.rs"]
+pub mod digest;
 #[path = "forward.rs"]
 pub mod forward;
 #[path = "gpu.rs"]

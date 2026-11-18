@@ -30,7 +30,7 @@ for test in history_audit selection_ablation pool_ablation distance_scaling_abla
         --env "BAUX_SCALING_OUTPUT=$artifact_dir/distance-scaling.jsonl" \
         2>&1 | tee "$artifact_dir/$test.log"
 done
-python3 scripts/bo_summary.py \
+python3 admin/ops/bo_summary.py \
     --selection "$artifact_dir/selection.jsonl" \
     --geometry "$artifact_dir/geometry.jsonl" \
     --same-pool "$artifact_dir/pool.jsonl" \

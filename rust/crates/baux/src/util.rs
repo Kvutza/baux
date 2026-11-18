@@ -4,28 +4,15 @@
 //! analysis.
 
 use ndarray::{Array1, ArrayView1, ArrayView2};
-use rand::Rng;
 
 use crate::error::ENNError;
-
-#[cfg(any(feature = "usearch", feature = "usearch-native", test))]
-pub(crate) fn insert_neighbor(nearest: &mut [(f32, usize)], distance: f32, index: usize) {
-    let Some(position) = nearest.iter().position(|&(other_distance, other_index)| {
-        distance < other_distance || (distance == other_distance && index < other_index)
-    }) else {
-        return;
-    };
-    for i in (position + 1..nearest.len()).rev() {
-        nearest[i] = nearest[i - 1];
-    }
-    nearest[position] = (distance, index);
-}
+use crate::hash::Prng;
 
 /// Index of maximum value, choosing uniformly among ties (matches Python
 /// `argmax_tie`).
-pub fn argmax_tie(values: &[f64], rng: &mut dyn rand::RngCore) -> usize {
+pub fn argmax_tie(values: &[f64], rng: Prng) -> (usize, Prng) {
     if values.is_empty() {
-        return 0;
+        return (0, rng);
     }
     let max_val = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let ties: Vec<usize> = values
@@ -35,12 +22,14 @@ pub fn argmax_tie(values: &[f64], rng: &mut dyn rand::RngCore) -> usize {
         .map(|(i, _)| i)
         .collect();
     if ties.is_empty() {
-        return rng.gen_range(0..values.len());
+        let (next, idx) = rng.range_usize(0, values.len());
+        return (idx, next);
     }
     if ties.len() == 1 {
-        return ties[0];
+        return (ties[0], rng);
     }
-    ties[rng.gen_range(0..ties.len())]
+    let (next, pos) = rng.range_usize(0, ties.len());
+    (ties[pos], next)
 }
 
 /// Standardize y values by computing center and scale.
@@ -176,8 +165,8 @@ pub fn sobol_indices(x: &ArrayView2<f64>, y: &ArrayView1<f64>) -> Array1<f64> {
     let n = x.nrows();
     let d = x.ncols();
 
-    // Handle small samples
-    if n < 9 {
+    // Handle mismatched lengths or small samples
+    if y.len() != n || n < 9 {
         return Array1::ones(d);
     }
 
@@ -268,16 +257,20 @@ pub fn pareto_arms(
     num_arms: usize,
     seed: u64,
 ) -> Vec<usize> {
-    let n = mu.len();
+    let n = mu.len().min(se.len());
     if n == 0 || num_arms == 0 {
         return Vec::new();
     }
 
     let mut i_keep: Vec<usize> = Vec::with_capacity(num_arms);
-    let mut remaining: Vec<usize> = (0..n).collect();
+    let mut remaining: Vec<usize> = (0..n)
+        .filter(|&i| mu[i].is_finite() && se[i].is_finite())
+        .collect();
 
     while !remaining.is_empty() && i_keep.len() < num_arms {
-        let front = pareto2d_max(mu, se, Some(&remaining)).expect("mu and se must be finite");
+        let Ok(front) = pareto2d_max(mu, se, Some(&remaining)) else {
+            break;
+        };
         if front.is_empty() {
             break;
         }
@@ -319,28 +312,10 @@ fn deterministic_choice(indices: &[usize], k: usize, seed: u64) -> Vec<usize> {
     selected
 }
 
-/// Resolve the path to the Julia executable from `JULIA_BIN`,
-/// `~/.juliaup/bin/julia`, or fallback to `"julia"`.
-pub fn julia_bin() -> String {
-    if let Ok(bin) = std::env::var("JULIA_BIN")
-        && !bin.trim().is_empty()
-    {
-        return bin;
-    }
-    if let Ok(home) = std::env::var("HOME") {
-        let up = std::path::PathBuf::from(home).join(".juliaup/bin/julia");
-        if up.exists() {
-            return up.to_string_lossy().into_owned();
-        }
-    }
-    "julia".into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use ndarray::array;
-    use rand::SeedableRng;
 
     #[test]
     fn test_standardizeynormal() {
@@ -481,8 +456,8 @@ mod tests {
     #[test]
     fn argmax_ties() {
         let values = [1.0, 3.0, 3.0, 2.0];
-        let mut rng = rand::rngs::StdRng::seed_from_u64(7);
-        let idx = argmax_tie(&values, &mut rng);
+        let rng = Prng::from_seed(7);
+        let (idx, _) = argmax_tie(&values, rng);
         assert!(idx == 1 || idx == 2);
     }
 

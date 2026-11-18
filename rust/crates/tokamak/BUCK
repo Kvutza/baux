@@ -1,4 +1,4 @@
-load("//admin/buck2:reindeer_rules.bzl", "app_rust_library")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
 load("//admin:targets.bzl", "RUST_EDITION", "TOKAMAK_CRATES", "TOKAMAK_TEST_CRATES")
 
 TOKAMAK_BUCK_DEPS = ["//rust:" + crate for crate in TOKAMAK_CRATES]
@@ -40,16 +40,12 @@ app_rust_library(
     }),
 )
 
-rust_test(
+app_rust_test(
     name = "tokamak-unit",
     srcs = _TOKAMAK_SRCS,
     crate = "baux_tokamak",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
-    rustc_flags = select({
-        "root//:release-mode": [],
-        "DEFAULT": ["-Zthreads=8", "-Ccodegen-units=16"],
-    }),
     features = select({
         "//:macos-arm64": ["metal"],
         "DEFAULT": [],
@@ -64,6 +60,4 @@ rust_test(
         ],
         "DEFAULT": [],
     }),
-    rpath = True,
-    runtime_dependency_handling = "symlink",
 )

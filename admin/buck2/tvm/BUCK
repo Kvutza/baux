@@ -106,24 +106,36 @@ prebuilt_cxx_library(
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
-# The shared portable C ABI still loads precompiled TVM artifacts. Keep that
-# bridge beside the native Rust compiler until the C consumers compile source.
-genrule(
-    name = "build",
-    srcs = ["build.sh", "bridge.cc"],
-    outs = {"bridge": ["libbaux_tvm.dylib"], "license": ["TVM-LICENSE"], "ffi-license": ["TVM-FFI-LICENSE"], "notice": ["TVM-FFI-NOTICE"]},
-    default_outs = ["libbaux_tvm.dylib"],
-    cmd = 'sh "$SRCDIR/build.sh" "$(location :tvm-wheel)" "$(location :ffi-wheel)" "$SRCDIR/bridge.cc" "$OUT"',
-    target_compatible_with = ["prelude//os/constraints:macos"],
-    visibility = ["PUBLIC"],
-)
-
-prebuilt_cxx_library(
+cxx_library(
     name = "bridge",
-    shared_lib = ":build[bridge]",
+    srcs = ["bridge.cc"],
+    compiler_flags = [
+        "-std=c++17",
+        "-O2",
+        "-I$(location :ffi-wheel)/tvm_ffi/include",
+    ],
+    linker_flags = [
+        "-Wl,-needed_library,$(location :runtime-library)",
+        "-Wl,-install_name,@rpath/libbaux_tvm.dylib",
+        "-Wl,-rpath,@loader_path",
+    ],
     soname = "libbaux_tvm.dylib",
     preferred_linkage = "shared",
     exported_deps = [":runtime", ":ffi"],
     visibility = ["PUBLIC"],
     target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+genrule(
+    name = "build",
+    outs = {
+        "bridge": ["libbaux_tvm.dylib"],
+        "license": ["TVM-LICENSE"],
+        "ffi-license": ["TVM-FFI-LICENSE"],
+        "notice": ["TVM-FFI-NOTICE"],
+    },
+    default_outs = ["libbaux_tvm.dylib"],
+    cmd = 'mkdir -p "$OUT" && cp "$(location :bridge[shared])" "$OUT/libbaux_tvm.dylib" && cp "$(location :tvm-wheel)/apache_tvm-0.27.0.post1.dist-info/licenses/LICENSE" "$OUT/TVM-LICENSE" && cp "$(location :ffi-wheel)/apache_tvm_ffi-0.1.15.post2.dist-info/licenses/LICENSE" "$OUT/TVM-FFI-LICENSE" && cp "$(location :ffi-wheel)/apache_tvm_ffi-0.1.15.post2.dist-info/licenses/NOTICE" "$OUT/TVM-FFI-NOTICE"',
+    target_compatible_with = ["prelude//os/constraints:macos"],
+    visibility = ["PUBLIC"],
 )

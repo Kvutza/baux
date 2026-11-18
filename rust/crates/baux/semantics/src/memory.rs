@@ -27,33 +27,7 @@ pub fn overlaps(a: u64, b: u64, c: u64, d: u64) -> bool {
     a < b && c < d && a < d && c < b
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bounds() {
-        assert_eq!(view_bytes(u64::MAX, 2, 0), None);
-        assert_eq!(view_bytes(1, u64::MAX, 2), None);
-        assert_eq!(view_bytes(0, u64::MAX, 4), Some(0));
-        assert_eq!(span_end(u64::MAX, u64::MAX, 0), Some(u64::MAX));
-        assert_eq!(span_end(u64::MAX, u64::MAX, 1), None);
-        assert_eq!(span_end(16, 17, 0), None);
-        assert_eq!(span_end(16, 12, 4), Some(16));
-        assert_eq!(span_end(16, 12, 5), None);
-    }
-
-    #[test]
-    fn intersections() {
-        for a in 0..8 {
-            for b in a..8 {
-                for c in 0..8 {
-                    for d in c..8 {
-                        let shared = (a..b).any(|byte| (c..d).contains(&byte));
-                        assert_eq!(overlaps(a, b, c, d), shared);
-                    }
-                }
-            }
-        }
-    }
-}
+// The former finite `bounds`/`intersections` tests are instances of the
+// forall characterizations of the extracted functions in Lean
+// `Semantics.Buffer` (`bytesMatch`, `spanMatch`, `intersection`), so
+// they are not duplicated here.

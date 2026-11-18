@@ -1,7 +1,7 @@
 //! Native TVM tensor allocation and synchronous transfers through its registry.
 //! Reference: Apache TVM 0.27 runtime/tensor.cc, TVMTensorAllocWithScope.
 use super::{RawAny, RawValue, TvmFunction};
-use crate::portable::{Result, Tensor, layout};
+use crate::portable::tensor_layout::{Result, Tensor, layout};
 use std::ffi::c_void;
 use std::ptr::NonNull;
 mod metal;
@@ -76,6 +76,21 @@ pub struct TvmTensor {
 unsafe impl Send for TvmTensor {}
 unsafe impl Sync for TvmTensor {}
 
+fn dtype_name(dtype: Dtype) -> Result<&'static str> {
+    match (dtype.code, dtype.bits, dtype.lanes) {
+        (6, 8, 1) => Ok("bool"),
+        (0, 32, 1) => Ok("int32"),
+        (0, 64, 1) => Ok("int64"),
+        (1, 32, 1) => Ok("uint32"),
+        (1, 64, 1) => Ok("uint64"),
+        (2, 16, 1) => Ok("float16"),
+        (4, 16, 1) => Ok("bfloat16"),
+        (2, 32, 1) => Ok("float32"),
+        (2, 64, 1) => Ok("float64"),
+        _ => Err("unsupported TVM result dtype".into()),
+    }
+}
+
 impl TvmTensor {
     pub(super) fn from_value(value: RawAny) -> Result<Self> {
         if value.type_index != 70 {
@@ -111,18 +126,7 @@ impl TvmTensor {
             .iter()
             .map(|&n| usize::try_from(n).map_err(|e| e.to_string()))
             .collect::<Result<Vec<_>>>()?;
-        let dtype = match (tensor.dtype.code, tensor.dtype.bits, tensor.dtype.lanes) {
-            (6, 8, 1) => "bool",
-            (0, 32, 1) => "int32",
-            (0, 64, 1) => "int64",
-            (1, 32, 1) => "uint32",
-            (1, 64, 1) => "uint64",
-            (2, 16, 1) => "float16",
-            (4, 16, 1) => "bfloat16",
-            (2, 32, 1) => "float32",
-            (2, 64, 1) => "float64",
-            _ => return Err("unsupported TVM result dtype".into()),
-        };
+        let dtype = dtype_name(tensor.dtype)?;
         let spec = Tensor::new(shape, dtype)?;
         layout(&spec)?;
         Ok(Self {

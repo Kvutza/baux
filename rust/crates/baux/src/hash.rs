@@ -6,7 +6,6 @@
 use ndarray::{Array, ArrayD, IxDyn};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
-use std::collections::HashMap;
 use thiserror::Error;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,16 +36,11 @@ pub fn unique_inverse(data_indices: &[i64]) -> (Vec<i64>, Vec<usize>) {
         v.dedup();
         v
     };
-    let unique_pos: HashMap<i64, usize> = unique_indices
-        .iter()
-        .enumerate()
-        .map(|(pos, &value)| (value, pos))
-        .collect();
     let inverse: Vec<usize> = data_indices
         .iter()
         .map(|&idx| {
-            *unique_pos
-                .get(&idx)
+            unique_indices
+                .binary_search(&idx)
                 .expect("all data_indices must exist in unique_indices")
         })
         .collect();
@@ -108,11 +102,19 @@ pub fn normal_hash(
     let num_seeds = function_seeds.len();
     let num_indices = data_indices.len();
     let num_metrics = num_metrics as usize;
-    let row_len = num_indices * num_metrics;
+    let row_len = num_indices
+        .checked_mul(num_metrics)
+        .ok_or_else(|| HashError::DimensionMismatch("row_len overflow".into()))?;
+    let total_len = num_seeds
+        .checked_mul(row_len)
+        .ok_or_else(|| HashError::DimensionMismatch("output size overflow".into()))?;
+    if total_len == 0 {
+        return Ok(Array::zeros(IxDyn(&[num_seeds, num_indices, num_metrics])));
+    }
 
     let (unique_indices, inverse) = unique_inverse(data_indices);
 
-    let mut flat = vec![0.0f64; num_seeds * row_len];
+    let mut flat = vec![0.0f64; total_len];
 
     #[cfg(not(target_arch = "wasm32"))]
     let ran_parallel = if use_rayon() {
@@ -264,14 +266,9 @@ mod tests {
             v.dedup();
             v
         };
-        let unique_pos: HashMap<i64, usize> = unique_indices
-            .iter()
-            .enumerate()
-            .map(|(pos, &value)| (value, pos))
-            .collect();
         let inverse: Vec<usize> = data_indices
             .iter()
-            .map(|&idx| *unique_pos.get(&idx).expect("index present"))
+            .map(|&idx| unique_indices.binary_search(&idx).expect("index present"))
             .collect();
         let mut output = Array::zeros(IxDyn(&[num_seeds, num_indices, num_metrics]));
         for (si, &seed) in function_seeds.iter().enumerate() {

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo.config import MultiObjectiveConfig
+from baux.config import MultiObjectiveConfig
 
 
 def test_001():

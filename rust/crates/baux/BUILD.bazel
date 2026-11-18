@@ -96,7 +96,6 @@ rust_test(
         proc_macro_dev = True,
     ),
     crate = ":baux_cpu",
-    compile_data = ["//experiments:specs"],
     deps = BAUX_TEST_DEPS,
 )
 

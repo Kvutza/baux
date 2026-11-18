@@ -3,9 +3,9 @@
 use std::borrow::Cow;
 
 use ndarray::{Array1, Array2, Array3, ArrayView2};
-use rand::RngCore;
 
 use crate::error::ENNError;
+use crate::hash::Prng;
 
 #[derive(Debug, Clone)]
 pub struct SurrogatePrediction {
@@ -19,16 +19,16 @@ pub trait Surrogate: Send + Sync {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError>;
+        rng: Prng,
+    ) -> Result<(BoxedSurrogate, Prng), ENNError>;
 
     fn with_append(
         self: Box<Self>,
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         yvar_new: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError> {
+        rng: Prng,
+    ) -> Result<(BoxedSurrogate, Prng), ENNError> {
         let _ = (x_new, y_new, yvar_new, rng);
         Err(ENNError::InvalidParameter(
             "with_append not supported for this surrogate".to_string(),
@@ -41,8 +41,8 @@ pub trait Surrogate: Send + Sync {
         &self,
         x: &ArrayView2<f64>,
         num_samples: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<Array3<f64>, ENNError>;
+        rng: Prng,
+    ) -> Result<(Array3<f64>, Prng), ENNError>;
 
     fn lengthscales(&self) -> Option<Array1<f64>>;
 
@@ -162,62 +162,10 @@ impl dyn Surrogate {
 
 pub type BoxedSurrogate = Box<dyn Surrogate + Send + Sync>;
 
-/// Split capability trait: posterior mean and standard error prediction.
-pub trait Predictor: Send + Sync {
-    fn predict_batch(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError>;
-}
+mod predictor;
+mod scales;
+mod view;
 
-impl<T: Surrogate + ?Sized> Predictor for T {
-    #[inline]
-    fn predict_batch(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
-        self.predict(x)
-    }
-}
-
-/// Split capability trait with Generic Associated Type (`Row<'a>`) for
-/// zero-copy borrowed observation access when rows reside in RAM, or owned
-/// buffers when faulted from disk.
-pub trait ObservationView: Send + Sync {
-    type Row<'a>: core::ops::Deref<Target = [f64]>
-    where
-        Self: 'a;
-
-    fn obs_len(&self) -> usize;
-    fn view_x<'a>(&'a self, idx: usize) -> Result<Self::Row<'a>, ENNError>;
-    fn view_y<'a>(&'a self, idx: usize) -> Result<Self::Row<'a>, ENNError>;
-}
-
-impl<T: Surrogate + ?Sized> ObservationView for T {
-    type Row<'a>
-        = Cow<'a, [f64]>
-    where
-        Self: 'a;
-
-    #[inline]
-    fn obs_len(&self) -> usize {
-        self.observation_count().unwrap_or(0)
-    }
-
-    #[inline]
-    fn view_x<'a>(&'a self, idx: usize) -> Result<Self::Row<'a>, ENNError> {
-        self.x_slice(idx)
-    }
-
-    #[inline]
-    fn view_y<'a>(&'a self, idx: usize) -> Result<Self::Row<'a>, ENNError> {
-        self.y_slice(idx)
-    }
-}
-
-/// Split capability trait: anisotropic trust-region metric lengthscales.
-pub trait LengthscaleProvider: Send + Sync {
-    fn metric_scales(&self) -> Option<Cow<'_, [f64]>>;
-}
-
-impl<T: Surrogate + ?Sized> LengthscaleProvider for T {
-    #[inline]
-    fn metric_scales(&self) -> Option<Cow<'_, [f64]>> {
-        self.lengthscales()
-            .map(|ls| Cow::Owned(ls.into_raw_vec_and_offset().0))
-    }
-}
+pub use predictor::Predictor;
+pub use scales::LengthscaleProvider;
+pub use view::ObservationView;

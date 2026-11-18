@@ -1,7 +1,7 @@
 //! Native TE indexing expressions shared by tensor transformations.
 use super::RawAny as Value;
 use super::compiler::{array, binary, call, floating, integer, iteration};
-use crate::portable::Result;
+use crate::portable::tensor_layout::Result;
 
 pub(super) fn compute(
     shape: &[i64],

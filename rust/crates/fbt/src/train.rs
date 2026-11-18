@@ -6,6 +6,8 @@ use super::*;
 
 #[path = "train/corpus.rs"]
 mod corpus;
+#[cfg(test)]
+pub(in crate::moe) use corpus::{CapturedSites, VisitTrace};
 #[path = "train/hnet.rs"]
 mod hnet;
 
@@ -219,6 +221,7 @@ impl Trainer {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn reverse_moe(
         &self,
         command: &CommandBufferRef,
@@ -247,7 +250,7 @@ impl Trainer {
             reserved: 0,
         };
         pipelines.mhc_grad()?.update(
-            &encoder,
+            encoder,
             shape,
             mhc::Update {
                 streams: (&buffers.mhc_streams[source], 0),
@@ -281,7 +284,7 @@ impl Trainer {
         )?;
         let encoder = command.new_compute_command_encoder();
         self.reverse_input(
-            &encoder,
+            encoder,
             pipelines.mhc_grad()?,
             buffers,
             step,
@@ -293,6 +296,7 @@ impl Trainer {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn reverse_attention(
         &self,
         command: &CommandBufferRef,
@@ -324,7 +328,7 @@ impl Trainer {
         };
         let encoder = command.new_compute_command_encoder();
         pipelines.mhc_grad()?.update(
-            &encoder,
+            encoder,
             shape,
             mhc::Update {
                 streams: (&buffers.mhc_streams[source], 0),
@@ -338,7 +342,7 @@ impl Trainer {
         );
         let (_, output_offset) = scorer::Scorer::attention_offsets(step.layer);
         pipelines.train_grad()?.dense(
-            &encoder,
+            encoder,
             dense::DenseShape {
                 rows,
                 input: WIDTH,
@@ -358,14 +362,14 @@ impl Trainer {
             },
         );
         pisa.backward(
-            &encoder,
+            encoder,
             (&buffers.qkv, 0),
             (&self.activations.attention, 0),
             (&self.activations.qkv, 0),
             rows,
         )?;
         pipelines.train_grad()?.rope(
-            &encoder,
+            encoder,
             (&self.activations.qkv, 0),
             &buffers.rope,
             rows,
@@ -374,7 +378,7 @@ impl Trainer {
         );
         let (qkv_offset, _) = scorer::Scorer::attention_offsets(step.layer);
         pipelines.train_grad()?.dense(
-            &encoder,
+            encoder,
             dense::DenseShape {
                 rows,
                 input: WIDTH,
@@ -391,7 +395,7 @@ impl Trainer {
             },
         );
         self.reverse_input(
-            &encoder,
+            encoder,
             pipelines.mhc_grad()?,
             buffers,
             step,
@@ -411,7 +415,7 @@ impl Trainer {
     ) -> Result<(), String> {
         let encoder = command.new_compute_command_encoder();
         verifier.pipelines.train_grad()?.replicate(
-            &encoder,
+            encoder,
             dense::DenseShape {
                 rows,
                 input: WIDTH,
@@ -422,7 +426,7 @@ impl Trainer {
             (&self.activations.input, 0),
         );
         verifier.pipelines.train_grad()?.embed(
-            &encoder,
+            encoder,
             dense::DenseShape {
                 rows,
                 input: WIDTH,
@@ -474,7 +478,7 @@ impl Trainer {
             u32::try_from(task.prompt.len().saturating_sub(1)).map_err(|e| e.to_string())?;
         let encoder = command.new_compute_command_encoder();
         verifier.pipelines.train_grad()?.readout(
-            &encoder,
+            encoder,
             dense::ReadoutShape {
                 rows: tokens,
                 width: WIDTH,
@@ -551,7 +555,7 @@ impl Trainer {
         };
         let encoder = command.new_compute_command_encoder();
         verifier.pipelines.mhc_grad()?.mean(
-            &encoder,
+            encoder,
             shape,
             mhc::Mean {
                 streams: (&verifier.buffers.mhc_streams[0], 0),

@@ -96,7 +96,7 @@ pub fn perf_sources(root: &Path, backend: Backend) -> Result<Vec<PathBuf>, Strin
             collect(&root.join("rust/crates/cuda/src"), &mut files)?;
             collect(&root.join("rust/crates/cuda/device/src"), &mut files)?;
             collect(&root.join("rust/crates/modal-runner/src"), &mut files)?;
-            files.push(root.join("rust/crates/runner/src/cuda_tune.rs"));
+            files.push(root.join("rust/crates/cli/src/bin/baux/cuda_tune.rs"));
         }
     }
     // The manifest implementation is measurement infrastructure, not part of

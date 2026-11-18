@@ -28,7 +28,7 @@ enum Action {
         unroll: u32,
         chunk: u32,
     },
-    Mhc4(mhc4::Config),
+    Mhc4(Box<mhc4::Config>),
     Wheel {
         output: PathBuf,
     },
@@ -107,7 +107,9 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
         || unroll == 0
         || unroll > 32
         || (chunk != 0
-            && (!(64..=4096).contains(&chunk) || !chunk.is_power_of_two() || context % chunk != 0))
+            && (!(64..=4096).contains(&chunk)
+                || !chunk.is_power_of_two()
+                || !context.is_multiple_of(chunk)))
     {
         return Err(
             io::Error::other("invalid generation dimensions or sampling parameters").into(),
@@ -146,7 +148,7 @@ fn parse_args() -> Result<Action> {
         Some("bo") => parse_bo(args),
         Some("image") if args.next().is_none() => Ok(Action::Image),
         Some("generate") => parse_generate(args),
-        Some("mhc4") => Ok(Action::Mhc4(mhc4::parse(args)?)),
+        Some("mhc4") => Ok(Action::Mhc4(Box::new(mhc4::parse(args)?))),
         Some("wheel") => parse_wheel(args),
         _ => Err(io::Error::other("usage: baux-modal <bo | generate | image | wheel>").into()),
     }
@@ -179,7 +181,7 @@ fn wheel_path() -> String {
 
 fn bo_cmd(candidates: u32, history: u32, iterations: u32) -> String {
     format!(
-        "set -euo pipefail; cd /opt/baux; CARGO_HOME=/cache/cargo CARGO_TARGET_DIR=/cache/target \
+        "set -euo pipefail; cd /opt/baux; BAUX_CUDA_BIN=/cache/target/release/baux-cuda \
          ./admin/tools/cuda-run build; /cache/target/release/baux-cuda parity; \
          /cache/target/release/baux-cuda bf16-curve \
          {candidates} {history} {iterations} > /tmp/baux-bo-result.json; cat \
@@ -187,6 +189,7 @@ fn bo_cmd(candidates: u32, history: u32, iterations: u32) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn generation_cmd(
     context: u32,
     prompt: u32,
@@ -201,10 +204,10 @@ fn generation_cmd(
     if std::env::var_os("BAUX_CUDA_PROFILE").is_some() {
         env.push_str("export BAUX_CUDA_PROFILE=1; ");
     }
-    if let Ok(rows) = std::env::var("BAUX_CUDA_REPAIR_CHUNK") {
-        if let Ok(rows) = rows.parse::<u32>() {
-            env.push_str(&format!("export BAUX_CUDA_REPAIR_CHUNK={rows}; "));
-        }
+    if let Ok(rows) = std::env::var("BAUX_CUDA_REPAIR_CHUNK")
+        && let Ok(rows) = rows.parse::<u32>()
+    {
+        env.push_str(&format!("export BAUX_CUDA_REPAIR_CHUNK={rows}; "));
     }
     let prompt_arg = if prompt_file {
         " /tmp/baux-prompt.json"
@@ -212,8 +215,8 @@ fn generation_cmd(
         ""
     };
     format!(
-        "set -euo pipefail; cd /opt/baux; {env}CARGO_HOME=/cache/cargo \
-         CARGO_TARGET_DIR=/cache/target ./admin/tools/cuda-run build; test -f \
+        "set -euo pipefail; cd /opt/baux; {env}BAUX_CUDA_BIN=/cache/target/release/baux-cuda \
+         ./admin/tools/cuda-run build; test -f \
          /ckpt/looped-571e8175/checkpoint.safetensors; /cache/target/release/baux-cuda \
          model-check; /cache/target/release/baux-cuda diffusion-check; \
          /cache/target/release/baux-cuda context 4096 128 1; rm -rf /tmp/baux-generation; \
@@ -443,7 +446,7 @@ async fn run() -> Result<()> {
             )
             .await
         }
-        Action::Mhc4(config) => mhc4::run(&mut client, &app, config).await,
+        Action::Mhc4(config) => mhc4::run(&mut client, &app, *config).await,
         Action::Wheel { output } => wheel_run(&mut client, &app, &output).await,
     }
 }

@@ -20,9 +20,9 @@ typedef half moe_gate_weight;
 #endif
 
 #ifdef RELAXED_MOE_TENSOROPS
-#define BAUX_RELAXED_MOE true
+#define RELAXED_MOE true
 #else
-#define BAUX_RELAXED_MOE false
+#define RELAXED_MOE false
 #endif
 
 #ifndef FAST_MOE_ACTIVATION
@@ -42,18 +42,11 @@ METAL_FUNC float activation_exp(float value) {
 #endif
 
 METAL_FUNC half moe_swiglu(half gate_value, half up_value) {
-#ifdef HALF_MOE_ACTIVATION
-    const half e = exp(-abs(gate_value));
-    const half sigmoid = gate_value >= half(0.0h)
-        ? half(1.0h) / (half(1.0h) + e)
-        : e / (half(1.0h) + e);
-    return gate_value * sigmoid * up_value;
-#else
     const float value = float(gate_value);
     const float e = activation_exp(-abs(value));
     const float sigmoid = value >= 0.0f ? 1.0f / (1.0f + e) : e / (1.0f + e);
-    return half(value * sigmoid * float(up_value));
-#endif
+    const float prod = value * sigmoid * float(up_value);
+    return half(isfinite(prod) ? clamp(prod, -65504.0f, 65504.0f) : 0.0f);
 }
 
 struct Top3RouteShape {
@@ -81,7 +74,7 @@ kernel void fbt_moe_router_logits(
     device half* scores [[buffer(2)]],
     constant Top3RouteShape& p [[buffer(3)]],
     uint3 tgid [[threadgroup_position_in_grid]]) {
-    constexpr auto descriptor = matmul2d_descriptor(128, 64, 512, false, false, BAUX_RELAXED_MOE);
+    constexpr auto descriptor = matmul2d_descriptor(128, 64, 512, false, false, RELAXED_MOE);
     matmul2d<descriptor, execution_simdgroups<4>> op;
 
     const uint first_row = tgid.y * 128;
@@ -126,7 +119,7 @@ METAL_FUNC void routed_gate(
     uint valid_rows;
     routed_tile(routed_tiles, tgid.y, expert, first_row, valid_rows);
 
-    constexpr auto descriptor = matmul2d_descriptor(M, N, 512, false, false, BAUX_RELAXED_MOE);
+    constexpr auto descriptor = matmul2d_descriptor(M, N, 512, false, false, RELAXED_MOE);
     matmul2d<descriptor, execution_simdgroups<Simdgroups>> op;
     const uint first_column = tgid.x * ColumnStep;
     const ulong expert_base = ulong(expert + 1) * 512 * 512;
@@ -180,16 +173,6 @@ METAL_FUNC void routed_gate(
     }
 }
 
-kernel void fbt_moe_routed_gate_tall(
-    device half* packed_input [[buffer(0)]],
-    device moe_gate_weight* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    routed_gate<128, 64, 4, 64>(packed_input, weights, routed_tiles, activation, tgid);
-}
-
 kernel void fbt_moe_routed_gate_fused_columns(
     device half* packed_input [[buffer(0)]],
     device moe_gate_weight* weights [[buffer(1)]],
@@ -205,243 +188,69 @@ kernel void fbt_moe_routed_gate_fused_columns(
     }
 }
 
-kernel void fbt_moe_routed_gate_all_columns(
+kernel void fbt_moe_routed_gate_capture(
     device half* packed_input [[buffer(0)]],
     device moe_gate_weight* weights [[buffer(1)]],
     device const RoutedTile* routed_tiles [[buffer(2)]],
     device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
+    device half* pre_gu [[buffer(4)]],
+    constant Top3RouteShape& p [[buffer(5)]],
     uint3 tgid [[threadgroup_position_in_grid]]) {
-    for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-        const uint3 tile = uint3(column_tile, tgid.y, tgid.z);
-        routed_gate<64, 64, 4, 64>(packed_input, weights, routed_tiles, activation, tile);
-    }
-}
-
-kernel void fbt_moe_routed_gate_reuse(
-    device half* packed_input [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint simdgroup [[simdgroup_index_in_threadgroup]]) {
-    const RoutedTile tile = routed_tiles[tgid.y];
-    const uint start = simdgroup * 16;
-    if (start >= tile.valid_rows) return;
-    const uint rows = min(16u, tile.valid_rows - start);
-    constexpr auto descriptor = matmul2d_descriptor(16, 256, 512, false, false, false);
-    matmul2d<descriptor, execution_simdgroups<1>> op;
-    auto a = tensor(packed_input + ulong(tile.first_row + start) * 512,
-        dextents<int32_t, 2>{512, int32_t(rows)});
-    const ulong expert_base = ulong(tile.expert + 1) * 512 * 512;
-    auto gate_b = tensor(weights + expert_base, extents<int32_t, 256, 512>{},
-        array<int32_t, 2>{1, 512});
-    auto up_b = tensor(weights + expert_base + 256, extents<int32_t, 256, 512>{},
-        array<int32_t, 2>{1, 512});
-    auto c = tensor(activation + ulong(tile.first_row + start) * 256,
-        dextents<int32_t, 2>{256, int32_t(rows)}, array<int32_t, 2>{1, 256});
-    auto cached_a = op.get_left_input_cooperative_tensor<half, half, half>();
-    cached_a.load(a);
-    auto gate = op.get_destination_cooperative_tensor<decltype(cached_a), decltype(gate_b), half>();
-    auto up = op.get_destination_cooperative_tensor<decltype(cached_a), decltype(up_b), half>();
-    op.run(cached_a, gate_b, gate);
-    op.run(cached_a, up_b, up);
-    #pragma unroll
-    for (uint index = 0; index < gate.get_capacity(); ++index) {
-        if (gate.is_valid_element(index)) gate[index] = moe_swiglu(gate[index], up[index]);
-    }
-    gate.store(c);
-}
-
-// One contiguous projection produces both branches; SRAM holds FP16 results
-// only until the paired SiLU product is written to the existing activation.
-kernel void fbt_moe_routed_gate_joint(
-    device half* packed_input [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]]) {
-    threadgroup half projected[32 * 512];
-    const RoutedTile tile = routed_tiles[tgid.y];
-    constexpr auto descriptor = matmul2d_descriptor(32, 512, 512, false, false, false);
-    matmul2d<descriptor, execution_simdgroups<4>> op;
-    for (uint start = 0; start < tile.valid_rows; start += 32) {
-        const uint rows = min(32u, tile.valid_rows - start);
-        auto a = tensor(packed_input + ulong(tile.first_row + start) * 512,
-            dextents<int32_t, 2>{512, int32_t(rows)});
-        auto b = tensor(weights + ulong(tile.expert + 1) * 512 * 512,
-            extents<int32_t, 512, 512>{});
-        auto c = tensor(projected, dextents<int32_t, 2>{512, int32_t(rows)});
-        op.run(a, b, c);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (uint item = tid; item < rows * 256; item += 128) {
-            const uint row = item / 256;
-            const uint column = item % 256;
-            activation[ulong(tile.first_row + start + row) * 256 + column] =
-                moe_swiglu(projected[row * 512 + column], projected[row * 512 + 256 + column]);
+    const uint first_tile = tgid.x * 2;
+    #pragma clang loop unroll(disable)
+    for (uint step = 0; step < 2; ++step) {
+        uint expert;
+        uint first_row;
+        uint valid_rows;
+        routed_tile(routed_tiles, tgid.y, expert, first_row, valid_rows);
+        constexpr auto descriptor = matmul2d_descriptor(64, 64, 512, false, false, RELAXED_MOE);
+        matmul2d<descriptor, execution_simdgroups<4>> op;
+        const uint first_column = (first_tile + step) * 64;
+        const ulong expert_base = ulong(expert + 1) * 512 * 512;
+        auto gate_b = tensor(weights + expert_base + first_column, extents<int32_t, 64, 512>{}, array<int32_t, 2>{1, 512});
+        auto up_b = tensor(weights + expert_base + 256 + first_column, extents<int32_t, 64, 512>{}, array<int32_t, 2>{1, 512});
+        auto a_static = tensor(packed_input + ulong(first_row) * 512, extents<int32_t, 512, 64>{});
+        auto gate = op.template get_destination_cooperative_tensor<decltype(a_static), decltype(gate_b), half>();
+        auto up = op.template get_destination_cooperative_tensor<decltype(a_static), decltype(up_b), half>();
+        if (valid_rows == 64) {
+            op.run(a_static, gate_b, gate);
+            op.run(a_static, up_b, up);
+        } else {
+            auto a = tensor(packed_input + ulong(first_row) * 512, dextents<int32_t, 2>{512, int32_t(valid_rows)});
+            op.run(a, gate_b, gate);
+            op.run(a, up_b, up);
         }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-}
-
-kernel void fbt_moe_routed_gate_joint16(
-    device half* packed_input [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]]) {
-    threadgroup half projected[16 * 512];
-    const RoutedTile tile = routed_tiles[tgid.y];
-    constexpr auto descriptor = matmul2d_descriptor(16, 512, 512, false, false, false);
-    matmul2d<descriptor, execution_simdgroups<4>> op;
-    auto a = tensor(packed_input + ulong(tile.first_row) * 512,
-        dextents<int32_t, 2>{512, int32_t(tile.valid_rows)});
-    auto b = tensor(weights + ulong(tile.expert + 1) * 512 * 512,
-        extents<int32_t, 512, 512>{});
-    auto c = tensor(projected, dextents<int32_t, 2>{512, int32_t(tile.valid_rows)});
-    op.run(a, b, c);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint item = tid; item < tile.valid_rows * 256; item += 128) {
-        const uint row = item / 256;
-        const uint column = item % 256;
-        activation[ulong(tile.first_row + row) * 256 + column] =
-            moe_swiglu(projected[row * 512 + column], projected[row * 512 + 256 + column]);
-    }
-}
-
-// One workgroup owns a 64-row expert tile. Four SIMD groups each accumulate
-// 16 rows while sharing every staged gate/up weight tile. This removes the
-// repeated expert-weight reads of four independent 16-row workgroups without
-// increasing per-SIMD-group accumulator pressure.
-kernel void fbt_moe_routed_gate_persistent(
-    device half* packed_input [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]],
-    uint sg [[simdgroup_index_in_threadgroup]]) {
-    threadgroup half a_tile[64][36];
-    threadgroup half gate_tile[32][36];
-    threadgroup half up_tile[32][36];
-    const RoutedTile routed = routed_tiles[tgid.y];
-    const uint first_column = tgid.x * 32;
-    const uint valid_columns = min(32u, 256u - first_column);
-    const ulong expert_base = ulong(routed.expert + 1) * 512 * 512;
-
-    simdgroup_float8x8 gate[2][4];
-    simdgroup_float8x8 up[2][4];
-    for (uint row_tile = 0; row_tile < 2; ++row_tile) {
-        for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-            gate[row_tile][column_tile] = simdgroup_float8x8(0.0f);
-            up[row_tile][column_tile] = simdgroup_float8x8(0.0f);
-        }
-    }
-
-    for (uint k_start = 0; k_start < 512; k_start += 32) {
-        for (uint vector = tid; vector < 512; vector += 128) {
-            const uint row = vector / 8;
-            const uint k_vector = vector % 8;
-            half4 value = half4(0.0h);
-            if (row < routed.valid_rows) {
-                value = *reinterpret_cast<device const half4*>(
-                    packed_input + ulong(routed.first_row + row) * 512
-                    + k_start + k_vector * 4);
-            }
-            *reinterpret_cast<threadgroup half4*>(&a_tile[row][k_vector * 4]) = value;
-        }
-        for (uint vector = tid; vector < 256; vector += 128) {
-            const uint k_row = vector / 8;
-            const uint column = vector % 8 * 4;
-            half4 gate_value = half4(0.0h);
-            half4 up_value = half4(0.0h);
-            if (column < valid_columns) {
-                const uint valid = min(4u, valid_columns - column);
-                for (uint item = 0; item < valid; ++item) {
-                    const ulong source = expert_base
-                        + ulong(k_start + k_row) * 512
-                        + first_column + column + item;
-                    gate_value[item] = weights[source];
-                    up_value[item] = weights[source + 256];
-                }
-            }
-            *reinterpret_cast<threadgroup half4*>(&gate_tile[k_row][column]) = gate_value;
-            *reinterpret_cast<threadgroup half4*>(&up_tile[k_row][column]) = up_value;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-
-        const uint simd_row = sg * 16;
-        for (uint depth = 0; depth < 32; depth += 8) {
-            simdgroup_half8x8 a[2];
-            simdgroup_half8x8 gate_b[4];
-            simdgroup_half8x8 up_b[4];
-            for (uint row_tile = 0; row_tile < 2; ++row_tile) {
-                simdgroup_load(
-                    a[row_tile],
-                    &a_tile[simd_row + row_tile * 8][depth],
-                    36,
-                    ulong2(0, 0));
-            }
-            for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-                simdgroup_load(
-                    gate_b[column_tile],
-                    &gate_tile[depth][column_tile * 8],
-                    36,
-                    ulong2(0, 0));
-                simdgroup_load(
-                    up_b[column_tile],
-                    &up_tile[depth][column_tile * 8],
-                    36,
-                    ulong2(0, 0));
-            }
-            for (uint row_tile = 0; row_tile < 2; ++row_tile) {
-                for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-                    simdgroup_multiply_accumulate(
-                        gate[row_tile][column_tile],
-                        a[row_tile],
-                        gate_b[column_tile],
-                        gate[row_tile][column_tile]);
-                    simdgroup_multiply_accumulate(
-                        up[row_tile][column_tile],
-                        a[row_tile],
-                        up_b[column_tile],
-                        up[row_tile][column_tile]);
-                }
+#ifdef INT8_MOE_GATE
+        for (uint index = 0; index < gate.get_capacity(); ++index) {
+            if (gate.is_valid_element(index)) {
+                gate[index] = half(gate[index] * 0x1.0p-13f);
+                up[index] = half(up[index] * 0x1.0p-13f);
             }
         }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-
-    const uint simd_row = sg * 16;
-    for (uint row_tile = 0; row_tile < 2; ++row_tile) {
-        for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-            simdgroup_half8x8 result;
-            for (uint element = 0; element < 2; ++element) {
-                result.thread_elements()[element] = moe_swiglu(
-                    half(gate[row_tile][column_tile].thread_elements()[element]),
-                    half(up[row_tile][column_tile].thread_elements()[element]));
-            }
-            simdgroup_store(
-                result,
-                &a_tile[simd_row + row_tile * 8][column_tile * 8],
-                36,
-                ulong2(0, 0));
+#endif
+        if (valid_rows == 64) {
+            auto pg = tensor(pre_gu + ulong(first_row) * 512 + first_column, extents<int32_t, 64, 64>{}, array<int32_t, 2>{1, 512});
+            auto pu = tensor(pre_gu + ulong(first_row) * 512 + 256 + first_column, extents<int32_t, 64, 64>{}, array<int32_t, 2>{1, 512});
+            gate.store(pg);
+            up.store(pu);
+        } else {
+            auto pg = tensor(pre_gu + ulong(first_row) * 512 + first_column, dextents<int32_t, 2>{64, int32_t(valid_rows)}, array<int32_t, 2>{1, 512});
+            auto pu = tensor(pre_gu + ulong(first_row) * 512 + 256 + first_column, dextents<int32_t, 2>{64, int32_t(valid_rows)}, array<int32_t, 2>{1, 512});
+            gate.store(pg);
+            up.store(pu);
         }
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    const uint vectors_per_row = valid_columns / 4;
-    for (uint vector = tid; vector < routed.valid_rows * vectors_per_row; vector += 128) {
-        const uint row = vector / vectors_per_row;
-        const uint column = vector % vectors_per_row * 4;
-        *reinterpret_cast<device half4*>(
-            activation + ulong(routed.first_row + row) * 256 + first_column + column) =
-            *reinterpret_cast<threadgroup half4*>(&a_tile[row][column]);
+        for (uint index = 0; index < gate.get_capacity(); ++index) {
+            if (gate.is_valid_element(index)) {
+                gate[index] = moe_swiglu(gate[index], up[index]);
+            }
+        }
+        if (valid_rows == 64) {
+            auto c = tensor(activation + ulong(first_row) * 256 + first_column, extents<int32_t, 64, 64>{}, array<int32_t, 2>{1, 256});
+            gate.store(c);
+        } else {
+            auto c = tensor(activation + ulong(first_row) * 256 + first_column, dextents<int32_t, 2>{64, int32_t(valid_rows)}, array<int32_t, 2>{1, 256});
+            gate.store(c);
+        }
     }
 }
 
@@ -473,226 +282,6 @@ kernel void fbt_moe_routed_gate_projection(
     }
 }
 
-#ifndef INT8_MOE_GATE
-// Full tiles load straight into SIMD matrices. Both branches reuse each A
-// fragment, and the rounded SiLU product stays in registers until its store.
-kernel void fbt_moe_routed_gate_manual(
-    device half* input [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* tiles [[buffer(2)]],
-    device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint sg [[simdgroup_index_in_threadgroup]]) {
-    const RoutedTile tile = tiles[tgid.y];
-    if (tile.valid_rows != 64) {
-        routed_gate<64, 64, 4, 64>(input, weights, tiles, activation, tgid);
-        return;
-    }
-    const uint row = tile.first_row + sg / 2 * 32;
-    const uint column = tgid.x * 64 + sg % 2 * 32;
-    const ulong base = ulong(tile.expert + 1) * 512 * 512;
-    simdgroup_float8x8 gate[4][4];
-    simdgroup_float8x8 up[4][4];
-    #pragma unroll
-    for (uint m = 0; m < 4; ++m) {
-        #pragma unroll
-        for (uint n = 0; n < 4; ++n) {
-            gate[m][n] = simdgroup_float8x8(0.0f);
-            up[m][n] = simdgroup_float8x8(0.0f);
-        }
-    }
-    for (uint k = 0; k < 512; k += 8) {
-        simdgroup_half8x8 a[4];
-        #pragma unroll
-        for (uint m = 0; m < 4; ++m)
-            simdgroup_load(a[m], input + ulong(row + m * 8) * 512 + k, 512);
-        #pragma unroll
-        for (uint n = 0; n < 4; ++n) {
-            simdgroup_half8x8 b_gate;
-            simdgroup_half8x8 b_up;
-            simdgroup_load(b_gate, weights + base + ulong(k) * 512 + column + n * 8, 512);
-            simdgroup_load(b_up, weights + base + ulong(k) * 512 + 256 + column + n * 8, 512);
-            #pragma unroll
-            for (uint m = 0; m < 4; ++m) {
-                simdgroup_multiply_accumulate(gate[m][n], a[m], b_gate, gate[m][n]);
-                simdgroup_multiply_accumulate(up[m][n], a[m], b_up, up[m][n]);
-            }
-        }
-    }
-    #pragma unroll
-    for (uint m = 0; m < 4; ++m) {
-        #pragma unroll
-        for (uint n = 0; n < 4; ++n) {
-            simdgroup_half8x8 result;
-            #pragma unroll
-            for (uint element = 0; element < 2; ++element)
-                result.thread_elements()[element] = moe_swiglu(
-                    half(gate[m][n].thread_elements()[element]),
-                    half(up[m][n].thread_elements()[element]));
-            simdgroup_store(result, activation + ulong(row + m * 8) * 256 + column + n * 8, 256);
-        }
-    }
-}
-#endif
-
-// Manual SIMD-matrix tile adapted from the prefill engine. It stages each
-// packed-input K tile once and reuses it for both gate and up projections.
-kernel void fbt_moe_routed_gate_staged(
-    device half* packed_input [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* activation [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]]) {
-    threadgroup half a_tile[64][36];
-    threadgroup half b_gate_tile[32][68];
-    threadgroup half b_up_tile[32][68];
-    threadgroup float c_scratch[64][68];
-
-    const RoutedTile routed = routed_tiles[tgid.y];
-    const uint first_column = tgid.x * 64;
-    const uint valid_columns = min(64u, 256u - first_column);
-    const uint simdgroup = tid / 32;
-    const uint simd_row = (simdgroup / 2) * 32;
-    const uint simd_column = (simdgroup % 2) * 32;
-    const ulong expert_base = ulong(routed.expert + 1) * 512 * 512;
-
-    simdgroup_float8x8 gate[4][4];
-    simdgroup_float8x8 up[4][4];
-    for (uint row_tile = 0; row_tile < 4; ++row_tile) {
-        for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-            gate[row_tile][column_tile] = simdgroup_float8x8(0.0f);
-            up[row_tile][column_tile] = simdgroup_float8x8(0.0f);
-        }
-    }
-
-    for (uint k_start = 0; k_start < 512; k_start += 32) {
-        for (uint step = 0; step < 4; ++step) {
-            const uint vector = tid + step * 128;
-            const uint row = vector / 8;
-            const uint k_vector = vector % 8;
-            half4 value = half4(0.0h);
-            if (row < routed.valid_rows) {
-                value = *reinterpret_cast<device const half4*>(
-                    packed_input + ulong(routed.first_row + row) * 512
-                    + k_start + k_vector * 4);
-            }
-            *reinterpret_cast<threadgroup half4*>(&a_tile[row][k_vector * 4]) = value;
-        }
-        for (uint step = 0; step < 4; ++step) {
-            const uint vector = tid + step * 128;
-            const uint k_row = vector / 16;
-            const uint column_vector = vector % 16;
-            const uint column = column_vector * 4;
-            half4 gate_value = half4(0.0h);
-            half4 up_value = half4(0.0h);
-            if (column < valid_columns) {
-                const uint valid = min(4u, valid_columns - column);
-                for (uint item = 0; item < valid; ++item) {
-                    const ulong source = expert_base
-                        + ulong(k_start + k_row) * 512
-                        + first_column + column + item;
-                    gate_value[item] = weights[source];
-                    up_value[item] = weights[source + 256];
-                }
-            }
-            *reinterpret_cast<threadgroup half4*>(
-                &b_gate_tile[k_row][column]) = gate_value;
-            *reinterpret_cast<threadgroup half4*>(
-                &b_up_tile[k_row][column]) = up_value;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-
-        for (uint depth = 0; depth < 32; depth += 8) {
-            simdgroup_half8x8 a[4];
-            simdgroup_half8x8 gate_b[4];
-            simdgroup_half8x8 up_b[4];
-            for (uint row_tile = 0; row_tile < 4; ++row_tile)
-                simdgroup_load(
-                    a[row_tile],
-                    &a_tile[simd_row + row_tile * 8][depth],
-                    36,
-                    ulong2(0, 0));
-            for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-                simdgroup_load(
-                    gate_b[column_tile],
-                    &b_gate_tile[depth][simd_column + column_tile * 8],
-                    68,
-                    ulong2(0, 0));
-                simdgroup_load(
-                    up_b[column_tile],
-                    &b_up_tile[depth][simd_column + column_tile * 8],
-                    68,
-                    ulong2(0, 0));
-            }
-            for (uint row_tile = 0; row_tile < 4; ++row_tile) {
-                for (uint column_tile = 0; column_tile < 4; ++column_tile) {
-                    simdgroup_multiply_accumulate(
-                        gate[row_tile][column_tile],
-                        a[row_tile],
-                        gate_b[column_tile],
-                        gate[row_tile][column_tile]);
-                    simdgroup_multiply_accumulate(
-                        up[row_tile][column_tile],
-                        a[row_tile],
-                        up_b[column_tile],
-                        up[row_tile][column_tile]);
-                }
-            }
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-
-    for (uint row_tile = 0; row_tile < 4; ++row_tile) {
-        for (uint column_tile = 0; column_tile < 4; ++column_tile)
-            simdgroup_store(
-                gate[row_tile][column_tile],
-                &c_scratch[simd_row + row_tile * 8][simd_column + column_tile * 8],
-                68,
-                ulong2(0, 0));
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    float4 gate_values[8];
-    for (uint step = 0; step < 8; ++step) {
-        const uint vector = tid + step * 128;
-        gate_values[step] = *reinterpret_cast<threadgroup const float4*>(
-            &c_scratch[vector / 16][vector % 16 * 4]);
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint row_tile = 0; row_tile < 4; ++row_tile) {
-        for (uint column_tile = 0; column_tile < 4; ++column_tile)
-            simdgroup_store(
-                up[row_tile][column_tile],
-                &c_scratch[simd_row + row_tile * 8][simd_column + column_tile * 8],
-                68,
-                ulong2(0, 0));
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (uint step = 0; step < 8; ++step) {
-        const uint vector = tid + step * 128;
-        const uint row = vector / 16;
-        const uint column = vector % 16 * 4;
-        if (row < routed.valid_rows && column < valid_columns) {
-            const float4 gate_value = float4(half4(gate_values[step]));
-            const float4 up_value = float4(half4(
-                *reinterpret_cast<threadgroup const float4*>(&c_scratch[row][column])));
-            const float4 e = exp(-abs(gate_value));
-            const float4 sigmoid = select(
-                e / (1.0f + e),
-                1.0f / (1.0f + e),
-                gate_value >= 0.0f);
-            const half4 result = half4(gate_value * sigmoid * up_value);
-            const uint valid = min(4u, valid_columns - column);
-            for (uint item = 0; item < valid; ++item) {
-                activation[ulong(routed.first_row + row) * 256
-                    + first_column + column + item] = result[item];
-            }
-        }
-    }
-}
-
 template <uint M, uint N, uint Simdgroups>
 METAL_FUNC void routed_down(
     device half* activation,
@@ -706,7 +295,7 @@ METAL_FUNC void routed_down(
     uint valid_rows;
     routed_tile(routed_tiles, tgid.y, expert, first_row, valid_rows);
 
-    constexpr auto padded_descriptor = matmul2d_descriptor(M, N, 256, false, false, BAUX_RELAXED_MOE);
+    constexpr auto padded_descriptor = matmul2d_descriptor(M, N, 256, false, false, RELAXED_MOE);
     matmul2d<padded_descriptor, execution_simdgroups<Simdgroups>> padded_op;
     const uint first_column = tgid.x * N;
     const ulong expert_base = ulong(expert + 1) * 256 * 512;
@@ -740,36 +329,6 @@ METAL_FUNC void routed_down(
     padded_op.run(a, b, c);
 }
 
-kernel void fbt_moe_routed_down(
-    device half* activation [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* output [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    routed_down<64, 64, 4>(activation, weights, routed_tiles, output, p, tgid);
-}
-
-kernel void fbt_moe_routed_down_wide(
-    device half* activation [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* output [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    routed_down<64, 128, 8>(activation, weights, routed_tiles, output, p, tgid);
-}
-
-kernel void fbt_moe_routed_down_tall(
-    device half* activation [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* output [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    routed_down<128, 64, 4>(activation, weights, routed_tiles, output, p, tgid);
-}
-
 kernel void fbt_moe_routed_down_fused_columns(
     device half* activation [[buffer(0)]],
     device half* weights [[buffer(1)]],
@@ -790,54 +349,6 @@ kernel void fbt_moe_routed_down_fused_columns(
     }
 }
 
-kernel void fbt_moe_routed_down_short_fused_columns(
-    device half* activation [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* output [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    const uint first_tile = tgid.x * 2;
-    routed_down<32, 64, 4>(
-        activation,
-        weights,
-        routed_tiles,
-        output,
-        p,
-        uint3(first_tile, tgid.y, tgid.z));
-    routed_down<32, 64, 4>(
-        activation,
-        weights,
-        routed_tiles,
-        output,
-        p,
-        uint3(first_tile + 1, tgid.y, tgid.z));
-}
-
-kernel void fbt_moe_routed_down_tiny_fused_columns(
-    device half* activation [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device const RoutedTile* routed_tiles [[buffer(2)]],
-    device half* output [[buffer(3)]],
-    constant Top3RouteShape& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    const uint first_tile = tgid.x * 2;
-    routed_down<16, 64, 4>(
-        activation,
-        weights,
-        routed_tiles,
-        output,
-        p,
-        uint3(first_tile, tgid.y, tgid.z));
-    routed_down<16, 64, 4>(
-        activation,
-        weights,
-        routed_tiles,
-        output,
-        p,
-        uint3(first_tile + 1, tgid.y, tgid.z));
-}
-
 template <uint N>
 METAL_FUNC void shared_gate(
     device half* input,
@@ -845,7 +356,7 @@ METAL_FUNC void shared_gate(
     device half* activation,
     constant Top3RouteShape& p,
     uint3 tgid) {
-    constexpr auto descriptor = matmul2d_descriptor(128, N, 512, false, false, BAUX_RELAXED_MOE);
+    constexpr auto descriptor = matmul2d_descriptor(128, N, 512, false, false, RELAXED_MOE);
     matmul2d<descriptor, execution_simdgroups<4>> op;
     const uint first_row = tgid.y * 128;
     const uint valid_rows = min(128u, p.rows - first_row);
@@ -898,15 +409,6 @@ METAL_FUNC void shared_gate(
     }
 }
 
-kernel void fbt_moe_shared_gate(
-    device half* input [[buffer(0)]],
-    device moe_gate_weight* weights [[buffer(1)]],
-    device half* activation [[buffer(2)]],
-    constant Top3RouteShape& p [[buffer(3)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    shared_gate<64>(input, weights, activation, p, tgid);
-}
-
 kernel void fbt_moe_shared_gate_fused_columns(
     device half* input [[buffer(0)]],
     device moe_gate_weight* weights [[buffer(1)]],
@@ -917,6 +419,70 @@ kernel void fbt_moe_shared_gate_fused_columns(
     #pragma clang loop unroll(disable)
     for (uint step = 0; step < 2; ++step) {
         shared_gate<64>(input, weights, activation, p, uint3(first_tile + step, tgid.y, tgid.z));
+    }
+}
+
+kernel void fbt_moe_shared_gate_capture(
+    device half* input [[buffer(0)]],
+    device moe_gate_weight* weights [[buffer(1)]],
+    device half* activation [[buffer(2)]],
+    device half* pre_gu [[buffer(3)]],
+    constant Top3RouteShape& p [[buffer(4)]],
+    uint3 tgid [[threadgroup_position_in_grid]]) {
+    const uint first_tile = tgid.x * 2;
+    const uint first_row = tgid.y * 128;
+    const uint valid_rows = min(128u, p.rows - first_row);
+    constexpr auto descriptor = matmul2d_descriptor(128, 64, 512, false, false, RELAXED_MOE);
+    matmul2d<descriptor, execution_simdgroups<4>> op;
+    #pragma clang loop unroll(disable)
+    for (uint step = 0; step < 2; ++step) {
+        const uint first_column = (first_tile + step) * 64;
+        auto gate_b = tensor(weights + first_column, extents<int32_t, 64, 512>{}, array<int32_t, 2>{1, 512});
+        auto up_b = tensor(weights + 256 + first_column, extents<int32_t, 64, 512>{}, array<int32_t, 2>{1, 512});
+        auto a_static = tensor(input + ulong(first_row) * 512, extents<int32_t, 512, 128>{});
+        auto gate = op.template get_destination_cooperative_tensor<decltype(a_static), decltype(gate_b), half>();
+        auto up = op.template get_destination_cooperative_tensor<decltype(a_static), decltype(up_b), half>();
+        if (valid_rows == 128) {
+            op.run(a_static, gate_b, gate);
+            op.run(a_static, up_b, up);
+        } else {
+            auto a = tensor(input + ulong(first_row) * 512, dextents<int32_t, 2>{512, int32_t(valid_rows)});
+            op.run(a, gate_b, gate);
+            op.run(a, up_b, up);
+        }
+#ifdef INT8_MOE_GATE
+        #pragma unroll
+        for (uint index = 0; index < gate.get_capacity(); ++index) {
+            if (gate.is_valid_element(index)) {
+                gate[index] = half(gate[index] * 0x1.0p-13f);
+                up[index] = half(up[index] * 0x1.0p-13f);
+            }
+        }
+#endif
+        if (valid_rows == 128) {
+            auto pg = tensor(pre_gu + ulong(first_row) * 512 + first_column, extents<int32_t, 64, 128>{}, array<int32_t, 2>{1, 512});
+            auto pu = tensor(pre_gu + ulong(first_row) * 512 + 256 + first_column, extents<int32_t, 64, 128>{}, array<int32_t, 2>{1, 512});
+            gate.store(pg);
+            up.store(pu);
+        } else {
+            auto pg = tensor(pre_gu + ulong(first_row) * 512 + first_column, dextents<int32_t, 2>{64, int32_t(valid_rows)}, array<int32_t, 2>{1, 512});
+            auto pu = tensor(pre_gu + ulong(first_row) * 512 + 256 + first_column, dextents<int32_t, 2>{64, int32_t(valid_rows)}, array<int32_t, 2>{1, 512});
+            gate.store(pg);
+            up.store(pu);
+        }
+        #pragma unroll
+        for (uint index = 0; index < gate.get_capacity(); ++index) {
+            if (gate.is_valid_element(index)) {
+                gate[index] = moe_swiglu(gate[index], up[index]);
+            }
+        }
+        if (valid_rows == 128) {
+            auto c = tensor(activation + ulong(first_row) * 256 + first_column, extents<int32_t, 64, 128>{}, array<int32_t, 2>{1, 256});
+            gate.store(c);
+        } else {
+            auto c = tensor(activation + ulong(first_row) * 256 + first_column, dextents<int32_t, 2>{64, int32_t(valid_rows)}, array<int32_t, 2>{1, 256});
+            gate.store(c);
+        }
     }
 }
 
@@ -944,7 +510,7 @@ METAL_FUNC void shared_down(
     device half* output,
     constant Top3RouteShape& p,
     uint3 tgid) {
-    constexpr auto descriptor = matmul2d_descriptor(128, 64, 256, false, false, BAUX_RELAXED_MOE);
+    constexpr auto descriptor = matmul2d_descriptor(128, 64, 256, false, false, RELAXED_MOE);
     matmul2d<descriptor, execution_simdgroups<4>> op;
     const uint first_row = tgid.y * 128;
     const uint valid_rows = min(128u, p.rows - first_row);
@@ -976,15 +542,6 @@ METAL_FUNC void shared_down(
         dextents<int32_t, 2>{64, int32_t(valid_rows)},
         array<int32_t, 2>{1, 512});
     op.run(a, b, c);
-}
-
-kernel void fbt_moe_shared_down(
-    device half* activation [[buffer(0)]],
-    device half* weights [[buffer(1)]],
-    device half* output [[buffer(2)]],
-    constant Top3RouteShape& p [[buffer(3)]],
-    uint3 tgid [[threadgroup_position_in_grid]]) {
-    shared_down(activation, weights, output, p, tgid);
 }
 
 kernel void fbt_moe_shared_down_fused_columns(

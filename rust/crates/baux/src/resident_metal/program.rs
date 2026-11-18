@@ -16,13 +16,13 @@ impl SearchState {
     ) -> Result<TensorBuffer, String> {
         self.check_round(proposal)?;
         let row = self.propose_buffer(proposal)?;
-        self.lease_row(program, &*row)
+        self.lease_row(program, &row)
     }
 
     /// Read-only view of the current row, before beginning another ask.
     pub fn program_base(&self, program: &Executable) -> Result<TensorBuffer, String> {
         self.check_idle()?;
-        self.lease_row(program, &*self.base)
+        self.lease_row(program, &self.base)
     }
 
     fn lease_row(

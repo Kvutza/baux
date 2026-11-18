@@ -64,31 +64,6 @@ pub fn hypervolume_max(
     Ok(slice_flat(&flat, &active, m, m, &reference))
 }
 
-/// Pure flat-slice exact hypervolume over row-major `(rows, cols)` values.
-pub fn hypervolume_slice(
-    y: &[f64],
-    rows: usize,
-    cols: usize,
-    ref_point: &[f64],
-) -> Result<f64, HypervolumeError> {
-    if cols != ref_point.len() {
-        return Err(HypervolumeError::DimensionMismatch {
-            columns: cols,
-            reference: ref_point.len(),
-        });
-    }
-    if y.len() != rows.checked_mul(cols).unwrap_or(usize::MAX) {
-        return Err(HypervolumeError::InvalidDimension(vec![y.len()]));
-    }
-    if cols == 0 || rows == 0 || !ref_point.iter().all(|v| v.is_finite()) {
-        return Ok(0.0);
-    }
-    let view = ArrayView2::from_shape((rows, cols), y)
-        .map_err(|_| HypervolumeError::InvalidDimension(vec![rows, cols]))?;
-    let rview = ArrayView1::from(ref_point);
-    hypervolume_max(&view, &rview)
-}
-
 /// Exact exclusive hypervolume contribution `HV(Y) - HV(Y \ {y_i})` per row.
 pub fn hv_contributions(
     y: &ArrayView2<f64>,
@@ -142,31 +117,6 @@ pub fn hv_contributions(
         out[orig_rows[idx]] = (total - without).max(0.0);
     }
     Ok(out)
-}
-
-/// Noise-aware hypervolume evaluating `mu - z * sqrt(yvar)` against
-/// `ref_point`.
-pub fn noisy_hv(
-    mu: &ArrayView2<f64>,
-    yvar: Option<&ArrayView2<f64>>,
-    ref_point: &ArrayView1<f64>,
-    z: f64,
-) -> Result<f64, HypervolumeError> {
-    let Some(yv) = yvar else {
-        return hypervolume_max(mu, ref_point);
-    };
-    if mu.shape() != yv.shape() {
-        return Err(HypervolumeError::InvalidDimension(yv.shape().to_vec()));
-    }
-    let adjusted = ndarray::Array2::from_shape_fn(mu.raw_dim(), |(i, j)| {
-        let var = yv[[i, j]];
-        if var.is_finite() && var >= 0.0 {
-            mu[[i, j]] - z * var.sqrt()
-        } else {
-            f64::NAN
-        }
-    });
-    hypervolume_max(&adjusted.view(), ref_point)
 }
 
 #[inline]
@@ -336,19 +286,6 @@ pub fn hypervolume2d_max(
     Ok(hv)
 }
 
-/// Convenience function for 1D arrays.
-///
-/// # Panics
-///
-/// Panics if the conversion from 1D to 2D view fails.
-pub fn hypervolume_1d(
-    y: &ArrayView1<f64>,
-    ref_point: &ArrayView1<f64>,
-) -> Result<f64, HypervolumeError> {
-    let y_2d = y.view().insert_axis(ndarray::Axis(0));
-    hypervolume2d_max(&y_2d, ref_point)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,15 +367,7 @@ mod tests {
     }
 
     #[test]
-    fn test_hypervolume2dmax1d() {
-        let y = array![1.0, 0.5];
-        let ref_point = array![0.0, 0.0];
-        let result = hypervolume_1d(&y.view(), &ref_point.view()).unwrap();
-        assert!((result - 0.5).abs() < 1e-10);
-    }
-
-    #[test]
-    fn contributions_noisy() {
+    fn contributions_exact() {
         let y = array![[1.0, 0.5], [0.5, 1.0], [0.2, 0.2], [1.0, 0.5]];
         let reference = array![0.0, 0.0];
         let contrib = hv_contributions(&y.view(), &reference.view()).unwrap();
@@ -451,12 +380,5 @@ mod tests {
         let c2 = hv_contributions(&y2.view(), &reference.view()).unwrap();
         assert!((c2[0] - 0.25).abs() < 1e-12);
         assert!((c2[1] - 0.25).abs() < 1e-12);
-
-        let flat = hypervolume_slice(&[1.0, 0.5, 0.5, 1.0], 2, 2, &[0.0, 0.0]).unwrap();
-        assert!((flat - 0.75).abs() < 1e-12);
-
-        let yvar = array![[0.04, 0.0], [0.0, 0.04]];
-        let pessimistic = noisy_hv(&y2.view(), Some(&yvar.view()), &reference.view(), 1.0).unwrap();
-        assert!(pessimistic < 0.75 && pessimistic > 0.0);
     }
 }

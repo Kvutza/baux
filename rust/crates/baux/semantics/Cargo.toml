@@ -1,0 +1,30 @@
+[package]
+name = "baux-semantics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "baux_semantics"
+path = "lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+cuda-core = { workspace = true, optional = true }
+deser.workspace = true
+deser-json = { version = "=0.9.1", features = ["speedups"] }
+rand = "0.8"
+sha2 = "0.10"
+sobol = "1.0.2"
+
+[features]
+default = []
+cuda = ["dep:cuda-core"]
+cuda-device = []
+cuda-host = []

@@ -4,7 +4,6 @@
 use core::ops::BitOr;
 
 use ndarray::Array2;
-use rand::RngCore;
 
 use crate::candidates::CandidateSampler;
 use crate::config::{
@@ -12,13 +11,14 @@ use crate::config::{
 };
 use crate::coordinate::DomainFrame;
 use crate::error::ENNError;
+pub use crate::flow::{StepTrace, pmap_branches, scan_step};
 use crate::hash::AffineKey;
 use crate::optimizer::Strategy;
 use crate::sense::{Maximize, ObjectiveSense};
-use crate::surrogate::ENNSurrogateConfig;
+use crate::surrogate::{ENNSurrogateConfig, KrigConfig, SignedCoresetConfig};
 pub use crate::typestate::{
-    Active, Fitted, Pending, ProposalTicket, Ready, StepTrace, TypedOptimizer, TypedSurrogate,
-    Unfitted, Warmup, pmap_branches, scan_step,
+    Active, Fitted, Pending, ProposalTicket, Ready, TypedOptimizer, TypedSurrogate, Unfitted,
+    Warmup,
 };
 pub use crate::unified_opt::{
     AnyBackend, CpuBackend, CudaBackend, MetalBackend, OptBackend, UnifiedEngine,
@@ -43,6 +43,8 @@ pub enum PerturbStage {
 #[derive(Clone, Copy, Debug)]
 pub enum ModelStage {
     Enn(i32),
+    Krig(KrigConfig),
+    SignedCoreset(SignedCoresetConfig),
     Zero,
 }
 
@@ -149,6 +151,8 @@ impl<O: ObjectiveSense> Pipeline<O> {
                 k,
                 ..Default::default()
             }),
+            ModelStage::Krig(cfg) => SurrogateConfig::Krig(cfg),
+            ModelStage::SignedCoreset(cfg) => SurrogateConfig::SignedCoreset(cfg),
             ModelStage::Zero => SurrogateConfig::None,
         };
         let config = OptimizerConfig {
@@ -191,16 +195,6 @@ impl<O: ObjectiveSense> Pipeline<O> {
         key: AffineKey,
     ) -> Result<(TypedOptimizer<O, Warmup>, AffineKey), ENNError> {
         self.with_backend(bounds, CpuBackend, key)
-    }
-
-    /// Compile this pipeline into a typestate [`TypedOptimizer<O, Warmup>`].
-    pub fn build(
-        self,
-        bounds: Array2<f64>,
-        rng: &mut dyn RngCore,
-    ) -> Result<TypedOptimizer<O, Warmup>, ENNError> {
-        let (opt, _) = self.build_key(bounds, AffineKey::new(rng.next_u64()))?;
-        Ok(opt)
     }
 }
 
@@ -290,5 +284,280 @@ mod tests {
                 .tell_pure(ticket_b, &y_step.view(), step_key)
                 .is_err()
         );
+    }
+
+    fn make_ready(seed: u64) -> (TypedOptimizer<Minimize, Ready>, AffineKey) {
+        let key = AffineKey::new(seed);
+        let bounds = array![[-4.0, 4.0], [-4.0, 4.0]];
+        let pipe = InitStage::Lhd(4)
+            | PerturbStage::Raasp(16)
+            | ModelStage::Enn(3)
+            | AcqStage::ucb_sense(1.0, Minimize);
+        let (warmup, key) = pipe.build_key(bounds, key).unwrap();
+        let (x_init, warmup, key) = warmup.design_step(4, key).unwrap();
+        let y_init = x_init
+            .map_axis(ndarray::Axis(1), |r| r[0].powi(2) + r[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+        warmup
+            .activate_ready(&x_init.view(), &y_init.view(), key)
+            .unwrap()
+    }
+
+    fn sphere_eval(_step: usize, x: &Array2<f64>) -> Result<Array2<f64>, ENNError> {
+        Ok(
+            x.map_axis(ndarray::Axis(1), |r| r[0].powi(2) + r[1].powi(2))
+                .insert_axis(ndarray::Axis(1)),
+        )
+    }
+
+    #[test]
+    fn affine_protocol() {
+        let (ready, key) = make_ready(17);
+        let (pending, ticket, key) = ready.ask_step(2, key).unwrap();
+        let (ready_cancelled, key) = pending.cancel_step(ticket, key).unwrap();
+        let (pending_next, ticket_next, key) = ready_cancelled.ask_step(2, key).unwrap();
+        let y = sphere_eval(0, ticket_next.as_array()).unwrap();
+        let (ready_done, key) = pending_next.tell_step(ticket_next, &y.view(), key).unwrap();
+        let _ = key.into_key();
+        assert!(ready_done.best_y().unwrap().is_finite());
+    }
+
+    #[test]
+    fn scan_pmap() {
+        let (root, key) = make_ready(73);
+        let seed = key.into_key().seed();
+        let run_branches = || {
+            pmap_branches(root.clone(), AffineKey::new(seed), 4, |idx, opt, bkey| {
+                let shift = (idx as f64) * 0.25;
+                let (final_opt, next_key, traces) = scan_step(opt, bkey, 3, 2, |_, x| {
+                    Ok(
+                        x.map_axis(ndarray::Axis(1), |r| (r[0] - shift).powi(2) + r[1].powi(2))
+                            .insert_axis(ndarray::Axis(1)),
+                    )
+                })?;
+                let raw_seed = next_key.into_key().seed();
+                Ok((final_opt.digest(), raw_seed, traces))
+            })
+            .unwrap()
+        };
+        let res_a = run_branches();
+        let res_b = run_branches();
+        assert_eq!(res_a, res_b);
+        assert_ne!(res_a[0].0, res_a[1].0);
+    }
+
+    #[test]
+    fn optimizer_flow() {
+        let key = AffineKey::new(123);
+        let bounds = array![[-5.0, 5.0], [-5.0, 5.0]];
+        let pipe = InitStage::Lhd(4)
+            | PerturbStage::Raasp(16)
+            | ModelStage::Enn(3)
+            | AcqStage::ucb_sense(1.0, Minimize);
+
+        let (warmup, key) = pipe.build_key(bounds, key).unwrap();
+        let (x_init, warmup, key) = warmup.design_step(4, key).unwrap();
+        assert_eq!(x_init.nrows(), 4);
+
+        let y_init = x_init
+            .map_axis(ndarray::Axis(1), |r| r[0].powi(2) + r[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+
+        let (ready, key) = warmup
+            .activate_ready(&x_init.view(), &y_init.view(), key)
+            .unwrap();
+        let branch_ready = ready.clone();
+        assert!(ready.shares_storage(&branch_ready));
+
+        let (pending, ticket, key) = ready.ask_step(2, key).unwrap();
+        assert_eq!(ticket.num_arms(), 2);
+
+        let y_step = ticket
+            .as_array()
+            .map_axis(ndarray::Axis(1), |r| r[0].powi(2) + r[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+
+        let (ready_next, key) = pending.tell_step(ticket, &y_step.view(), key).unwrap();
+        let _ = key.into_key();
+        assert!(ready_next.best_y().is_some());
+        assert_eq!(ready_next.num_obs(), 6);
+        assert_ne!(ready_next.digest(), branch_ready.digest());
+    }
+
+    #[test]
+    fn any_backend() {
+        let key = AffineKey::new(77);
+        let bounds = array![[-3.0, 3.0], [-3.0, 3.0]];
+        let pipe = InitStage::Lhd(4)
+            | PerturbStage::Raasp(16)
+            | ModelStage::Enn(3)
+            | AcqStage::ucb_sense(1.0, Minimize);
+
+        let (warmup, key) = pipe.with_backend(bounds, AnyBackend::Cpu, key).unwrap();
+        assert_eq!(warmup.device_name(), "cpu");
+        let (x_init, warmup, key) = warmup.design_step(4, key).unwrap();
+        let y_init = x_init
+            .map_axis(ndarray::Axis(1), |r| r[0].powi(2) + r[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+        let (ready, key) = warmup
+            .activate_ready(&x_init.view(), &y_init.view(), key)
+            .unwrap();
+        let (ready, key, traces) = scan_step(ready, key, 2, 2, |_, x| {
+            Ok(
+                x.map_axis(ndarray::Axis(1), |r| r[0].powi(2) + r[1].powi(2))
+                    .insert_axis(ndarray::Axis(1)),
+            )
+        })
+        .unwrap();
+        let _ = key.into_key();
+        assert_eq!(traces.len(), 2);
+        assert_eq!(ready.num_obs(), 8);
+    }
+
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64", feature = "cuda")))]
+    #[test]
+    fn cuda_uncompiled() {
+        let bounds = array![[-2.0, 2.0], [-2.0, 2.0]];
+        let pipe = InitStage::Lhd(4)
+            | PerturbStage::Raasp(16)
+            | ModelStage::Enn(3)
+            | AcqStage::ucb_sense(1.0, Minimize);
+        let res = pipe.with_backend(bounds, CudaBackend, AffineKey::new(9));
+        assert!(res.is_err());
+    }
+
+    #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
+    #[test]
+    fn metal_backend() {
+        let key = AffineKey::new(2026);
+        let bounds = array![[-5.0, 5.0], [-5.0, 5.0]];
+        let pipe = InitStage::Lhd(4)
+            | PerturbStage::Raasp(64)
+            | ModelStage::Enn(3)
+            | AcqStage::ucb_sense(1.0, Minimize);
+
+        let (warmup, key) = pipe
+            .with_backend(bounds.clone(), MetalBackend, key)
+            .unwrap();
+        assert_eq!(warmup.device_name(), "metal");
+        assert_eq!(warmup.init_progress(), Some((0, 4)));
+
+        let (x_init, warmup, key) = warmup.design_step(4, key).unwrap();
+        assert_eq!(x_init.shape(), &[4, 2]);
+        let y_init = x_init
+            .map_axis(ndarray::Axis(1), |r| {
+                (r[0] - 1.25).powi(2) + (r[1] + 0.75).powi(2)
+            })
+            .insert_axis(ndarray::Axis(1));
+
+        let (ready, key) = warmup
+            .activate_ready(&x_init.view(), &y_init.view(), key)
+            .unwrap();
+        assert_eq!(ready.num_obs(), 4);
+        assert_eq!(ready.init_progress(), None);
+
+        let parent = ready.clone();
+        assert!(ready.shares_storage(&parent));
+        let parent_digest = parent.digest();
+
+        // Multi-arm (num_arms = 4) and candidates = 64 on live Metal GPU
+        let (ready_after, key, traces) = scan_step(ready, key, 3, 4, |_, x| {
+            Ok(x.map_axis(ndarray::Axis(1), |r| {
+                (r[0] - 1.25).powi(2) + (r[1] + 0.75).powi(2)
+            })
+            .insert_axis(ndarray::Axis(1)))
+        })
+        .unwrap();
+        assert_eq!(traces.len(), 3);
+        assert_eq!(ready_after.num_obs(), 16);
+        assert!(ready_after.best_y().unwrap().is_finite());
+        assert_eq!(parent.digest(), parent_digest);
+
+        // Posterior mean on live Metal GPU
+        let mu = ready_after
+            .engine()
+            .posterior_mu(&array![[1.25, -0.75], [0.0, 0.0]].view())
+            .unwrap();
+        assert_eq!(mu.shape(), &[2, 1]);
+
+        // Parallel Rayon branching over shared Metal GPU buffers
+        let branch_digests = pmap_branches(parent.clone(), key, 3, |idx, opt, bkey| {
+            let shift = idx as f64 * 0.5;
+            let (fin, bkey, _) = scan_step(opt, bkey, 2, 2, |_, x| {
+                Ok(
+                    x.map_axis(ndarray::Axis(1), |r| (r[0] - shift).powi(2) + r[1].powi(2))
+                        .insert_axis(ndarray::Axis(1)),
+                )
+            })?;
+            let _ = bkey.into_key();
+            Ok(fin.digest())
+        })
+        .unwrap();
+        assert_eq!(branch_digests.len(), 3);
+        assert_ne!(branch_digests[0], branch_digests[1]);
+        assert_eq!(parent.digest(), parent_digest);
+
+        // Freeze/thaw roundtrip on MetalBackend
+        let frozen = ready_after.freeze().unwrap();
+        let thawed = parent.thaw(&frozen).unwrap();
+        assert_eq!(thawed.num_obs(), ready_after.num_obs());
+
+        // Runtime AnyBackend::Metal selection
+        let (any_opt, _) = pipe
+            .with_backend(bounds, AnyBackend::Metal, AffineKey::new(99))
+            .unwrap();
+        assert_eq!(any_opt.device_name(), "metal");
+    }
+
+    #[test]
+    fn pipeline_krig() {
+        let key = AffineKey::new(51);
+        let bounds = array![[-4.0, 4.0], [-4.0, 4.0]];
+        let pipe = InitStage::Lhd(4)
+            | PerturbStage::Raasp(24)
+            | ModelStage::Krig(KrigConfig::default())
+            | AcqStage::ucb_sense(1.0, Minimize);
+        let (warmup_opt, key) = pipe.build_key(bounds, key).unwrap();
+        let (x_init, warmup_opt, key) = warmup_opt.design_step(4, key).unwrap();
+        let y_init = x_init
+            .map_axis(ndarray::Axis(1), |row| row[0].powi(2) + row[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+        let (ready_opt, key) = warmup_opt
+            .activate_ready(&x_init.view(), &y_init.view(), key)
+            .unwrap();
+        let (pending_opt, ticket, key) = ready_opt.ask_step(2, key).unwrap();
+        let y_step = ticket
+            .as_array()
+            .map_axis(ndarray::Axis(1), |row| row[0].powi(2) + row[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+        let (ready_opt, key) = pending_opt.tell_step(ticket, &y_step.view(), key).unwrap();
+        let _ = key.into_key();
+        assert!(ready_opt.best_y().unwrap().is_finite());
+    }
+
+    #[test]
+    fn pipeline_coreset() {
+        let key = AffineKey::new(61);
+        let bounds = array![[-4.0, 4.0], [-4.0, 4.0]];
+        let pipe = InitStage::Lhd(4)
+            | PerturbStage::Raasp(24)
+            | ModelStage::SignedCoreset(SignedCoresetConfig::default())
+            | AcqStage::ucb_sense(1.0, Minimize);
+        let (warmup_opt, key) = pipe.build_key(bounds, key).unwrap();
+        let (x_init, warmup_opt, key) = warmup_opt.design_step(4, key).unwrap();
+        let y_init = x_init
+            .map_axis(ndarray::Axis(1), |row| row[0].powi(2) + row[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+        let (ready_opt, key) = warmup_opt
+            .activate_ready(&x_init.view(), &y_init.view(), key)
+            .unwrap();
+        let (pending_opt, ticket, key) = ready_opt.ask_step(2, key).unwrap();
+        let y_step = ticket
+            .as_array()
+            .map_axis(ndarray::Axis(1), |row| row[0].powi(2) + row[1].powi(2))
+            .insert_axis(ndarray::Axis(1));
+        let (ready_opt, key) = pending_opt.tell_step(ticket, &y_step.view(), key).unwrap();
+        let _ = key.into_key();
+        assert!(ready_opt.best_y().unwrap().is_finite());
     }
 }

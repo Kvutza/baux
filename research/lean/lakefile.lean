@@ -22,6 +22,14 @@ require floatlib from git "https://github.com/lean-dojo/FloatLib.git"@"main"
 
 lean_exe «baux-research» where root := `Main
 
+lean_exe «emit-tex» where
+  root := `BauxResearch.Codegen.EmitTex
+  supportInterpreter := true
+
+lean_exe «bench-audit» where
+  root := `BauxResearch.Bench.Audit
+  supportInterpreter := true
+
 target numericalShim pkg : FilePath := do
   let source ← inputFile (pkg.dir / "numerical.c") true
   buildLeanO (pkg.buildDir / "native" / "numerical.o") source #[]

@@ -58,12 +58,19 @@ impl Default for RoundConfig {
 /// Borrowed device buffer containing one trial's encoded parameters.
 pub struct DeviceView<'a> {
     row_bytes: usize,
-    #[allow(dead_code)]
-    kind: ViewKind<'a>,
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64", feature = "cuda"),
+        all(target_os = "macos", feature = "metal")
+    ))]
+    kind: ViewKind,
+    _lifetime: std::marker::PhantomData<&'a ()>,
 }
 
-#[allow(dead_code)]
-enum ViewKind<'a> {
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", feature = "cuda"),
+    all(target_os = "macos", feature = "metal")
+))]
+enum ViewKind {
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
     Cuda { ptr: u64, stream: usize },
     #[cfg(all(target_os = "macos", feature = "metal"))]
@@ -71,16 +78,24 @@ enum ViewKind<'a> {
         buffer: ::metal::Buffer,
         offset: usize,
     },
-    #[doc(hidden)]
-    Lifetime(std::marker::PhantomData<&'a ()>),
 }
 
 impl<'a> DeviceView<'a> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
+    pub fn cuda(ptr: u64, stream: usize, row_bytes: usize) -> Self {
+        Self {
+            row_bytes,
+            kind: ViewKind::Cuda { ptr, stream },
+            _lifetime: std::marker::PhantomData,
+        }
+    }
+
     #[cfg(all(target_os = "macos", feature = "metal"))]
     pub fn metal(buffer: ::metal::Buffer, offset: usize, row_bytes: usize) -> Self {
         Self {
             row_bytes,
             kind: ViewKind::Metal { buffer, offset },
+            _lifetime: std::marker::PhantomData,
         }
     }
 
@@ -90,17 +105,13 @@ impl<'a> DeviceView<'a> {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
     pub fn as_cuda(&self) -> Option<(u64, usize)> {
-        match self.kind {
-            ViewKind::Cuda { ptr, stream } => Some((ptr, stream)),
-            _ => None,
-        }
+        let ViewKind::Cuda { ptr, stream } = self.kind;
+        Some((ptr, stream))
     }
 
     #[cfg(all(target_os = "macos", feature = "metal"))]
     pub fn as_metal(&self) -> Option<(&::metal::Buffer, usize)> {
-        match &self.kind {
-            ViewKind::Metal { buffer, offset } => Some((buffer, *offset)),
-            _ => None,
-        }
+        let ViewKind::Metal { buffer, offset } = &self.kind;
+        Some((buffer, *offset))
     }
 }

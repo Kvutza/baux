@@ -28,19 +28,40 @@ mod bank {
     }
 
     #[derive(Clone, Copy)]
+    pub struct AuxMatrixSlice {
+        offset: u64,
+        rows: u32,
+        cols: u32,
+    }
+
+    #[derive(Clone, Copy)]
     pub struct VectorSlice {
         offset: u64,
         count: u32,
     }
 
+    enum Mode {
+        Muon {
+            matrices: Vec<(metal::Muon, u64)>,
+            vectors: Vec<(metal::Adam, u64)>,
+            workspace: metal::Workspace,
+        },
+        MuonVs {
+            matrices: Vec<(metal::MuonVs, u64)>,
+            aux_matrices: Vec<(metal::MeqMatrix, u64)>,
+            vectors: Vec<(metal::MeqVector, u64)>,
+            workspace: metal::Workspace,
+        },
+        Adamw {
+            matrices: Vec<(metal::Adam, u64)>,
+            vectors: Vec<(metal::Adam, u64)>,
+        },
+    }
+
     pub struct Optimizer {
-        matrices: Vec<(metal::Muon, u64)>,
-        matrix_adams: Vec<(metal::Adam, u64)>,
-        vectors: Vec<(metal::Adam, u64)>,
-        workspace: Option<metal::Workspace>,
+        mode: Mode,
         matrix_step: Step,
         vector_step: Step,
-        is_adamw: bool,
     }
 
     impl MatrixSlice {
@@ -49,6 +70,13 @@ mod bank {
                 offset,
                 shape: Shape::new(rows, cols, batch)?,
             })
+        }
+    }
+
+    impl AuxMatrixSlice {
+        pub fn new(offset: u64, rows: u32, cols: u32) -> Result<Self, String> {
+            let _ = Shape::new(rows, cols, 1)?;
+            Ok(Self { offset, rows, cols })
         }
     }
 
@@ -78,17 +106,61 @@ mod bank {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Self {
-                matrices,
-                matrix_adams: Vec::new(),
-                vectors,
-                workspace: Some(metal::Workspace::new(Shape::new(
-                    workspace.0,
-                    workspace.1,
-                    workspace.2,
-                )?)?),
+                mode: Mode::Muon {
+                    matrices,
+                    vectors,
+                    workspace: metal::Workspace::new(Shape::new(
+                        workspace.0,
+                        workspace.1,
+                        workspace.2,
+                    )?)?,
+                },
                 matrix_step: Step::muon(),
                 vector_step: Step::adamw(),
-                is_adamw: false,
+            })
+        }
+
+        pub fn muon_vs(
+            weights: &BufferRef,
+            matrices: &[MatrixSlice],
+            aux_matrices: &[AuxMatrixSlice],
+            vectors: &[VectorSlice],
+            workspace: (u32, u32, u32),
+        ) -> Result<Self, String> {
+            let matrices = matrices
+                .iter()
+                .map(|bank| {
+                    metal::MuonVs::new(bank.shape, weights, bank.offset).map(|v| (v, bank.offset))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let aux_matrices = aux_matrices
+                .iter()
+                .map(|bank| {
+                    metal::MeqMatrix::new(bank.rows, bank.cols, weights, bank.offset)
+                        .map(|v| (v, bank.offset))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let vectors = vectors
+                .iter()
+                .map(|bank| {
+                    metal::MeqVector::new(weights, bank.offset, bank.count)
+                        .map(|v| (v, bank.offset))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let step = Step::muon_vs();
+            Ok(Self {
+                mode: Mode::MuonVs {
+                    matrices,
+                    aux_matrices,
+                    vectors,
+                    workspace: metal::Workspace::new(Shape::new(
+                        workspace.0,
+                        workspace.1,
+                        workspace.2,
+                    )?)?,
+                },
+                matrix_step: step,
+                vector_step: step,
             })
         }
 
@@ -97,7 +169,7 @@ mod bank {
             matrices: &[MatrixSlice],
             vectors: &[VectorSlice],
         ) -> Result<Self, String> {
-            let matrix_adams = matrices
+            let matrices = matrices
                 .iter()
                 .map(|bank| {
                     metal::Adam::new(weights, bank.offset, bank.shape.elements() as u32)
@@ -111,14 +183,18 @@ mod bank {
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Self {
-                matrices: Vec::new(),
-                matrix_adams,
-                vectors,
-                workspace: None,
+                mode: Mode::Adamw { matrices, vectors },
                 matrix_step: Step::adamw(),
                 vector_step: Step::adamw(),
-                is_adamw: true,
             })
+        }
+
+        pub fn set_steps(&mut self, matrix_step: Step, vector_step: Step) -> Result<(), String> {
+            matrix_step.validate()?;
+            vector_step.validate()?;
+            self.matrix_step = matrix_step;
+            self.vector_step = vector_step;
+            Ok(())
         }
 
         pub fn encode(
@@ -127,44 +203,115 @@ mod bank {
             weights: &BufferRef,
             gradients: &BufferRef,
         ) -> Result<(), String> {
-            if self.is_adamw {
-                for (optimizer, offset) in &mut self.matrix_adams {
-                    optimizer.encode(
-                        command,
-                        weights,
-                        *offset,
-                        gradients,
-                        *offset * 2,
-                        self.matrix_step,
-                    )?;
-                }
-            } else if let Some(workspace) = &mut self.workspace {
-                for (optimizer, offset) in &mut self.matrices {
-                    optimizer.encode(
+            if command.status() != ::metal::MTLCommandBufferStatus::NotEnqueued {
+                return Err("optimizer requires an unsubmitted command buffer".into());
+            }
+            let encoder = command.new_compute_command_encoder();
+            let result = (|| -> Result<(), String> {
+                match &mut self.mode {
+                    Mode::Muon {
+                        matrices,
+                        vectors,
                         workspace,
-                        command,
-                        weights,
-                        *offset,
-                        gradients,
-                        *offset * 2,
-                        self.matrix_step,
-                    )?;
+                    } => {
+                        for (idx, (optimizer, offset)) in matrices.iter_mut().enumerate() {
+                            if idx > 0 {
+                                baux::apple_gpu::barrier_buffers(encoder);
+                            }
+                            optimizer.encode_pass(
+                                workspace,
+                                encoder,
+                                weights,
+                                *offset,
+                                gradients,
+                                *offset * 2,
+                                self.matrix_step,
+                            )?;
+                        }
+                        for (optimizer, offset) in vectors {
+                            optimizer.encode_pass(
+                                encoder,
+                                weights,
+                                *offset,
+                                gradients,
+                                *offset * 2,
+                                self.vector_step,
+                            )?;
+                        }
+                    }
+                    Mode::MuonVs {
+                        matrices,
+                        aux_matrices,
+                        vectors,
+                        workspace,
+                    } => {
+                        for (idx, (optimizer, offset)) in matrices.iter_mut().enumerate() {
+                            if idx > 0 {
+                                baux::apple_gpu::barrier_buffers(encoder);
+                            }
+                            optimizer.encode_pass(
+                                workspace,
+                                encoder,
+                                weights,
+                                *offset,
+                                gradients,
+                                *offset * 2,
+                                self.matrix_step,
+                            )?;
+                        }
+                        for (optimizer, offset) in aux_matrices {
+                            baux::apple_gpu::barrier_buffers(encoder);
+                            optimizer.encode_pass(
+                                encoder,
+                                weights,
+                                *offset,
+                                gradients,
+                                *offset * 2,
+                                self.vector_step,
+                            )?;
+                        }
+                        for (optimizer, offset) in vectors {
+                            baux::apple_gpu::barrier_buffers(encoder);
+                            optimizer.encode_pass(
+                                encoder,
+                                weights,
+                                *offset,
+                                gradients,
+                                *offset * 2,
+                                self.vector_step,
+                            )?;
+                        }
+                    }
+                    Mode::Adamw { matrices, vectors } => {
+                        for (optimizer, offset) in matrices {
+                            optimizer.encode_pass(
+                                encoder,
+                                weights,
+                                *offset,
+                                gradients,
+                                *offset * 2,
+                                self.matrix_step,
+                            )?;
+                        }
+                        for (optimizer, offset) in vectors {
+                            optimizer.encode_pass(
+                                encoder,
+                                weights,
+                                *offset,
+                                gradients,
+                                *offset * 2,
+                                self.vector_step,
+                            )?;
+                        }
+                    }
                 }
-            }
-            for (optimizer, offset) in &mut self.vectors {
-                optimizer.encode(
-                    command,
-                    weights,
-                    *offset,
-                    gradients,
-                    *offset * 2,
-                    self.vector_step,
-                )?;
-            }
-            Ok(())
+                Ok(())
+            })();
+            encoder.end_encoding();
+            result
         }
     }
 }
 
 #[cfg(all(target_os = "macos", feature = "metal"))]
-pub use bank::{MatrixSlice, Optimizer, VectorSlice};
+pub use bank::{AuxMatrixSlice, MatrixSlice, Optimizer, VectorSlice};

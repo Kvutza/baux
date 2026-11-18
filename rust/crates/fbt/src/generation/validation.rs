@@ -153,8 +153,6 @@ pub(crate) fn validate_generation(
             evaluator: evaluator.as_deref_mut(),
             tokenizer,
             audit: false,
-            causal: None,
-            vector_control: false,
             persist: false,
         };
         let (_, result) = oracle.observe(candidate)?;

@@ -386,6 +386,8 @@ fn scan_path(path: &Path, root: &Path, issues: &mut Vec<String>) -> Result<(), S
                 || path.ends_with("BauxResearch/Generated/Floating/Types.lean")
                 || path.ends_with("BauxResearch/Generated/LocalCoord/Funs.lean")
                 || path.ends_with("BauxResearch/Generated/LocalCoord/Types.lean")
+                || path.ends_with("BauxResearch/Generated/Optimizer/Funs.lean")
+                || path.ends_with("BauxResearch/Generated/Optimizer/Types.lean")
                 || path.ends_with("BauxResearch/Generated/Optimizer/FunsExternal.lean")
                 || path.ends_with("BauxResearch/Generated/Optimizer/TypesExternal.lean")
                 || path.ends_with("BauxResearch/Generated/Enn/Funs.lean")

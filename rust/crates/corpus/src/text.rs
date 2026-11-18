@@ -52,7 +52,7 @@ struct SplitWriter {
 
 impl SplitWriter {
     fn new(root: &Path, name: &'static str, quota: u64, vocabulary: u32) -> Result<Self> {
-        if quota == 0 || quota % (2 * u64::from(CONTEXT)) != 0 {
+        if quota == 0 || !quota.is_multiple_of(2 * u64::from(CONTEXT)) {
             return Err("text quota must contain a positive even number of contexts".into());
         }
         let path = root.join(format!("{name}.bauxptn"));

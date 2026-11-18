@@ -7,10 +7,12 @@ use crate::candidates::CandidateSampler;
 use crate::layout::MetricLearning;
 use crate::metric_auto::AutoMetric;
 use crate::proposal_distribution::CoordSystem;
-use crate::y_bounds::{inv_scalar, jac_inv, project_mu, warp_scalar};
+use crate::y_bounds::{jac_inv, project_mu, warp_scalar};
 use baux::semantics::affine::Affine;
 use baux::semantics::stiefel::Stiefel;
 use std::sync::Arc;
+
+mod refresh;
 
 /// Stateless candidate perturbation law evaluated inside the Metal shader.
 #[repr(u32)]
@@ -150,24 +152,6 @@ pub(super) fn warp_observation(y: f32, var: f32, bounds: Option<(f64, f64)>) -> 
     (z as f32, z_var as f32)
 }
 
-#[allow(dead_code)]
-pub(super) fn naturalize_prediction(
-    mean_z: f32,
-    se_z: f32,
-    bounds: Option<(f64, f64)>,
-) -> (f32, f32) {
-    let Some((a, b)) = bounds else {
-        return (mean_z, se_z);
-    };
-    if !a.is_finite() && !b.is_finite() {
-        return (mean_z, se_z);
-    }
-    let z = f64::from(mean_z);
-    let mean_y = inv_scalar(z, a, b);
-    let se_y = f64::from(se_z) * jac_inv(z, a, b);
-    (mean_y as f32, se_y as f32)
-}
-
 pub(super) fn coord_code(cs: CoordSystem) -> u32 {
     match cs {
         CoordSystem::Cartesian => 0,
@@ -188,7 +172,7 @@ pub(super) fn sobol_directions(dimensions: usize) -> Vec<u32> {
     dirs
 }
 
-fn decode_coord(bits: u16, fp16: bool) -> f64 {
+pub(super) fn decode_coord(bits: u16, fp16: bool) -> f64 {
     if fp16 {
         f64::from(crate::unified_mem::decode_half(bits))
     } else {
@@ -224,7 +208,7 @@ impl SearchState {
                     sampler,
                     ResidentSampler::Raasp | ResidentSampler::SobolMasked
                 ) {
-                    self.dimensions.min(20).max(1)
+                    self.dimensions.clamp(1, 20)
                 } else {
                     self.dimensions.max(1)
                 }
@@ -295,16 +279,21 @@ impl SearchState {
                 dim_meta[dim].categories = cats as u32;
             }
         }
+        let fit_seed = self
+            .fit_seed
+            .unwrap_or_else(|| crate::hash::resolve_seed(None));
+        self.fit_seed = Some(fit_seed);
         let auto_metric = if manifold.metric_learning == MetricLearning::Auto {
             let mut am = AutoMetric::new(
                 self.dimensions.max(1),
                 1,
                 manifold.tied_dims.clone(),
-                self.fit_seed ^ 0x4d45_5452_4943_u64,
+                fit_seed ^ 0x4d45_5452_4943_u64,
             )
             .map_err(|e| e.to_string())?;
             if !manifold.unscaled_dims.is_empty() {
-                am.set_unscaled(manifold.unscaled_dims.clone())
+                am = am
+                    .set_unscaled(manifold.unscaled_dims.clone())
                     .map_err(|e| e.to_string())?;
             }
             Some(am)
@@ -329,267 +318,7 @@ impl SearchState {
         Ok(self)
     }
 
-    pub(super) fn refresh_manifold(&mut self) -> Result<(), String> {
-        let Some(mut ms) = self.manifold.take() else {
-            return Ok(());
-        };
-        let n = self.history;
-        let res_n = self.resident_history.min(self.history_rows.len());
-        let d = self.dimensions;
-        let base_weight = self
-            .blocks
-            .first()
-            .map_or(1.0 / (d.max(1) as f32), |b| b.weight);
-
-        // 1. Update `scale_x` and `AutoMetric` ARD weights when resident rows
-        //    exist
-        if (ms.config.scale_x || ms.auto_metric.is_some()) && res_n >= 2 && d <= 65_536 {
-            let mut x_rows = ndarray::Array2::<f64>::zeros((res_n, d));
-            for r in 0..res_n {
-                let raw = read::<u16>(&*self.history_rows[r], d);
-                for j in 0..d {
-                    x_rows[[r, j]] = decode_coord(raw[j], self.independent_fp16);
-                }
-            }
-            let mut scale_inv_sq = vec![1.0f64; d];
-            if ms.config.scale_x {
-                for j in 0..d {
-                    if ms.config.unscaled_dims.contains(&j) {
-                        continue;
-                    }
-                    let mean = (0..res_n).map(|r| x_rows[[r, j]]).sum::<f64>() / (res_n as f64);
-                    let var = (0..res_n)
-                        .map(|r| (x_rows[[r, j]] - mean).powi(2))
-                        .sum::<f64>()
-                        / ((res_n - 1).max(1) as f64);
-                    let std = var.sqrt().max(1.0e-3);
-                    scale_inv_sq[j] = (1.0 / (std * std)).clamp(1.0e-3, 1.0e3);
-                }
-            }
-            let mut ard_weights = vec![1.0f64; d];
-            if ms.auto_metric.is_some() && res_n >= 4 {
-                if let Ok(mut am) = AutoMetric::new(
-                    d.max(1),
-                    1,
-                    ms.config.tied_dims.clone(),
-                    self.fit_seed ^ 0x4d45_5452_4943_u64,
-                ) {
-                    if !ms.config.unscaled_dims.is_empty() {
-                        let _ = am.set_unscaled(ms.config.unscaled_dims.clone());
-                    }
-                    let mut x_flat = Vec::with_capacity(res_n * d);
-                    let mut y_flat = Vec::with_capacity(res_n);
-                    for r in 0..res_n {
-                        for j in 0..d {
-                            x_flat.push(x_rows[[r, j]]);
-                        }
-                        let logical = if self.implicit_history {
-                            self.identities[..n]
-                                .iter()
-                                .position(|&id| id == self.resident_identities[r])
-                                .unwrap_or(0)
-                        } else {
-                            r.min(n.saturating_sub(1))
-                        };
-                        y_flat.push(f64::from(self.outcomes[logical]));
-                    }
-                    let _ = am.observe(&x_flat, &y_flat, res_n);
-                    for (j, &w) in am.weights().iter().take(d).enumerate() {
-                        ard_weights[j] = w.clamp(1.0e-3, 1.0e3);
-                    }
-                    ms.auto_metric = Some(am);
-                }
-            }
-            // Volume-preserving trust-region half-scales: l_j ~ 1 /
-            // sqrt(ard_weights[j])
-            let log_mean_l = ard_weights
-                .iter()
-                .map(|&w| -0.5 * w.max(1.0e-12).ln())
-                .sum::<f64>()
-                / (d.max(1) as f64);
-            for j in 0..d {
-                let raw_l = (-0.5 * ard_weights[j].max(1.0e-12).ln() - log_mean_l)
-                    .exp()
-                    .clamp(0.1, 10.0);
-                ms.dim_meta[j].weight =
-                    (f64::from(base_weight) * scale_inv_sq[j] * ard_weights[j]) as f32;
-                ms.dim_meta[j].tr_half_scale = raw_l as f32;
-            }
-            // Enforce tied_dims equality on weights & scales
-            for group in &ms.config.tied_dims {
-                if let Some(&leader) = group.first()
-                    && leader < d
-                {
-                    let w = ms.dim_meta[leader].weight;
-                    let s = ms.dim_meta[leader].tr_half_scale;
-                    for &member in group {
-                        if member < d {
-                            ms.dim_meta[member].weight = w;
-                            ms.dim_meta[member].tr_half_scale = s;
-                        }
-                    }
-                }
-            }
-            ms.dim_meta_gpu = Arc::new(self.runtime.buffer_with(&ms.dim_meta));
-
-            // Keep CPU pairwise_distances consistent when explicit/resident
-            // rows cover history
-            if !self.implicit_history && res_n == n {
-                for r in 0..n {
-                    self.pairwise_distances[r * MAX_HISTORY + r] = 0.0;
-                    for c in 0..r {
-                        let mut dist = 0.0f64;
-                        for j in 0..d {
-                            let diff = x_rows[[r, j]] - x_rows[[c, j]];
-                            dist += diff * diff * f64::from(ms.dim_meta[j].weight);
-                        }
-                        let df = dist as f32;
-                        self.pairwise_distances[r * MAX_HISTORY + c] = df;
-                        self.pairwise_distances[c * MAX_HISTORY + r] = df;
-                    }
-                }
-            }
-        }
-
-        // 2. Fit Affine WLS + conformal residual calibration
-        //    (`calibrate_alpha`)
-        if let Some(alpha) = ms.config.calibrate_alpha
-            && n >= 4
-        {
-            let records: Vec<_> = self.objective_history.rows().collect();
-            let cols = if records.len() == n && records[0].observation.is_vector() {
-                records[0].observation.estimates().len()
-            } else {
-                1
-            };
-            let (k_loo, ep, al, ys) = self.fitted_enn.unwrap_or((
-                self.initial_observations.clamp(1, n - 1),
-                0.05,
-                0.05,
-                1.0,
-            ));
-            let mut mu = vec![0.0f64; n * cols];
-            let mut se = vec![1.0f64; n * cols];
-            let mut y = vec![0.0f64; n * cols];
-            for row in 0..n {
-                let dists: Vec<f64> = (0..n)
-                    .map(|col| f64::from(self.total_distance(row, col)))
-                    .collect();
-                for col in 0..cols {
-                    let (outcomes_col, vars_col, scale_col): (Vec<f32>, Vec<f32>, f32) = if cols
-                        == 1
-                    {
-                        let bounds = ms.config.y_bounds.as_ref().and_then(|b| b.first().copied());
-                        let warped: Vec<(f32, f32)> = (0..n)
-                            .map(|i| {
-                                warp_observation(
-                                    self.outcomes[i],
-                                    if self.noise_aware {
-                                        self.variances[i]
-                                    } else {
-                                        0.0
-                                    },
-                                    bounds,
-                                )
-                            })
-                            .collect();
-                        (
-                            warped.iter().map(|p| p.0).collect(),
-                            warped.iter().map(|p| p.1).collect(),
-                            ys,
-                        )
-                    } else {
-                        let bounds = ms
-                            .config
-                            .y_bounds
-                            .as_ref()
-                            .and_then(|b| b.get(col).copied());
-                        let sc = self
-                            .objective_selector
-                            .as_ref()
-                            .and_then(|s| s.scales().get(col).copied())
-                            .unwrap_or(1.0);
-                        let warped: Vec<(f32, f32)> = records
-                            .iter()
-                            .map(|rec| {
-                                let est = rec.observation.estimates()[col];
-                                warp_observation(
-                                    est.mean,
-                                    if self.noise_aware { est.variance } else { 0.0 },
-                                    bounds,
-                                )
-                            })
-                            .collect();
-                        (
-                            warped.iter().map(|p| p.0).collect(),
-                            warped.iter().map(|p| p.1).collect(),
-                            sc,
-                        )
-                    };
-                    y[row * cols + col] = f64::from(outcomes_col[row]);
-                    if let Ok(pred) = (baux::semantics::neighbor::query::Query {
-                        distances: &dists,
-                        outcomes: &outcomes_col,
-                        variances: &vars_col,
-                        draws: None,
-                        neighbors: k_loo.min(n - 1).max(1),
-                        epistemic: ep,
-                        aleatoric: al,
-                        scale: scale_col,
-                        beta: 1.0,
-                        excluded: Some(row),
-                        incumbent: 0,
-                        adaptive: self.adapt_neighbors,
-                    })
-                    .predict()
-                    {
-                        mu[row * cols + col] = f64::from(pred.mean);
-                        se[row * cols + col] = f64::from(pred.standard_error).max(1.0e-6);
-                    }
-                }
-            }
-            if let Ok(aff) = Affine::fit_wls(&mu, &y, &se, n, cols) {
-                // Conformal residual multiplier at `alpha`
-                let mut c_conf = aff.c.clone();
-                for col in 0..cols {
-                    let scores: Vec<f64> = (0..n)
-                        .map(|r| {
-                            let pred = aff.a[col] + aff.b[col] * mu[r * cols + col];
-                            (y[r * cols + col] - pred).abs() / se[r * cols + col].max(1.0e-6)
-                        })
-                        .collect();
-                    if let Ok(q) = baux::semantics::affine::conformal_quantile(&scores, alpha)
-                        && q > 1.0e-6
-                    {
-                        c_conf[col] = q;
-                    }
-                }
-                if let Ok(calibrated) = Affine::new(aff.a, aff.b, c_conf) {
-                    ms.affine = Some(calibrated);
-                }
-            }
-        }
-
-        // 3. Fit Stiefel subspace frame (`stiefel_rank`) for multi-objective
-        //    observations
-        if let Some(rank) = ms.config.stiefel_rank {
-            let records: Vec<_> = self.objective_history.rows().collect();
-            if records.len() >= 3 && records[0].observation.is_vector() {
-                let cols = records[0].observation.estimates().len();
-                let r_eff = rank.clamp(1, cols);
-                let mut y_flat = Vec::with_capacity(records.len() * cols);
-                for rec in &records {
-                    for est in rec.observation.estimates() {
-                        y_flat.push(f64::from(est.mean));
-                    }
-                }
-                if let Ok(st) = Stiefel::from_cov(&y_flat, records.len(), cols, r_eff) {
-                    ms.stiefel = Some(st);
-                }
-            }
-        }
-
-        self.manifold = Some(ms);
-        Ok(())
+    pub(super) fn refresh_manifold(self) -> Result<Self, String> {
+        refresh::run(self)
     }
 }

@@ -14,7 +14,7 @@ pub(super) struct State {
 }
 
 impl FbtModel {
-    pub(super) fn prepare_cache(&mut self, visits: usize) -> CudaResult<()> {
+    pub(crate) fn prepare_cache(&mut self, visits: usize) -> CudaResult<()> {
         if self.rows == self.sequence {
             return Ok(());
         }
@@ -96,10 +96,10 @@ impl FbtModel {
                     {
                         let start = timing_event(&self.stream)?;
                         let mut events = Vec::with_capacity(plan.len() * 12 + 2);
-                        self.enqueue_events(&plan, temperature, seed, Some(&mut events), None)?;
+                        self.enqueue_events(&plan, temperature, seed, Some(&mut events))?;
                         chunk_events.push((first, start, events));
                     } else {
-                        self.enqueue(&plan, temperature, seed, None)?;
+                        self.enqueue(&plan, temperature, seed)?;
                     }
                     evaluated += rows;
                 }
@@ -229,7 +229,7 @@ impl FbtModel {
         Ok((plan, repair_chunk, wall))
     }
 
-    pub(super) fn cached_attention(
+    pub(crate) fn cached_attention(
         &mut self,
         layer: usize,
         ordinal: usize,
@@ -327,7 +327,7 @@ impl FbtModel {
         let s = &mut self.scratch;
         let launch = self
             .module
-            .prepare_pisa_multihead(LaunchConfig1D::new(rows * 2, 256, 0))
+            .prepare_pisa_multihead(LaunchConfig1D::new(rows, 256, 0))
             .map_err(cuda_error)?;
         self.module
             .pisa_multihead(
@@ -424,12 +424,7 @@ impl FbtModel {
 
     /// Reuse bounded vocabulary scratch. Sampling is keyed by absolute row,
     /// so changing chunk boundaries preserves the generated token sequence.
-    pub(super) fn readout(
-        &mut self,
-        temperature: f32,
-        seed: u64,
-        mut score_events: Option<&mut Vec<(CudaEvent, CudaEvent)>>,
-    ) -> CudaResult<()> {
+    pub(super) fn readout(&mut self, temperature: f32, seed: u64) -> CudaResult<()> {
         let capacity = self.scratch.logits.len() / VOCAB;
         // Prefix logits before the final prompt position cannot contribute to
         // generation. Keep absolute row seeds for the positions we do sample.
@@ -450,14 +445,6 @@ impl FbtModel {
                 first,
             )?;
             self.sample(count, temperature, seed, first)?;
-            let score_start = score_events
-                .as_ref()
-                .map(|_| timing_event(&self.stream))
-                .transpose()?;
-            self.score(count, first.saturating_sub(start))?;
-            if let (Some(score_start), Some(events)) = (score_start, score_events.as_deref_mut()) {
-                events.push((score_start, timing_event(&self.stream)?));
-            }
         }
         Ok(())
     }
@@ -471,68 +458,34 @@ impl FbtModel {
     ) -> CudaResult<()> {
         let position = (self.first + first) as u32;
         if let Some(state) = &mut self.diffusion {
-            let launch = state
-                .module
-                .prepare_diffusion_sample(LaunchConfig1D::new(count as u32, 256, 0))
-                .map_err(cuda_error)?;
-            state
-                .module
-                .diffusion_sample(
-                    &self.stream,
-                    &launch,
-                    &self.scratch.logits,
-                    &mut self.scratch.sampled,
-                    &mut state.confidence,
-                    count as u32,
-                    temperature,
-                    seed,
-                    position,
-                )
-                .map_err(cuda_error)
-        } else {
-            let launch = self
-                .module
-                .prepare_sample(LaunchConfig1D::new(count as u32, 256, 0))
-                .map_err(cuda_error)?;
-            self.module
-                .sample(
-                    &self.stream,
-                    &launch,
-                    &self.scratch.logits,
-                    &mut self.scratch.sampled,
-                    count as u32,
-                    temperature,
-                    seed,
-                    position,
-                )
-                .map_err(cuda_error)
-        }
-    }
-
-    fn score(&mut self, count: usize, offset: usize) -> CudaResult<()> {
-        let Some(scoring) = &mut self.scoring else {
-            return Ok(());
-        };
-        let count = count.min(scoring.count.saturating_sub(offset));
-        if count == 0 {
-            return Ok(());
-        }
-        let launch = self
-            .module
-            .prepare_score(LaunchConfig1D::new(count as u32, 256, 0))
-            .map_err(cuda_error)?;
-        self.module
-            .score(
+            state.sample(
                 &self.stream,
-                &launch,
                 &self.scratch.logits,
-                &scoring.targets,
-                &mut scoring.losses,
+                &mut self.scratch.sampled,
+                temperature,
+                seed,
+                position,
                 count as u32,
-                offset as u32,
-                offset as u32,
             )
-            .map_err(cuda_error)
+        } else {
+            if self.sample_core.is_none() {
+                self.sample_core = Some(super::diffusion::SampleCore::new(
+                    &self.context,
+                    &self.stream,
+                )?);
+            }
+            let core = self.sample_core.as_ref().unwrap();
+            core.run(
+                &self.stream,
+                &self.scratch.logits,
+                &mut self.scratch.sampled,
+                temperature,
+                seed,
+                position,
+                count as u32,
+                None,
+            )
+        }
     }
 }
 

@@ -267,10 +267,9 @@ fn local_files(translated: &Value) -> BTreeMap<usize, String> {
             .get("name")
             .and_then(|n| n.get("Local"))
             .and_then(|v| v.as_str())
+            && !local_name.starts_with('/')
         {
-            if !local_name.starts_with('/') {
-                files_map.insert(idx, local_name.to_owned());
-            }
+            files_map.insert(idx, local_name.to_owned());
         }
     }
     files_map
@@ -287,10 +286,9 @@ fn ident_segs(meta: &Value, skip_opaque: bool) -> Vec<String> {
             .and_then(|v| v.as_seq())
             .and_then(|a| a.first())
             .and_then(|v| v.as_str())
+            && (!skip_opaque || !s.starts_with("opaque_external_impl"))
         {
-            if !skip_opaque || !s.starts_with("opaque_external_impl") {
-                segs.push(s.to_owned());
-            }
+            segs.push(s.to_owned());
         }
     }
     segs
@@ -574,10 +572,10 @@ pub(crate) fn extract_llbc(root: &Path) -> (BTreeMap<String, LlbcRecord>, Vec<Va
     let mut crate_summaries: Vec<Value> = Vec::new();
     for crate_name in ["bpann", "ennbo", "enn-py"] {
         let llbc_path = llbc_dir.join(format!("{crate_name}.llbc"));
-        if llbc_path.exists() {
-            if let Some(summary) = process_crate(crate_name, &llbc_path, &mut llbc_by_key) {
-                crate_summaries.push(summary);
-            }
+        if llbc_path.exists()
+            && let Some(summary) = process_crate(crate_name, &llbc_path, &mut llbc_by_key)
+        {
+            crate_summaries.push(summary);
         }
     }
     (llbc_by_key, crate_summaries)

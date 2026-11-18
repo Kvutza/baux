@@ -5,8 +5,8 @@ use super::{
 use baux::semantics::key::Key;
 use baux::semantics::neighbor::eval_metric;
 use baux::semantics::neighbor::query::{posterior_topk, query_posterior};
+use baux::semantics::random::Prng;
 use baux::semantics::real::Real;
-use rand::{SeedableRng, rngs::StdRng};
 
 /// Stateless log-uniform hyperparameter candidate `(epistemic, aleatoric)`
 /// drawn via `Key::fold(cand)`: `epistemic in 10^[-3, 3] / d_scale`,
@@ -51,7 +51,7 @@ fn row_scale<T: Real>(dist_mat: &[T], n: usize, row: usize, local_k: usize) -> T
         }
         let d = dist_mat[base + col];
         if d > T::ZERO {
-            tk.push(d, col as u32);
+            tk = tk.push(d, col as u32);
         }
     }
     let slice = tk.as_slice();
@@ -68,15 +68,15 @@ fn push_metric<T: Real>(
     s_q: T,
     s_j: T,
     idx: u32,
-    topk: &mut TopK<T, MAX_HISTORY>,
-) {
+    topk: TopK<T, MAX_HISTORY>,
+) -> TopK<T, MAX_HISTORY> {
     let d = match MetricKind::from_metric(metric) {
         MetricKind::Euclidean => eval_metric::<{ MetricKind::Euclidean }, T>(raw_d, s_q, s_j),
         MetricKind::Conformal => eval_metric::<{ MetricKind::Conformal }, T>(raw_d, s_q, s_j),
         MetricKind::Hyperbolic => eval_metric::<{ MetricKind::Hyperbolic }, T>(raw_d, s_q, s_j),
         MetricKind::Wasserstein => eval_metric::<{ MetricKind::Wasserstein }, T>(raw_d, s_q, s_j),
     };
-    topk.push(d, idx);
+    topk.push(d, idx)
 }
 
 /// Allocation-free `#![no_std]` leave-one-out Gaussian log-likelihood over a
@@ -108,16 +108,18 @@ pub fn loo_slice<T: Real>(
         | DistanceMetric::Wasserstein { local_k } => local_k,
     };
     let mut total = T::ZERO;
+    let mut rejected = false;
     for &held in held_rows {
         if held >= n {
-            return T::NEG_INFINITY;
+            rejected = true;
+            break;
         }
         let mut topk = TopK::<T, MAX_HISTORY>::new(neighbors.min(MAX_HISTORY));
         let base = held * n;
         if local_k == 0 {
             for col in 0..n {
                 if col != held {
-                    topk.push(dist_mat[base + col], col as u32);
+                    topk = topk.push(dist_mat[base + col], col as u32);
                 }
             }
         } else {
@@ -125,14 +127,7 @@ pub fn loo_slice<T: Real>(
             for col in 0..n {
                 if col != held {
                     let s_j = row_scale(dist_mat, n, col, local_k).sqrt();
-                    push_metric(
-                        metric,
-                        dist_mat[base + col],
-                        s_q,
-                        s_j,
-                        col as u32,
-                        &mut topk,
-                    );
+                    topk = push_metric(metric, dist_mat[base + col], s_q, s_j, col as u32, topk);
                 }
             }
         }
@@ -169,9 +164,13 @@ pub fn loo_slice<T: Real>(
         };
         let ll = loo_point(post.mu, post.se_total, outcomes[held], y_scale);
         if !ll.is_finite() {
-            return T::NEG_INFINITY;
+            rejected = true;
+            break;
         }
         total += ll;
+    }
+    if rejected {
+        return T::NEG_INFINITY;
     }
     total
 }
@@ -288,7 +287,7 @@ fn characteristic_distance(est: &NeighborValueEstimator) -> f64 {
     baux::semantics::neighbor::characteristic_distance(n, |row, col| rows[row][col])
 }
 
-pub(super) fn fit(est: &mut NeighborValueEstimator) -> Result<(), String> {
+pub(super) fn outcome_scale(est: &NeighborValueEstimator) -> f64 {
     let n = est.len;
     let sum = est.outcomes[..n]
         .iter()
@@ -300,16 +299,22 @@ pub(super) fn fit(est: &mut NeighborValueEstimator) -> Result<(), String> {
         .sum::<f64>();
     let mean = sum / n as f64;
     let variance = (sumsq / n as f64 - mean * mean).max(0.0);
-    est.y_scale = variance.sqrt();
-    if !est.y_scale.is_finite() || est.y_scale <= 0.0 {
-        est.y_scale = 1.0;
+    let scale = variance.sqrt();
+    if !scale.is_finite() || scale <= 0.0 {
+        1.0
+    } else {
+        scale
     }
+}
+
+pub(super) fn fit(est: &NeighborValueEstimator) -> Result<NeighborEstimatorParams, String> {
+    let n = est.len;
     let d_scale = characteristic_distance(est);
-    let mut rng = StdRng::seed_from_u64(est.fit_seed.wrapping_add(n as u64));
+    let rng = Prng::from_seed(est.fit_seed.wrapping_add(n as u64));
     let mut candidates = Vec::with_capacity(est.fit_candidates + 1);
-    for (epistemic, aleatoric) in
-        baux::semantics::neighbor::draw_scales(est.fit_candidates, d_scale, true, &mut rng)
-    {
+    let (scales, rng) =
+        baux::semantics::neighbor::draw_scales(est.fit_candidates, d_scale, true, rng);
+    for (epistemic, aleatoric) in scales {
         candidates.push(NeighborEstimatorParams {
             neighbors: est.defaults.neighbors,
             epistemic,
@@ -321,7 +326,7 @@ pub(super) fn fit(est: &mut NeighborValueEstimator) -> Result<(), String> {
         neighbors: est.defaults.neighbors,
         ..est.params
     });
-    let selected = baux::semantics::neighbor::sampled_rows(n, est.fit_samples, &mut rng);
+    let (selected, rng) = baux::semantics::neighbor::sampled_rows(n, est.fit_samples, rng);
     let mut best: Option<(NeighborEstimatorParams, f64)> = None;
     for candidate in candidates {
         let score = loo_score(est, candidate, &selected);
@@ -329,11 +334,11 @@ pub(super) fn fit(est: &mut NeighborValueEstimator) -> Result<(), String> {
             best = Some((candidate, score));
         }
     }
-    let mut fitted = best
-        .ok_or("neighbor value estimator scale fitting produced no finite candidate")?
-        .0;
+    let Some((mut fitted, _)) = best else {
+        return Err("neighbor value estimator scale fitting produced no finite candidate".into());
+    };
     if est.adapt_neighbors && n > 2 {
-        let selected_k = baux::semantics::neighbor::sampled_rows(n, est.fit_samples, &mut rng);
+        let (selected_k, _) = baux::semantics::neighbor::sampled_rows(n, est.fit_samples, rng);
         let largest = est.defaults.neighbors.min(n - 1);
         let mut best_k: Option<(NeighborEstimatorParams, f64)> = None;
         for k in 1..=largest {
@@ -346,13 +351,14 @@ pub(super) fn fit(est: &mut NeighborValueEstimator) -> Result<(), String> {
                 best_k = Some((candidate, score));
             }
         }
-        fitted = best_k
-            .ok_or("neighbor value estimator adaptive k fitting produced no finite candidate")?
-            .0;
+        let Some((best_cand, _)) = best_k else {
+            return Err(
+                "neighbor value estimator adaptive k fitting produced no finite candidate".into(),
+            );
+        };
+        fitted = best_cand;
     }
-    est.params = fitted;
-    est.fitted = true;
-    Ok(())
+    Ok(fitted)
 }
 
 fn loo_score(

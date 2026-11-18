@@ -1,7 +1,7 @@
 use super::*;
 
 impl Scorer<'_> {
-    pub(super) fn embed(&self) -> Result<(), String> {
+    pub(in crate::moe) fn embed(&self) -> Result<(), String> {
         let encoder = self.active_encoder();
         let pipelines = self.pipelines;
         let buffers = self.buffers;
@@ -40,12 +40,12 @@ impl Scorer<'_> {
 
         if weights.architecture.is_multistream() {
             self.hyper()
-                .init_streams(&encoder, self.activations(&buffers.input));
+                .init_streams(encoder, self.activations(&buffers.input));
             return Ok(());
         }
 
         crate::nn::norm::RmsNorm::new(&pipelines.rms, crate::nn::Rows::Chunk(active_rows)).forward(
-            &encoder,
+            encoder,
             self.activations(&buffers.input),
             crate::tensor::View::slice(weights.buffer, weights.attention_norm, 1, WIDTH),
             self.activations(&buffers.normalized).out(),
@@ -105,7 +105,7 @@ impl Scorer<'_> {
             position.as_ptr().cast(),
         );
         tensor_workspace(
-            &encoder,
+            encoder,
             &tensorops.qkv_rope,
             &[
                 (&buffers.normalized, activation_offset),
@@ -133,7 +133,7 @@ impl Scorer<'_> {
                     [execution as usize];
                 let last_cache = self.cache_only && layer + 1 == MODEL_LAYERS;
                 pisa1.denoise(
-                    &encoder,
+                    encoder,
                     qkv,
                     cache.kv.as_ref().unwrap(),
                     &cache.pyramid,
@@ -167,7 +167,7 @@ impl Scorer<'_> {
                 cache
             };
             pisa1.cached_csa(
-                &encoder,
+                encoder,
                 qkv,
                 source.kv.as_ref().unwrap(),
                 &source.pyramid,
@@ -181,19 +181,19 @@ impl Scorer<'_> {
         let encoder = self.active_encoder();
         if let Some(cache) = self.layer_cache(execution) {
             if self.dirty || active_rows < pisa1.context() {
-                pisa1.pyramid_range(&encoder, qkv, &cache.pyramid, self.row_start, active_rows);
+                pisa1.pyramid_range(encoder, qkv, &cache.pyramid, self.row_start, active_rows);
             } else {
-                pisa1.pyramid_output(&encoder, qkv, &cache.pyramid, pisa1.context());
+                pisa1.pyramid_output(encoder, qkv, &cache.pyramid, pisa1.context());
             }
         } else {
-            pisa1.pyramid_layer(&encoder, qkv, active_rows);
+            pisa1.pyramid_layer(encoder, qkv, active_rows);
         }
         self.start_stage("pisa_attention")?;
         let encoder = self.active_encoder();
         if let Some(cache) = self.layer_cache(execution) {
-            pisa1.attention_from(&encoder, qkv, &cache.pyramid, self.row_start, active_rows);
+            pisa1.attention_from(encoder, qkv, &cache.pyramid, self.row_start, active_rows);
         } else {
-            pisa1.attention_range(&encoder, qkv, self.row_start, active_rows);
+            pisa1.attention_range(encoder, qkv, self.row_start, active_rows);
         }
         self.project_attention(layer)
     }
@@ -202,7 +202,7 @@ impl Scorer<'_> {
         self.start_stage("projection")?;
         let encoder = self.active_encoder();
         self.attention_layer().forward_output(
-            &encoder,
+            encoder,
             layer,
             self.activations(self.pisa1.output()),
             self.activations(&self.buffers.projected).out(),
@@ -220,7 +220,7 @@ impl Scorer<'_> {
             crate::nn::Rows::Chunk(self.active_rows()),
         )
         .forward(
-            &encoder,
+            encoder,
             [
                 self.activations(input),
                 self.activations(&buffers.projected),
@@ -257,7 +257,7 @@ impl Scorer<'_> {
         let buffers = self.buffers;
         let weights = self.weights;
         let wide = crate::nn::linear::TileLinear::new(&self.tensorops.output_projection_wide, 8)?;
-        let mut wave = crate::tensor::Wave::new(&encoder);
+        let mut wave = crate::tensor::Wave::new(encoder);
         wide.forward_wave(
             &mut wave,
             self.activations(input),
@@ -276,7 +276,7 @@ impl Scorer<'_> {
             crate::nn::Rows::Chunk(self.active_rows()),
         )
         .forward(
-            &encoder,
+            encoder,
             [
                 self.activations(&buffers.feedback_state),
                 self.activations(&buffers.feedback_gate),

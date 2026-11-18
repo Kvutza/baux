@@ -187,18 +187,9 @@ impl SearchState {
         encoder.end_encoding();
     }
 
-    pub fn dispatch_select(
-        &self,
-        encoder: &metal::ComputeCommandEncoderRef,
-        root: u64,
-        config: RoundConfig,
-        forced_candidate: Option<usize>,
-    ) {
-        self.upload_axis(root);
-        let params = self.select_params(root, config, forced_candidate);
+    fn dispatch_reduce(&self, encoder: &metal::ComputeCommandEncoderRef, params: &SelectionParams) {
         let cand_groups = self.pool_layout.count().div_ceil(4).max(1) as u64;
         let pairs = self.resident_history.div_ceil(2).max(1) as u64;
-
         encoder.set_compute_pipeline_state(&self.reduction_pipeline);
         for (index, buffer) in [
             &*self.partials,
@@ -213,66 +204,99 @@ impl SearchState {
         encoder.set_bytes(
             3,
             size_of::<SelectionParams>() as u64,
-            (&params as *const SelectionParams).cast(),
+            (params as *const SelectionParams).cast(),
         );
         encoder.dispatch_thread_groups(grid_2d(pairs, cand_groups), thread_group(256));
+    }
+
+    fn dispatch_objective(
+        &self,
+        encoder: &metal::ComputeCommandEncoderRef,
+        selector: &objective_acquisition::ObjectiveSelector,
+        root: u64,
+        config: RoundConfig,
+        params: &SelectionParams,
+        score_tgs: u64,
+    ) {
+        selector.upload(self, root, config);
+        encoder.set_compute_pipeline_state(&selector.score_pipeline);
+        encoder.set_buffer(0, Some(&*self.pool_aggregates), 0);
+        encoder.set_buffer(1, Some(&*self.pool_distances), 0);
+        encoder.set_buffer(2, Some(&*self.candidate_scores), 0);
+        encoder.set_bytes(
+            3,
+            size_of::<SelectionParams>() as u64,
+            (params as *const SelectionParams).cast(),
+        );
+        encoder.set_buffer(4, Some(&*selector.parameters), 0);
+        encoder.set_buffer(5, Some(&*selector.vectors), 0);
+        encoder.set_buffer(6, Some(&*self.axis_candidates_gpu), 0);
+        encoder.dispatch_thread_groups(thread_group(score_tgs), thread_group(256));
+        barrier_buffers(encoder);
+
+        encoder.set_compute_pipeline_state(&selector.pipeline);
+        encoder.set_buffer(0, Some(&*self.candidate_scores), 0);
+        encoder.set_buffer(1, Some(&*self.decision), 0);
+        encoder.set_buffer(2, Some(&*self.selected_indices_gpu), 0);
+        encoder.set_bytes(
+            3,
+            size_of::<SelectionParams>() as u64,
+            (params as *const SelectionParams).cast(),
+        );
+        encoder.set_buffer(4, Some(&*selector.parameters), 0);
+        encoder.set_buffer(5, Some(&*selector.report), 0);
+        encoder.set_buffer(6, Some(&*selector.vectors), 0);
+        encoder.dispatch_thread_groups(thread_group(1), thread_group(256));
+    }
+
+    fn dispatch_scalar(
+        &self,
+        encoder: &metal::ComputeCommandEncoderRef,
+        params: &SelectionParams,
+        score_tgs: u64,
+    ) {
+        encoder.set_compute_pipeline_state(&self.score_pipeline);
+        encoder.set_buffer(0, Some(&*self.pool_aggregates), 0);
+        encoder.set_buffer(1, Some(&*self.pool_distances), 0);
+        encoder.set_buffer(2, Some(&*self.candidate_scores), 0);
+        encoder.set_bytes(
+            3,
+            size_of::<SelectionParams>() as u64,
+            (params as *const SelectionParams).cast(),
+        );
+        encoder.set_buffer(4, Some(&*self.axis_candidates_gpu), 0);
+        encoder.dispatch_thread_groups(thread_group(score_tgs), thread_group(256));
+        barrier_buffers(encoder);
+
+        encoder.set_compute_pipeline_state(&self.selection_pipeline);
+        encoder.set_buffer(0, Some(&*self.candidate_scores), 0);
+        encoder.set_buffer(1, Some(&*self.decision), 0);
+        encoder.set_buffer(2, Some(&*self.selected_indices_gpu), 0);
+        encoder.set_bytes(
+            3,
+            size_of::<SelectionParams>() as u64,
+            (params as *const SelectionParams).cast(),
+        );
+        encoder.dispatch_thread_groups(thread_group(1), thread_group(256));
+    }
+
+    pub fn dispatch_select(
+        &self,
+        encoder: &metal::ComputeCommandEncoderRef,
+        root: u64,
+        config: RoundConfig,
+        forced_candidate: Option<usize>,
+    ) {
+        self.upload_axis(root);
+        let params = self.select_params(root, config, forced_candidate);
+        self.dispatch_reduce(encoder, &params);
         barrier_buffers(encoder);
 
         let score_tgs = self.pool_layout.count().div_ceil(256).max(1) as u64;
         if let Some(selector) = &self.objective_selector {
-            selector.upload(self, root, config);
-            encoder.set_compute_pipeline_state(&selector.score_pipeline);
-            encoder.set_buffer(0, Some(&*self.pool_aggregates), 0);
-            encoder.set_buffer(1, Some(&*self.pool_distances), 0);
-            encoder.set_buffer(2, Some(&*self.candidate_scores), 0);
-            encoder.set_bytes(
-                3,
-                size_of::<SelectionParams>() as u64,
-                (&params as *const SelectionParams).cast(),
-            );
-            encoder.set_buffer(4, Some(&*selector.parameters), 0);
-            encoder.set_buffer(5, Some(&*selector.vectors), 0);
-            encoder.set_buffer(6, Some(&*self.axis_candidates_gpu), 0);
-            encoder.dispatch_thread_groups(thread_group(score_tgs), thread_group(256));
-            barrier_buffers(encoder);
-
-            encoder.set_compute_pipeline_state(&selector.pipeline);
-            encoder.set_buffer(0, Some(&*self.candidate_scores), 0);
-            encoder.set_buffer(1, Some(&*self.decision), 0);
-            encoder.set_buffer(2, Some(&*self.selected_indices_gpu), 0);
-            encoder.set_bytes(
-                3,
-                size_of::<SelectionParams>() as u64,
-                (&params as *const SelectionParams).cast(),
-            );
-            encoder.set_buffer(4, Some(&*selector.parameters), 0);
-            encoder.set_buffer(5, Some(&*selector.report), 0);
-            encoder.set_buffer(6, Some(&*selector.vectors), 0);
-            encoder.dispatch_thread_groups(thread_group(1), thread_group(256));
+            self.dispatch_objective(encoder, selector, root, config, &params, score_tgs);
         } else {
-            encoder.set_compute_pipeline_state(&self.score_pipeline);
-            encoder.set_buffer(0, Some(&*self.pool_aggregates), 0);
-            encoder.set_buffer(1, Some(&*self.pool_distances), 0);
-            encoder.set_buffer(2, Some(&*self.candidate_scores), 0);
-            encoder.set_bytes(
-                3,
-                size_of::<SelectionParams>() as u64,
-                (&params as *const SelectionParams).cast(),
-            );
-            encoder.set_buffer(4, Some(&*self.axis_candidates_gpu), 0);
-            encoder.dispatch_thread_groups(thread_group(score_tgs), thread_group(256));
-            barrier_buffers(encoder);
-
-            encoder.set_compute_pipeline_state(&self.selection_pipeline);
-            encoder.set_buffer(0, Some(&*self.candidate_scores), 0);
-            encoder.set_buffer(1, Some(&*self.decision), 0);
-            encoder.set_buffer(2, Some(&*self.selected_indices_gpu), 0);
-            encoder.set_bytes(
-                3,
-                size_of::<SelectionParams>() as u64,
-                (&params as *const SelectionParams).cast(),
-            );
-            encoder.dispatch_thread_groups(thread_group(1), thread_group(256));
+            self.dispatch_scalar(encoder, &params, score_tgs);
         }
     }
 

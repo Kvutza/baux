@@ -1,6 +1,40 @@
 use super::*;
 
 impl BpannBackend {
+    pub fn defer_indexing(mut self, defer: bool) -> Self {
+        self.index_deferred = defer;
+        self
+    }
+
+    pub fn index_deferred(&self) -> bool {
+        self.index_deferred
+    }
+
+    pub fn pending_rows(&self) -> usize {
+        self.pending_unindexed
+    }
+
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.train_x.nrows
+    }
+
+    pub fn num_dim(&self) -> usize {
+        self.num_dim
+    }
+
+    pub fn num_metrics(&self) -> usize {
+        self.num_metrics
+    }
+
+    pub fn mark_stale(self) -> Self {
+        self.reset_index()
+    }
+
+    pub fn indexed_rows(&self) -> usize {
+        self.index.indexed_rows
+    }
+
     pub fn index_snapshot(&self) -> Option<&BpannIndex> {
         self.index.indices.first()
     }

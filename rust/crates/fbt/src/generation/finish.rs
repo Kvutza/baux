@@ -23,6 +23,7 @@ pub(super) struct RoundTrust {
     pub(super) failures: i32,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn report_round(
     step: u32,
     rounds: u32,

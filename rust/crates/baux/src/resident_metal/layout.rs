@@ -19,10 +19,9 @@ pub fn read<T: Copy>(buffer: &Buffer, count: usize) -> Vec<T> {
 pub fn make_layout(
     blocks: &[ParamBlock],
     elements: usize,
-) -> Result<(Vec<Tile>, Vec<u32>, Vec<Leaf>), String> {
+) -> Result<(Vec<Tile>, Vec<Leaf>), String> {
     let mut covered = 0usize;
     let mut tiles = Vec::new();
-    let mut offsets = vec![0u32];
     let mut leaves = Vec::new();
     for (index, block) in blocks.iter().enumerate() {
         ParamBlock::new(
@@ -49,7 +48,7 @@ pub fn make_layout(
                 pad: 0,
             });
         }
-        offsets.push(u32::try_from(tiles.len()).map_err(|_| "too many BF16 tiles")?);
+        u32::try_from(tiles.len()).map_err(|_| "too many BF16 tiles")?;
         leaves.push(Leaf {
             key: block.key,
             offset: block.offset as u64,
@@ -63,7 +62,7 @@ pub fn make_layout(
     if covered == 0 || covered != elements {
         return Err("BF16 blocks must cover the complete nonempty base".into());
     }
-    Ok((tiles, offsets, leaves))
+    Ok((tiles, leaves))
 }
 
 pub fn bytes<T>(count: usize) -> Result<u64, String> {
@@ -164,10 +163,6 @@ pub fn check_ask(config: RoundConfig) -> Result<(), String> {
         );
     }
     Ok(())
-}
-
-pub fn candidate_seed(root: u64, candidate: usize) -> u64 {
-    crate::procedural_pool::legacy_seed(root, candidate as u32)
 }
 
 /// The same FP32 baux weighting and shared-per-observation Thompson draw as

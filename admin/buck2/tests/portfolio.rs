@@ -2,19 +2,19 @@ use baux::semantics::optimizer::portfolio::{Allocation, RegionalLedger};
 
 #[test]
 fn independent_completion() {
-    let mut ledger = RegionalLedger::new(&[0.0, 1.0], Allocation::LeastTrials).unwrap();
+    let ledger = RegionalLedger::new(&[0.0, 1.0], Allocation::LeastTrials).unwrap();
     let first_slot = ledger.allocate(1, &[true, true]).unwrap()[0].region;
-    let first = ledger.issue(first_slot).unwrap();
+    let (ledger, first) = ledger.issue(first_slot).unwrap();
     let second_slot = ledger.allocate(1, &[true, true]).unwrap()[0].region;
-    let second = ledger.issue(second_slot).unwrap();
+    let (ledger, second) = ledger.issue(second_slot).unwrap();
     assert!(ledger.allocate(1, &[true, true]).is_err());
-    assert!(ledger.complete(first, &[f64::NAN], 0.0).is_err());
-    ledger.complete(second, &[3.0], 3.0).unwrap();
-    assert!(ledger.complete(second, &[4.0], 4.0).is_err());
-    ledger.complete(first, &[2.0], 2.0).unwrap();
+    assert!(ledger.clone().complete(first, &[f64::NAN], 0.0).is_err());
+    let ledger = ledger.complete(second, &[3.0], 3.0).unwrap();
+    assert!(ledger.clone().complete(second, &[4.0], 4.0).is_err());
+    let ledger = ledger.complete(first, &[2.0], 2.0).unwrap();
     assert_eq!(ledger.trials(), vec![1, 1]);
     assert_eq!(ledger.best_region(), (1, 3.0));
-    ledger.restart(0, 4.0).unwrap();
+    let (ledger, _) = ledger.restart(0, 4.0).unwrap();
     assert_eq!(ledger.generation(0).unwrap(), 1);
     assert!(ledger.validate(first).is_err());
     let foreign = RegionalLedger::new(&[0.0], Allocation::LeastTrials).unwrap();
@@ -23,13 +23,13 @@ fn independent_completion() {
 
 #[test]
 fn retired_completion() {
-    let mut ledger = RegionalLedger::new(&[0.0], Allocation::LeastTrials).unwrap();
-    let ticket = ledger.issue(0).unwrap();
-    ledger.retire(ticket).unwrap();
+    let ledger = RegionalLedger::new(&[0.0], Allocation::LeastTrials).unwrap();
+    let (ledger, ticket) = ledger.issue(0).unwrap();
+    let ledger = ledger.retire(ticket).unwrap();
     assert!(ledger.validate(ticket).is_err());
     assert_eq!(ledger.trials(), vec![0]);
-    let fresh = ledger.issue(0).unwrap();
-    ledger.complete(fresh, &[1.0], 1.0).unwrap();
+    let (ledger, fresh) = ledger.issue(0).unwrap();
+    let ledger = ledger.complete(fresh, &[1.0], 1.0).unwrap();
     assert_eq!(ledger.trials(), vec![1]);
 }
 

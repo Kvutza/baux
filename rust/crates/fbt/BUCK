@@ -1,5 +1,5 @@
 load("//admin/buck2:baux_targets.bzl", "baux_program_targets")
-load("//admin/buck2:reindeer_rules.bzl", "app_rust_library")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
 load("//admin:targets.bzl", "FBT_CRATES", "FBT_PROGRAMS", "FBT_TEST_CRATES", "RUST_EDITION")
 
 FBT_BUCK_DEPS = ["//rust:" + crate for crate in FBT_CRATES]
@@ -10,6 +10,7 @@ _FBT_RUST_SRCS = glob(
     [
         "src/**/*.metal",
         "src/**/*.rs",
+        "src/code_eval.py",
         "src/hnet/*.toml",
         "src/muon/*.toml",
     ],
@@ -21,6 +22,7 @@ filegroup(
     srcs = glob([
         "src/**/*.metal",
         "src/**/*.rs",
+        "src/code_eval.py",
         "src/hnet/*.toml",
         "src/muon/*.toml",
     ]) + [
@@ -65,19 +67,15 @@ genrule(
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
-rust_test(
+app_rust_test(
     name = "fbt-unit",
-    srcs = _FBT_RUST_SRCS + ["//experiments:specs"],
+    srcs = _FBT_RUST_SRCS,
     crate = "baux_fbt",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
-    rustc_flags = select({
-        "root//:release-mode": [],
-        "DEFAULT": ["-Zthreads=8", "-Ccodegen-units=16"],
-    }),
     features = select({
-        "//:macos-arm64": ["buck2-test-data", "metal"],
-        "DEFAULT": ["buck2-test-data"],
+        "//:macos-arm64": ["metal"],
+        "DEFAULT": [],
     }),
     visibility = ["PUBLIC"],
     deps = FBT_BUCK_TEST_DEPS + [
@@ -90,8 +88,6 @@ rust_test(
             "//rust:metal",
         ],
     }),
-    rpath = True,
-    runtime_dependency_handling = "symlink",
 )
 
 [

@@ -119,7 +119,7 @@ pub fn tvm() -> Result<&'static TvmBridge, String> {
     static BRIDGE: OnceLock<Result<TvmBridge, String>> = OnceLock::new();
     BRIDGE
         .get_or_init(|| {
-            crate::portable::tvm::ensure_runtime()?;
+            crate::portable::dl::tvm_runtime()?;
             let lib = open_plugin(
                 "BAUX_TVM_BRIDGE",
                 &["libbaux_tvm.dylib", "libbaux_tvm.so"],

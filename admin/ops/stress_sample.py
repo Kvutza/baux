@@ -119,7 +119,8 @@ def _drawindices(x_test: np.ndarray, draws: np.ndarray) -> np.ndarray:
         raise ValueError(f"draws must be 3D (B, M, S), got shape {draws_arr.shape}")
     if draws_arr.shape[0] != x_arr.shape[0]:
         raise ValueError(
-            f"x_test rows ({x_arr.shape[0]}) must match draws batch ({draws_arr.shape[0]})"
+            f"x_test rows ({x_arr.shape[0]}) must match "
+            f"draws batch ({draws_arr.shape[0]})"
         )
     if draws_arr.shape[1] < 1:
         raise ValueError("draws must have at least one metric")

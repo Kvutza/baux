@@ -6,20 +6,12 @@ pub fn run_pretrain(
     dataset_path: &std::path::Path,
 ) -> Result<ActualBoResult, String> {
     run.validate_experiment()?;
-    if run.window_tokens.is_some()
-        && matches!(
-            run.optimizer(),
-            crate::config::TrainingOptimizer::MuonV1 | crate::config::TrainingOptimizer::AdamwV1
-        )
-    {
+    if run.window_tokens.is_some() && run.optimizer().is_matrix() {
         return super::matrix::run(run, dataset_path);
     }
     if matches!(
         run.model,
-        Some(
-            crate::config::ModelArchitecture::PisaMhc4V1
-                | crate::config::ModelArchitecture::PisaHnetMhc4V1
-        )
+        Some(crate::config::ModelArchitecture::Mhc4 | crate::config::ModelArchitecture::Hnet)
     ) || run
         .window_tokens
         .is_some_and(|tokens| tokens > crate::pretrain_data::CONTEXT)
@@ -42,9 +34,6 @@ pub fn run_pretrain(
         proposal_seed: run.proposal_seed(),
         acquisition_seed: run.acquisition_seed(),
         perturbation: run.proposal_distribution(),
-        shape: run
-            .trust_region_shape
-            .unwrap_or(crate::config::TrustRegionShape::TensorFamilyStatic),
         paired_objective: objective_reference == crate::config::ObjectiveReference::MovingIncumbent,
         objective_reference,
         kernel_trial: run.kernel_trial.as_ref(),
@@ -434,9 +423,9 @@ fn sustained(
     let [
         (sustained_mps_projections_gpu_seconds, sustained_mps_projections_wall_seconds),
         (sustained_mps_ffn_gpu_seconds, sustained_mps_ffn_wall_seconds),
-    ] = benchmark_mps(runtime, pipelines, &buffers)?;
+    ] = benchmark_mps(runtime, pipelines, buffers)?;
     let (tail_gpu_seconds, tail_wall_seconds) =
-        benchmark_tail(runtime, pipelines, tensorops, &buffers)?;
+        benchmark_tail(runtime, pipelines, tensorops, buffers)?;
     progress("reference checks complete; complete envelope diagnostic");
     let (
         complete_envelope_gpu_seconds,
@@ -451,7 +440,7 @@ fn sustained(
         buffers,
         rounds,
     )?;
-    let tail_max_abs_error = validate_tail(&buffers)?;
+    let tail_max_abs_error = validate_tail(buffers)?;
     Ok(SustainedTimings {
         sustained_model_gpu_seconds,
         sustained_model_wall_seconds,
@@ -567,7 +556,7 @@ fn components(
         );
     }
     for _ in 0..3 {
-        materialized_layer(runtime, pipelines, tensorops, &buffers)?;
+        materialized_layer(runtime, pipelines, tensorops, buffers)?;
     }
     let mut prematerialized_layer_gpu = Vec::with_capacity(rounds as usize);
     let mut prematerialized_layer_wall = Vec::with_capacity(rounds as usize);

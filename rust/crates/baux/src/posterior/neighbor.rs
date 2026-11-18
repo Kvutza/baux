@@ -103,12 +103,17 @@ impl Pool {
         if k == 0 {
             return Ok(TopK { dist2s, idx });
         }
-        let dist2_f64 = dist2s_indices(model, x, &self.idx);
         let pool_k = self.idx.ncols() + skip;
         let metric = model.geometry();
         let scales = train_scales(model, metric)?;
+        let dist2_f64 = if scales.is_some() || tie_neighbors {
+            dist2s_indices(model, x, &self.idx)
+        } else {
+            self.dist2_f32.clone()
+        };
+        let mut pairs = Vec::with_capacity(self.idx.ncols());
         for i in 0..n_query {
-            let pairs = faiss_row(&dist2_f64, &self.idx, i);
+            row_pairs(&dist2_f64, &self.idx, i, &mut pairs);
             let bound = self.row_bound(i, n_train);
             let tie = tie_neighbors
                 && pool_k < n_train
@@ -143,7 +148,7 @@ impl Pool {
                                 .map(|t| (d[t], t as i64))
                                 .collect()
                         } else {
-                            pairs.into_iter().take(k).collect()
+                            pairs.iter().copied().take(k).collect()
                         }
                     })
             };
@@ -163,8 +168,10 @@ pub(crate) fn index_search(
     exclude_nearest: bool,
     tie_neighbors: bool,
 ) -> Result<(Array2<f64>, Array2<i64>), ENNError> {
-    if !model.backend.defers_search() {
-        model.index_access().ensure_sync()?;
+    if search_k < 0 {
+        return Err(ENNError::InvalidParameter(format!(
+            "search_k must be non-negative, got {search_k}"
+        )));
     }
     if model.backend_driver() == IndexDriver::Exact && model.geometry() == DistanceMetric::Euclidean
     {
@@ -231,14 +238,22 @@ pub(crate) fn dist2s_indices(model: &ENN, x: &ArrayView2<f64>, idx: &Array2<i64>
     })
 }
 
+fn row_pairs(dist2s: &Array2<f64>, idx: &Array2<i64>, row: usize, out: &mut Vec<(f64, i64)>) {
+    out.clear();
+    out.extend(
+        dist2s
+            .row(row)
+            .iter()
+            .zip(idx.row(row).iter())
+            .filter_map(|(&d, &t)| (t >= 0).then_some((d, t))),
+    );
+    out.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+}
+
+#[cfg(test)]
 fn faiss_row(dist2s_faiss: &Array2<f64>, idx_faiss: &Array2<i64>, row: usize) -> Vec<(f64, i64)> {
-    let mut pairs: Vec<(f64, i64)> = dist2s_faiss
-        .row(row)
-        .iter()
-        .zip(idx_faiss.row(row).iter())
-        .filter_map(|(&d, &t)| (t >= 0).then_some((d, t)))
-        .collect();
-    pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut pairs = Vec::with_capacity(idx_faiss.ncols());
+    row_pairs(dist2s_faiss, idx_faiss, row, &mut pairs);
     pairs
 }
 
@@ -249,6 +264,11 @@ pub(crate) fn f64_topk(
     exclude_nearest: bool,
     tie_neighbors: bool,
 ) -> Result<(Array2<f64>, Array2<i64>), ENNError> {
+    if search_k < 0 {
+        return Err(ENNError::InvalidParameter(format!(
+            "search_k must be non-negative, got {search_k}"
+        )));
+    }
     let n_query = x.nrows();
     let n_train = model.num_obs();
     let search_k = search_k as usize;
@@ -276,8 +296,9 @@ pub(crate) fn f64_topk(
     };
 
     let mut tie_scratch: PoolTieScratch = (Vec::new(), Vec::new());
+    let mut pairs = Vec::with_capacity(faiss_search_k);
     for i in 0..n_query {
-        let mut pairs = faiss_row(&dist2s_faiss, &idx_faiss, i);
+        row_pairs(&dist2s_faiss, &idx_faiss, i, &mut pairs);
         let mut ctx = FaissPoolFinalizeCtx {
             precomputed_row_dists: None,
             faiss_pool_size: faiss_search_k,

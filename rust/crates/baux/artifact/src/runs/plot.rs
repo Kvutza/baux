@@ -214,6 +214,73 @@ fn is_deepbo(r: &Record, nll_keys: &[&str]) -> bool {
         && s.last().is_some_and(|(_, y)| *y > 12.1)
 }
 
+struct PlotSpec {
+    name: &'static str,
+    title: &'static str,
+    x_label: &'static str,
+    y_label: &'static str,
+    log_y: bool,
+}
+
+const SPECS: &[PlotSpec] = &[
+    PlotSpec {
+        name: "nll",
+        title: "NLL",
+        x_label: "step",
+        y_label: "NLL",
+        log_y: false,
+    },
+    PlotSpec {
+        name: "delta_nll",
+        title: "ΔNLL",
+        x_label: "step",
+        y_label: "ΔNLL",
+        log_y: false,
+    },
+    PlotSpec {
+        name: "nll_by_time",
+        title: "ΔNLL vs. Time",
+        x_label: "time (s)",
+        y_label: "ΔNLL",
+        log_y: false,
+    },
+    PlotSpec {
+        name: "validation_nll",
+        title: "Val ΔNLL",
+        x_label: "step",
+        y_label: "val ΔNLL",
+        log_y: false,
+    },
+    PlotSpec {
+        name: "wall_ms",
+        title: "ms/round",
+        x_label: "step",
+        y_label: "ms/round",
+        log_y: true,
+    },
+    PlotSpec {
+        name: "mean_tracking_error",
+        title: "Mean Tracking Error",
+        x_label: "round",
+        y_label: "tracking error",
+        log_y: false,
+    },
+    PlotSpec {
+        name: "mean_best_score",
+        title: "Mean Best Score",
+        x_label: "round",
+        y_label: "best score",
+        log_y: false,
+    },
+    PlotSpec {
+        name: "regional_reward",
+        title: "Regional Best Reward",
+        x_label: "evaluations",
+        y_label: "best reward",
+        log_y: false,
+    },
+];
+
 /// Render overlaid multi-run comparison SVGs and terminal braille previews from
 /// CBOR-stored traces.
 pub fn compare(root: &Path, records: &[Record]) -> Result<Value, String> {
@@ -228,43 +295,15 @@ pub fn compare(root: &Path, records: &[Record]) -> Result<Value, String> {
             .is_some_and(|(_, y)| y > 11.0)
     });
     let has_deep_bo = records.iter().filter(|r| is_deepbo(r, nll_keys)).count() >= 2;
-    let specs: &[(&str, &str, &str, &str, bool)] = &[
-        ("nll", "NLL", "step", "NLL", false),
-        ("delta_nll", "ΔNLL", "step", "ΔNLL", false),
-        ("nll_by_time", "ΔNLL vs. Time", "time (s)", "ΔNLL", false),
-        ("validation_nll", "Val ΔNLL", "step", "val ΔNLL", false),
-        ("wall_ms", "ms/round", "step", "ms/round", true),
-        (
-            "mean_tracking_error",
-            "Mean Tracking Error",
-            "round",
-            "tracking error",
-            false,
-        ),
-        (
-            "mean_best_score",
-            "Mean Best Score",
-            "round",
-            "best score",
-            false,
-        ),
-        (
-            "regional_reward",
-            "Regional Best Reward",
-            "evaluations",
-            "best reward",
-            false,
-        ),
-    ];
     let mut generated = Vec::new();
-    for &(name, title, x_label, y_label, log_y) in specs {
+    for spec in SPECS {
         let mut plots: Vec<Plot> = Vec::new();
         let mut included = Vec::new();
         let mut seen_signatures = Vec::new();
         for record in records {
             let Some(pts) = comparison_curve(
                 record,
-                name,
+                spec.name,
                 has_full_vocab,
                 has_deep_bo,
                 nll_keys,
@@ -293,7 +332,7 @@ pub fn compare(root: &Path, records: &[Record]) -> Result<Value, String> {
                 .with_color(color)
                 .with_stroke_width(2.2)
                 .with_legend(label.clone());
-            if let Some(sems) = comparison_band(record, name)
+            if let Some(sems) = comparison_band(record, spec.name)
                 && sems.len() == pts.len()
                 && sems.iter().any(|&s| s > 0.0)
             {
@@ -301,7 +340,7 @@ pub fn compare(root: &Path, records: &[Record]) -> Result<Value, String> {
                 let upper: Vec<f64> = pts.iter().zip(&sems).map(|(&(_, y), &s)| y + s).collect();
                 lp = lp.with_band(lower, upper);
             }
-            if matches!(name, "nll" | "delta_nll" | "nll_by_time") {
+            if matches!(spec.name, "nll" | "delta_nll" | "nll_by_time") {
                 lp = lp.with_step();
             }
             plots.push(lp.into());
@@ -313,49 +352,43 @@ pub fn compare(root: &Path, records: &[Record]) -> Result<Value, String> {
         if plots.is_empty() {
             continue;
         }
-        generated.push(emit_comparison(
-            &out_dir, name, title, x_label, y_label, log_y, plots, included,
-        )?);
+        generated.push(emit_comparison(&out_dir, spec, plots, included)?);
     }
     Ok(json!(generated))
 }
 
 fn emit_comparison(
     out_dir: &Path,
-    name: &str,
-    title: &str,
-    x_label: &str,
-    y_label: &str,
-    log_y: bool,
+    spec: &PlotSpec,
     plots: Vec<Plot>,
     included: Vec<Value>,
 ) -> Result<Value, String> {
     let mut layout = Layout::auto_from_plots(&plots)
         .with_theme(Theme::minimal())
-        .with_title(title)
-        .with_x_label(x_label)
-        .with_y_label(y_label)
+        .with_title(spec.title)
+        .with_x_label(spec.x_label)
+        .with_y_label(spec.y_label)
         .with_legend_position(LegendPosition::OutsideRightTop)
         .with_interactive();
     if !matches!(
-        name,
+        spec.name,
         "mean_tracking_error" | "mean_best_score" | "regional_reward"
     ) {
         layout = layout.with_log_x();
     }
     layout = match (
-        log_y,
-        matches!(name, "delta_nll" | "nll_by_time" | "validation_nll"),
+        spec.log_y,
+        matches!(spec.name, "delta_nll" | "nll_by_time" | "validation_nll"),
     ) {
         (true, _) => layout.with_log_y(),
         (false, true) => layout.with_y_tick_format(TickFormat::Fixed(4)),
         (false, false) => layout.with_y_tick_format(TickFormat::Fixed(3)),
     };
     let svg = render_to_svg(plots, layout);
-    let path = out_dir.join(format!("comparison.{name}.svg"));
+    let path = out_dir.join(format!("comparison.{}.svg", spec.name));
     atomic(&path, svg.as_bytes())?;
     Ok(json!({
-        "metric": name,
+        "metric": spec.name,
         "path": path.to_string_lossy(),
         "runs_plotted": included.len(),
         "series": included,

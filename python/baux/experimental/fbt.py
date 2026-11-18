@@ -6,14 +6,39 @@ Rust model, and every operation is visible to the compiler: no custom call to
 the Metal forward is emitted. See fbt/src/scorer.rs for the reference schedule.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass
-from functools import cached_property
+from functools import cache
 from math import prod
-from typing import Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .program import TensorSpec
+if TYPE_CHECKING:
+    import jax
+
+    from .program import TensorSpec
+
+type _FbtTensor = jax.Array | np.ndarray
+type _FbtArgs = tuple[_FbtTensor, _FbtTensor, _FbtTensor, _FbtTensor]
+
+
+@cache
+def _fbtlayout() -> tuple[tuple[str, int, tuple[int, ...]], ...]:
+    from .. import baux_rust
+
+    return tuple(
+        (name, offset, tuple(shape))
+        for name, offset, shape in baux_rust.ResidentModel.layout()
+    )
+
+
+@cache
+def _fbtvisits() -> tuple[int, ...]:
+    from .. import baux_rust
+
+    return tuple(baux_rust.ResidentModel.visits())
 
 
 @dataclass(frozen=True)
@@ -75,8 +100,8 @@ class Fbt:
         if type(self.batch) is not int or self.batch < 1:
             raise ValueError("FBT batch must be a positive integer")
 
-    @cached_property
-    def layout(self):
+    @property
+    def layout(self) -> tuple[tuple[str, int, tuple[int, ...]], ...]:
         """Return canonical named parameter views from Rust.
 
         Returns
@@ -85,23 +110,18 @@ class Fbt:
             Parameter name, element offset and tensor shape. Offsets count
             FP16 elements, not bytes. Reading metadata transfers no weights.
         """
-        from .. import baux_rust
-
-        return tuple(
-            (name, offset, tuple(shape))
-            for name, offset, shape in baux_rust.ResidentModel.layout()
-        )
-
-    @cached_property
-    def visits(self):
-        """Weight-tied layer execution order from the Rust model."""
-        from .. import baux_rust
-
-        return tuple(baux_rust.ResidentModel.visits())
+        return _fbtlayout()
 
     @property
-    def inputs(self):
+    def visits(self) -> tuple[int, ...]:
+        """Weight-tied layer execution order from the Rust model."""
+        return _fbtvisits()
+
+    @property
+    def inputs(self) -> tuple[TensorSpec, TensorSpec, TensorSpec, TensorSpec]:
         """Input specification accepted by ``baux.experimental.compile``."""
+        from .program import TensorSpec
+
         _, offset, shape = self.layout[-1]
         sequence = (self.batch, self.context)
         return (
@@ -132,7 +152,9 @@ class Fbt:
 
         return lower(self, self.inputs)
 
-    def __call__(self, arguments: Any, *, inspect: bool = False):
+    def __call__(
+        self, arguments: _FbtArgs, *, inspect: bool = False
+    ) -> tuple[jax.Array, jax.Array] | dict[str, jax.Array]:
         """Trace or evaluate one forward tensor program.
 
         Parameters
@@ -163,7 +185,7 @@ class Fbt:
         """
         import jax.numpy as jnp
 
-        from . import _hyper, _routing
+        from . import _hyper
 
         packed, tokens, labels, mask = arguments
         for value, spec in zip(arguments, self.inputs, strict=True):
@@ -176,35 +198,12 @@ class Fbt:
         embedding = weights["embedding_readout"]
         hidden = jnp.take(embedding, tokens, axis=1, mode="clip").transpose((1, 2, 0))
         streams = jnp.repeat(hidden[..., None, :], 4, axis=-2)
-        snapshots = {}
+        snapshots: dict[str, jax.Array] = {}
         for step, layer in enumerate(self.visits):
             streams = self._attention(streams, weights, layer)
-            read, transport, write = _hyper.predict(
-                streams,
-                weights["mhc_moe_predictor"][layer],
-                weights["mhc_moe_bias"][layer],
-                weights["mhc_moe_control"][layer],
-            )
-            normalized = _hyper.mix(streams, read, weights["ffn_norm"][layer])
-            branch = _routing.forward(
-                normalized,
-                weights["router"][layer],
-                weights["expert_gate_up"][layer],
-                weights["expert_down"][layer],
-            )
-            streams = _hyper.update(streams, branch, transport, write)
+            streams, normalized = self._moe(streams, weights, layer)
             if inspect:
-                logits = _hyper.dot(
-                    normalized.reshape((-1, 512)), weights["router"][layer]
-                ).astype(jnp.float16)
-                candidates = jnp.broadcast_to(
-                    jnp.arange(logits.shape[-1], dtype=jnp.int32), logits.shape
-                )
-                experts, _ = _routing.select(logits.astype(jnp.float32), candidates, 3)
-                snapshots[f"{step}/streams"] = streams
-                snapshots[f"{step}/input"] = normalized
-                snapshots[f"{step}/scores"] = logits
-                snapshots[f"{step}/experts"] = experts.astype(jnp.uint32)
+                self._snapshot(snapshots, step, streams, normalized, weights, layer)
         if inspect:
             return snapshots
         hidden = _hyper.finalize(streams, weights["final_norm"])
@@ -212,6 +211,41 @@ class Fbt:
         counts = jnp.sum(mask.astype(jnp.float32), axis=1)
         means = jnp.sum(jnp.where(mask, losses, 0), axis=1) / counts
         return losses, means
+
+    def _moe(self, streams, weights, layer):
+        from . import _hyper, _routing
+
+        read, transport, write = _hyper.predict(
+            streams,
+            weights["mhc_moe_predictor"][layer],
+            weights["mhc_moe_bias"][layer],
+            weights["mhc_moe_control"][layer],
+        )
+        normalized = _hyper.mix(streams, read, weights["ffn_norm"][layer])
+        branch = _routing.forward(
+            normalized,
+            weights["router"][layer],
+            weights["expert_gate_up"][layer],
+            weights["expert_down"][layer],
+        )
+        return _hyper.update(streams, branch, transport, write), normalized
+
+    def _snapshot(self, snapshots, step, streams, normalized, weights, layer):
+        import jax.numpy as jnp
+
+        from . import _hyper, _routing
+
+        logits = _hyper.dot(
+            normalized.reshape((-1, 512)), weights["router"][layer]
+        ).astype(jnp.float16)
+        candidates = jnp.broadcast_to(
+            jnp.arange(logits.shape[-1], dtype=jnp.int32), logits.shape
+        )
+        experts, _ = _routing.select(logits.astype(jnp.float32), candidates, 3)
+        snapshots[f"{step}/streams"] = streams
+        snapshots[f"{step}/input"] = normalized
+        snapshots[f"{step}/scores"] = logits
+        snapshots[f"{step}/experts"] = experts.astype(jnp.uint32)
 
     def _attention(self, streams, weights, layer):
         from . import _hyper, _pisa

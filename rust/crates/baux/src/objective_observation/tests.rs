@@ -72,14 +72,14 @@ fn fifo_retention() {
     for identity in 1..=6 {
         let observation = vector(identity as f32);
         window.validate(observation).unwrap();
-        window.record(identity, observation, identity == 1);
+        window = window.record(identity, observation, identity == 1);
     }
     assert_eq!(
         window.rows().map(|row| row.identity).collect::<Vec<_>>(),
         [4, 5, 6]
     );
     assert_eq!(window.incumbent().unwrap().identity, 1);
-    window.retain_incumbent();
+    window = window.retain_incumbent();
     assert_eq!(window.rows().len(), 1);
     assert_eq!(window.rows().next().unwrap().observation, vector(1.0));
     assert_eq!(window.rows().next().unwrap().identity, 1);
@@ -89,7 +89,7 @@ fn fifo_retention() {
 fn window_capacity() {
     let mut window = ObjectiveWindow::new(OBJECTIVE_CAPACITY);
     for identity in 0..OBJECTIVE_CAPACITY as i64 {
-        window.record(identity, vector(identity as f32), identity == 0);
+        window = window.record(identity, vector(identity as f32), identity == 0);
     }
     assert_eq!(window.rows().len(), OBJECTIVE_CAPACITY);
     assert_eq!(window.rows().next().unwrap().identity, 0);
@@ -100,8 +100,7 @@ fn window_capacity() {
 
 #[test]
 fn schema_retention() {
-    let mut window = ObjectiveWindow::new(2);
-    window.record(7, vector(1.0), true);
+    let window = ObjectiveWindow::new(2).record(7, vector(1.0), true);
     assert!(
         window
             .validate(ObjectiveObservation::scalar(1.0, 0.0).unwrap())

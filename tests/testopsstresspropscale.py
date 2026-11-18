@@ -4,7 +4,7 @@ import re
 
 import numpy as np
 import pytest
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.surrogate import NeighborIndex
 from click.testing import CliRunner
 from ops.stress import (
     PROPOSAL_SCALE_SEED_CHUNK,
@@ -100,7 +100,7 @@ def test_002():
 
 
 def test_003():
-    """Seed buffers must stay O(chunk), not O(n), so large-N disk stress stays RAM-bounded."""
+    """Seed buffers stay O(chunk), not O(n), keeping large-N disk stress bounded."""
     n = 50_000
     chunk = 1_000
     peak_obj_rows = {"n": 0}

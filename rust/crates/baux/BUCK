@@ -1,16 +1,29 @@
-load("//admin/buck2:reindeer_rules.bzl", "app_rust_binary", "app_rust_library")
 load("//admin/buck2:baux_targets.bzl", "baux_program_targets")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_binary", "app_rust_library", "app_rust_test")
 load("//admin/buck2/tests:suite.bzl", "test_suite")
 load("//admin:targets.bzl", "BAUX_CRATES", "BAUX_PROGRAMS", "BAUX_TEST_CRATES", "RUST_EDITION")
 
 _PROGRAM_DEPS = select({
-    "//:macos-arm64": ["//admin/buck2/iree:runtime", "//admin/buck2/tvm:bridge", "//admin/buck2/tvm:ffi", "//admin/buck2/tvm:runtime", "//admin/buck2/tvm:compiler", "//admin/buck2/pjrt:runtime"],
+    "//:macos-arm64": [
+        "//admin/buck2/iree:runtime",
+        "//admin/buck2/tvm:bridge",
+        "//admin/buck2/tvm:ffi",
+        "//admin/buck2/tvm:runtime",
+        "//admin/buck2/tvm:compiler",
+        "//admin/buck2/pjrt:runtime",
+    ],
     "DEFAULT": [],
 })
 
+_SUBCRATE_DEPS = [
+    "//rust/crates/baux/artifact:artifact",
+    "//rust/crates/baux/neighbor-index:neighbor-index",
+    "//rust/crates/baux/semantics:semantics",
+]
+
 # Core library carries zero link-time compiler/runtime dependencies; optional
 # native runtimes (IREE, TVM, PJRT) are resolved lazily via dlopen/dlsym.
-BAUX_BUCK_DEPS = ["//rust:" + crate for crate in BAUX_CRATES]
+BAUX_BUCK_DEPS = _SUBCRATE_DEPS + ["//rust:" + crate for crate in BAUX_CRATES]
 
 _BAUX_WASM_SKIP_CRATES = [
     "//rust:charming",
@@ -21,14 +34,15 @@ _BAUX_WASM_SKIP_CRATES = [
 
 _BAUX_WASM_DEPS = [dep for dep in BAUX_BUCK_DEPS if dep not in _BAUX_WASM_SKIP_CRATES]
 
-BAUX_BUCK_TEST_DEPS = ["//rust:" + crate for crate in BAUX_TEST_CRATES] + _PROGRAM_DEPS
+BAUX_BUCK_TEST_DEPS = _SUBCRATE_DEPS + ["//rust:" + crate for crate in BAUX_TEST_CRATES] + _PROGRAM_DEPS
 
 write_file(
     name = "portable-root",
     out = "portable.rs",
     content = [
-        "#[path = \"semantics/src/compute.rs\"] pub mod compute;",
-        "pub mod semantics { pub use crate::compute; }",
+        "extern crate alloc;",
+        "pub use baux_compute as compute;",
+        "pub mod semantics { pub use baux_compute as compute; }",
         "#[path = \"src/portable/mod.rs\"] pub mod portable;",
         "pub use portable::*;",
     ],
@@ -40,16 +54,22 @@ export_file(
     visibility = ["PUBLIC"],
 )
 
-rust_test(
+app_rust_test(
     name = "tvm-test",
-    srcs = [":portable-root", "semantics/src/compute.rs"] + glob(["src/portable/**/*.rs"]),
+    srcs = [":portable-root"] + glob(["src/portable/**/*.rs"]),
     crate_root = "portable.rs",
     edition = RUST_EDITION,
-    deps = ["//admin/buck2/iree:runtime", "//admin/buck2/tvm:ffi", "//admin/buck2/tvm:runtime", "//admin/buck2/tvm:compiler", "//rust:deser", "//rust:deser-json"],
+    deps = [
+        "//rust/crates/baux/semantics:compute",
+        "//admin/buck2/iree:runtime",
+        "//admin/buck2/tvm:ffi",
+        "//admin/buck2/tvm:runtime",
+        "//admin/buck2/tvm:compiler",
+        "//rust:deser",
+        "//rust:deser-json",
+    ],
     resources = [":hlo-import"],
     run_env = {"BAUX_MLIR_IMPORTER": "$(location :hlo-import)", "RUST_TEST_NOCAPTURE": "1"},
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     visibility = ["PUBLIC"],
 )
 
@@ -67,12 +87,13 @@ app_rust_binary(
 
 app_rust_library(
     name = "portable",
-    srcs = [":portable-root", "semantics/src/compute.rs"] + glob(["src/portable/**/*.rs"]),
+    srcs = [":portable-root"] + glob(["src/portable/**/*.rs"]),
     crate = "baux_program",
     crate_root = "portable.rs",
     edition = RUST_EDITION,
     dlopen_enable = True,
     deps = [
+        "//rust/crates/baux/semantics:compute",
         "//admin/buck2/iree:runtime",
         "//rust:deser",
         "//rust:deser-json",
@@ -96,26 +117,14 @@ genrule(
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
-rust_test(
-    name = "compute-test",
-    srcs = ["semantics/src/compute.rs"],
-    crate_root = "semantics/src/compute.rs",
-    edition = RUST_EDITION,
-    visibility = ["PUBLIC"],
-)
-
 _BAUX_RUST_SRCS = glob(
     [
         "src/trust_region/*.toml",
         "src/**/*.metal",
         "src/**/*.rs",
-        "semantics/src/**/*.rs",
-        "neighbor-index/src/**/*.rs",
-        "artifact/src/**/*.rs",
     ],
     exclude = ["src/bin/**/*.rs"],
 )
-
 
 filegroup(
     name = "baux-source",
@@ -125,9 +134,6 @@ filegroup(
         "src/**/*.toml",
         "src/**/*.metal",
         "src/**/*.rs",
-        "semantics/src/**/*.rs",
-        "neighbor-index/src/**/*.rs",
-        "artifact/src/**/*.rs",
         "tests/**/*.cpp",
         "tests/**/*.rs",
     ]) + [
@@ -154,49 +160,6 @@ cxx_library(
     visibility = ["PUBLIC"],
 )
 
-write_file(
-    name = "baux-cli-root",
-    out = "cli_lib.rs",
-    content = [
-        "#![allow(incomplete_features, internal_features)]",
-        "#![feature(adt_const_params, contracts, diagnostic_on_move, diagnostic_on_type_error, negative_impls, portable_simd)]",
-        "extern crate self as baux;",
-        "#[path = \"artifact/src/lib.rs\"]",
-        "pub mod artifact;",
-        "pub use artifact as baux_artifact;",
-        "#[path = \"semantics/src/lib.rs\"]",
-        "pub mod semantics;",
-        "pub use semantics as baux_semantics;",
-    ],
-)
-
-app_rust_library(
-    name = "baux-cli",
-    srcs = [":baux-cli-root"] + glob([
-        "artifact/src/**/*.rs",
-        "semantics/src/**/*.rs",
-    ]),
-    crate = "baux",
-    crate_root = "cli_lib.rs",
-    edition = RUST_EDITION,
-    features = ["host-db"],
-    visibility = ["PUBLIC"],
-    deps = [
-        "//rust:anstream",
-        "//rust:charming",
-        "//rust:deser",
-        "//rust:deser-cbor",
-        "//rust:deser-json",
-        "//rust:deser-toml",
-        "//rust:deser-value",
-        "//rust:jiff",
-        "//rust:kuva",
-        "//rust:rand",
-        "//rust:redb",
-        "//rust:sha2",
-    ],
-)
-
 app_rust_library(
     name = "baux",
     srcs = _BAUX_RUST_SRCS,
@@ -218,18 +181,20 @@ app_rust_library(
     }),
 )
 
-rust_test(
+alias(
+    name = "autotune-test",
+    actual = ":region-metal",
+    visibility = ["PUBLIC"],
+)
+
+app_rust_test(
     name = "region-metal",
-    srcs = _BAUX_RUST_SRCS + ["//experiments:specs"],
+    srcs = _BAUX_RUST_SRCS,
     crate = "baux",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     labels = ["gpu"],
-    rustc_flags = select({
-        "root//:release-mode": [],
-        "DEFAULT": ["-Zthreads=8", "-Ccodegen-units=16"],
-    }),
-    features = ["host-db", "disk-bpann", "buck2-test-data", "metal", "usearch-native"],
+    features = ["host-db", "disk-bpann", "metal", "usearch-native"],
     visibility = ["PUBLIC"],
     deps = BAUX_BUCK_TEST_DEPS + [
         ":usearch-bridge",
@@ -238,22 +203,16 @@ rust_test(
     ],
     resources = [":hlo-import"],
     run_env = {"BAUX_MLIR_IMPORTER": "$(location :hlo-import)"},
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
-rust_test(
+app_rust_test(
     name = "baux-unit",
-    srcs = _BAUX_RUST_SRCS + ["//experiments:specs"],
+    srcs = _BAUX_RUST_SRCS,
     crate = "baux",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
-    rustc_flags = select({
-        "root//:release-mode": [],
-        "DEFAULT": ["-Zthreads=8", "-Ccodegen-units=16"],
-    }),
-    features = ["host-db", "disk-bpann", "buck2-test-data", "usearch-native"],
+    features = ["host-db", "disk-bpann", "usearch-native"],
     visibility = ["//admin/buck2/tests:all"],
     deps = BAUX_BUCK_TEST_DEPS + [
         ":usearch-bridge",
@@ -272,27 +231,6 @@ rust_test(
         "//:macos-arm64": {"BAUX_MLIR_IMPORTER": "$(location :hlo-import)"},
         "DEFAULT": {},
     }),
-    rpath = True,
-    runtime_dependency_handling = "symlink",
-)
-
-app_rust_library(
-    name = "baux_bench",
-    srcs = _BAUX_RUST_SRCS,
-    crate = "baux",
-    crate_root = "src/lib.rs",
-    edition = RUST_EDITION,
-    features = [
-        "host-db",
-        "disk-bpann",
-        "metal",
-        "usearch-native",
-    ],
-    deps = BAUX_BUCK_DEPS + [
-        ":usearch-bridge",
-        "//rust:metal",
-    ],
-    target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
 [
@@ -306,7 +244,7 @@ app_rust_library(
 
 # Each integration crate receives the same platform features as the library.
 [
-    rust_test(
+    app_rust_test(
         name = source.removeprefix("tests/").removesuffix(".rs") + "_test",
         srcs = [source],
         crate_root = source,
@@ -331,8 +269,6 @@ app_rust_library(
             "DEFAULT": [],
         }),
         visibility = ["PUBLIC"],
-        rpath = True,
-        runtime_dependency_handling = "symlink",
         run_env = {"RUST_TEST_THREADS": "1"},
         target_compatible_with = ["prelude//os/constraints:macos"] if source == "tests/knn_metal.rs" else [],
     )
@@ -353,7 +289,7 @@ test_suite(
     visibility = ["//admin/buck2/tests:all"],
 )
 
-rust_test(
+app_rust_test(
     name = "baux-tune-test",
     srcs = glob(["src/bin/baux-tune/**/*.rs"]),
     crate = "baux_tune_test",
@@ -363,7 +299,5 @@ rust_test(
         "//:macos-arm64": ["//admin/buck2/native:openmp-macos"],
         "DEFAULT": [],
     }),
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     visibility = ["//admin/buck2/tests:all"],
 )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 
 class SharingPolicy(StrEnum):
@@ -37,4 +37,4 @@ class CandidateProposal(NamedTuple):
 
     region: int
     seed: int
-    payload: Any
+    payload: object

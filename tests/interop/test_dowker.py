@@ -7,11 +7,14 @@ Academic & Open-Source Attribution:
   of Software Engineering (ESEC/FSE 2020), arXiv:2003.00976 (Sections 2-3,
   weighted Dowker complexes and consistency filtrations).
 - David Sweet et al., "Epistemic Nearest Neighbors", arXiv:2511.15557,
-  https://github.com/yubo-research/enn (commit f8f6a5dada9e85d1a196b7281be4b1b070e0a3ef).
+  https://github.com/yubo-research/enn
+  (commit f8f6a5dada9e85d1a196b7281be4b1b070e0a3ef).
 - David Pfau et al., "Wasserstein Policy Optimization", ICML 2025, arXiv:2505.00663;
-  Brendan D. Tracey et al., arXiv:2307.11546; Jonathan Citrin et al., "TORAX", arXiv:2406.06718.
+  Brendan D. Tracey et al., arXiv:2307.11546;
+  Jonathan Citrin et al., "TORAX", arXiv:2406.06718.
 - Noah Amsel et al., "The Polar Express", arXiv:2505.16932v2,
-  https://github.com/NoahAmsel/PolarExpress (commit f717e2c6b3ef6f67a5e00ab7f5371a85377e6fbe);
+  https://github.com/NoahAmsel/PolarExpress
+  (commit f717e2c6b3ef6f67a5e00ab7f5371a85377e6fbe);
   Keller Jordan et al., "Muon", https://github.com/KellerJordan/Muon
   (commit f98f1cacc0263b04290753e32be8d498c1efc806).
 """
@@ -31,7 +34,7 @@ jax = pytest.importorskip("jax")
 import baux
 from baux import capabilities
 from baux.enn.enn_params import ENNParams, PosteriorFlags
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.surrogate import NeighborIndex
 
 from evals.torax.tcv_coupling import eval_wpo_table6
 

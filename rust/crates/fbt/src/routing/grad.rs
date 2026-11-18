@@ -12,6 +12,7 @@ const SOURCE: &str = include_str!("../routing_grad.metal");
 
 pub(crate) struct FineGrainedMoeGrad {
     combine: ComputePipelineState,
+    to_half: ComputePipelineState,
     routed_down_input: ComputePipelineState,
     shared_down_input: ComputePipelineState,
     routed_down_weight: ComputePipelineState,
@@ -31,6 +32,8 @@ pub(crate) struct MoeGradBuffers {
     rows: u32,
     routed_output: Buffer,
     shared_output: Buffer,
+    routed_half: Buffer,
+    shared_half: Buffer,
     route: Buffer,
     router_score: Buffer,
     routed_activation: Buffer,
@@ -80,6 +83,8 @@ impl MoeGradBuffers {
             rows,
             routed_output: runtime.buffer::<f32>(assignments * WIDTH as usize),
             shared_output: runtime.buffer::<f32>(rows as usize * WIDTH as usize),
+            routed_half: runtime.buffer::<u16>(assignments * WIDTH as usize),
+            shared_half: runtime.buffer::<u16>(rows as usize * WIDTH as usize),
             route: runtime.buffer::<f32>(assignments),
             router_score: runtime.buffer::<f32>(assignments),
             routed_activation: runtime.buffer::<f32>(assignments * ACTIVATION_STRIDE as usize),
@@ -90,6 +95,16 @@ impl MoeGradBuffers {
             shared_projection_grad: runtime.buffer::<f32>(rows as usize * MOE_GATEUP as usize),
             packed_input: runtime.buffer::<f32>(assignments * WIDTH as usize),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shared_activation(&self) -> &BufferRef {
+        &self.shared_activation
+    }
+
+    #[cfg(test)]
+    pub(crate) fn routed_activation(&self) -> &BufferRef {
+        &self.routed_activation
     }
 
     fn clear(&self, command: &CommandBufferRef) {
@@ -113,11 +128,12 @@ impl MoeGradBuffers {
 
 impl FineGrainedMoeGrad {
     pub(crate) fn new(runtime: &Runtime) -> Result<Self, String> {
-        let precise = |name| runtime.precise(SOURCE, "fine-grained MoE gradient", name);
+        let precise = |name| runtime.metal4_precise(SOURCE, "fine-grained MoE gradient", name, &[]);
         let tensorops = include_str!("../routing_tensorops.metal");
         let metal4 = |name| runtime.metal4_pipeline(tensorops, "MoE gradient replay", name, &[]);
         Ok(Self {
             combine: precise("moe_combine_grad")?,
+            to_half: precise("moe_grad_to_half")?,
             routed_down_input: precise("moe_routed_down_input_grad")?,
             shared_down_input: precise("moe_shared_down_input_grad")?,
             routed_down_weight: precise("moe_routed_down_weight_grad")?,
@@ -147,11 +163,11 @@ impl FineGrainedMoeGrad {
         let p = Top3RouteShape::new(grad.rows, WIDTH);
         scratch.clear(command);
         let encoder = command.new_compute_command_encoder();
-        self.combine(&encoder, saved, scratch, grad, &p);
-        self.down(&encoder, saved, scratch, grad, &p);
-        self.project(&encoder, saved, scratch, grad, &p)?;
-        self.gate(&encoder, saved, scratch, grad, &p);
-        self.router(&encoder, saved, scratch, grad, &p);
+        self.combine(encoder, saved, scratch, grad, &p);
+        self.down(encoder, saved, scratch, grad, &p);
+        self.project(encoder, saved, scratch, grad, &p)?;
+        self.gate(encoder, saved, scratch, grad, &p);
+        self.router(encoder, saved, scratch, grad, &p);
         encoder.end_encoding();
         Ok(())
     }
@@ -194,65 +210,97 @@ impl FineGrainedMoeGrad {
         grad: MoeGrad<'_>,
         p: &Top3RouteShape,
     ) {
-        let assignments = u64::from(p.assignments());
+        let routed_count = p.assignments() * WIDTH;
+        let shared_count = grad.rows * WIDTH;
+        crate::apple_gpu::bind_buffers(
+            encoder,
+            &[(&scratch.routed_output, 0), (&scratch.routed_half, 0)],
+        );
+        encoder.set_bytes(2, 4, std::ptr::from_ref(&routed_count).cast());
+        threads(encoder, &self.to_half, u64::from(routed_count));
+        crate::apple_gpu::bind_buffers(
+            encoder,
+            &[(&scratch.shared_output, 0), (&scratch.shared_half, 0)],
+        );
+        encoder.set_bytes(2, 4, std::ptr::from_ref(&shared_count).cast());
+        threads(encoder, &self.to_half, u64::from(shared_count));
+        encoder.memory_barrier_with_resources(&[&scratch.routed_half, &scratch.shared_half]);
+
         crate::apple_gpu::bind_buffers(
             encoder,
             &[
                 (grad.weights, grad.down_offset),
-                (&saved.packed_experts, 0),
-                (&scratch.routed_output, 0),
+                (&scratch.routed_half, 0),
+                (&saved.expert_offsets, 0),
+                (&saved.expert_loads, 0),
                 (&scratch.routed_activation, 0),
             ],
         );
-        shape(encoder, 4, p);
-        threads(
-            encoder,
-            &self.routed_down_input,
-            assignments * u64::from(ROUTED_WIDTH),
+        shape(encoder, 5, p);
+        encoder.set_compute_pipeline_state(&self.routed_down_input);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(ROUTED_WIDTH / 64),
+                height: u64::from(ROUTED_EXPERTS),
+                depth: 1,
+            },
+            thread_group(128),
         );
         crate::apple_gpu::bind_buffers(
             encoder,
             &[
                 (grad.weights, grad.down_offset),
-                (&scratch.shared_output, 0),
+                (&scratch.shared_half, 0),
                 (&scratch.shared_activation, 0),
             ],
         );
         shape(encoder, 3, p);
-        threads(
-            encoder,
-            &self.shared_down_input,
-            u64::from(grad.rows * ROUTED_WIDTH),
+        encoder.set_compute_pipeline_state(&self.shared_down_input);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(ROUTED_WIDTH / 64),
+                height: u64::from(grad.rows.div_ceil(64)),
+                depth: 1,
+            },
+            thread_group(128),
         );
         crate::apple_gpu::bind_buffers(
             encoder,
             &[
                 (&saved.routed_activation, 0),
-                (&scratch.routed_output, 0),
+                (&scratch.routed_half, 0),
                 (&saved.expert_offsets, 0),
                 (&saved.expert_loads, 0),
                 grad.down_grad,
             ],
         );
         shape(encoder, 5, p);
-        threads(
-            encoder,
-            &self.routed_down_weight,
-            u64::from(ROUTED_EXPERTS) * u64::from(ROUTED_WIDTH) * u64::from(WIDTH),
+        encoder.set_compute_pipeline_state(&self.routed_down_weight);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(WIDTH / 64),
+                height: u64::from(ROUTED_WIDTH / 64),
+                depth: u64::from(ROUTED_EXPERTS),
+            },
+            thread_group(128),
         );
         crate::apple_gpu::bind_buffers(
             encoder,
             &[
                 (&saved.shared_activation, 0),
-                (&scratch.shared_output, 0),
+                (&scratch.shared_half, 0),
                 grad.down_grad,
             ],
         );
         shape(encoder, 3, p);
-        threads(
-            encoder,
-            &self.shared_down_weight,
-            u64::from(ROUTED_WIDTH * WIDTH),
+        encoder.set_compute_pipeline_state(&self.shared_down_weight);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(WIDTH / 64),
+                height: u64::from(ROUTED_WIDTH / 64),
+                depth: 1,
+            },
+            thread_group(128),
         );
         encoder.memory_barrier_with_resources(&[
             &scratch.routed_activation,
@@ -349,65 +397,99 @@ impl FineGrainedMoeGrad {
         grad: MoeGrad<'_>,
         p: &Top3RouteShape,
     ) {
-        let assignments = u64::from(p.assignments());
+        let routed_count = p.assignments() * MOE_GATEUP;
+        let shared_count = grad.rows * MOE_GATEUP;
+        crate::apple_gpu::bind_buffers(
+            encoder,
+            &[
+                (&scratch.routed_projection_grad, 0),
+                (&scratch.routed_half, 0),
+            ],
+        );
+        encoder.set_bytes(2, 4, std::ptr::from_ref(&routed_count).cast());
+        threads(encoder, &self.to_half, u64::from(routed_count));
+        crate::apple_gpu::bind_buffers(
+            encoder,
+            &[
+                (&scratch.shared_projection_grad, 0),
+                (&scratch.shared_half, 0),
+            ],
+        );
+        encoder.set_bytes(2, 4, std::ptr::from_ref(&shared_count).cast());
+        threads(encoder, &self.to_half, u64::from(shared_count));
+        encoder.memory_barrier_with_resources(&[&scratch.routed_half, &scratch.shared_half]);
+
         crate::apple_gpu::bind_buffers(
             encoder,
             &[
                 (grad.weights, grad.gate_offset),
-                (&saved.packed_experts, 0),
-                (&scratch.routed_projection_grad, 0),
+                (&scratch.routed_half, 0),
+                (&saved.expert_offsets, 0),
+                (&saved.expert_loads, 0),
                 (&scratch.packed_input, 0),
             ],
         );
-        shape(encoder, 4, p);
-        threads(
-            encoder,
-            &self.routed_gate_input,
-            assignments * u64::from(WIDTH),
+        shape(encoder, 5, p);
+        encoder.set_compute_pipeline_state(&self.routed_gate_input);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(WIDTH / 64),
+                height: u64::from(ROUTED_EXPERTS),
+                depth: 1,
+            },
+            thread_group(128),
         );
         crate::apple_gpu::bind_buffers(
             encoder,
             &[
                 (grad.weights, grad.gate_offset),
-                (&scratch.shared_projection_grad, 0),
+                (&scratch.shared_half, 0),
                 grad.input_grad,
             ],
         );
         shape(encoder, 3, p);
-        threads(
-            encoder,
-            &self.shared_gate_input,
-            u64::from(grad.rows * WIDTH),
+        encoder.set_compute_pipeline_state(&self.shared_gate_input);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(WIDTH / 64),
+                height: u64::from(grad.rows.div_ceil(64)),
+                depth: 1,
+            },
+            thread_group(128),
         );
         crate::apple_gpu::bind_buffers(
             encoder,
             &[
                 (&saved.packed_input, 0),
-                (&scratch.routed_projection_grad, 0),
+                (&scratch.routed_half, 0),
                 (&saved.expert_offsets, 0),
                 (&saved.expert_loads, 0),
                 grad.gate_grad,
             ],
         );
         shape(encoder, 5, p);
-        threads(
-            encoder,
-            &self.routed_gate_weight,
-            u64::from(ROUTED_EXPERTS) * u64::from(WIDTH) * u64::from(MOE_GATEUP),
+        encoder.set_compute_pipeline_state(&self.routed_gate_weight);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(MOE_GATEUP / 64),
+                height: u64::from(WIDTH / 64),
+                depth: u64::from(ROUTED_EXPERTS),
+            },
+            thread_group(128),
         );
         crate::apple_gpu::bind_buffers(
             encoder,
-            &[
-                grad.input,
-                (&scratch.shared_projection_grad, 0),
-                grad.gate_grad,
-            ],
+            &[grad.input, (&scratch.shared_half, 0), grad.gate_grad],
         );
         shape(encoder, 3, p);
-        threads(
-            encoder,
-            &self.shared_gate_weight,
-            u64::from(WIDTH * MOE_GATEUP),
+        encoder.set_compute_pipeline_state(&self.shared_gate_weight);
+        encoder.dispatch_thread_groups(
+            MTLSize {
+                width: u64::from(MOE_GATEUP / 64),
+                height: u64::from(WIDTH / 64),
+                depth: 1,
+            },
+            thread_group(128),
         );
         encoder.memory_barrier_with_resources(&[
             &scratch.packed_input,

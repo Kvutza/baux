@@ -12,4 +12,4 @@ workspace = true
 [dependencies]
 clap.workspace = true
 deser.workspace = true
-baux.workspace = true
+baux-artifact.workspace = true

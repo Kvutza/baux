@@ -169,7 +169,8 @@ class Settings:
             self.sampler != "correlated" or self.minibatch_size is None
         ):
             raise ValueError(
-                "Native BO requires correlated sampling and paired minibatches; use --backend jax for legacy objectives"
+                "Native BO requires correlated sampling and paired minibatches; "
+                "use --backend jax for legacy objectives"
             )
         if self.sampler not in SAMPLERS:
             raise ValueError("sampler must be correlated, gaussian, or independent")
@@ -429,7 +430,9 @@ def cli_params():
             type=click.Choice(SAMPLERS),
             default="correlated",
             show_default=True,
-            help="Correlated Gaussian, independent Gaussian, or legacy independent signs",
+            help=(
+                "Correlated Gaussian, independent Gaussian, or legacy independent signs"
+            ),
         ),
         click.Option(["--history"], type=int, default=2, show_default=True),
         click.Option(["--radius"], type=float, default=0.01, show_default=True),
@@ -439,7 +442,10 @@ def cli_params():
             ["--failure-tolerance"],
             type=int,
             default=None,
-            help="Counted failures before radius contraction for paired minibatches; baseline TuRBO failure tolerance otherwise. Defaults to 4",
+            help=(
+                "Counted failures before radius contraction for paired minibatches; "
+                "baseline TuRBO failure tolerance otherwise. Defaults to 4"
+            ),
         ),
         click.Option(["--seed"], type=int, default=0, show_default=True),
         click.Option(["--reference-seed"], type=int, default=0, show_default=True),
@@ -448,8 +454,9 @@ def cli_params():
             type=int,
             default=None,
             help=(
-                "Problems per paired minibatch; 2 gives four problem forwards per BO step. "
-                "Correlated solution objectives only; defaults to 2 for native and metal"
+                "Problems per paired minibatch; 2 gives four problem forwards per "
+                "BO step. Correlated solution objectives only; defaults to 2 for "
+                "native and metal"
             ),
         ),
         click.Option(["--minibatch-seed"], type=int, default=0, show_default=True),
@@ -468,7 +475,10 @@ def cli_params():
             type=click.Choice(REJECTION_POLICIES),
             default="deterioration",
             show_default=True,
-            help="Count only paired deterioration as failure, or all rejections for a legacy ablation",
+            help=(
+                "Count only paired deterioration as failure, "
+                "or all rejections for a legacy ablation"
+            ),
         ),
         click.Option(
             ["--acceptance-se"],
@@ -482,7 +492,10 @@ def cli_params():
             type=float,
             default=1.0,
             show_default=True,
-            help="Paired surrogate loss variance per unit squared tensor-normalized distance",
+            help=(
+                "Paired surrogate loss variance per unit squared "
+                "tensor-normalized distance"
+            ),
         ),
         click.Option(
             ["--zero-scale"],

@@ -114,10 +114,11 @@ let eval_batch (id_obj @ local) (matrix_obj @ local) (backend_obj @ local)
         in
         (rows, ws))
   in
-  if workers = 1 then Batch.run Parallel.sequential backend workspace
-  else
-    Parallel_scheduler.parallel (scheduler_for workers) (fun parallel _ ->
-        Batch.run parallel backend workspace);
+  Py_obj.without_gil (fun () ->
+      if workers = 1 then Batch.run Parallel.sequential backend workspace
+      else
+        Parallel_scheduler.parallel (scheduler_for workers) (fun parallel _ ->
+            Batch.run parallel backend workspace));
   let out_buf = Py_obj.F64_buffer.create_output count in
   for i = 0 to count - 1 do
     Py_obj.F64_buffer.set_output (borrow_ out_buf) i (Batch.get workspace i)

@@ -116,11 +116,13 @@ let example c ~tick ~previous ~time_of_day past future =
   in
   { target; condition; tick; previous_mid = mid past.(c.steps - 1) }
 
+let pos_mod a b = ((a mod b) + b) mod b
+
 let synthetic c ~seed ~regime =
   let rng = Random.State.make [| seed; regime; 4981 |] in
   let midpoint = ref 10000. in
-  let drift = float_of_int ((regime mod 3) - 1) *. 0.15 in
-  let volatility = 0.2 +. (float_of_int (regime mod 5) *. 0.15) in
+  let drift = float_of_int (pos_mod regime 3 - 1) *. 0.15 in
+  let volatility = 0.2 +. (float_of_int (pos_mod regime 5) *. 0.15) in
   let snapshot () =
     midpoint :=
       !midpoint +. drift +. ((Random.State.float rng 2. -. 1.) *. volatility);
@@ -136,7 +138,7 @@ let synthetic c ~seed ~regime =
     let volumes =
       Array.init c.levels (fun l ->
           (500. +. Random.State.float rng 1000.)
-          *. if l < c.levels / 2 = (regime mod 2 = 0) then 1.5 else 0.7)
+          *. if l < c.levels / 2 = (pos_mod regime 2 = 0) then 1.5 else 0.7)
     in
     { prices; volumes }
   in
@@ -195,7 +197,7 @@ let load c filename split sample_index =
     invalid_arg "unknown LOB dataset version";
   let entries = document |> member split |> to_list |> Array.of_list in
   if Array.length entries = 0 then invalid_arg "empty LOB dataset split";
-  let e = entries.(sample_index mod Array.length entries) in
+  let e = entries.(pos_mod sample_index (Array.length entries)) in
   let snapshots key =
     e |> member key |> to_list
     |> List.map (fun x ->

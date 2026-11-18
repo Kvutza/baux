@@ -1,5 +1,10 @@
 //! Public PJRT C API execution with the same resident ownership contract.
-use super::*;
+use super::pending;
+use super::raw;
+use super::session::{Executable, Session};
+use super::tensor_layout::{Result, Tensor, layout};
+use std::ffi::CString;
+use std::sync::{Arc, Mutex};
 
 // Public schemas at OpenXLA d867969800d4a8fd045505eabc65e1e66f30794f:
 // xla/pjrt/proto/compile_options.proto and xla/xla_data.proto.

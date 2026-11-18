@@ -96,12 +96,16 @@ impl SearchState {
         })
     }
 
-    pub fn record_axis(&mut self, round: &Proposals, slot: usize, accept: bool) {
+    pub fn record_axis(mut self, round: &Proposals, slot: usize, accept: bool) -> Self {
         let Some(axis) = &mut self.axis else {
-            return;
+            return self;
         };
         let coordinate = round.axis_coordinate.unwrap();
-        if self.implicit_history {
+        if self.history_rows.is_empty() && !self.implicit_history {
+            if accept || !self.best.is_finite() {
+                axis.history[0] = coordinate;
+            }
+        } else if self.implicit_history {
             axis.history[slot] = coordinate;
         } else {
             axis.history[slot] = coordinate;
@@ -112,38 +116,26 @@ impl SearchState {
         if accept {
             axis.base = coordinate;
         }
-    }
-
-    pub fn recorded_axis(mut self, round: &Proposals, slot: usize, accept: bool) -> Self {
-        self.record_axis(round, slot, accept);
         self
     }
 
-    pub fn store_axis(&mut self, round: &Proposals, slot: usize, accept: bool) {
+    pub fn store_axis(mut self, round: &Proposals, slot: usize, accept: bool) -> Self {
         let Some(axis) = &mut self.axis else {
-            return;
+            return self;
         };
         let coordinate = round.axis_coordinate.unwrap();
         axis.history[slot] = coordinate;
         if accept {
             axis.base = coordinate;
         }
-    }
-
-    pub fn stored_axis(mut self, round: &Proposals, slot: usize, accept: bool) -> Self {
-        self.store_axis(round, slot, accept);
         self
     }
 
-    pub fn retain_axis(&mut self) {
+    pub fn retain_axis(mut self) -> Self {
         if let Some(axis) = &mut self.axis {
             axis.history.fill(0.0);
             axis.history[0] = axis.base;
         }
-    }
-
-    pub fn retained_axis(mut self) -> Self {
-        self.retain_axis();
         self
     }
 }
@@ -169,7 +161,7 @@ mod tests {
             let expected = search.blocks.len() as f32 * length.length_init.powi(2) as f32;
             let actual = axis.weight * axis.step.powi(2);
             assert!((actual - expected).abs() < 1.0e-10);
-            let mut search = search.observe_initial(0.0, 0.0)?;
+            let search = search.observe_initial(0.0, 0.0)?;
             let (_state, round) = search.ask_round(1, 4, 17, RoundConfig::default())?;
             assert!(
                 round

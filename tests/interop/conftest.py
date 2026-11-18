@@ -8,7 +8,7 @@ import pytest
 
 @pytest.fixture
 def config():
-    from baux.turbo.config import (
+    from baux.config import (
         CandidateConfig,
         ENNSurrogate,
         SurrogateFit,

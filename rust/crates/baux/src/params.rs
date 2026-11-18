@@ -1,7 +1,7 @@
 //! ENN parameter and configuration data structures.
 
 use crate::error::ENNError;
-use crate::hash::{AffineKey, Key, normal_metric};
+use crate::hash::{Key, normal_metric};
 use crate::y_bounds::OutputTransform;
 use ndarray::{Array2, Array3, Array4, ArrayD, Ix2, Ix3};
 use thiserror::Error;
@@ -365,19 +365,6 @@ impl ENNNormal {
         } else {
             Ok(out.into_dyn())
         }
-    }
-
-    /// Affine-key normal posterior sampling advancing the single-use
-    /// `AffineKey`.
-    pub fn sample_affine(
-        &self,
-        num_samples: usize,
-        key: AffineKey,
-        clip: Option<f64>,
-    ) -> Result<(ArrayD<f64>, AffineKey), ENNError> {
-        let (draw, next) = key.step();
-        let samples = self.sample_key(num_samples, draw, clip)?;
-        Ok((samples, next))
     }
 
     /// Draw `num_samples` independent normal samples per query point and

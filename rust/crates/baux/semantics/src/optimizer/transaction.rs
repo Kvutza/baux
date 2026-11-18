@@ -219,36 +219,7 @@ mod tests {
         assert_eq!(evaluation.round(), round());
     }
 
-    #[test]
-    fn stale_commit() {
-        let active = round();
-        for accepted in [false, true] {
-            for evaluated in [
-                RoundId { owner: 7, ..active },
-                RoundId {
-                    proposal: 7,
-                    ..active
-                },
-                RoundId {
-                    incumbent: 7,
-                    ..active
-                },
-            ] {
-                assert_eq!(commit_round(active, evaluated, 8, accepted), None);
-            }
-            for candidate in [i64::MIN, 3, 4] {
-                assert_eq!(commit_round(active, active, candidate, accepted), None);
-            }
-            for candidate in [5, i64::MAX] {
-                assert_eq!(
-                    commit_round(active, active, candidate, accepted),
-                    Some(if accepted {
-                        candidate
-                    } else {
-                        active.incumbent
-                    })
-                );
-            }
-        }
-    }
+    // The former finite `stale_commit` test is an instance of the forall
+    // characterization of the extracted `commit_round` in Lean
+    // `Semantics.Commit.commitMatch`, so it is not duplicated here.
 }

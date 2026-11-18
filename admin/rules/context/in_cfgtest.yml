@@ -1,0 +1,22 @@
+id: in-cfg-test
+language: Rust
+rule:
+  any:
+    - inside:
+        kind: mod_item
+        stopBy: end
+        follows:
+          kind: attribute_item
+          regex: 'cfg\(.*test'
+          stopBy:
+            not:
+              kind: attribute_item
+    - inside:
+        kind: function_item
+        stopBy: end
+        follows:
+          kind: attribute_item
+          regex: '(?:cfg\(.*test|test\])'
+          stopBy:
+            not:
+              kind: attribute_item

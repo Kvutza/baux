@@ -73,7 +73,7 @@ impl ScorerStageTrace {
         attachment.set_end_of_encoder_sample_index(index + 1);
         self.stages.borrow_mut().push(stage);
         self.sample_count.set(index + 2);
-        Ok(command.compute_command_encoder_with_descriptor(&descriptor))
+        Ok(command.compute_command_encoder_with_descriptor(descriptor))
     }
 
     pub(in crate::moe) fn resolve(&self, command: &CommandBufferRef) {

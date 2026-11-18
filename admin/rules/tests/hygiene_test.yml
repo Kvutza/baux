@@ -1,0 +1,33 @@
+id: no-crate-allow
+valid:
+  - '#![allow(clippy::too_many_arguments)]'
+  - 'const S: &str = "#![allow(warnings)]";'
+invalid:
+  - '#![allow(warnings)]'
+  - '#![allow(clippy::all)]'
+  - '#![allow(clippy::pedantic, clippy::nursery)]'
+  - '#![allow(dead_code)]'
+  - '#![expect(dead_code)]'
+---
+id: no-enum-discriminant
+valid:
+  - 'pub enum Mode { Euclidean, Hyperbolic { local_k: usize } }'
+invalid:
+  - 'pub enum ChartMetric { Euclidean = 0, Hyperbolic = 2 }'
+---
+id: no-allow-warnings
+valid:
+  - '#[allow(clippy::needless_range_loop)] fn f() {}'
+invalid:
+  - '#[allow(warnings)] mod m {}'
+  - '#[allow(clippy::all)] fn f() {}'
+  - '#[expect(warnings)] fn f() {}'
+---
+id: no-allow-deadcode
+valid:
+  - '#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))] fn f() {}'
+  - '#[allow(unused_imports)] use std::fmt;'
+invalid:
+  - '#[allow(dead_code)] fn f() {}'
+  - '#[allow(non_camel_case_types, dead_code)] struct S;'
+  - '#[expect(dead_code)] fn g() {}'

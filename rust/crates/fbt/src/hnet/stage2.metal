@@ -433,8 +433,9 @@ kernel void hnet2_stage0_scan_tile(
         const uint local_idx = running_base + sg_offset + sg_prefix;
         if (t < L) {
             const uint global_c0 = c0_start + local_idx;
-            if (is_b != 0u) origins0[global_c0] = tile_off + t;
-            plug0[tile_off + t] = (global_c0 + is_b) - 1u;
+            if (is_b != 0u && global_c0 < shape.max_chunks) origins0[global_c0] = tile_off + t;
+            const uint p_idx = (global_c0 + is_b > 0u) ? ((global_c0 + is_b) - 1u) : 0u;
+            plug0[tile_off + t] = min(p_idx, shape.max_chunks - 1u);
         }
         running_base += block_total;
         threadgroup_barrier(mem_flags::mem_threadgroup);

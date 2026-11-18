@@ -151,11 +151,14 @@ let run config output =
           in
           let problem = Problem.create ~dimension id in
           let bounds = Problem.bounds problem in
+          let pos_mod a b = ((a mod b) + b) mod b in
           let coordinate seed row col =
             let low, high = I.get bounds col in
             let r =
-              ((seed mod 1009) + (row mod 1009 * 193) + (col mod 1009 * 317))
-              mod 1009
+              pos_mod
+                (pos_mod seed 1009 + (pos_mod row 1009 * 193)
+               + (pos_mod col 1009 * 317))
+                1009
             in
             U.of_float (low +. ((high -. low) *. float_of_int r /. 1008.))
           in

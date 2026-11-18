@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
-VERSION="3.9.0"
-SHA256="af60856abac08a3b5e72a8d156dd71fec1f7ac23de8ee67793f45f9edcdf0908"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PINS_JSON="$SCRIPT_DIR/../admin/pins.json"
+VERSION=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sleef"]["version"])' "$PINS_JSON")
+SHA256=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sleef"]["sha256"])' "$PINS_JSON")
 target="$1"
 install="$target/install"
 if [ -f "$install/lib/libsleef.a" ]; then

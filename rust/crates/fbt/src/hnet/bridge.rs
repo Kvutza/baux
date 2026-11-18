@@ -647,8 +647,8 @@ fn tiled_bridge() -> Result<(), String> {
         finish(command);
         let full_streams = buffer_slice::<u16>(&buf_streams, 4 * n)?.to_vec();
 
-        // 2. Run across 8 irregular tiles carrying continuous state (`q_state`
-        //    and `ema_state`).
+        // 2. Run across 8 irregular tiles carrying continuous state (`q_state` and
+        //    `ema_state`).
         let tile_sizes = [5usize, 4, 7, 6, 11, 8, 9, 14];
         assert_eq!(tile_sizes.iter().sum::<usize>(), length);
         let q_state = runtime.buffer_with(&vec![0.0f32; width]);
@@ -934,9 +934,8 @@ fn parallel_ema() -> Result<(), String> {
         encoder.end_encoding();
         finish(command);
 
-        // 2. Parallel multi-threadgroup execution (`mhc_chunk_scan` +
-        //    `mhc_chunk_pack` + `mhc_dechunk_reduce` + `mhc_dechunk_scan` +
-        //    `mhc_dechunk_plug`).
+        // 2. Parallel multi-threadgroup execution (`mhc_chunk_scan` + `mhc_chunk_pack`
+        //    + `mhc_dechunk_reduce` + `mhc_dechunk_scan` + `mhc_dechunk_plug`).
         let par_streams = runtime.buffer::<u16>(4 * n);
         let par_saved = runtime.buffer::<u16>(n);
         let par_origins = runtime.buffer::<u32>(length);
@@ -1076,8 +1075,8 @@ fn parallel_ema() -> Result<(), String> {
             max_ema_err <= 1e-6,
             "max_ema_err {max_ema_err} exceeded 1e-6 across 32 partitions"
         );
-        // 3. Compare against CPU f32 reference for origin construction, plug
-        //    indices, and EMA dechunking.
+        // 3. Compare against CPU f32 reference for origin construction, plug indices,
+        //    and EMA dechunking.
         let mut cpu_origins = Vec::with_capacity(c_ref);
         let mut cpu_plug = vec![0u32; length];
         for (t, &p) in probs_vec.iter().enumerate() {
@@ -1123,8 +1122,8 @@ fn parallel_ema() -> Result<(), String> {
             );
         }
 
-        // 4. Adversarial GPU edge cases: zero-boundary tile, boundary at first
-        //    byte only, boundary at final byte only, and all-boundary input.
+        // 4. Adversarial GPU edge cases: zero-boundary tile, boundary at first byte
+        //    only, boundary at final byte only, and all-boundary input.
         let edge_len = 64usize;
         let edge_n = edge_len * width;
         let edge_shape = HNetShape {

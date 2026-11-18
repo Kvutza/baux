@@ -4,7 +4,7 @@ use super::RawAny as Value;
 use super::compiler::{array, binary, call, integer};
 use super::element::{cast, clamp, compute, index, load, select};
 use super::graph::Node;
-use crate::portable::Result;
+use crate::portable::tensor_layout::Result;
 
 fn pad(node: &Node, args: &[Value], shape: &[i64]) -> Result<Value> {
     let low = node.integers("edge_padding_low")?;
@@ -78,6 +78,7 @@ fn update(node: &Node, args: &[Value], shape: &[i64]) -> Result<Value> {
 pub(super) fn lower(node: &Node, args: &[Value], shapes: &[Vec<i64>]) -> Result<Value> {
     match node.name.as_str() {
         "stablehlo.gather" => super::gather::lower(node, args, shapes),
+        "stablehlo.scatter" => super::gather::scatter(node, args, shapes),
         "stablehlo.iota" => compute(&node.shape, "iota", |indices| {
             cast(
                 indices[node.integer("iota_dimension")? as usize].clone(),

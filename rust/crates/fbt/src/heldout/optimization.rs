@@ -1,6 +1,7 @@
 use super::scorer::objective_fused;
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn benchmark_bo(
     runtime: &Runtime,
     pipelines: &Pipelines,
@@ -22,8 +23,7 @@ pub(super) fn benchmark_bo(
         }
         pretrain_batch(buffers, dataset, 0)?;
     }
-    let (mut search, mut updates) =
-        weights.search_shaped(control.perturbation, control.length, control.shape)?;
+    let (mut search, mut updates) = weights.search(control.perturbation, control.length)?;
     let paired_scorer = if control.paired_objective {
         Some((
             runtime.device.new_command_queue(),
@@ -46,16 +46,15 @@ pub(super) fn benchmark_bo(
         .sum::<usize>();
     eprintln!(
         "optimizer.space parameters={} blocks={blocks} context={CONTEXT} batch={BATCH} \
-         history_capacity={HISTORY_CAPACITY} storage=fp16 noise={} shape={} \
+         history_capacity={HISTORY_CAPACITY} storage=fp16 noise={} \
          distance=exact_seeded_replay",
         info.dimensions,
         control.perturbation.name(),
-        control.shape.name(),
     );
     eprintln!(
         "optimizer.parameters acquisition={:?} neighbors={} neighbor_role={} fit_params={} \
          adapt_neighbors={} epistemic_scale={} aleatoric_scale={} y_scale={} beta={} \
-         controller={} length_init={} length_min={} length_max={} proposal_seed={} \
+         controller=turbo length_init={} length_min={} length_max={} proposal_seed={} \
          acquisition_seed={}",
         control.enn.ask.acquisition.kind,
         control.enn.ask.surrogate.neighbors,
@@ -70,7 +69,6 @@ pub(super) fn benchmark_bo(
         control.enn.ask.surrogate.aleatoric_scale,
         control.enn.ask.surrogate.output_scale,
         control.enn.ask.acquisition.beta,
-        "turbo",
         control.length.length_init,
         control.length.length_min,
         control.length.length_max,
@@ -177,6 +175,7 @@ pub(super) fn benchmark_bo(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn initial_objective(
     runtime: &Runtime,
     pipelines: &Pipelines,

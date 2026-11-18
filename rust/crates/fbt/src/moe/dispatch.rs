@@ -121,7 +121,7 @@ pub(super) fn tensor_at(
     groups: MTLSize,
 ) -> Result<(), String> {
     let encoder = command.new_compute_command_encoder();
-    tensor_command(&encoder, pipeline, buffers, groups)?;
+    tensor_command(encoder, pipeline, buffers, groups)?;
     encoder.end_encoding();
     Ok(())
 }
@@ -261,7 +261,7 @@ pub(super) fn dispatch(
 ) {
     let encoder = command.new_compute_command_encoder();
     dispatch_on(
-        &encoder,
+        encoder,
         pipeline,
         buffers,
         parameters,
@@ -280,7 +280,7 @@ pub(super) fn rms_at(
     output: &BufferRef,
 ) {
     let encoder = command.new_compute_command_encoder();
-    rms_command(&encoder, pipelines, input, weight, weight_offset, output);
+    rms_command(encoder, pipelines, input, weight, weight_offset, output);
     encoder.end_encoding();
 }
 

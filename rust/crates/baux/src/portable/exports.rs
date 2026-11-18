@@ -1,7 +1,10 @@
 //! C ABI for language bindings. See portable.h for pointer/ownership contracts.
-use super::{Buffer, DTYPES, Executable, Pending, Result, Tensor};
+use super::session::{Buffer, Executable};
+use super::tensor_layout::{DTYPES, Result, Tensor};
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int};
+
+type Pending = super::pending::Pending<Buffer>;
 
 thread_local! { static ERROR: RefCell<CString> = RefCell::new(CString::default()); }
 

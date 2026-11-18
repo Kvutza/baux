@@ -7,14 +7,21 @@
 //! Records precede graph capture/replay: they do not attest graph nodes, launch
 //! arguments, buffer contents, execution, or coverage of other CUDA modules.
 
+#[cfg(feature = "simt")]
 use baux::artifact::gpu::{self, Backend, Kind, Recipe, Stage};
+#[cfg(feature = "simt")]
 use baux_cuda_device::{MODULE_NAME, fbt_model, trials};
-use cuda_core::{CudaContext, CudaEvent, CudaStream, DeviceBuffer, DeviceCopy};
+#[cfg(feature = "simt")]
+use cuda_core::CudaEvent;
+use cuda_core::{CudaContext, CudaStream, DeviceBuffer, DeviceCopy};
+#[cfg(feature = "simt")]
 use cuda_host::embedded::{ArtifactPayloadKind, EmbeddedModuleError, OwnedArtifactBundle};
+use std::sync::Arc;
+#[cfg(feature = "simt")]
 use std::{
     borrow::Cow,
     ffi::{c_char, c_int, c_void},
-    sync::{Arc, OnceLock},
+    sync::OnceLock,
 };
 
 pub type CudaResult<T> = Result<T, String>;
@@ -25,6 +32,8 @@ pub fn target_name(context: &CudaContext) -> CudaResult<&'static str> {
         (7, 5) => Ok("sm_75"),
         (8, 0) => Ok("sm_80"),
         (9, 0) => Ok("sm_90a"),
+        (10, 0) => Ok("sm_100a"),
+        (12, 0) => Ok("sm_120"),
         _ => Err(format!("unsupported compute capability {major}.{minor}")),
     }
 }
@@ -34,7 +43,9 @@ pub fn device_target() -> CudaResult<&'static str> {
     target_name(&context)
 }
 
+#[cfg(feature = "simt")]
 static TRIAL_BUNDLE: OnceLock<Result<OwnedArtifactBundle, String>> = OnceLock::new();
+#[cfg(feature = "simt")]
 #[repr(C)]
 struct DlInfo {
     filename: *const c_char,
@@ -43,11 +54,13 @@ struct DlInfo {
     _symbol_address: *mut c_void,
 }
 
+#[cfg(feature = "simt")]
 #[link(name = "dl")]
 unsafe extern "C" {
     fn dladdr(address: *const c_void, info: *mut DlInfo) -> c_int;
 }
 
+#[cfg(feature = "simt")]
 #[inline(never)]
 fn containing_binary() -> CudaResult<std::path::PathBuf> {
     let mut info = std::mem::MaybeUninit::<DlInfo>::zeroed();
@@ -74,6 +87,7 @@ fn containing_binary() -> CudaResult<std::path::PathBuf> {
     ))
 }
 
+#[cfg(feature = "simt")]
 fn trial_bundle() -> CudaResult<&'static OwnedArtifactBundle> {
     TRIAL_BUNDLE
         .get_or_init(|| {
@@ -99,6 +113,7 @@ fn trial_bundle() -> CudaResult<&'static OwnedArtifactBundle> {
         .map_err(Clone::clone)
 }
 
+#[cfg(feature = "simt")]
 pub(crate) fn load_module(context: &Arc<CudaContext>) -> CudaResult<trials::LoadedModule> {
     // SAFETY: this crate launches only the embedded module generated from the
     // matching kernel crate and uses checked prepared launches below.
@@ -141,12 +156,14 @@ pub(crate) fn load_module(context: &Arc<CudaContext>) -> CudaResult<trials::Load
     unsafe { trials::from_module(module) }.map_err(cuda_error)
 }
 
+#[cfg(feature = "simt")]
 pub(crate) struct Runtime {
     pub(crate) context: Arc<CudaContext>,
     pub(crate) stream: Arc<CudaStream>,
     pub(crate) module: trials::LoadedModule,
 }
 
+#[cfg(feature = "simt")]
 impl Runtime {
     pub(crate) fn new() -> CudaResult<Self> {
         let context = CudaContext::new(0).map_err(cuda_error)?;
@@ -164,16 +181,33 @@ pub(crate) fn cuda_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+#[cfg(feature = "simt")]
 pub(crate) fn timing_event(stream: &CudaStream) -> CudaResult<CudaEvent> {
     stream
         .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))
         .map_err(cuda_error)
 }
 
-/// Upload a borrowed host slice. Completion precedes return, so callers may
-/// immediately mutate or drop the source; raw async copies do not provide
-/// that lifetime guarantee, even when pageable transfers often finish early.
-pub(crate) fn copy_prefix<T: DeviceCopy>(
+/// Upload a borrowed host slice asynchronously without synchronizing `stream`.
+///
+/// Uploads `host` into a fresh device buffer on `stream`.
+pub(crate) fn upload<T: DeviceCopy>(
+    stream: &CudaStream,
+    host: &[T],
+) -> CudaResult<DeviceBuffer<T>> {
+    DeviceBuffer::from_host(stream, host).map_err(cuda_error)
+}
+
+/// Allocates a zero-filled device buffer of `len` elements on `stream`.
+pub(crate) fn zeros<T: DeviceCopy>(stream: &CudaStream, len: usize) -> CudaResult<DeviceBuffer<T>> {
+    DeviceBuffer::zeroed(stream, len).map_err(cuda_error)
+}
+
+/// # Safety contract for callers
+/// Callers must ensure `values` remains alive and unmodified until `stream`
+/// finishes the enqueued copy (e.g., by calling `stream.synchronize()` after
+/// batching multiple `copy_async` uploads).
+pub(crate) fn copy_async<T: DeviceCopy>(
     buffer: &DeviceBuffer<T>,
     values: &[T],
     stream: &CudaStream,
@@ -192,19 +226,31 @@ pub(crate) fn copy_prefix<T: DeviceCopy>(
         return Err("CUDA upload buffer and stream have different contexts".into());
     }
     stream.context().bind_to_thread().map_err(cuda_error)?;
-    // SAFETY: checked capacity/context, and the borrowed source remains alive
-    // through the stream synchronization below, including the enqueue-error
-    // path.
-    let enqueued = unsafe {
+    unsafe {
         cuda_core::simt::memory::memcpy_htod_async(
             buffer.cu_deviceptr(),
             values.as_ptr(),
             std::mem::size_of_val(values),
             stream.cu_stream(),
         )
-    };
+        .map_err(cuda_error)
+    }
+}
+
+/// Upload a borrowed host slice. Completion precedes return, so callers may
+/// immediately mutate or drop the source; raw async copies do not provide
+/// that lifetime guarantee, even when pageable transfers often finish early.
+pub(crate) fn copy_prefix<T: DeviceCopy>(
+    buffer: &DeviceBuffer<T>,
+    values: &[T],
+    stream: &CudaStream,
+) -> CudaResult<()> {
+    if values.is_empty() {
+        return Ok(());
+    }
+    let enqueued = copy_async(buffer, values, stream);
     let completed = stream.synchronize();
-    enqueued.map_err(cuda_error)?;
+    enqueued?;
     completed.map_err(cuda_error)
 }
 
@@ -223,34 +269,43 @@ pub(crate) fn read_prefix<T: DeviceCopy>(
     if len == 0 {
         return Ok(output);
     }
-    unsafe {
+    if !Arc::ptr_eq(buffer.context(), stream.context()) {
+        return Err("CUDA download buffer and stream have different contexts".into());
+    }
+    stream.context().bind_to_thread().map_err(cuda_error)?;
+    let enqueued = unsafe {
         cuda_core::simt::memory::memcpy_dtoh_async(
             output.as_mut_ptr(),
             buffer.cu_deviceptr(),
             len * std::mem::size_of::<T>(),
             stream.cu_stream(),
         )
-        .map_err(cuda_error)?;
-    }
-    stream.synchronize().map_err(cuda_error)?;
+        .map_err(cuda_error)
+    };
+    let synced = stream.synchronize().map_err(cuda_error);
+    enqueued?;
+    synced?;
     unsafe {
         output.set_len(len);
     }
     Ok(output)
 }
 
+#[cfg(feature = "simt")]
 pub(crate) fn to_u32(value: usize, name: &str) -> CudaResult<u32> {
     value
         .try_into()
         .map_err(|_| format!("CUDA {name} exceeds u32"))
 }
 
+#[cfg(feature = "simt")]
 pub(crate) fn enabled() -> bool {
     std::env::var_os("BAUX_GPU_EVIDENCE").is_some()
 }
 
 /// cuda-core 0.3.1 otherwise adds this terminator inside its loader. Supplying
 /// it explicitly lets the load record identify the complete driver input.
+#[cfg(feature = "simt")]
 pub(crate) fn driver_image(bytes: &[u8]) -> Cow<'_, [u8]> {
     if bytes.last() == Some(&0) {
         Cow::Borrowed(bytes)
@@ -263,6 +318,7 @@ pub(crate) fn driver_image(bytes: &[u8]) -> Cow<'_, [u8]> {
 }
 
 /// Match cuda-oxide 6abfaa0's non-generic embedded loader payload priority.
+#[cfg(feature = "simt")]
 pub(crate) fn load_model(context: &Arc<CudaContext>) -> CudaResult<fbt_model::LoadedModule> {
     if !enabled() {
         // SAFETY: generated bindings load their matching embedded artifact.

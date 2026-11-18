@@ -17,7 +17,6 @@ pub(super) struct LoopState {
     pub(super) rank_audit: Option<RankAudit>,
     pub(super) pool_rank_audited: u32,
     pub(super) pool_rank_report: Option<baux::artifact::json::Value>,
-    pub(super) causal_value: Option<f32>,
     pub(super) condition_baselines: Vec<Option<ConditionBaseline>>,
 }
 pub(super) struct RegionState {
@@ -102,9 +101,6 @@ impl LoopState {
             .min(evaluation.prompt_tokens + generated);
         if accepted {
             self.accept_region(region, version, &evaluation.rollouts, temperature);
-            if let Some(causal) = evaluation.causal {
-                self.causal_value = Some(causal.optimizer_value);
-            }
         }
         self.temperature = self.regions.temperatures[region];
         self.accepted += u32::from(accepted);
@@ -217,8 +213,6 @@ pub(super) struct LoopContext<'a> {
     pub(super) policy: crate::config::ResidentEnnConfig,
     pub(super) proposal_seed: u64,
     pub(super) acquisition_seed: u64,
-    pub(super) causal: &'a mut Option<CausalScorer>,
-    pub(super) causal_log: &'a mut Option<CausalLog>,
 }
 
 impl LoopContext<'_> {
@@ -299,29 +293,17 @@ impl LoopContext<'_> {
             || self
                 .run
                 .validation_interval
-                .is_some_and(|interval| (step + 1) % interval == 0)
+                .is_some_and(|interval| (step + 1).is_multiple_of(interval))
     }
     pub(super) fn annotate_evaluation(
         evaluation: &Evaluation,
         record: &mut baux::artifact::json::Value,
     ) -> Result<(), String> {
-        if let Some(causal) = evaluation.causal {
-            record["causal_pretraining"] =
-                baux::artifact::json::to_value(causal).map_err(|error| error.to_string())?;
-        }
         if let Some(paired) = evaluation.paired {
             record["paired_generation"] =
                 baux::artifact::json::to_value(paired).map_err(|error| error.to_string())?;
         }
         evaluation.annotate(record)?;
-        Ok(())
-    }
-
-    fn validate_causal(&mut self, state: &LoopState, round: u32) -> Result<(), String> {
-        if let (Some(scorer), Some(log)) = (self.causal.as_ref(), self.causal_log.as_mut()) {
-            let base = state.search.base_buffer();
-            log.observe(scorer, self.runtime, self.weights.row(&base)?, round)?;
-        }
         Ok(())
     }
 
@@ -334,7 +316,7 @@ impl LoopContext<'_> {
         seed: u64,
         step: u32,
     ) -> Result<Option<Evaluation>, String> {
-        if self.causal.is_some() || matches!(config.reward, GenerationReward::CausalObjectives) {
+        if matches!(config.reward, GenerationReward::CausalObjectives) {
             return Ok(None);
         }
         let region = state.search.morbo_region().unwrap_or(0);
@@ -364,9 +346,7 @@ impl LoopContext<'_> {
         path: &Path,
         step: u32,
     ) -> Result<Option<(ConditionBaseline, f64, bool)>, String> {
-        if self.causal.is_some()
-            || matches!(condition.config.reward, GenerationReward::CausalObjectives)
-        {
+        if matches!(condition.config.reward, GenerationReward::CausalObjectives) {
             return Ok(None);
         }
         if let Some(baseline) = state.condition_baselines[region]
@@ -389,7 +369,7 @@ impl LoopContext<'_> {
             )?
             .ok_or("pretraining did not produce an incumbent observation")?;
         if let Some(verifier) = self.verifier {
-            let _ = verifier.capture_pair(self.runtime, condition.config.max_tokens as usize)?;
+            verifier.capture_pair(self.runtime, condition.config.max_tokens as usize)?;
         }
         let baseline = ConditionBaseline::measured(condition.condition_seed, &measured);
         let gpu_seconds = baseline.gpu_seconds();
@@ -461,13 +441,7 @@ impl LoopContext<'_> {
         let (search, decision) = if evaluation.paired.is_some() {
             super::gen_pool::tell_paired(search, proposal, &evaluation, initial)?
         } else if initial {
-            if let Some(causal) = evaluation.causal {
-                search.tell_initial(proposal, causal.optimizer_value, causal.variance)?
-            } else {
-                search.initial_objectives(proposal, observation)?
-            }
-        } else if let Some(causal) = evaluation.causal {
-            search.tell_modeled(proposal, causal.optimizer_value, causal.variance)?
+            search.initial_objectives(proposal, observation)?
         } else {
             search.modeled_objectives(proposal, observation)?
         };
@@ -478,8 +452,7 @@ impl LoopContext<'_> {
         }
         if decision.accepted && evaluation.paired.is_some() {
             if let Some(verifier) = self.verifier {
-                let _ =
-                    verifier.capture_pair(self.runtime, condition.config.max_tokens as usize)?;
+                verifier.capture_pair(self.runtime, condition.config.max_tokens as usize)?;
             }
             state.condition_baselines[region] = Some(ConditionBaseline::accepted(
                 condition.condition_seed,
@@ -517,7 +490,7 @@ impl LoopContext<'_> {
             || self
                 .run
                 .validation_interval
-                .is_some_and(|interval| round % interval == 0);
+                .is_some_and(|interval| round.is_multiple_of(interval));
         if !scheduled || round == self.run.rounds() {
             return Ok(());
         }
@@ -539,8 +512,7 @@ impl LoopContext<'_> {
         )?;
         state
             .journal
-            .validation(round, &rewards, started.elapsed().as_secs_f64())?;
-        self.validate_causal(state, round)
+            .validation(round, &rewards, started.elapsed().as_secs_f64())
     }
 
     pub(super) fn run(&mut self, state: &mut LoopState) -> Result<(), String> {

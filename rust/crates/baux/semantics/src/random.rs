@@ -1,11 +1,17 @@
 //! Integer random-stream identity. Wrapping arithmetic is part of the contract.
 
-// Central deterministic PRNG trait and generator.
-use rand::SeedableRng;
-use rand::distributions::{Bernoulli, Uniform};
-// Re-exported as `Prng` for deterministic streams across baux.
-use rand::rngs::StdRng;
-use rand::{Rng, RngCore};
+#[path = "random/prng.rs"]
+mod prng;
+#[path = "random/sample.rs"]
+mod sample;
+
+pub use prng::Prng;
+#[cfg(test)]
+use sample::length_sum;
+pub use sample::{
+    CandidateRV, apply_shift, from_unit, gen_lhd, gen_raasp, gen_uniform, sobol_masked,
+    sobol_shift, to_unit,
+};
 
 pub const SM64_OFFSET: u64 = 0xD2B74407B1CE6E93;
 
@@ -13,13 +19,13 @@ pub const SM64_OFFSET: u64 = 0xD2B74407B1CE6E93;
 const SEED_PRIME: u64 = 1_000_003;
 
 /// Reciprocal of 2^53, exactly representable in binary64.
-const INV_2P53: f64 = 1.0 / 9007199254740992.0;
+const INV_2P53: f64 = f64::from_bits(0x3CA0_0000_0000_0000);
 
 /// Minimum clip value to avoid log(0).
-const CLIP_MIN: f64 = 1e-12;
+pub(super) const CLIP_MIN: f64 = 1e-12;
 
 /// Maximum clip value (exclusive upper bound).
-const CLIP_MAX: f64 = 1.0 - 1e-12;
+pub(super) const CLIP_MAX: f64 = 1.0 - 1e-12;
 
 /// Convert u64 to f64 in [0, 1) using high 53 bits.
 #[inline(always)]
@@ -87,237 +93,6 @@ pub fn sobol_seed(base: u64, restart: usize, obs: usize, arms: usize) -> u64 {
     z & 0xFFFF_FFFF
 }
 
-/// Sampling construction used to generate bounded candidates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum CandidateRV {
-    Sobol,
-    #[default]
-    Uniform,
-    RAASP,
-}
-
-/// Convert flat coordinates from unit hypercube to bounds.
-pub fn from_unit(x_unit: &[f64], bounds: &[[f64; 2]], n: usize, d: usize) -> Vec<f64> {
-    let mut result = vec![0.0; n * d];
-    for i in 0..n {
-        for j in 0..d {
-            let lower = bounds[j][0];
-            let upper = bounds[j][1];
-            result[i * d + j] = lower + x_unit[i * d + j] * (upper - lower);
-        }
-    }
-    result
-}
-
-/// Convert flat coordinates to unit hypercube from bounds.
-pub fn to_unit(x: &[f64], bounds: &[[f64; 2]], n: usize, d: usize) -> Vec<f64> {
-    let mut result = vec![0.0; n * d];
-    for i in 0..n {
-        for j in 0..d {
-            let lower = bounds[j][0];
-            let upper = bounds[j][1];
-            let range = upper - lower;
-            if range > 0.0 {
-                result[i * d + j] = (x[i * d + j] - lower) / range;
-            } else {
-                result[i * d + j] = 0.5;
-            }
-        }
-    }
-    result
-}
-
-/// Scramble shift vector generation for Sobol sequence.
-pub fn sobol_shift<R: RngCore + ?Sized>(dim: usize, rng: &mut R) -> Vec<f64> {
-    (0..dim)
-        .map(|_| {
-            let mut bytes = [0u8; 8];
-            rng.fill_bytes(&mut bytes);
-            u64_f53(u64::from_le_bytes(bytes))
-        })
-        .collect()
-}
-
-/// Coordinate shift scrambling modulo 1.0.
-pub fn apply_shift(sample: &mut [f64], shift: &[f64]) {
-    for (s, sh) in sample.iter_mut().zip(shift.iter()) {
-        *s = (*s + *sh) % 1.0;
-        if *s < 0.0 {
-            *s += 1.0;
-        }
-    }
-}
-
-/// Generate uniformly random candidates over flat slice.
-pub fn gen_uniform<R: Rng + ?Sized>(
-    lower: &[f64],
-    upper: &[f64],
-    num_candidates: usize,
-    rng: &mut R,
-) -> Vec<f64> {
-    let num_dim = lower.len();
-    let mut candidates = vec![0.0; num_candidates * num_dim];
-    for i in 0..num_candidates {
-        for j in 0..num_dim {
-            let dist = Uniform::new(lower[j], upper[j]);
-            candidates[i * num_dim + j] = rng.sample(dist);
-        }
-    }
-    candidates
-}
-
-/// Generate masked Sobol candidates reproducing exact upstream logic.
-pub fn sobol_masked<R: Rng + ?Sized>(
-    x_center: &[f64],
-    lower: &[f64],
-    upper: &[f64],
-    num_candidates: usize,
-    rng: &mut R,
-    sobol_samples: &[f64], // num_candidates * num_dim
-    num_pert: usize,
-) -> Result<Vec<f64>, String> {
-    let num_dim = x_center.len();
-    if num_dim == 0 {
-        return Err("num_dim must be > 0".to_string());
-    }
-    let prob = (num_pert as f64 / num_dim as f64).min(1.0);
-    let bern = Bernoulli::new(prob).map_err(|e| format!("binomial mask: {e}"))?;
-    let mut candidates = vec![0.0; num_candidates * num_dim];
-    for i in 0..num_candidates {
-        for j in 0..num_dim {
-            candidates[i * num_dim + j] = x_center[j];
-        }
-        let sample = &sobol_samples[i * num_dim..(i + 1) * num_dim];
-        let mut k = (0..num_dim).filter(|_| rng.sample(bern)).count();
-        if k == 0 {
-            k = 1;
-        }
-        let mut dims: Vec<usize> = (0..num_dim).collect();
-        for t in 0..k {
-            let j = t + rng.gen_range(0..(num_dim - t));
-            dims.swap(t, j);
-            let d = dims[t];
-            candidates[i * num_dim + d] = lower[d] + sample[d] * (upper[d] - lower[d]);
-        }
-    }
-    Ok(candidates)
-}
-
-/// Latin Hypercube Design (LHD) stratification with Fisher-Yates permutation.
-pub fn gen_lhd<R: Rng + ?Sized>(
-    num_samples: usize,
-    num_dim: usize,
-    bounds: &[[f64; 2]],
-    rng: &mut R,
-) -> Vec<f64> {
-    let mut result = vec![0.0; num_samples * num_dim];
-    for j in 0..num_dim {
-        let lower = bounds[j][0];
-        let upper = bounds[j][1];
-        let range = upper - lower;
-
-        let mut perm: Vec<usize> = (0..num_samples).collect();
-        for i in (1..num_samples).rev() {
-            let j_idx = rng.gen_range(0..=i);
-            perm.swap(i, j_idx);
-        }
-
-        for i in 0..num_samples {
-            let bin = perm[i];
-            let bin_start = bin as f64 / num_samples as f64;
-            let bin_end = (bin + 1) as f64 / num_samples as f64;
-            let offset: f64 = rng.r#gen();
-            let unit = bin_start + offset * (bin_end - bin_start);
-            result[i * num_dim + j] = lower + unit * range;
-        }
-    }
-    result
-}
-
-fn raasp_dim(cdf: &[f64], r: f64, num_dim: usize) -> usize {
-    let mut lo = 0usize;
-    let mut hi = num_dim.saturating_sub(1);
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if r <= cdf[mid] {
-            hi = mid;
-        } else {
-            lo = mid + 1;
-        }
-    }
-    lo
-}
-
-/// Match ndarray 0.16.1's contiguous sum, including its rounding order.
-/// The slice API has no strided or reversed views.
-fn length_sum(values: &[f64]) -> f64 {
-    let mut lanes = [0.0; 8];
-    let mut blocks = values.chunks_exact(8);
-    for block in &mut blocks {
-        for lane in 0..8 {
-            lanes[lane] += block[lane];
-        }
-    }
-    let mut total = 0.0;
-    for lane in 0..4 {
-        total += lanes[lane] + lanes[lane + 4];
-    }
-    for &value in blocks.remainder() {
-        total += value;
-    }
-    total
-}
-
-/// RAASP candidate proposal generator over flat slice.
-pub fn gen_raasp<R: Rng + ?Sized>(
-    x_center: &[f64],
-    lengthscales: Option<&[f64]>,
-    lower: &[f64],
-    upper: &[f64],
-    num_candidates: usize,
-    rng: &mut R,
-    num_pert: usize,
-) -> Vec<f64> {
-    let num_dim = x_center.len();
-    let num_pert = num_pert.max(1);
-
-    let probs: Vec<f64> = match lengthscales {
-        Some(ls) => {
-            let ls_sum = length_sum(ls);
-            if ls_sum > 0.0 {
-                ls.iter().map(|&v| v / ls_sum).collect()
-            } else {
-                vec![1.0 / num_dim as f64; num_dim]
-            }
-        }
-        None => vec![1.0 / num_dim as f64; num_dim],
-    };
-
-    let mut cdf = vec![0.0; num_dim];
-    let mut c = 0.0;
-    for j in 0..num_dim {
-        c += probs[j];
-        cdf[j] = c;
-    }
-
-    let mut candidates = vec![0.0; num_candidates * num_dim];
-    for i in 0..num_candidates {
-        for j in 0..num_dim {
-            candidates[i * num_dim + j] = x_center[j];
-        }
-        for _ in 0..num_pert {
-            let r: f64 = rng.r#gen();
-            let dim_to_perturb = raasp_dim(&cdf, r, num_dim);
-            let dist = Uniform::new(lower[dim_to_perturb], upper[dim_to_perturb]);
-            candidates[i * num_dim + dim_to_perturb] = rng.sample(dist);
-        }
-    }
-    candidates
-}
-
-/// Canonical deterministic PRNG type used across baux.
-pub type Prng = StdRng;
-
 /// Generate a fresh 64-bit seed from OS entropy when no explicit seed is
 /// provided.
 #[inline]
@@ -356,7 +131,7 @@ pub fn tune_seed(experiment: &str, domain: &str, rep: u32, index: u64) -> u64 {
 /// Construct a deterministic PRNG from a 64-bit seed.
 #[inline(always)]
 pub fn prng(seed: u64) -> Prng {
-    Prng::seed_from_u64(seed)
+    Prng::from_seed(seed)
 }
 
 /// Derive a domain-separated 64-bit seed via SplitMix64(`seed ^ domain`).
@@ -393,8 +168,6 @@ pub fn splitmix_f32(bits: u64) -> f32 {
     ((splitmix64(bits) >> 41) as f32 + 0.5) / 8_388_608.0
 }
 
-pub use super::key::Key;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,39 +192,39 @@ mod tests {
         assert!(sobol_base(0x123456789abcdef0) < SOBOL_MOD);
         assert_eq!(sobol_base(0x123456789abcdef0), 448585456);
 
-        let mut rng = StdRng::seed_from_u64(42);
-        let mat = gen_uniform(&[0.0, 0.0], &[1.0, 1.0], 2, &mut rng);
+        let rng = Prng::from_seed(42);
+        let (mat, rng) = gen_uniform(&[0.0, 0.0], &[1.0, 1.0], 2, rng);
         assert_eq!(mat.len(), 4);
-        assert_ne!(rng.next_u64(), 0);
+        assert_ne!(rng.next_u64().1, 0);
 
-        let mut rng = StdRng::seed_from_u64(42);
-        let shift = sobol_shift(2, &mut rng);
+        let rng = Prng::from_seed(42);
+        let (shift, _) = sobol_shift(2, rng);
         assert_eq!(shift.len(), 2);
         let mut sample = [0.5, 0.5];
         apply_shift(&mut sample, &shift);
         assert!(sample.iter().all(|&s| (0.0..1.0).contains(&s)));
 
-        let mut rng = StdRng::seed_from_u64(42);
-        let out = sobol_masked(
+        let rng = Prng::from_seed(42);
+        let (out, rng) = sobol_masked(
             &[0.5, 0.5],
             &[0.1, 0.2],
             &[0.9, 0.8],
             2,
-            &mut rng,
+            rng,
             &[0.0, 0.0, 0.5, 0.5],
             1,
         )
         .unwrap();
         assert_eq!(out.len(), 4);
-        let lhd = gen_lhd(4, 2, &[[0.0, 1.0], [0.0, 1.0]], &mut rng);
+        let (lhd, rng) = gen_lhd(4, 2, &[[0.0, 1.0], [0.0, 1.0]], rng);
         assert_eq!(lhd.len(), 8);
-        let raasp = gen_raasp(
+        let (raasp, _) = gen_raasp(
             &[0.5, 0.5],
             Some(&[1.0, 2.0]),
             &[0.0, 0.0],
             &[1.0, 1.0],
             3,
-            &mut rng,
+            rng,
             1,
         );
         assert_eq!(raasp.len(), 6);

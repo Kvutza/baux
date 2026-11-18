@@ -1,6 +1,8 @@
 use std::fs::File;
 use std::path::Path;
 
+use super::TaskWindow;
+
 const SPAN_MAGIC: &[u8; 8] = b"BAUXSPN1";
 const CACHE_HEADER: usize = 40;
 pub(super) const MAX_TOKENS: u32 = 1_048_576;
@@ -60,7 +62,7 @@ impl SpanIndex {
         output_cap: usize,
         seed: u64,
         round: u32,
-    ) -> Result<Option<(Vec<u32>, Vec<u32>, usize)>, String> {
+    ) -> Result<Option<TaskWindow>, String> {
         if self.spans.is_empty() {
             return Ok(None);
         }
@@ -77,7 +79,7 @@ impl SpanIndex {
         prompt_cap: usize,
         output_cap: usize,
         cursor: (u64, u32),
-    ) -> Result<Option<(Vec<u32>, Vec<u32>, usize)>, String> {
+    ) -> Result<Option<TaskWindow>, String> {
         let context = MAX_TOKENS as usize;
         let eligible = self
             .spans
@@ -126,7 +128,7 @@ impl SpanIndex {
         prompt_cap: usize,
         output_cap: usize,
         cursor: (u64, u32),
-    ) -> Result<Option<(Vec<u32>, Vec<u32>, usize)>, String> {
+    ) -> Result<Option<TaskWindow>, String> {
         let context = MAX_TOKENS as usize;
         let budget = context.min(prompt_cap.saturating_add(output_cap));
         let eligible = self
@@ -318,17 +320,40 @@ fn read_cache(path: &Path) -> Option<SpanIndex> {
         return None;
     }
     let mut words = bytes[CACHE_HEADER..]
-        .chunks_exact(8)
-        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap()) as usize);
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|chunk| u64::from_le_bytes(*chunk) as usize);
     let episodes = (0..episodes_len)
-        .map(|_| (words.next().unwrap(), words.next().unwrap()))
+        .map(|_| {
+            (
+                words
+                    .next()
+                    .expect("byte length checked against the cache record layout above"),
+                words
+                    .next()
+                    .expect("byte length checked against the cache record layout above"),
+            )
+        })
         .collect();
-    let origins = (0..origins_len).map(|_| words.next().unwrap()).collect();
+    let origins = (0..origins_len)
+        .map(|_| {
+            words
+                .next()
+                .expect("byte length checked against the cache record layout above")
+        })
+        .collect();
     let spans = (0..spans_len)
         .map(|_| Span {
-            group: words.next().unwrap(),
-            start: words.next().unwrap(),
-            end: words.next().unwrap(),
+            group: words
+                .next()
+                .expect("byte length checked against the cache record layout above"),
+            start: words
+                .next()
+                .expect("byte length checked against the cache record layout above"),
+            end: words
+                .next()
+                .expect("byte length checked against the cache record layout above"),
         })
         .collect();
     Some(SpanIndex {

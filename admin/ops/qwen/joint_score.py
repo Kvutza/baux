@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import click
 from ops.flame.codecheck import check_solution
 
 from .config import Config
@@ -279,3 +280,31 @@ def _score(
         cfg["timing"].elapsed_seconds = time.perf_counter() - started
     per_problem = [sum(values) / samples for values in score_samples]
     return per_problem, details
+
+
+def _recordstep(
+    step: int,
+    policy: DecoderPolicy,
+    event: dict[str, Any],
+    timings: dict[str, Any],
+    round_started: float,
+    *,
+    state: dict[str, Any],
+    events,
+) -> float:
+    logging_started = time.perf_counter()
+    timings["round_seconds"] = time.perf_counter() - round_started
+    json.dumps(event, sort_keys=True)
+    timings["logging_seconds"] = time.perf_counter() - logging_started
+    timings["round_seconds"] = time.perf_counter() - round_started
+    events_io_started = time.perf_counter()
+    events.write(json.dumps(event, sort_keys=True) + "\n")
+    events.flush()
+    io_elapsed = time.perf_counter() - events_io_started
+    for key in state["round_timing_totals"]:
+        state["round_timing_totals"][key] += float(timings[key])
+    click.echo(
+        f"round={step + 1} temperature={policy.temperature:.3f} "
+        f"accepted={str(event['accepted']).lower()} score={event['decoder_reward']:.4f}"
+    )
+    return io_elapsed

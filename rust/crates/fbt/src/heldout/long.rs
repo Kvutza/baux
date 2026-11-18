@@ -75,7 +75,11 @@ fn score_batch(
     let result = scorer.score_objective(runtime, decoder, weights, batch, objective)?;
     Ok(BatchScore {
         reward: -result.quality.mean_nll,
-        variance: result.quality.mean_nll_variance,
+        variance: result
+            .quality
+            .paired_improvement_variance
+            .unwrap_or(result.quality.mean_nll_variance)
+            .max(0.0),
         bits: result.quality.codelength_bits,
         tokens: result.quality.scored_tokens,
         gpu_seconds: prefill + result.gpu_seconds,
@@ -89,6 +93,7 @@ fn score_batch(
 /// `scored_tokens` in the record is the requested window size, whereas
 /// `evaluated_tokens` sums actual scored positions over sources. These counts
 /// can differ because of boundary context and multiple source evaluations.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn validate(
     scorer: &block_decode::BlockDecoder,
     runtime: &Runtime,
@@ -99,48 +104,55 @@ pub(super) fn validate(
     seed: u64,
     round: u32,
 ) -> Result<baux::artifact::json::Value, String> {
+    let was_paired = scorer.is_paired();
     scorer.clear_pair();
-    let mut nll = 0.0f64;
-    let mut bits = 0.0f64;
-    let mut gpu_seconds = 0.0f64;
-    let mut evaluated_tokens = 0usize;
-    let mut sources = Vec::new();
-    for batch in dataset.causal_batches(window_tokens, seed)? {
-        let score = score_batch(
-            scorer,
-            runtime,
-            decoder,
-            row,
-            &batch.batch,
-            crate::config::ObjectiveFunction::CrossEntropy,
-        )?;
-        let weight = f64::from(batch.weight);
-        nll += f64::from(-score.reward) * weight;
-        bits += score.bits / score.tokens as f64 * weight;
-        gpu_seconds += score.gpu_seconds;
-        evaluated_tokens += score.tokens;
-        sources.push(baux::artifact::json::json!({
-            "source":batch.source,
-            "weight":batch.weight,
-            "nll":-score.reward,
-            "bits_per_token":score.bits / score.tokens as f64,
-            "corpus_offset":batch.batch.offset,
-            "scored_tokens":score.tokens,
-            "gpu_seconds":score.gpu_seconds,
-        }));
+    let result = (|| -> Result<baux::artifact::json::Value, String> {
+        let mut nll = 0.0f64;
+        let mut bits = 0.0f64;
+        let mut gpu_seconds = 0.0f64;
+        let mut evaluated_tokens = 0usize;
+        let mut sources = Vec::new();
+        for batch in dataset.causal_batches(window_tokens, seed)? {
+            let score = score_batch(
+                scorer,
+                runtime,
+                decoder,
+                row,
+                &batch.batch,
+                crate::config::ObjectiveFunction::CrossEntropy,
+            )?;
+            let weight = f64::from(batch.weight);
+            nll += f64::from(-score.reward) * weight;
+            bits += score.bits / score.tokens as f64 * weight;
+            gpu_seconds += score.gpu_seconds;
+            evaluated_tokens += score.tokens;
+            sources.push(baux::artifact::json::json!({
+                "source":batch.source,
+                "weight":batch.weight,
+                "nll":-score.reward,
+                "bits_per_token":score.bits / score.tokens as f64,
+                "corpus_offset":batch.batch.offset,
+                "scored_tokens":score.tokens,
+                "gpu_seconds":score.gpu_seconds,
+            }));
+        }
+        let total = dataset.total_weight() as f64;
+        Ok(baux::artifact::json::json!({
+            "round":round,
+            "nll":nll / total,
+            "bits_per_token":bits / total,
+            "scored_tokens":window_tokens,
+            "evaluated_tokens":evaluated_tokens,
+            "gpu_seconds":gpu_seconds,
+            "used_for_acceptance":false,
+            "scope":"mixture-weighted-causal-likelihood",
+            "sources":sources,
+        }))
+    })();
+    if was_paired {
+        scorer.restore_pair();
     }
-    let total = dataset.total_weight() as f64;
-    Ok(baux::artifact::json::json!({
-        "round":round,
-        "nll":nll / total,
-        "bits_per_token":bits / total,
-        "scored_tokens":window_tokens,
-        "evaluated_tokens":evaluated_tokens,
-        "gpu_seconds":gpu_seconds,
-        "used_for_acceptance":false,
-        "scope":"mixture-weighted-causal-likelihood",
-        "sources":sources,
-    }))
+    result
 }
 
 /// Print a completed validation record without measuring or updating a model.
@@ -177,7 +189,6 @@ fn emit_validation(record: &baux::artifact::json::Value) {
 struct LongState {
     window_tokens: usize,
     architecture: ResidualArchitecture,
-    dataset: crate::pretrain_data::CorpusSet,
     training_batch: crate::pretrain_data::CorpusBatch,
     validation: Option<crate::pretrain_data::CorpusSet>,
     runtime: std::sync::Arc<Runtime>,
@@ -197,6 +208,7 @@ struct LongState {
     validation_records: Vec<baux::artifact::json::Value>,
 }
 
+#[allow(clippy::large_unopt_stack_frames)]
 fn init_surrogate(
     run: &crate::config::RunConfig,
     policy: &crate::config::ResidentEnnConfig,
@@ -251,17 +263,14 @@ fn build_search(
     run: &crate::config::RunConfig,
     weights: &CandidateWeights,
 ) -> Result<(SearchState, UpdateLog, crate::config::ResidentEnnConfig), String> {
-    let shape = run
-        .trust_region_shape
-        .unwrap_or(crate::config::TrustRegionShape::TensorFamilyStatic);
-    let (mut search, updates) =
-        weights.search_shaped(run.proposal_distribution(), run.length(), shape)?;
+    let (mut search, updates) = weights.search(run.proposal_distribution(), run.length())?;
     let policy = run.resident_enn(run.acquisition_seed())?;
     search = search.configure_enn(policy)?;
     search = search.set_profiling(run.trace());
     Ok((search, updates, policy))
 }
 
+#[allow(clippy::large_unopt_stack_frames)]
 fn setup_state(
     run: &crate::config::RunConfig,
     dataset_path: &std::path::Path,
@@ -310,14 +319,14 @@ fn setup_state(
     let weights = CandidateWeights::initialized(
         &runtime,
         run.model_seed(),
-        crate::config::ModelInitialization::PisaMhc4,
+        crate::config::ModelInitialization::Mhc4,
         architecture,
     )?;
     let (mut search, updates, policy) = build_search(run, &weights)?;
 
     let initial_batch = dataset.causal_batch(window_tokens, run.reference_seed(), 0)?;
     scorer.clear_pair();
-    let initial = score_batch(
+    let mut initial = score_batch(
         &scorer,
         &runtime,
         &decoder,
@@ -325,6 +334,12 @@ fn setup_state(
         &initial_batch.batch,
         run.objective_function(),
     )?;
+    // Capture the fixed-window incumbent token losses on device so every
+    // candidate round reports true paired token-difference variance.
+    scorer.capture_pair(&runtime, initial.tokens)?;
+    initial.variance = 0.0;
+    initial.observation =
+        crate::objective_observation::ObjectiveObservation::scalar(initial.reward, 0.0)?;
     let incumbent_nll = -initial.reward;
     eprintln!(
         "pretrain.initial source={} window_tokens={window_tokens} scored_tokens={} \
@@ -355,7 +370,6 @@ fn setup_state(
     Ok(LongState {
         window_tokens,
         architecture,
-        dataset,
         training_batch: initial_batch.clone(),
         validation,
         runtime,
@@ -440,6 +454,7 @@ impl LongState {
         })
     }
 
+    #[allow(clippy::large_unopt_stack_frames)]
     fn tell_round(
         &mut self,
         step: u32,
@@ -448,18 +463,20 @@ impl LongState {
     ) -> Result<(baux::semantics::optimizer::StepDecision, u64, f64), String> {
         let changes = self.search.describe(&proposed.proposal)?.remove(0).3;
         let tell_start = Instant::now();
-        let decision = self.trust_region.evaluate_selection(
+        let (trust_region, decision) = self.trust_region.evaluate_selection(
             candidate.reward,
             candidate.variance,
             proposed.proposal.length,
             &proposed.selection,
         )?;
-        let target_slot = self.surrogate.append(
+        self.trust_region = trust_region;
+        let (surrogate, target_slot) = self.surrogate.clone().append(
             &proposed.geometry[proposed.selection.selected],
             candidate.reward,
             candidate.variance,
             decision.accepted,
         )?;
+        self.surrogate = surrogate;
         let next_radius = self.trust_region.radius_f64();
         self.search = self.search.clone().commit_host(
             &proposed.proposal,
@@ -494,7 +511,9 @@ impl LongState {
         let Some(validation) = self.validation.as_ref() else {
             return Ok(());
         };
-        if round % run.validation_interval.unwrap_or(run.rounds()) != 0 && round != run.rounds() {
+        if !round.is_multiple_of(run.validation_interval.unwrap_or(run.rounds()))
+            && round != run.rounds()
+        {
             return Ok(());
         }
         let record = if self.accepted == self.validated_accepts
@@ -621,6 +640,7 @@ impl LongState {
 /// is saved here. Errors propagate rather than starting a replacement
 /// experiment or rolling back completed rounds. Successful execution does not
 /// imply successful learning.
+#[allow(clippy::large_unopt_stack_frames)]
 pub(super) fn run(
     run: &crate::config::RunConfig,
     dataset_path: &std::path::Path,
@@ -636,7 +656,6 @@ pub(super) fn run(
         let round_start = Instant::now();
         let proposed = state.propose_round(run, step)?;
         let batch = &training_batch;
-        state.scorer.clear_pair();
         let candidate = score_batch(
             &state.scorer,
             &state.runtime,
@@ -649,6 +668,11 @@ pub(super) fn run(
 
         let (decision, changed_coords, tell_seconds) =
             state.tell_round(step, &proposed, &candidate)?;
+        if decision.accepted {
+            state
+                .scorer
+                .capture_pair(&state.runtime, candidate.tokens)?;
+        }
         let wall_seconds = round_start.elapsed().as_secs_f64();
         wall.push(wall_seconds);
         gpu.push(candidate.gpu_seconds);
@@ -664,7 +688,7 @@ pub(super) fn run(
             changed_coords,
             next_radius,
             &proposed,
-            &batch,
+            batch,
             &candidate,
             &decision,
         ));

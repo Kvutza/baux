@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    println!("cargo::rustc-check-cfg=cfg(buck_build)");
     println!("cargo:rerun-if-changed=native/flame.cu");
     println!("cargo:rerun-if-changed=native/flame.h");
     for name in [

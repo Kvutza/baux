@@ -64,8 +64,8 @@ fn build_gp(
     gp: Option<Py<PyAny>>,
     gp_factory: Option<Py<PyAny>>,
     fit_steps: usize,
-    rng: &mut baux::Prng,
-) -> Result<baux::BayesOptimizer, baux::error::ENNError> {
+    rng: baux::Prng,
+) -> Result<(baux::BayesOptimizer, baux::Prng), baux::error::ENNError> {
     let provider = gp.ok_or_else(|| {
         baux::error::ENNError::InvalidParameter("missing surrogate provider".into())
     })?;
@@ -219,8 +219,8 @@ fn build_state(
     length: baux::TRLengthConfig,
     dict: &Bound<'_, pyo3::types::PyDict>,
     dimension: usize,
-    rng: &mut baux::Prng,
-) -> PyResult<baux::Strategy> {
+    rng: baux::Prng,
+) -> PyResult<(baux::Strategy, baux::Prng)> {
     let mut regions = MultiTrustRegionConfig::new(num_regions, length);
     regions.succ_tolerance = opt_val(dict, "region_successes")?.unwrap_or(3);
     regions.fail_tolerance = opt_val(dict, "region_failures")?.unwrap_or(5);
@@ -230,9 +230,9 @@ fn build_state(
     regions.restart_center_policy = parse_center(dict)?;
     regions.controller = parse_controller(dict)?;
     regions.region_acquisitions = parse_acquisitions(dict, num_regions)?;
-    let state = StrategyState::configured(dimension, regions, num_init, rng)
+    let (state, rng) = StrategyState::configured(dimension, regions, num_init, rng)
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
-    Ok(baux::Strategy::Experimental(state))
+    Ok((baux::Strategy::Experimental(state), rng))
 }
 
 pub(super) fn config_strategy(
@@ -243,18 +243,29 @@ pub(super) fn config_strategy(
     num_regions: usize,
     runtime: Option<&baux::config::RunConfig>,
     dict: &Bound<'_, pyo3::types::PyDict>,
-    rng: &mut baux::Prng,
-) -> PyResult<(baux::OptimizerConfig, baux::Strategy)> {
+    rng: baux::Prng,
+) -> PyResult<(baux::OptimizerConfig, baux::Strategy, baux::Prng)> {
     let mut config = match kind {
         "enn" | "enn_multi_tr" => baux::turbo_enn(),
+        "krig" | "kriging" | "lagp" => baux::turbo_krig(),
+        "signed-coreset" | "signed_coreset" | "coreset" => baux::turbo_coreset(),
         "zero" | "gp" => baux::turbo_zero(),
         _ => return Err(PyValueError::new_err("unsupported regional optimizer kind")),
     };
-    if let baux::SurrogateConfig::ENN(enn) = &mut config.surrogate {
-        if k <= 0 {
-            return Err(PyValueError::new_err("k must be positive"));
+    match &mut config.surrogate {
+        baux::SurrogateConfig::ENN(enn) => {
+            if k <= 0 {
+                return Err(PyValueError::new_err("k must be positive"));
+            }
+            enn.k = k;
         }
-        enn.k = k;
+        baux::SurrogateConfig::Krig(krig) => {
+            if k <= 0 {
+                return Err(PyValueError::new_err("k must be positive"));
+            }
+            krig.k = k as usize;
+        }
+        baux::SurrogateConfig::SignedCoreset(_) | baux::SurrogateConfig::None => {}
     }
     if let Some(runtime) = runtime {
         config = runtime.apply_to(config);
@@ -264,8 +275,8 @@ pub(super) fn config_strategy(
         opt_val(dict, "length_min")?.unwrap_or(0.5_f64.powi(7)),
         opt_val(dict, "length_max")?.unwrap_or(1.6),
     );
-    let strategy = build_state(num_regions, num_init, length, dict, dimension, rng)?;
-    Ok((config, strategy))
+    let (strategy, rng) = build_state(num_regions, num_init, length, dict, dimension, rng)?;
+    Ok((config, strategy, rng))
 }
 
 pub(super) fn build(
@@ -279,10 +290,10 @@ pub(super) fn build(
     gp: Option<Py<PyAny>>,
     gp_factory: Option<Py<PyAny>>,
     fit_steps: usize,
-    rng: &mut baux::Prng,
-) -> PyResult<baux::BayesOptimizer> {
+    rng: baux::Prng,
+) -> PyResult<(baux::BayesOptimizer, baux::Prng)> {
     let dimension = bounds.nrows();
-    let (config, strategy) = config_strategy(
+    let (config, strategy, rng) = config_strategy(
         dimension,
         kind,
         k,

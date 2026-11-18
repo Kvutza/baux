@@ -1,4 +1,5 @@
 use super::*;
+use crate::hash::Prng;
 use crate::params::ENNParams;
 use crate::procedural_pool::ProceduralPoolConfig;
 use crate::trust_region::TRLengthConfig;
@@ -6,7 +7,6 @@ use baux::semantics::optimizer::{
     INITIAL_OBSERVATIONS, NeighborValueEstimator, PoolShape, RadiusController,
 };
 use ndarray::Array2;
-use rand::{SeedableRng, rngs::StdRng};
 
 #[test]
 fn rounded_proposal() {
@@ -207,7 +207,8 @@ fn fit_parity() {
         }
         outcomes[row] = value;
         variances[row] = variance;
-        host.append(&distances, value, variance, row % 7 == 0)
+        (host, _) = host
+            .append(&distances, value, variance, row % 7 == 0)
             .unwrap();
     }
 
@@ -221,10 +222,10 @@ fn fit_parity() {
     let variances = Array2::from_shape_fn((INITIAL_OBSERVATIONS, 1), |(row, _)| {
         f64::from(variances[row])
     });
-    let mut metal = ENNFitter::new(INITIAL_OBSERVATIONS as i32, true);
-    metal.set_params(ENNParams::new(INITIAL_OBSERVATIONS as i32, 0.05, 0.05).unwrap());
-    let mut rng = StdRng::seed_from_u64(fit_seed.wrapping_add(INITIAL_OBSERVATIONS as u64));
-    let (metal, expected) = metal
+    let metal = ENNFitter::new(INITIAL_OBSERVATIONS as i32, true)
+        .with_params(ENNParams::new(INITIAL_OBSERVATIONS as i32, 0.05, 0.05).unwrap());
+    let rng = Prng::from_seed(fit_seed.wrapping_add(INITIAL_OBSERVATIONS as u64));
+    let (metal, expected, _) = metal
         .ask_distances(
             &distances.view(),
             &outcomes.view(),
@@ -232,7 +233,7 @@ fn fit_parity() {
             30,
             10,
             None,
-            &mut rng,
+            rng,
         )
         .unwrap();
     let actual = host.fit_state();
@@ -266,8 +267,7 @@ fn fitting_trace() {
             ..Default::default()
         };
         let mut host = NeighborValueEstimator::with_spec(-0.4, 0.002, seed, spec).unwrap();
-        let mut metal = ENNFitter::new(k as i32, true);
-        metal.set_params(
+        let mut metal = ENNFitter::new(k as i32, true).with_params(
             ENNParams::new(
                 k as i32,
                 f64::from(spec.epistemic),
@@ -302,7 +302,8 @@ fn fitting_trace() {
                 values[slot] = value;
                 errors[slot] = variance;
             }
-            host.append(&distances, value, variance, row % 7 == 0)
+            (host, _) = host
+                .append(&distances, value, variance, row % 7 == 0)
                 .unwrap();
             let n = host.len();
             if n < k {
@@ -311,8 +312,8 @@ fn fitting_trace() {
             let distances = Array2::from_shape_fn((n, n), |(r, c)| matrix[r][c]);
             let outcomes = Array2::from_shape_fn((n, 1), |(r, _)| f64::from(values[r]));
             let variances = Array2::from_shape_fn((n, 1), |(r, _)| f64::from(errors[r]));
-            let mut random = StdRng::seed_from_u64(seed.wrapping_add(n as u64));
-            let (next_metal, expected) = if adaptive {
+            let random = Prng::from_seed(seed.wrapping_add(n as u64));
+            let (next_metal, expected, _) = if adaptive {
                 metal
                     .ask_adaptive(
                         &distances.view(),
@@ -322,7 +323,7 @@ fn fitting_trace() {
                         candidates,
                         samples,
                         None,
-                        &mut random,
+                        random,
                     )
                     .unwrap()
             } else {
@@ -334,7 +335,7 @@ fn fitting_trace() {
                         candidates,
                         samples,
                         None,
-                        &mut random,
+                        random,
                     )
                     .unwrap()
             };

@@ -340,7 +340,9 @@ fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
         return Err("SQLite returned odd-length hexadecimal data".to_owned());
     }
     text.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             let high = hex_digit(pair[0])?;
             let low = hex_digit(pair[1])?;

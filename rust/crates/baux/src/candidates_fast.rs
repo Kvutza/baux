@@ -1,37 +1,46 @@
 //! Fast RAASP: binomial perturbation count and uniform trust-region draws.
 
 use ndarray::{Array1, Array2, ArrayView1, ArrayViewMut1};
-use rand::Rng;
-use rand::distributions::Bernoulli;
 
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::proposal_distribution::CoordSystem;
 
-fn binomial<R: Rng + ?Sized>(rng: &mut R, n: usize, probability: f64) -> usize {
-    (0..n).filter(|_| rng.r#gen::<f64>() < probability).count()
+fn binomial(mut rng: Prng, n: usize, probability: f64) -> (usize, Prng) {
+    let mut count = 0usize;
+    for _ in 0..n {
+        let (next, u) = rng.next_f64();
+        rng = next;
+        if u < probability {
+            count += 1;
+        }
+    }
+    (count, rng)
 }
 
-fn choose<R: Rng + ?Sized>(rng: &mut R, n: usize, count: usize) -> Vec<usize> {
+fn choose(mut rng: Prng, n: usize, count: usize) -> (Vec<usize>, Prng) {
     let mut indices: Vec<usize> = (0..n).collect();
     for index in 0..count {
-        let selected = index + rng.gen_range(0..(n - index));
+        let (next, offset) = rng.range_usize(0, n - index);
+        rng = next;
+        let selected = index + offset;
         indices.swap(index, selected);
     }
     indices.truncate(count);
-    indices
+    (indices, rng)
 }
 
-pub fn generate<R: Rng + ?Sized>(
+pub fn generate(
     center: &ArrayView1<f64>,
     lower: &Array1<f64>,
     upper: &Array1<f64>,
     candidates: usize,
-    rng: &mut R,
+    mut rng: Prng,
     perturbations: usize,
-) -> Result<Array2<f64>, ENNError> {
+) -> Result<(Array2<f64>, Prng), ENNError> {
     let dimensions = center.len();
     if dimensions == 0 || candidates == 0 {
-        return Ok(Array2::zeros((candidates, dimensions)));
+        return Ok((Array2::zeros((candidates, dimensions)), rng));
     }
     let probability = (perturbations as f64 / dimensions as f64).min(1.0);
     let mut result = Array2::zeros((candidates, dimensions));
@@ -39,13 +48,17 @@ pub fn generate<R: Rng + ?Sized>(
         for column in 0..dimensions {
             result[[row, column]] = center[column];
         }
-        let count = binomial(rng, dimensions, probability).max(1);
-        for column in choose(rng, dimensions, count) {
-            let unit: f64 = rng.r#gen();
+        let (raw_count, next) = binomial(rng, dimensions, probability);
+        let count = raw_count.max(1);
+        let (cols, next) = choose(next, dimensions, count);
+        rng = next;
+        for column in cols {
+            let (next, unit) = rng.next_f64();
+            rng = next;
             result[[row, column]] = lower[column] + (upper[column] - lower[column]) * unit;
         }
     }
-    Ok(result)
+    Ok((result, rng))
 }
 
 pub fn build_units(num_dim: usize, tied_dims: &[Vec<usize>]) -> Result<Vec<Vec<usize>>, ENNError> {
@@ -68,15 +81,15 @@ pub fn build_units(num_dim: usize, tied_dims: &[Vec<usize>]) -> Result<Vec<Vec<u
     Ok(units)
 }
 
-pub fn select_units<R: Rng + ?Sized>(
+pub fn select_units(
     num_units: usize,
     raasp: bool,
     masked_sobol: bool,
     num_pert: usize,
-    rng: &mut R,
-) -> Result<Vec<usize>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     if num_units == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), rng));
     }
     if raasp {
         let k = num_pert.max(1).min(num_units);
@@ -84,21 +97,21 @@ pub fn select_units<R: Rng + ?Sized>(
     }
     if masked_sobol {
         let prob = (num_pert as f64 / num_units as f64).min(1.0);
-        let bern = Bernoulli::new(prob)
-            .map_err(|e| ENNError::InvalidParameter(format!("binomial mask: {e}")))?;
-        let k = (0..num_units).filter(|_| rng.sample(bern)).count().max(1);
+        let (rng, raw_k) = rng
+            .count_bernoulli(num_units, prob)
+            .map_err(ENNError::InvalidParameter)?;
+        let k = raw_k.max(1);
         return Ok(choose(rng, num_units, k));
     }
-    Ok((0..num_units).collect())
+    Ok(((0..num_units).collect(), rng))
 }
 
-fn draw_normal<R: Rng + ?Sized>(sobol_val: Option<f64>, rng: &mut R) -> f64 {
+fn draw_normal(sobol_val: Option<f64>, rng: Prng) -> (f64, Prng) {
     if let Some(u) = sobol_val {
-        crate::ndtri::ndtri(u.clamp(1e-12, 1.0 - 1e-12))
+        (crate::ndtri::ndtri(u.clamp(1e-12, 1.0 - 1e-12)), rng)
     } else {
-        let u1 = rng.r#gen::<f64>().clamp(1e-12, 1.0 - 1e-12);
-        let u2 = rng.r#gen::<f64>();
-        baux::semantics::random::box_muller(u1, u2)
+        let (rng, val) = rng.standard_normal();
+        (val, rng)
     }
 }
 
@@ -152,7 +165,7 @@ fn origin_slice(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn perturb_slice<R: Rng + ?Sized>(
+pub fn perturb_slice(
     row: &mut [f64],
     x_center: &[f64],
     lower: &[f64],
@@ -160,22 +173,31 @@ pub fn perturb_slice<R: Rng + ?Sized>(
     dims: &[usize],
     coord_system: CoordSystem,
     sobol_val: impl Fn(usize) -> Option<f64>,
-    rng: &mut R,
-) {
+    mut rng: Prng,
+) -> Prng {
     if dims.is_empty() {
-        return;
+        return rng;
     }
     if coord_system == CoordSystem::Cartesian {
         for &d in dims {
-            let u = sobol_val(d).unwrap_or_else(|| rng.r#gen::<f64>());
+            let u = match sobol_val(d) {
+                Some(v) => v,
+                None => {
+                    let (next, v) = rng.next_f64();
+                    rng = next;
+                    v
+                }
+            };
             row[d] = clamp_box(lower[d] + u * (upper[d] - lower[d]), lower[d], upper[d]);
         }
-        return;
+        return rng;
     }
-    let mut z: Vec<f64> = dims
-        .iter()
-        .map(|&d| draw_normal(sobol_val(d), rng))
-        .collect();
+    let mut z = Vec::with_capacity(dims.len());
+    for &d in dims {
+        let (v, next) = draw_normal(sobol_val(d), rng);
+        rng = next;
+        z.push(v);
+    }
     let norm = z.iter().map(|v| v * v).sum::<f64>().sqrt();
     if norm > 1e-12 {
         for v in &mut z {
@@ -187,10 +209,12 @@ pub fn perturb_slice<R: Rng + ?Sized>(
     if coord_system == CoordSystem::OriginSphere
         && origin_slice(row, x_center, lower, upper, dims, &z)
     {
-        return;
+        return rng;
     }
     let radial = if coord_system == CoordSystem::Polar {
-        rng.r#gen::<f64>()
+        let (next, v) = rng.next_f64();
+        rng = next;
+        v
     } else {
         1.0
     };
@@ -198,10 +222,11 @@ pub fn perturb_slice<R: Rng + ?Sized>(
         let half = 0.5 * (upper[d] - lower[d]);
         row[d] = clamp_box(x_center[d] + radial * half * u, lower[d], upper[d]);
     }
+    rng
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn perturb_group<R: Rng + ?Sized>(
+pub fn perturb_group(
     row: &mut ArrayViewMut1<f64>,
     x_center: &ArrayView1<f64>,
     lower: &Array1<f64>,
@@ -209,15 +234,15 @@ pub fn perturb_group<R: Rng + ?Sized>(
     dims: &[usize],
     coord_system: CoordSystem,
     sobol_row: Option<&[f64]>,
-    rng: &mut R,
-) {
+    rng: Prng,
+) -> Prng {
     if let (Some(r_s), Some(c_s), Some(lo_s), Some(hi_s)) = (
         row.as_slice_mut(),
         x_center.as_slice(),
         lower.as_slice(),
         upper.as_slice(),
     ) {
-        perturb_slice(
+        return perturb_slice(
             r_s,
             c_s,
             lo_s,
@@ -227,13 +252,12 @@ pub fn perturb_group<R: Rng + ?Sized>(
             |d| sobol_row.map(|s| s[d]),
             rng,
         );
-        return;
     }
     let mut tmp = row.to_vec();
     let c_vec = x_center.to_vec();
     let lo_vec = lower.to_vec();
     let hi_vec = upper.to_vec();
-    perturb_slice(
+    let next = perturb_slice(
         &mut tmp,
         &c_vec,
         &lo_vec,
@@ -243,27 +267,26 @@ pub fn perturb_group<R: Rng + ?Sized>(
         |d| sobol_row.map(|s| s[d]),
         rng,
     );
-    for (dst, src) in row.iter_mut().zip(tmp.into_iter()) {
+    for (dst, src) in row.iter_mut().zip(tmp) {
         *dst = src;
     }
+    next
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ndarray::array;
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
 
     #[test]
     fn fixed_trace() {
-        let mut rng = StdRng::seed_from_u64(11);
-        let values = generate(
+        let rng = Prng::from_seed(11);
+        let (values, _) = generate(
             &array![0.5, 0.5, 0.5].view(),
             &array![0.0, 0.0, 0.0],
             &array![1.0, 1.0, 1.0],
             2,
-            &mut rng,
+            rng,
             1,
         )
         .unwrap();

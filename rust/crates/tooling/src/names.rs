@@ -266,22 +266,21 @@ fn check_rust(path: &Path, root: &Path, config: &Config, findings: &mut Vec<Find
 
         let in_trait = traits.iter().any(|&d| depth >= d);
 
-        if let Some((kind, name, is_pub, is_ext)) = parse_def(trimmed) {
-            if kind != "mod" && !(in_trait && kind == "fn") {
-                if (config.include_public || !is_pub)
-                    && bad_name(&name, config.max_underscores, is_ext)
-                {
-                    findings.push(Finding {
-                        path: rel.clone(),
-                        line: line_num,
-                        language: "rust".to_string(),
-                        kind: kind.to_string(),
-                        name: name.clone(),
-                        underscores: name.chars().filter(|&c| c == '_').count(),
-                        reason: make_reason(&name, kind, config.max_underscores, is_ext),
-                    });
-                }
-            }
+        if let Some((kind, name, is_pub, is_ext)) = parse_def(trimmed)
+            && kind != "mod"
+            && !(in_trait && kind == "fn")
+            && (config.include_public || !is_pub)
+            && bad_name(&name, config.max_underscores, is_ext)
+        {
+            findings.push(Finding {
+                path: rel.clone(),
+                line: line_num,
+                language: "rust".to_string(),
+                kind: kind.to_string(),
+                name: name.clone(),
+                underscores: name.chars().filter(|&c| c == '_').count(),
+                reason: make_reason(&name, kind, config.max_underscores, is_ext),
+            });
         }
 
         let open = raw.chars().filter(|&c| c == '{').count() as isize;
@@ -297,9 +296,10 @@ fn check_python(path: &Path, root: &Path, config: &Config, findings: &mut Vec<Fi
     };
     let rel = path.strip_prefix(root).unwrap_or(path);
     let rel_str = rel.to_string_lossy().to_string();
-    let is_src = rel.components().next().map_or(false, |c| {
-        c.as_os_str() == "src" || c.as_os_str() == "python"
-    });
+    let is_src = rel
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str() == "src" || c.as_os_str() == "python");
 
     let mut prev_override = false;
     let mut in_quote = false;
@@ -387,14 +387,12 @@ fn parse_metal(line: &str) -> Option<(&'static str, &str)> {
     }
     let (rest, kind) = if let Some(r) = line.strip_prefix("constant ") {
         (r, "const")
-    } else if let Some(r) = line
-        .strip_prefix("static inline ")
-        .or_else(|| line.strip_prefix("inline "))
-        .or_else(|| line.strip_prefix("METAL_FUNC "))
-    {
-        (r, "fn")
     } else {
-        return None;
+        let r = line
+            .strip_prefix("static inline ")
+            .or_else(|| line.strip_prefix("inline "))
+            .or_else(|| line.strip_prefix("METAL_FUNC "))?;
+        (r, "fn")
     };
     let rest = rest.strip_prefix("const ").unwrap_or(rest).trim_start();
     let after_type = rest

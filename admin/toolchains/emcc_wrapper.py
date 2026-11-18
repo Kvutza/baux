@@ -154,58 +154,69 @@ def _quote(arg: str) -> str:
     return f'"{escaped}"'
 
 
+def _stagecache(install_dir: str, tmpdir: str) -> str:
+    cache_dir = os.path.join(tmpdir, "cache")
+    os.makedirs(cache_dir, exist_ok=True)
+    src_cache = os.path.join(install_dir, "emscripten", "cache")
+    src_sysroot = os.path.join(src_cache, "sysroot")
+    if os.path.isdir(src_sysroot):
+        os.symlink(src_sysroot, os.path.join(cache_dir, "sysroot"))
+    src_stamp = os.path.join(src_cache, "sysroot_install.stamp")
+    if os.path.isfile(src_stamp):
+        shutil.copyfile(src_stamp, os.path.join(cache_dir, "sysroot_install.stamp"))
+    return cache_dir
+
+
+def _writeconfig(install_dir: str, cache_dir: str, tmpdir: str) -> str:
+    node_js = _nodebin()
+    em_config = os.path.join(tmpdir, "em_config")
+    lines = [
+        f"EMSCRIPTEN_ROOT = {os.path.join(install_dir, 'emscripten')!r}\n",
+        f"LLVM_ROOT = {os.path.join(install_dir, 'bin')!r}\n",
+        f"BINARYEN_ROOT = {install_dir!r}\n",
+        f"CACHE = {cache_dir!r}\n",
+        f"NODE_JS = {node_js!r}\n",
+        "JS_ENGINES = [NODE_JS] if NODE_JS else []\n",
+    ]
+    with open(em_config, "w", encoding="utf-8") as fh:
+        fh.writelines(lines)
+    return em_config
+
+
+def _emccenv(em_config: str, cache_dir: str) -> dict[str, str]:
+    env = os.environ.copy()
+    for stale in ("EM_CACHE_IS_LOCKED", "EMCC_CFLAGS", "_PYTHON_SYSCONFIGDATA_NAME"):
+        env.pop(stale, None)
+    env["EM_CONFIG"] = em_config
+    env["EM_CACHE"] = cache_dir
+    env["EMSDK_PYTHON"] = sys.executable
+    env["EMCC_CORES"] = "1"
+    env["EMCC_SKIP_SANITY_CHECK"] = "1"
+    return env
+
+
+def _buildcmd(emcc_py: str, final_args: list[str], tmpdir: str) -> list[str]:
+    cmd = [sys.executable, "-E", emcc_py]
+    if len(final_args) <= 48:
+        cmd.extend(final_args)
+        return cmd
+    rsp_path = os.path.join(tmpdir, "args.rsp")
+    with open(rsp_path, "w", encoding="utf-8") as fh:
+        fh.writelines(_quote(arg) + "\n" for arg in final_args)
+    cmd.append(f"@{rsp_path}")
+    return cmd
+
+
 def _emcc(install_dir: str, mode: str, args: list[str]) -> int:
     emcc_py = os.path.join(
-        install_dir,
-        "emscripten",
-        "em++.py" if mode == "cxx" else "emcc.py",
+        install_dir, "emscripten", "em++.py" if mode == "cxx" else "emcc.py"
     )
     final_args = _filterld(args) if mode == "ld" else _expandrsp(args)
-
     with tempfile.TemporaryDirectory(prefix="baux_em_") as tmpdir:
-        cache_dir = os.path.join(tmpdir, "cache")
-        os.makedirs(cache_dir, exist_ok=True)
-        src_cache = os.path.join(install_dir, "emscripten", "cache")
-        src_sysroot = os.path.join(src_cache, "sysroot")
-        if os.path.isdir(src_sysroot):
-            os.symlink(src_sysroot, os.path.join(cache_dir, "sysroot"))
-        src_stamp = os.path.join(src_cache, "sysroot_install.stamp")
-        if os.path.isfile(src_stamp):
-            shutil.copyfile(src_stamp, os.path.join(cache_dir, "sysroot_install.stamp"))
-
-        node_js = _nodebin()
-        em_config = os.path.join(tmpdir, "em_config")
-        with open(em_config, "w", encoding="utf-8") as fh:
-            fh.write(f"EMSCRIPTEN_ROOT = {os.path.join(install_dir, 'emscripten')!r}\n")
-            fh.write(f"LLVM_ROOT = {os.path.join(install_dir, 'bin')!r}\n")
-            fh.write(f"BINARYEN_ROOT = {install_dir!r}\n")
-            fh.write(f"CACHE = {cache_dir!r}\n")
-            fh.write(f"NODE_JS = {node_js!r}\n")
-            fh.write("JS_ENGINES = [NODE_JS] if NODE_JS else []\n")
-
-        env = os.environ.copy()
-        for stale in (
-            "EM_CACHE_IS_LOCKED",
-            "EMCC_CFLAGS",
-            "_PYTHON_SYSCONFIGDATA_NAME",
-        ):
-            env.pop(stale, None)
-        env["EM_CONFIG"] = em_config
-        env["EM_CACHE"] = cache_dir
-        env["EMSDK_PYTHON"] = sys.executable
-        env["EMCC_CORES"] = "1"
-        env["EMCC_SKIP_SANITY_CHECK"] = "1"
-
-        cmd = [sys.executable, "-E", emcc_py]
-        if len(final_args) > 48:
-            rsp_path = os.path.join(tmpdir, "args.rsp")
-            with open(rsp_path, "w", encoding="utf-8") as fh:
-                for arg in final_args:
-                    fh.write(_quote(arg) + "\n")
-            cmd.append(f"@{rsp_path}")
-        else:
-            cmd.extend(final_args)
-
+        cache_dir = _stagecache(install_dir, tmpdir)
+        em_config = _writeconfig(install_dir, cache_dir, tmpdir)
+        env = _emccenv(em_config, cache_dir)
+        cmd = _buildcmd(emcc_py, final_args, tmpdir)
         return subprocess.run(cmd, env=env).returncode
 
 

@@ -44,7 +44,8 @@ impl SearchState {
         self.objective_history.validate(observation)?;
         let trust_value = f64::from(value);
         self.trust_observations = 1;
-        self.trust
+        self.trust = self
+            .trust
             .update_batch(&ndarray::ArrayView1::from(&[trust_value]), 1, trust_value)
             .map_err(|error| error.to_string())?;
         self.outcomes[0] = value;
@@ -54,7 +55,8 @@ impl SearchState {
         self.history = 1;
         self.resident_history = usize::from(!self.history_rows.is_empty());
         self.resident_identities[0] = self.base_id;
-        self.objective_history
+        self.objective_history = self
+            .objective_history
             .record(self.base_id, observation, true);
         Ok(self)
     }

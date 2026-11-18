@@ -29,6 +29,42 @@ theorem byteCount (rows cols width result : U64)
     simp only [second] at secondSpec
     rw [secondSpec.2.1, firstSpec.2.1]
 
+/-- Full two-stage characterization of `view_bytes`, including both overflow
+rejections: the first multiplication must fit even when `width = 0`. -/
+theorem bytesMatch (rows cols width : U64) :
+    memory.view_bytes rows cols width = Result.ok
+      (if rows.val * cols.val ≤ U64.max ∧
+          rows.val * cols.val * width.val ≤ U64.max then
+        some ⟨BitVec.ofNat 64 (rows.val * cols.val * width.val)⟩
+      else none) := by
+  have firstSpec := U64.checked_mul_bv_spec rows cols
+  cases first : U64.checked_mul rows cols with
+  | none =>
+    simp only [first] at firstSpec
+    have tooBig : ¬(rows.val * cols.val ≤ U64.max ∧
+        rows.val * cols.val * width.val ≤ U64.max) := by omega
+    simp [memory.view_bytes, lift, first, tooBig]
+  | some elements =>
+    simp only [first] at firstSpec
+    obtain ⟨le1, elementsVal, elementsBv⟩ := firstSpec
+    have secondSpec := U64.checked_mul_bv_spec elements width
+    cases second : U64.checked_mul elements width with
+    | none =>
+      simp only [second, elementsVal] at secondSpec
+      have tooBig : ¬(rows.val * cols.val ≤ U64.max ∧
+          rows.val * cols.val * width.val ≤ U64.max) := by omega
+      simp [memory.view_bytes, lift, first, second, tooBig]
+    | some result =>
+      simp only [second] at secondSpec
+      obtain ⟨le2, resultVal, resultBv⟩ := secondSpec
+      have fits : rows.val * cols.val ≤ U64.max ∧
+          rows.val * cols.val * width.val ≤ U64.max := by
+        refine ⟨le1, ?_⟩
+        rw [elementsVal] at le2
+        exact le2
+      simp [memory.view_bytes, lift, first, second, fits]
+      exact U64.bv_eq_imp_eq _ _ (by simp only [resultBv, elementsBv])
+
 def endWord (offset bytes : U64) : U64 :=
   ⟨BitVec.ofNat 64 (offset.val + bytes.val)⟩
 
@@ -105,6 +141,7 @@ theorem windowBound (offset rows stride start count capacity : ℕ)
   nlinarith
 
 #print axioms byteCount
+#print axioms bytesMatch
 #print axioms spanBound
 #print axioms intersection
 

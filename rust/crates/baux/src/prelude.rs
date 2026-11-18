@@ -14,8 +14,9 @@ pub use crate::candidates::{
 };
 pub use crate::config::{
     AcquisitionConfig, CandidateConfig, DataRecipe, Dissimilarity, DistanceMetric, ExperimentKind,
-    ExperimentSpec, InitStrategy, ModelArchitecture, ObjectiveReference, OptimizerConfig,
-    SurrogateConfig, TrustRegionKind, lhd_only, turbo_enn, turbo_zero,
+    ExperimentSpec, InitStrategy, KrigKernelSpec, ModelArchitecture, ObjectiveReference,
+    OptimizerConfig, SurrogateConfig, SurrogateFamily, TrustRegionKind, lhd_only, turbo_coreset,
+    turbo_enn, turbo_krig, turbo_zero,
 };
 pub use crate::device::{Device, DeviceMemory};
 pub use crate::device_posterior::{Posterior, PosteriorDraw};
@@ -31,7 +32,9 @@ pub use crate::hypervolume::{hypervolume_max, hypervolume2d_max};
 pub use crate::index::{Index, IndexDriver, IndexKind};
 pub use crate::model::{ENN, ModelOptions};
 pub use crate::optimizer::{BayesOptimizer, Telemetry};
-pub use crate::optimizer_factory::{create_lhd, create_optimizer, enn_optimizer};
+pub use crate::optimizer_factory::{
+    coreset_optimizer, create_lhd, create_optimizer, enn_optimizer, krig_optimizer,
+};
 pub use crate::params::{ENNNormal, ENNParams, ParamsError, PosteriorFlags};
 pub use crate::pipeline::{
     AcqStage, Active, InitStage, ModelStage, PerturbStage, Pipeline, ProposalTicket,
@@ -40,7 +43,7 @@ pub use crate::pipeline::{
 pub use crate::posterior::{
     Pool, TopK, WeightedPosteriorData, compute_internals, conditional_internals,
 };
-pub use crate::scratch::{AlignedBuffer, CandidateSoa, ScratchArena, UnifiedBuffer};
+pub use crate::scratch::AlignedBuffer;
 pub use crate::semantics::affine::Affine;
 pub use crate::semantics::categorical::{CatEncoding, CatSpec};
 pub use crate::semantics::stiefel::Stiefel;
@@ -50,7 +53,10 @@ pub use crate::sense::{
 };
 pub use crate::stats::WeightedStats;
 pub use crate::strategy::Strategy;
-pub use crate::surrogate::{ENNSurrogate, ENNSurrogateConfig, Surrogate, SurrogatePrediction};
+pub use crate::surrogate::{
+    ENNSurrogate, ENNSurrogateConfig, KrigConfig, KrigKernel, KrigSurrogate, SignedCoresetConfig,
+    SignedCoresetSurrogate, Surrogate, SurrogatePrediction,
+};
 pub use crate::surrogate_api::{LengthscaleProvider, ObservationView, Predictor};
 pub use crate::traits::PosteriorComputation;
 pub use crate::trust_region::{

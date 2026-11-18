@@ -18,7 +18,7 @@ mod resources;
 use resources::*;
 
 mod weight_stats;
-use weight_stats::{checkpoint_layout, load_checkpoint, save_checkpoint};
+use weight_stats::{load_checkpoint, save_checkpoint};
 
 mod initialization;
 use initialization::Mhc4Initialization;
@@ -39,14 +39,18 @@ mod candidate;
 pub mod program;
 use candidate::*;
 
-#[path = "heldout/causal.rs"]
-mod causal;
+#[path = "bayes_op.rs"]
+pub mod bayes_op;
+#[path = "enn_pull.rs"]
+pub mod enn_pull;
 #[path = "heldout/forward_probe.rs"]
 pub mod forward_probe;
 #[path = "heldout/long.rs"]
 mod long;
 #[path = "heldout/matrix.rs"]
 mod matrix;
+#[path = "serve.rs"]
+pub mod serve;
 
 mod objective;
 use objective::*;
@@ -180,7 +184,6 @@ const KV_HEADS: u32 = 1;
 const HEAD_DIM: u32 = WIDTH / QUERY_HEADS;
 const QKV_WIDTH: u32 = baux::semantics::shape::QKV_WIDTH as u32;
 const ROPE_PAIRS: u32 = HEAD_DIM / 2;
-const ROPE_HEADS: u32 = QUERY_HEADS + KV_HEADS;
 const ROPE_BASE: f64 = 10_000.0;
 const MAX_CONTEXT: u32 = 8192;
 const PISA_BLOCK: u32 = 64;
@@ -306,13 +309,13 @@ struct Pipelines {
     residual_rms: ComputePipelineState,
     feedback_fuse_rms: ComputePipelineState,
     mhc_replicate: ComputePipelineState,
-    mhc_predict: ComputePipelineState,
     mhc_predict_rows: ComputePipelineState,
     mhc_mix_rms: ComputePipelineState,
     mhc_update: ComputePipelineState,
     combine_mhc: ComputePipelineState,
     mhc_mean_rms: ComputePipelineState,
-    rope: ComputePipelineState,
+    #[cfg(test)]
+    copy_u4: ComputePipelineState,
 }
 
 struct TensorOpsPipelines {
@@ -323,7 +326,6 @@ struct TensorOpsPipelines {
     materialize_down: ComputePipelineState,
     qkv: ComputePipelineState,
     output_projection: ComputePipelineState,
-    qkv_wide: ComputePipelineState,
     qkv_rope: ComputePipelineState,
     output_projection_wide: ComputePipelineState,
     readout: ComputePipelineState,
@@ -401,7 +403,6 @@ struct BoControl<'a> {
     proposal_seed: u64,
     acquisition_seed: u64,
     perturbation: crate::ProposalDistribution,
-    shape: crate::config::TrustRegionShape,
     paired_objective: bool,
     objective_reference: crate::config::ObjectiveReference,
     kernel_trial: Option<&'a crate::config::KernelTrial>,
@@ -423,7 +424,6 @@ impl BoControl<'_> {
             proposal_seed: 0x6a09_e667_f3bc_c909,
             acquisition_seed,
             perturbation,
-            shape: crate::config::TrustRegionShape::TensorFamilyStatic,
             paired_objective: false,
             objective_reference: crate::config::ObjectiveReference::MovingIncumbent,
             kernel_trial: None,

@@ -176,21 +176,10 @@ def _lowertrust(document: dict) -> None:
         move_absent(
             document, "trust_region", "trust_region_kind", normalize_primitive(name)
         )
-        sub_shape = fields.pop("shape", None)
-        if sub_shape is not None:
-            move_absent(document, "trust_region", "trust_region_shape", sub_shape)
         _moveall(document, "trust_region", fields)
-    for key, target in (
-        ("kind", "trust_region_kind"),
-        ("shape", "trust_region_shape"),
-    ):
-        val = trust_region.pop(key, None)
-        if val is not None:
-            move_absent(document, "trust_region", target, val)
-    if trust_region.pop("tensor_family", None) is not None:
-        raise ValueError(
-            "trust_region.tensor_family is reserved for learned/static shape values but is not configurable yet"
-        )
+    val = trust_region.pop("kind", None)
+    if val is not None:
+        move_absent(document, "trust_region", "trust_region_kind", val)
     _moveall(document, "trust_region", trust_region)
 
 

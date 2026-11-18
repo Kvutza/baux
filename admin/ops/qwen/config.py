@@ -6,9 +6,12 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-MODEL_ID = "Qwen/Qwen2.5-Coder-1.5B"
+from ops.pins import pin
+
+_QWEN = pin("qwen25_coder")
+MODEL_ID = _QWEN["id"]
 # Pin the model snapshot used by the dense control. Do not silently follow main.
-REVISION = "dba20987fcbfb46dcca5a257e10b5ab39c9ec7ce"
+REVISION = _QWEN["rev"]
 
 
 @dataclass(frozen=True)

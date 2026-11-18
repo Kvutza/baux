@@ -56,6 +56,7 @@ struct DecodeKernels {
     mhc_mean_rms: ComputePipelineState,
     rope: ComputePipelineState,
     sample: ComputePipelineState,
+    logprob: ComputePipelineState,
 }
 
 pub(crate) struct Decoder {
@@ -83,8 +84,18 @@ pub(crate) struct Decoder {
     unit_norm: Buffer,
     blocks: Buffer,
     pub(crate) tokens: Buffer,
+    lp_buf: Buffer,
+    top_buf: Buffer,
+    top_lp_buf: Buffer,
     invalid: Buffer,
     rope: Buffer,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct TokenScores {
+    pub logprobs: Vec<f32>,
+    pub top_ids: Vec<u32>,
+    pub top_logprobs: Vec<f32>,
 }
 
 #[derive(Clone, Serialize)]
@@ -268,8 +279,9 @@ fn decode_pipelines(
         .transpose()
         .map_err(|error| format!("read candidate pisa for decode: {error}"))?;
     let base_pisa = custom_pisa.as_deref().unwrap_or(include_str!("pisa.metal"));
+    let pisa_rows = context.max(8192);
     let attention_source = format!(
-        "#define PISA_CONTEXT {context}\n#define PISA_DECODE\n#define PISA_QUERY_TILE 1\n#define \
+        "#define PISA_CONTEXT {context}\n#define PISA_ROWS {pisa_rows}\n#define PISA_DECODE\n#define PISA_QUERY_TILE 1\n#define \
          PISA_SKIP_IDENTITY_RESCALE\n{base_pisa}"
     );
     let kernels = DecodeKernels {
@@ -281,6 +293,7 @@ fn decode_pipelines(
         combine_residual: kernel("decode_combine_residual_rms")?,
         combine_branch: kernel("decode_combine_branch")?,
         sample: kernel("decode_sample")?,
+        logprob: kernel("decode_logprob")?,
         attention: runtime.metal4_pipeline(
             &attention_source,
             "cached PISA",
@@ -306,6 +319,7 @@ fn decode_pipelines(
     if kernels.gemv.thread_execution_width() != 32
         || kernels.gemv.max_total_threads_per_threadgroup() < 128
         || kernels.sample.max_total_threads_per_threadgroup() < 256
+        || kernels.logprob.max_total_threads_per_threadgroup() < 256
     {
         return Err("decode requires 32-lane SIMD and 256-thread groups".into());
     }
@@ -424,11 +438,15 @@ impl Decoder {
             unit_norm: runtime.buffer_with(&[0x3c00u16; 512]),
             blocks: runtime.buffer::<u32>((work * PISA_SELECTED) as usize),
             tokens: runtime.buffer::<u32>(context as usize + 1),
+            lp_buf: runtime.buffer::<f32>(context as usize + 1),
+            top_buf: runtime.buffer::<u32>(context as usize + 1),
+            top_lp_buf: runtime.buffer::<f32>(context as usize + 1),
             invalid: runtime.buffer::<u32>(1),
             rope: rope_table(runtime, context.min(MAX_CONTEXT)),
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn gemv(
         &self,
         encoder: &ComputeCommandEncoderRef,
@@ -454,7 +472,7 @@ impl Decoder {
         );
     }
 
-    pub(crate) fn prepare_router(
+    pub(in crate::moe) fn prepare_router(
         &self,
         encoder: &ComputeCommandEncoderRef,
         weights: CandidateRow<'_>,
@@ -500,6 +518,117 @@ impl Decoder {
             .groups(1, 256);
     }
 
+    fn logprob_step(&self, encoder: &ComputeCommandEncoderRef, position: u32) {
+        crate::tensor::Dispatch::new(encoder, &self.kernels.logprob, crate::tensor::Fence::Writes)
+            .read(crate::tensor::View::<crate::tensor::F16>::whole(
+                &self.logits,
+            ))
+            .read(crate::tensor::View::<crate::tensor::U32>::whole(
+                &self.tokens,
+            ))
+            .write(crate::tensor::View::<crate::tensor::F32>::whole(&self.lp_buf).out())
+            .write(crate::tensor::View::<crate::tensor::U32>::whole(&self.top_buf).out())
+            .write(crate::tensor::View::<crate::tensor::F32>::whole(&self.top_lp_buf).out())
+            .write(crate::tensor::View::<crate::tensor::U32>::whole(&self.invalid).out())
+            .bytes(&Sample {
+                seed: 0,
+                position,
+                eos: u32::MAX,
+                first: 0,
+                vocabulary: VOCAB,
+                temperature: 0.0,
+            })
+            .groups(1, 256);
+    }
+
+    /// Computes exact per-token conditional log-probabilities and greedy top-1
+    /// tokens `log p(tokens[i] | tokens[0..i])` for `i = 1..tokens.len()` in
+    /// one batched Metal 4 pass.
+    pub(super) fn score_tokens(
+        &self,
+        runtime: &Runtime,
+        weights: CandidateRow<'_>,
+        tokens: &[u32],
+    ) -> Result<TokenScores, String> {
+        if weights.architecture.is_hnet() {
+            return Err("H-Net scoring requires a continuous-state byte decoder".into());
+        }
+        if self.cache[0].kv.is_some() {
+            return Err("compact context requires the chunked block executor".into());
+        }
+        if tokens.len() < 2 {
+            return Ok(TokenScores {
+                logprobs: Vec::new(),
+                top_ids: Vec::new(),
+                top_logprobs: Vec::new(),
+            });
+        }
+        let positions = tokens.len() - 1;
+        if positions > self.context as usize {
+            return Err("scored sequence exceeds cache capacity".into());
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                tokens.as_ptr(),
+                self.tokens.contents().cast::<u32>(),
+                tokens.len(),
+            );
+            *self.invalid.contents().cast::<u32>() = 0;
+        }
+        let end_position = positions as u32;
+        let window_count = end_position.div_ceil(DECODE_WINDOW) as usize;
+        let mut commands = Vec::with_capacity(window_count);
+        let mut window_start = 0u32;
+        while window_start < end_position {
+            let window_end = (window_start + DECODE_WINDOW).min(end_position);
+            let command = runtime.queue.new_command_buffer();
+            let encoder = command.new_compute_command_encoder();
+            if window_start == 0 {
+                self.prepare_router(encoder, weights);
+            }
+            for position in window_start..window_end {
+                self.token(encoder, weights, position, FeedbackTransition::default());
+                self.gemv(
+                    encoder,
+                    (&self.normalized, 0),
+                    (weights.buffer, weights.readout),
+                    (&self.logits, 0),
+                    WIDTH,
+                    VOCAB,
+                    0,
+                );
+                self.logprob_step(encoder, position);
+            }
+            encoder.end_encoding();
+            command.commit();
+            commands.push(command.to_owned());
+            window_start = window_end;
+        }
+        for command in &commands {
+            let _ = complete_committed(command)?;
+        }
+        if unsafe { *self.invalid.contents().cast::<u32>() } != 0 {
+            return Err("nonfinite scoring logits".into());
+        }
+        let logprobs = unsafe {
+            std::slice::from_raw_parts(self.lp_buf.contents().cast::<f32>().add(1), positions)
+                .to_vec()
+        };
+        let top_ids = unsafe {
+            std::slice::from_raw_parts(self.top_buf.contents().cast::<u32>().add(1), positions)
+                .to_vec()
+        };
+        let top_logprobs = unsafe {
+            std::slice::from_raw_parts(self.top_lp_buf.contents().cast::<f32>().add(1), positions)
+                .to_vec()
+        };
+        Ok(TokenScores {
+            logprobs,
+            top_ids,
+            top_logprobs,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn decode_positions(
         &self,
@@ -522,13 +651,13 @@ impl Decoder {
             let command = runtime.queue.new_command_buffer();
             let encoder = command.new_compute_command_encoder();
             if window_start == start_position {
-                self.prepare_router(&encoder, weights);
+                self.prepare_router(encoder, weights);
             }
             for position in window_start..window_end {
-                self.token(&encoder, weights, position, config.feedback_transition);
+                self.token(encoder, weights, position, config.feedback_transition);
                 if position + 1 >= first_token {
                     self.gemv(
-                        &encoder,
+                        encoder,
                         (&self.normalized, 0),
                         (weights.buffer, weights.readout),
                         (&self.logits, 0),
@@ -536,7 +665,7 @@ impl Decoder {
                         VOCAB,
                         0,
                     );
-                    self.sample(&encoder, seed, position, first_token, config);
+                    self.sample(encoder, seed, position, first_token, config);
                 }
             }
             encoder.end_encoding();
@@ -627,53 +756,5 @@ impl Decoder {
             target_quality: None,
             paired_patch_improvements: Vec::new(),
         })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn repair_suffix(
-        &self,
-        runtime: &Runtime,
-        weights: CandidateRow<'_>,
-        task: &GenerationTask,
-        config: &GenerationConfig,
-        seed: u64,
-        generated: &mut [u32],
-        fixed: usize,
-    ) -> Result<(f64, usize), String> {
-        if fixed >= generated.len() {
-            return Ok((0.0, 0));
-        }
-        let positions = task.prompt.len() + generated.len() - 1;
-        let start_position = task.prompt.len() + fixed - 1;
-        unsafe {
-            let tokens = std::slice::from_raw_parts_mut(
-                self.tokens.contents().cast::<u32>(),
-                self.context as usize + 1,
-            );
-            tokens[..task.prompt.len()].copy_from_slice(&task.prompt);
-            tokens[task.prompt.len()..task.prompt.len() + generated.len()]
-                .copy_from_slice(generated);
-            *self.invalid.contents().cast::<u32>() = 0;
-        }
-        let gpu_seconds = self.decode_positions(
-            runtime,
-            weights,
-            config,
-            seed,
-            task.prompt.len() as u32,
-            start_position as u32,
-            positions as u32,
-        )?;
-        if unsafe { *self.invalid.contents().cast::<u32>() } != 0 {
-            return Err("nonfinite suffix-repair logits".into());
-        }
-        let repaired = unsafe {
-            std::slice::from_raw_parts(
-                self.tokens.contents().cast::<u32>().add(task.prompt.len()),
-                generated.len(),
-            )
-        };
-        generated[fixed..].copy_from_slice(&repaired[fixed..]);
-        Ok((gpu_seconds, positions - start_position))
     }
 }

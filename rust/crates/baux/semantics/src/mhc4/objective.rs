@@ -1,7 +1,7 @@
 //! Per-token likelihood and paired patch-moment reporting semantics.
 //! The variance is the existing empirical patch estimate, not a concentration
 //! bound or a statement about independent tokens/patches.
-use baux::semantics::abi::{metal_field, metal_kind, record};
+use baux::semantics::abi::record;
 
 record! {
     PairShape {
@@ -75,7 +75,7 @@ impl ObjectiveStats {
         }
         let estimate = LossEstimate {
             mean: self.sum / shape.tokens as f32,
-            bits: f64::from(self.sum) / std::f64::consts::LN_2,
+            bits: f64::from(self.sum) / core::f64::consts::LN_2,
             variance: mean_variance(
                 self.batch_centered_sum,
                 self.squared_batch_centered_sum,

@@ -25,6 +25,7 @@ from ops import (
 )
 from ops.pretrain_base import (
     LOG,
+    SPLIT_POLICY,
     Document,
     canonical_id,
     classify,
@@ -42,14 +43,17 @@ from ops.pretrain_study import (
     validate_cache,
 )
 
-globals().update(
-    {
-        k: v
-        for mod in (_base, _study)
-        for k, v in vars(mod).items()
-        if not k.startswith("_")
-    }
-)
+
+def __getattr__(name: str):
+    # Live re-export of pretrain_base/pretrain_study public names (single
+    # home in those modules). Snapshot copies via globals().update would
+    # silently drift from _base values (ints) after patching or mutation.
+    if name.startswith("_"):
+        raise AttributeError(name)
+    for mod in (_base, _study):
+        if name in vars(mod):
+            return vars(mod)[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _logcollect(
@@ -62,7 +66,8 @@ def _logcollect(
         for bucket, target in buckets.items()
     )
     LOG.info(
-        "collect | repositories scanned %d | documents kept %d | character quota %.1f%%",
+        "collect | repositories scanned %d | documents kept %d "
+        "| character quota %.1f%%",
         scanned,
         seen_count,
         100 * filled / quota,
@@ -110,7 +115,7 @@ def _collectrepo(
         if not _validfile(
             file,
             bucket,
-            characters[split][bucket],
+            characters[split][bucket] if bucket else 0,
             target_chars,
             seen_content,
             _base.MAX_REPOSITORY_CHARS - repo_chars,
@@ -168,7 +173,7 @@ def corpus_recipe(rounds: int = 10, preset: str = _base.CORPUS_PRESET) -> dict:
         "format": "baux.pretraining.v1",
         "source": {"id": _base.SOURCE_ID, "revision": _base.SOURCE_REVISION},
         "collector_version": _base.COLLECTOR_VERSION,
-        "split_policy": _base.SPLIT_POLICY,
+        "split_policy": SPLIT_POLICY,
         "shuffle_repositories": _base.SHUFFLE_REPOSITORIES,
         "parquet_batch_repositories": _base.PARQUET_BATCH,
         "tokenizer": {
@@ -192,7 +197,7 @@ def token_stage(characters: dict, preset: str = _base.CORPUS_PRESET) -> dict:
     return {
         "format": "baux.token-pools.v1",
         "collector_version": _base.COLLECTOR_VERSION,
-        "split_policy": _base.SPLIT_POLICY,
+        "split_policy": SPLIT_POLICY,
         "source": {"id": _base.SOURCE_ID, "revision": _base.SOURCE_REVISION},
         "filter": {
             "license_type": "permissive",
@@ -427,21 +432,6 @@ def prepare(
     return manifest
 
 
-@click.group(invoke_without_command=True, help=__doc__)
-@click.option("--output", type=click.Path(file_okay=False, path_type=Path))
-@click.option(
-    "--train-sequences", type=click.IntRange(min=1), default=4096, show_default=True
-)
-@click.option(
-    "--validation-sequences",
-    type=click.IntRange(min=1),
-    default=256,
-    show_default=True,
-)
-@click.option(
-    "--test-sequences", type=click.IntRange(min=1), default=256, show_default=True
-)
-@click.pass_context
 def main(
     context: click.Context,
     output: Path | None,
@@ -464,14 +454,41 @@ def main(
     click.echo(json.dumps(manifest["splits"], sort_keys=True))
 
 
-@main.command(help="Resolve a path-free pretrain study.")
-@click.argument("config", type=click.Path(exists=True, dir_okay=False, path_type=Path))
+for _decorator in (
+    click.pass_context,
+    click.option(
+        "--test-sequences", type=click.IntRange(min=1), default=256, show_default=True
+    ),
+    click.option(
+        "--validation-sequences",
+        type=click.IntRange(min=1),
+        default=256,
+        show_default=True,
+    ),
+    click.option(
+        "--train-sequences", type=click.IntRange(min=1), default=4096, show_default=True
+    ),
+    click.option("--output", type=click.Path(file_okay=False, path_type=Path)),
+    click.group(invoke_without_command=True, help=__doc__),
+):
+    main = _decorator(main)
+
+
 def resolve(config: Path) -> None:
     try:
         path = resolve_study(config, Path.cwd())
     except (OSError, ValueError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(path)
+
+
+for _decorator in (
+    click.argument(
+        "config", type=click.Path(exists=True, dir_okay=False, path_type=Path)
+    ),
+    main.command(help="Resolve a path-free pretrain study."),
+):
+    resolve = _decorator(resolve)
 
 
 if __name__ == "__main__":

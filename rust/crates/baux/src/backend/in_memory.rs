@@ -6,16 +6,18 @@ use crate::error::ENNError;
 use crate::index::{ENNIndex, IndexDriver};
 use crate::scratch::ImLog;
 
+mod access;
+
 #[derive(Clone)]
 pub struct InMemoryEnnBackend {
-    train_x_rows: ImLog,
-    train_y_rows: ImLog,
-    train_yvar_rows: Option<ImLog>,
-    num_dim: usize,
-    num_metrics: usize,
-    index: ENNIndex,
-    index_stale: bool,
-    index_synced_obs: usize,
+    pub(super) train_x_rows: ImLog,
+    pub(super) train_y_rows: ImLog,
+    pub(super) train_yvar_rows: Option<ImLog>,
+    pub(super) num_dim: usize,
+    pub(super) num_metrics: usize,
+    pub(super) index: ENNIndex,
+    pub(super) index_stale: bool,
+    pub(super) index_synced_obs: usize,
 }
 
 impl InMemoryEnnBackend {
@@ -68,93 +70,6 @@ impl InMemoryEnnBackend {
         Self::new(empty_x, empty_y, None, false, Array1::ones(num_dim), driver)
     }
 
-    pub fn len(&self) -> usize {
-        self.train_x_rows.nrows()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub fn num_dim(&self) -> usize {
-        self.num_dim
-    }
-
-    pub fn num_metrics(&self) -> usize {
-        self.num_metrics
-    }
-
-    pub fn driver(&self) -> IndexDriver {
-        self.index.driver()
-    }
-
-    pub fn index_len(&self) -> usize {
-        self.index.len()
-    }
-
-    pub fn x_log(&self) -> &ImLog {
-        &self.train_x_rows
-    }
-
-    pub fn y_log(&self) -> &ImLog {
-        &self.train_y_rows
-    }
-
-    pub fn yvar_log(&self) -> Option<&ImLog> {
-        self.train_yvar_rows.as_ref()
-    }
-
-    pub fn slice_x(&self, i: usize) -> Result<&[f64], ENNError> {
-        self.train_x_rows.checked_slice(i)
-    }
-
-    pub fn slice_y(&self, i: usize) -> Result<&[f64], ENNError> {
-        self.train_y_rows.checked_slice(i)
-    }
-
-    pub fn slice_yvar(&self, i: usize) -> Result<Option<&[f64]>, ENNError> {
-        match &self.train_yvar_rows {
-            Some(log) => log.checked_slice(i).map(Some),
-            None => {
-                if i >= self.len() {
-                    return Err(ENNError::InvalidParameter(format!(
-                        "slice_yvar index {i} out of range [0, {})",
-                        self.len()
-                    )));
-                }
-                Ok(None)
-            }
-        }
-    }
-
-    pub fn x_view(&self) -> Option<ndarray::ArrayView2<'_, f64>> {
-        self.train_x_rows.view()
-    }
-
-    pub fn y_view(&self) -> Option<ndarray::ArrayView2<'_, f64>> {
-        self.train_y_rows.view()
-    }
-
-    pub fn yvar_view(&self) -> Option<ndarray::ArrayView2<'_, f64>> {
-        self.train_yvar_rows.as_ref().and_then(ImLog::view)
-    }
-
-    pub fn memory_x(&self) -> Array2<f64> {
-        self.train_x_rows.to_array()
-    }
-
-    pub fn memory_y(&self) -> Array2<f64> {
-        self.train_y_rows.to_array()
-    }
-
-    pub fn memory_yvar(&self) -> Option<Array2<f64>> {
-        self.train_yvar_rows.as_ref().map(|r| r.to_array())
-    }
-
-    pub fn index(&self) -> &ENNIndex {
-        &self.index
-    }
-
     pub fn append_rows(
         mut self,
         x: &ArrayView2<f64>,
@@ -194,18 +109,26 @@ impl InMemoryEnnBackend {
                 .add(x)
                 .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
             self.index_synced_obs = self.train_x_rows.nrows();
+        } else {
+            self.index_stale = true;
         }
 
         Ok(self)
     }
 
+    pub fn needs_sync(&self, scale_x: bool, x_scale: &Array1<f64>) -> bool {
+        let num_obs = self.len();
+        let scale_mismatch =
+            self.index.scales_x() != scale_x || (scale_x && self.index.scale_vec() != *x_scale);
+        self.index_stale
+            || scale_mismatch
+            || self.index.len() != num_obs
+            || self.index_synced_obs != num_obs
+    }
+
     pub fn mark_stale(mut self) -> Self {
         self.index_stale = true;
         self
-    }
-
-    pub fn index_stale(&self) -> bool {
-        self.index_stale
     }
 
     pub fn ensure_sync(mut self, scale_x: bool, x_scale: &Array1<f64>) -> Result<Self, ENNError> {
@@ -275,36 +198,6 @@ impl InMemoryEnnBackend {
         Ok((x, y, yvar))
     }
 
-    pub fn row_x(&self, i: usize) -> Result<Array1<f64>, ENNError> {
-        if i >= self.len() {
-            return Err(ENNError::InvalidParameter(format!(
-                "row_x index {i} out of range [0, {})",
-                self.len()
-            )));
-        }
-        Ok(self.train_x_rows.row_vec(i))
-    }
-
-    pub fn row_y(&self, i: usize) -> Result<Array1<f64>, ENNError> {
-        if i >= self.len() {
-            return Err(ENNError::InvalidParameter(format!(
-                "row_y index {i} out of range [0, {})",
-                self.len()
-            )));
-        }
-        Ok(self.train_y_rows.row_vec(i))
-    }
-
-    pub fn row_yvar(&self, i: usize) -> Result<Option<Array1<f64>>, ENNError> {
-        if i >= self.len() {
-            return Err(ENNError::InvalidParameter(format!(
-                "row_yvar index {i} out of range [0, {})",
-                self.len()
-            )));
-        }
-        Ok(self.train_yvar_rows.as_ref().map(|r| r.row_vec(i)))
-    }
-
     pub fn search(
         &self,
         x: &ArrayView2<f64>,
@@ -314,9 +207,5 @@ impl InMemoryEnnBackend {
         self.index
             .search(x, search_k, exclude_nearest)
             .map_err(|e| ENNError::InvalidParameter(e.to_string()))
-    }
-
-    pub fn index_bytes(&self) -> Result<usize, ENNError> {
-        Ok(self.index.memory_bytes())
     }
 }

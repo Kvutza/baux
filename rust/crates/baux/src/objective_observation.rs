@@ -100,9 +100,9 @@ pub struct ObjectiveRecord {
 
 /// Fixed storage owned by the resident search. Recording and borrowing rows
 /// allocate nothing; FIFO retention never retains dense parameter vectors.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ObjectiveWindow {
-    rows: [Option<ObjectiveRecord>; OBJECTIVE_CAPACITY],
+    rows: std::sync::Arc<Vec<Option<ObjectiveRecord>>>,
     len: usize,
     capacity: usize,
     width: usize,
@@ -113,7 +113,7 @@ impl ObjectiveWindow {
     pub fn new(capacity: usize) -> Self {
         assert!((1..=OBJECTIVE_CAPACITY).contains(&capacity));
         Self {
-            rows: [None; OBJECTIVE_CAPACITY],
+            rows: std::sync::Arc::new(vec![None; capacity]),
             len: 0,
             capacity,
             width: 0,
@@ -129,40 +129,48 @@ impl ObjectiveWindow {
         Ok(())
     }
 
-    pub fn record(&mut self, identity: i64, observation: ObjectiveObservation, accepted: bool) {
+    pub fn record(
+        mut self,
+        identity: i64,
+        observation: ObjectiveObservation,
+        accepted: bool,
+    ) -> Self {
         let record = ObjectiveRecord {
             identity,
             observation,
         };
         self.width = observation.estimates().len();
+        let rows = std::sync::Arc::make_mut(&mut self.rows);
         if self.len == self.capacity {
-            self.rows[..self.capacity].rotate_left(1);
+            rows[..self.capacity].rotate_left(1);
         } else {
             self.len += 1;
         }
-        self.rows[self.len - 1] = Some(record);
+        rows[self.len - 1] = Some(record);
         if accepted {
             self.incumbent = Some(record);
         }
+        self
     }
 
     pub fn record_slot(
-        &mut self,
+        mut self,
         slot: usize,
         identity: i64,
         observation: ObjectiveObservation,
         accepted: bool,
-    ) {
+    ) -> Self {
         let record = ObjectiveRecord {
             identity,
             observation,
         };
         self.width = observation.estimates().len();
-        self.rows[slot] = Some(record);
+        std::sync::Arc::make_mut(&mut self.rows)[slot] = Some(record);
         self.len = self.len.max(slot + 1).min(self.capacity);
         if accepted {
             self.incumbent = Some(record);
         }
+        self
     }
 
     pub fn rows(&self) -> impl ExactSizeIterator<Item = &ObjectiveRecord> {
@@ -175,17 +183,22 @@ impl ObjectiveWindow {
         self.incumbent.as_ref()
     }
 
-    pub fn adopt(&mut self, identity: i64, observation: ObjectiveObservation) {
+    pub fn adopt(mut self, identity: i64, observation: ObjectiveObservation) -> Self {
         self.incumbent = Some(ObjectiveRecord {
             identity,
             observation,
         });
+        self
     }
 
-    pub fn retain_incumbent(&mut self) {
-        self.rows.fill(None);
-        self.rows[0] = self.incumbent;
+    pub fn retain_incumbent(mut self) -> Self {
+        let rows = std::sync::Arc::make_mut(&mut self.rows);
+        rows.fill(None);
+        if !rows.is_empty() {
+            rows[0] = self.incumbent;
+        }
         self.len = usize::from(self.incumbent.is_some());
+        self
     }
 }
 

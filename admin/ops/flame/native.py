@@ -114,7 +114,8 @@ class NativeEvaluator:
         engine_type = getattr(experimental, self.binding_name, None)
         if engine_type is None:
             raise RuntimeError(
-                f"Rebuild the baux extension with --features {self.build_feature} for {self.binding_name} support"
+                f"Rebuild the baux extension with --features {self.build_feature} "
+                f"for {self.binding_name} support"
             )
         lengths = objective.metadata["sequence_lengths"]
         self.tokens = [

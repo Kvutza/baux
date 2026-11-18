@@ -3,6 +3,8 @@
 //! compile these properties.
 #![cfg(test)]
 
+mod enn_diff;
+
 use baux::posterior::neighbor_dist::squared_l2;
 use hegel::TestCase;
 use hegel::generators as gs;
@@ -104,7 +106,7 @@ fn prefix_choice(tc: TestCase) {
     let mut scan = baux::neighbor_rule::Prefix::default();
     let mut risks = Vec::new();
     for (index, &(distance, noise)) in points.iter().enumerate() {
-        scan.push(index as u32 + 1, distance, epistemic, noise);
+        scan = scan.push(index as u32 + 1, distance, epistemic, noise);
         let weights = points[..=index]
             .iter()
             .map(|&(d, n)| 1.0 / (1.0e-9 + epistemic * d + n).max(1.0e-12))
@@ -207,22 +209,7 @@ fn wave_abi(tc: TestCase) {
         vocabulary: tc.draw(gs::integers::<u32>()),
         patch: tc.draw(gs::integers::<u32>()),
     };
-    let source = baux::semantics::mhc4::metal_source(
-        r#"
-kernel void abi_read(constant WaveShape& w [[buffer(0)]],
-                     constant ShardStats& s [[buffer(1)]],
-                     device uint* output [[buffer(2)]],
-                     constant EncodeShape& e [[buffer(3)]]) {
-    output[0]=w.blocks; output[1]=w.tokens; output[2]=w.proposal_start;
-    output[3]=w.intra; output[4]=w.vocabulary; output[5]=w.shards;
-    output[6]=as_type<uint>(w.temperature); output[7]=w.score;
-    output[8]=as_type<uint>(s.maximum); output[9]=as_type<uint>(s.sum);
-    output[10]=as_type<uint>(s.target); output[11]=as_type<uint>(s.best);
-    output[12]=s.token; output[13]=s.reserved;
-    output[14]=e.rows; output[15]=e.width; output[16]=e.vocabulary; output[17]=e.patch;
-}
-"#,
-    );
+    let source = baux::semantics::mhc4::metal_source(include_str!("abi_read.metal"));
     static GPU: std::sync::OnceLock<(Device, metal::ComputePipelineState, metal::CommandQueue)> =
         std::sync::OnceLock::new();
     let (device, pipeline, queue) = GPU.get_or_init(|| {
@@ -616,11 +603,12 @@ fn tokamak_episode(tc: TestCase) {
 fn muon_step(tc: TestCase) {
     let rows = tc.draw(gs::integers::<u32>().min_value(2).max_value(8));
     let cols = tc.draw(gs::integers::<u32>().min_value(2).max_value(8));
-    let batch = tc.draw(gs::integers::<u32>().min_value(1).max_value(2));
+    let batch = tc.draw(gs::integers::<u32>().min_value(1).max_value(4));
     let scale = tc.draw(gs::floats::<f32>().min_value(-0.5).max_value(0.5));
     let shape = baux::semantics::muon::Shape::new(rows, cols, batch).unwrap();
     let count = shape.elements();
     let mut step = baux::semantics::muon::Step::muon();
+    step.rate = 0.005;
     step.decay = 0.01;
     let init = vec![0.5_f64; count];
     let mut master = init.clone();
@@ -646,7 +634,7 @@ fn muon_step(tc: TestCase) {
         cmd.wait_until_completed();
         let actual = unsafe { std::slice::from_raw_parts(weights.contents().cast::<u16>(), count) };
         let err = baux::semantics::muon::reference::error(actual, &master).unwrap();
-        assert!(err <= 2e-3, "Metal vs CPU Muon error {err} > 2e-3");
+        assert!(err <= 1e-3, "Metal vs CPU Muon error {err} > 1e-3");
     }
 
     let mut decayed = init.clone();
@@ -657,6 +645,103 @@ fn muon_step(tc: TestCase) {
         &mut zero_mom,
         &vec![0.0; count],
         step,
+    );
+    let factor = 1.0 - f64::from(step.rate) * f64::from(step.decay);
+    for (actual, expected) in decayed.iter().zip(&init) {
+        assert!((actual - expected * factor).abs() < 1e-12);
+    }
+}
+
+/// Finiteness, decoupled weight-decay invariants, and CPU (`f64`) vs. Apple
+/// Silicon Metal 4 GPU (`f16` master / `f32` gradients) parity for
+/// Variance-Adaptive Matrix-Equilibrated Muon (`Muon-VS`, arXiv:2601.14603 +
+/// `MeqMuon` adaptive equilibration, arXiv:2609.35701) across two consecutive
+/// updates (exercising both `t = 1` and `t = 2` centered variance recursion).
+#[hegel::test(test_cases = 24)]
+fn vs_step(tc: TestCase) {
+    let rows = tc.draw(gs::integers::<u32>().min_value(2).max_value(8));
+    let cols = tc.draw(gs::integers::<u32>().min_value(2).max_value(8));
+    let batch = tc.draw(gs::integers::<u32>().min_value(1).max_value(4));
+    // Keep |scale| >= 0.01: below this, gradient elements fall under the f16
+    // normal range (min ~6.1e-5) used by the Metal path, so f16-vs-f64 parity
+    // would measure representation underflow rather than algorithm agreement.
+    // (Hegel 0.54's shrinker found scale=5.5e-7 failing at 1.19e-3 > 1e-3;
+    // the kernel-regime question is tracked as its own bead.)
+    let magnitude = tc.draw(gs::floats::<f32>().min_value(0.01).max_value(0.5));
+    let negative = tc.draw(gs::integers::<u8>().min_value(0).max_value(1)) != 0;
+    let scale = if negative { -magnitude } else { magnitude };
+    let shape = baux::semantics::muon::Shape::new(rows, cols, batch).unwrap();
+    let count = shape.elements();
+    let mut step = baux::semantics::muon::Step::muon_vs();
+    step.rate = 0.005;
+    step.decay = 0.01;
+    let init = vec![0.5_f64; count];
+    let mut master = init.clone();
+    let mut momentum = vec![0.0; count];
+    let mut variance = vec![0.0; count];
+    let g1: Vec<f32> = (0..count)
+        .map(|i| {
+            let r = (i / cols as usize) % rows as usize;
+            (((i as f32) * 0.13 - 0.4) * scale) * (1.0 + 0.2 * r as f32)
+        })
+        .collect();
+    let g2: Vec<f32> = (0..count)
+        .map(|i| {
+            let c = i % cols as usize;
+            (((i as f32) * 0.07 + 0.25) * scale) * (1.0 + 0.2 * c as f32)
+        })
+        .collect();
+    let s1 = step.variance_step(1).unwrap();
+    let s2 = step.variance_step(2).unwrap();
+    baux::semantics::muon::reference::muon_vs(
+        shape,
+        &mut master,
+        &mut momentum,
+        &mut variance,
+        &g1,
+        s1,
+    );
+    baux::semantics::muon::reference::muon_vs(
+        shape,
+        &mut master,
+        &mut momentum,
+        &mut variance,
+        &g2,
+        s2,
+    );
+    assert!(master.iter().all(|v| v.is_finite()));
+    assert!(momentum.iter().all(|v| v.is_finite()));
+    assert!(variance.iter().all(|v| v.is_finite() && *v >= 0.0));
+
+    #[cfg(all(target_os = "macos", feature = "metal"))]
+    {
+        let runtime = baux::apple_gpu::Runtime::shared().unwrap();
+        let weights = runtime.buffer_with(&vec![0x3800u16; count]);
+        let mut opt = baux_fbt::muon::metal::MuonVs::new(shape, &weights, 0).unwrap();
+        let mut ws = baux_fbt::muon::metal::Workspace::new(shape).unwrap();
+        for grad in [&g1, &g2] {
+            let grad_buf = runtime.buffer_with(grad);
+            let cmd = runtime.queue.new_command_buffer();
+            opt.encode(&mut ws, cmd, &weights, 0, &grad_buf, 0, step)
+                .unwrap();
+            cmd.commit();
+            cmd.wait_until_completed();
+        }
+        let actual = unsafe { std::slice::from_raw_parts(weights.contents().cast::<u16>(), count) };
+        let err = baux::semantics::muon::reference::error(actual, &master).unwrap();
+        assert!(err <= 1e-3, "Metal vs CPU MuonVs error {err} > 1e-3");
+    }
+
+    let mut decayed = init.clone();
+    let mut zero_mom = vec![0.0; count];
+    let mut zero_var = vec![0.0; count];
+    baux::semantics::muon::reference::muon_vs(
+        shape,
+        &mut decayed,
+        &mut zero_mom,
+        &mut zero_var,
+        &vec![0.0; count],
+        s1,
     );
     let factor = 1.0 - f64::from(step.rate) * f64::from(step.decay);
     for (actual, expected) in decayed.iter().zip(&init) {
@@ -1129,7 +1214,7 @@ fn lhd_bijection(tc: TestCase) {
 #[hegel::test]
 fn topk_score(tc: TestCase) {
     use baux::semantics::key::Key;
-    use baux::semantics::neighbor::query::{posterior_const, posterior_eval};
+    use baux::semantics::neighbor::query::{PostModel, posterior_const, posterior_eval};
     use baux::semantics::neighbor::{DistanceMetric, MetricKind, TopK, UncertaintyLaw};
     use baux::semantics::optimizer::surrogate::{
         AcquisitionRule, BetterScore, DEFAULT_BETA, loo_slice, scale_prior, select_pareto,
@@ -1168,7 +1253,7 @@ fn topk_score(tc: TestCase) {
 
     let mut top = TopK::<f64, 8>::new(k);
     for (idx, &d) in dists.iter().enumerate() {
-        top.push(d, idx as u32);
+        top = top.push(d, idx as u32);
     }
     let mut sorted: Vec<(f64, u32)> = dists
         .iter()
@@ -1199,19 +1284,21 @@ fn topk_score(tc: TestCase) {
             true,
         );
     let p_dyn = posterior_eval(
-        DistanceMetric::Hyperbolic { local_k: 2 },
-        UncertaintyLaw::BiasVariance,
+        PostModel {
+            metric: DistanceMetric::Hyperbolic { local_k: 2 },
+            law: UncertaintyLaw::BiasVariance,
+            neighbors: k,
+            epistemic: 0.1,
+            aleatoric: 0.05,
+            scale: 1.0,
+            adaptive: true,
+        },
         &dists,
         Some(&scales),
         0.25,
         &ys,
         Some(&vars),
-        k,
-        0.1,
-        0.05,
-        1.0,
         None,
-        true,
     );
     assert_eq!(p_const, p_dyn);
     assert!(p_const.mu.is_finite() && p_const.se_total > 0.0);
@@ -1488,30 +1575,7 @@ fn pool_abi(tc: TestCase) {
         length: 128,
         pad: 0,
     };
-    let src = metal_source(
-        r#"
-kernel void check_pool(constant PoolDispatch& p [[buffer(0)]],
-                       constant SelectHeader& h [[buffer(1)]],
-                       constant ArmDecision& a [[buffer(2)]],
-                       constant TileSpan& t [[buffer(3)]],
-                       device uint* out [[buffer(4)]]) {
-    out[0] = uint(p.key_hi & 0xfffffffful);
-    out[1] = p.num_candidates;
-    out[2] = p.num_dim;
-    out[3] = as_type<uint>(p.prob_pert);
-    out[4] = as_type<uint>(p.radius);
-    out[5] = uint(h.acq_seed >> 32);
-    out[6] = h.num_arms;
-    out[7] = h.forced_candidate;
-    out[8] = as_type<uint>(h.beta);
-    out[9] = h.has_ybounds;
-    out[10] = a.index;
-    out[11] = as_type<uint>(a.pred_ale);
-    out[12] = t.length;
-    out[13] = t.leaf;
-}
-"#,
-    );
+    let src = metal_source(include_str!("check_pool.metal"));
     static PIPE: std::sync::OnceLock<(Device, metal::ComputePipelineState, metal::CommandQueue)> =
         std::sync::OnceLock::new();
     let (dev, pipe, q) = PIPE.get_or_init(|| {

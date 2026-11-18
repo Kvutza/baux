@@ -14,7 +14,7 @@ fn rotate_qkv(
         &encoder,
         &decoder.kernels.rope,
         &[(qkv, 0), (&decoder.rope, 0)],
-        thread_group(u64::from(ROPE_HEADS * ROPE_PAIRS)),
+        thread_group(u64::from(crate::nn::ROPE_HEADS * ROPE_PAIRS)),
         256,
     );
     encoder.end_encoding();

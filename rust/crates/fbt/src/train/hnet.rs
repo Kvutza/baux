@@ -44,7 +44,7 @@ impl Trainer {
         if !chunk {
             encoder.set_compute_pipeline_state(&waves.dechunk_grad);
             bind_buffers(
-                &encoder,
+                encoder,
                 &[
                     (&self.activations.stream[0], 0),
                     (&saved.core, 0),
@@ -58,26 +58,26 @@ impl Trainer {
                     (&self.activations.normalized, 0),
                 ],
             );
-            encode_value(&encoder, 10, &shape);
+            encode_value(encoder, 10, &shape);
             encoder.dispatch_threads(thread_group(u64::from(WIDTH)), thread_group(256));
             encoder.end_encoding();
             return Ok(());
         }
         encoder.set_compute_pipeline_state(&waves.route_grad);
         bind_buffers(
-            &encoder,
+            encoder,
             &[
                 (&saved.projected, 0),
                 (&state.probability, 0),
                 (&state.projected, 0),
             ],
         );
-        encode_value(&encoder, 3, &shape);
+        encode_value(encoder, 3, &shape);
         encoder.dispatch_thread_groups(thread_group(u64::from(rows)), thread_group(32));
         encoder.memory_barrier_with_resources(&[&state.projected]);
         encoder.set_compute_pipeline_state(&waves.input_grad);
         bind_buffers(
-            &encoder,
+            encoder,
             &[
                 (&self.weights, self.row.hnet),
                 (&state.projected, 0),
@@ -88,11 +88,11 @@ impl Trainer {
                 (&self.activations.normalized, 0),
             ],
         );
-        encode_value(&encoder, 7, &shape);
+        encode_value(encoder, 7, &shape);
         encoder.dispatch_threads(thread_group(u64::from(rows * WIDTH)), thread_group(256));
         encoder.set_compute_pipeline_state(&waves.weight_grad);
         bind_buffers(
-            &encoder,
+            encoder,
             &[
                 (&saved.encoder_streams, 0),
                 (&state.projected, 0),
@@ -100,7 +100,7 @@ impl Trainer {
                 (&self.gradients.flat, grad_offset(self.row.hnet)),
             ],
         );
-        encode_value(&encoder, 4, &shape);
+        encode_value(encoder, 4, &shape);
         encoder.dispatch_threads(
             thread_group(u64::from(3 * WIDTH * WIDTH + WIDTH)),
             thread_group(256),
@@ -118,7 +118,7 @@ impl Trainer {
         zero(command, &[&self.activations.stream[0]]);
         let encoder = command.new_compute_command_encoder();
         scorer.pipelines.mhc_grad()?.mean(
-            &encoder,
+            encoder,
             mhc::Shape {
                 rows,
                 width: WIDTH,
@@ -175,7 +175,7 @@ impl Trainer {
         );
         let encoder = command.new_compute_command_encoder();
         pipelines.mhc_grad()?.update(
-            &encoder,
+            encoder,
             shape,
             mhc::Update {
                 streams: (&buffers.mhc_streams[source], 0),
@@ -221,7 +221,7 @@ impl Trainer {
         let command = runtime.queue.new_command_buffer();
         let encoder = command.new_compute_command_encoder();
         self.reverse_input(
-            &encoder,
+            encoder,
             pipelines.mhc_grad()?,
             buffers,
             step,
@@ -311,7 +311,9 @@ impl Optimizer {
         trainer: &Trainer,
         optimizer: crate::config::TrainingOptimizer,
     ) -> Result<Self, String> {
-        use crate::muon::{MatrixSlice as Matrix, VectorSlice as Vector};
+        use crate::muon::{
+            AuxMatrixSlice as AuxMatrix, MatrixSlice as Matrix, VectorSlice as Vector,
+        };
         let row = trainer.row;
         let weights = trainer.weights();
         let mut matrices = vec![
@@ -343,10 +345,9 @@ impl Optimizer {
                 MODEL_LAYERS,
             )?,
         ];
-        let mut vectors = vec![
+        let mut vectors_1d = vec![
             Vector::new(row.attention_norm, MODEL_LAYERS * WIDTH),
             Vector::new(row.ffn_norm, MODEL_LAYERS * WIDTH),
-            Vector::new(row.readout, WIDTH * row.architecture.vocabulary()),
             Vector::new(row.mhc_attention_bias, MODEL_LAYERS * MHC_COEFFICIENTS),
             Vector::new(row.mhc_attention_control, MODEL_LAYERS * 4),
             Vector::new(row.mhc_moe_bias, MODEL_LAYERS * MHC_COEFFICIENTS),
@@ -355,17 +356,44 @@ impl Optimizer {
         ];
         if row.architecture.is_hnet() {
             matrices.push(Matrix::new(row.hnet, WIDTH, WIDTH, 3)?);
-            vectors.push(Vector::new(
+            vectors_1d.push(Vector::new(
                 row.hnet + half_bytes(u64::from(3 * WIDTH * WIDTH)),
                 WIDTH,
             ));
         }
         let inner = match optimizer {
-            crate::config::TrainingOptimizer::MuonV1 => {
-                crate::muon::Optimizer::new(weights, &matrices, &vectors, (WIDTH, QKV_WIDTH, 32))?
+            crate::config::TrainingOptimizer::Muon => {
+                vectors_1d.push(Vector::new(
+                    row.readout,
+                    WIDTH * row.architecture.vocabulary(),
+                ));
+                crate::muon::Optimizer::new(
+                    weights,
+                    &matrices,
+                    &vectors_1d,
+                    (WIDTH, QKV_WIDTH, 32),
+                )?
             }
-            crate::config::TrainingOptimizer::AdamwV1 => {
-                crate::muon::Optimizer::adamw(weights, &matrices, &vectors)?
+            crate::config::TrainingOptimizer::MuonVs => {
+                let aux = [AuxMatrix::new(
+                    row.readout,
+                    WIDTH,
+                    row.architecture.vocabulary(),
+                )?];
+                crate::muon::Optimizer::muon_vs(
+                    weights,
+                    &matrices,
+                    &aux,
+                    &vectors_1d,
+                    (WIDTH, QKV_WIDTH, 32),
+                )?
+            }
+            crate::config::TrainingOptimizer::Adamw => {
+                vectors_1d.push(Vector::new(
+                    row.readout,
+                    WIDTH * row.architecture.vocabulary(),
+                ));
+                crate::muon::Optimizer::adamw(weights, &matrices, &vectors_1d)?
             }
             _ => return Err(format!("Unsupported training optimizer: {:?}", optimizer)),
         };
@@ -373,7 +401,7 @@ impl Optimizer {
     }
 
     pub(in crate::moe) fn muon(trainer: &Trainer) -> Result<Self, String> {
-        Self::new(trainer, crate::config::TrainingOptimizer::MuonV1)
+        Self::new(trainer, crate::config::TrainingOptimizer::Muon)
     }
 
     pub(in crate::moe) fn encode(
@@ -401,7 +429,7 @@ fn integrated() -> Result<(), String> {
         let initial = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             architecture,
         )?;
         assert_eq!(initial.readout.length(), u64::from(WIDTH * 256 * 2));
@@ -483,7 +511,7 @@ fn integrated() -> Result<(), String> {
         let before_weights =
             crate::apple_gpu::buffer_slice::<u16>(trainer.weights(), weight_count)?[hnet_offset..]
                 .to_vec();
-        let mut optimizer = Optimizer::new(&trainer, crate::config::TrainingOptimizer::MuonV1)?;
+        let mut optimizer = Optimizer::new(&trainer, crate::config::TrainingOptimizer::Muon)?;
         let update_seconds = optimizer.encode(&runtime, &trainer)?;
         drop(optimizer);
         let after_weights =
@@ -521,8 +549,11 @@ fn checkpoint(trainer: &Trainer) -> Result<(), String> {
             .ok_or("checkpoint is missing byte parameters")?;
         assert_eq!(tensor.shape.iter().product::<usize>(), count as usize);
         let saved: Vec<_> = bytes
-            .chunks_exact(2)
-            .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .copied()
+            .map(u16::from_le_bytes)
             .collect();
         let start = offset as usize / 2;
         let source =

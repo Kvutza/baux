@@ -133,7 +133,7 @@ fn resolve_cutoff(pairs: &mut [(f64, i64)], k: usize) {
 fn try_pool(
     pairs: &mut Vec<(f64, i64)>,
     k: usize,
-    _faiss_pool_size: usize,
+    faiss_pool_size: usize,
     below: &mut Vec<(f64, i64)>,
     at_cut: &mut Vec<(f64, i64)>,
 ) -> bool {
@@ -153,7 +153,7 @@ fn try_pool(
             std::cmp::Ordering::Greater => {}
         }
     }
-    if below.len() + at_cut.len() <= k {
+    if below.len() + at_cut.len() <= k || below.len() + at_cut.len() >= faiss_pool_size {
         return false;
     }
     at_cut.sort_by_key(|p| p.1);

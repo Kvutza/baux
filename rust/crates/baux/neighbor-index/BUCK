@@ -1,0 +1,42 @@
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
+load("//admin:targets.bzl", "NEIGHBOR_INDEX_CRATES", "NEIGHBOR_INDEX_TEST_CRATES", "RUST_EDITION")
+
+_SRCS = ["lib.rs"] + glob(["src/**/*.rs"])
+
+_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_CRATES]
+_WASM_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_CRATES if crate != "memmap2"]
+_TEST_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_TEST_CRATES]
+
+filegroup(
+    name = "source",
+    srcs = _SRCS + ["Cargo.toml"],
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "neighbor-index",
+    srcs = _SRCS,
+    crate = "baux_neighbor_index",
+    crate_root = "lib.rs",
+    edition = RUST_EDITION,
+    features = select({
+        "//:wasm32-emscripten": [],
+        "DEFAULT": ["disk-bpann"],
+    }),
+    visibility = ["PUBLIC"],
+    deps = select({
+        "//:wasm32-emscripten": _WASM_DEPS,
+        "DEFAULT": _DEPS,
+    }),
+)
+
+app_rust_test(
+    name = "neighbor-index-unit",
+    srcs = _SRCS,
+    crate = "baux_neighbor_index",
+    crate_root = "lib.rs",
+    edition = RUST_EDITION,
+    features = ["disk-bpann"],
+    visibility = ["PUBLIC"],
+    deps = _TEST_DEPS,
+)

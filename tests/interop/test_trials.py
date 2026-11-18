@@ -47,7 +47,8 @@ def test_import():
         [
             sys.executable,
             "-c",
-            "import sys, baux; assert not {'torch', 'botorch', 'optuna', 'ax'} & sys.modules.keys()",
+            "import sys, baux; "
+            "assert not {'torch', 'botorch', 'optuna', 'ax'} & sys.modules.keys()",
         ],
         env=os.environ.copy(),
         capture_output=True,

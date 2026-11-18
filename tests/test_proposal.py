@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import numpy as np
-from baux.turbo.config import SurrogateFit
-from baux.turbo.proposal import mk_enn
+from baux.config import SurrogateFit
+from baux.enn.proposal import mk_enn
 
 
 def test_001():

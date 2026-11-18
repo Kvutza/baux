@@ -98,7 +98,7 @@ fn sidebar_item(html: &mut String, i: usize, v: &RunView) {
          class=\"wb-diff-link\">diff</a></div><div \
          class=\"wb-run-metrics\"><span>{nll_str}</span> {delta_str} \
          <span>{ms_str}</span></div></div></div>\n",
-        v.color,
+        escape(&v.color),
         escape(&v.label),
         v.idx,
         v.idx,
@@ -124,7 +124,9 @@ pub(super) fn append_echarts(
             })
         })
         .collect();
-    let meta_json = json::to_string(&json::json!(meta)).unwrap_or_else(|_| "[]".into());
+    let meta_json = json::to_string(&json::json!(meta))
+        .unwrap_or_else(|_| "[]".into())
+        .replace('<', "\\u003c");
     html.push_str(&format!(
         "<script src=\"https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js\"></script>\n\
         <script>\n\
@@ -133,180 +135,14 @@ pub(super) fn append_echarts(
         const WB_INSTANCES = {{}};\n"
     ));
     for (metric, _, cfg) in chart_configs {
-        html.push_str(&format!("WB_RAW_CHARTS[{metric:?}] = {cfg};\n"));
+        html.push_str(&format!(
+            "WB_RAW_CHARTS[{metric:?}] = {};\n",
+            cfg.replace('<', "\\u003c")
+        ));
     }
-    html.push_str(
-        r#"
-const WB_VISIBLE = WB_RUNS.map(() => true);
-let WB_SMOOTH = 0.0;
-let WB_THEME = 'paper';
-let WB_SHOW_PROPOSALS = true;
-
-function wbStyleOptionForTheme(opt, theme, metric) {
-  const isPaper = (theme === 'paper');
-  const fg = isPaper ? '#0f172a' : '#e2e8f0';
-  const sub = isPaper ? '#334155' : '#94a3b8';
-  const gridLine = isPaper ? '#e2e8f0' : '#222738';
-  const bg = isPaper ? '#ffffff' : 'transparent';
-  opt.backgroundColor = bg;
-  opt.textStyle = { fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif', color: fg };
-  if (metric === 'summary_bar' && Array.isArray(opt.grid) && opt.grid[0]) {
-    opt.grid[0].containLabel = true;
-  }
-  if (Array.isArray(opt.dataZoom)) {
-    opt.dataZoom.forEach(dz => {
-      if (dz.type === 'slider') {
-        dz.height = 16;
-        dz.bottom = 8;
-        dz.showDetail = false;
-      }
-    });
-  }
-  const styleAxis = (ax, isY) => {
-    if (!ax) return;
-    ax.nameTextStyle = { color: fg, fontSize: 12, fontWeight: 600 };
-    ax.axisLabel = { color: sub, fontSize: 11, margin: 8 };
-    if (isY && ax.type === 'value') {
-      ax.axisLabel.formatter = (v) => (typeof v === 'number' ? v.toFixed(3) : v);
-    }
-    ax.axisLine = { show: true, lineStyle: { color: gridLine } };
-    ax.splitLine = { show: true, lineStyle: { color: gridLine, type: 'dashed' } };
-  };
-  styleAxis(opt.xAxis, false);
-  styleAxis(opt.yAxis, true);
-}
-
-function wbInit() {
-  if (typeof echarts === 'undefined') return;
-  for (const [metric, rawOpt] of Object.entries(WB_RAW_CHARTS)) {
-    if (!rawOpt._origSeries) {
-      rawOpt._origSeries = rawOpt.series.map(s => ({
-        name: s.name,
-        type: s.type,
-        step: s.step,
-        data: Array.isArray(s.data) ? s.data.map(pt => Array.isArray(pt) ? [pt[0], pt[1]] : pt) : []
-      }));
-    }
-    const el = document.getElementById('chart-' + metric);
-    if (!el) continue;
-    if (WB_INSTANCES[metric]) {
-      WB_INSTANCES[metric].dispose();
-    }
-    wbStyleOptionForTheme(rawOpt, WB_THEME, metric);
-    const chart = echarts.init(el, WB_THEME === 'dark' ? 'dark' : null, { renderer: 'svg' });
-    chart.setOption(rawOpt);
-    WB_INSTANCES[metric] = chart;
-  }
-  const syncCharts = Object.entries(WB_INSTANCES)
-    .filter(([k]) => k !== 'summary_bar')
-    .map(([, c]) => c);
-  echarts.connect(syncCharts);
-  wbFilter('bo', document.getElementById('btn-f-bo'));
-}
-
-function wbSetTheme(theme) {
-  WB_THEME = theme;
-  document.body.classList.toggle('theme-dark', theme === 'dark');
-  document.getElementById('btn-theme-paper').classList.toggle('active', theme === 'paper');
-  document.getElementById('btn-theme-dark').classList.toggle('active', theme === 'dark');
-  wbInit();
-}
-
-function wbApplyVisibility() {
-  const selected = {};
-  WB_RUNS.forEach((r, i) => {
-    selected[r.label] = WB_VISIBLE[i];
-    selected[r.label + ' [proposals]'] = WB_VISIBLE[i] && WB_SHOW_PROPOSALS;
-  });
-  for (const [metric, chart] of Object.entries(WB_INSTANCES)) {
-    if (metric === 'summary_bar') continue;
-    chart.setOption({ legend: { selected } });
-  }
-}
-
-function wbToggleProposals() {
-  WB_SHOW_PROPOSALS = !WB_SHOW_PROPOSALS;
-  const btn = document.getElementById('btn-cand');
-  btn.classList.toggle('active', WB_SHOW_PROPOSALS);
-  wbApplyVisibility();
-}
-
-function wbToggleRun(idx, checked) {
-  WB_VISIBLE[idx] = checked;
-  wbApplyVisibility();
-}
-
-function wbFilter(mode, btn) {
-  if (btn) {
-    btn.parentElement.querySelectorAll('.wb-btn').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-  }
-  WB_RUNS.forEach((r, i) => {
-    if (mode === 'all') WB_VISIBLE[i] = true;
-    else if (mode === 'bo') WB_VISIBLE[i] = (r.optimizer !== 'muon' && (!['1M','577K','64K','4K'].includes(r.ctx) || r.last_nll >= 12.1));
-    else WB_VISIBLE[i] = (r.ctx === mode && (!['1M','577K','64K','4K'].includes(r.ctx) || r.last_nll >= 12.1));
-  });
-  document.querySelectorAll('.wb-run-check input').forEach((cb, i) => {
-    cb.checked = WB_VISIBLE[i];
-  });
-  wbApplyVisibility();
-}
-
-function wbSetXScale(scaleType) {
-  document.getElementById('btn-x-log').classList.toggle('active', scaleType === 'log');
-  document.getElementById('btn-x-lin').classList.toggle('active', scaleType === 'value');
-  for (const [metric, chart] of Object.entries(WB_INSTANCES)) {
-    if (metric === 'summary_bar') continue;
-    chart.setOption({ xAxis: { type: scaleType, scale: true } });
-  }
-}
-
-function wbSetSmooth(val) {
-  WB_SMOOTH = parseFloat(val) || 0.0;
-  document.getElementById('wb-smooth-val').textContent = WB_SMOOTH.toFixed(2);
-  for (const [metric, chart] of Object.entries(WB_INSTANCES)) {
-    if (metric === 'summary_bar') continue;
-    const rawOpt = WB_RAW_CHARTS[metric];
-    if (!rawOpt || !rawOpt._origSeries) continue;
-    const updated = rawOpt._origSeries.map(s => {
-      if (s.type !== 'line' || WB_SMOOTH <= 0.001 || s.data.length <= 2) {
-        return { name: s.name, step: s.step, data: s.data };
-      }
-      let ema = s.data[0][1];
-      const smoothed = s.data.map(([x, y], idx) => {
-        if (idx === 0) return [x, y];
-        ema = WB_SMOOTH * ema + (1.0 - WB_SMOOTH) * y;
-        return [x, ema];
-      });
-      return { name: s.name, step: false, data: smoothed };
-    });
-    chart.setOption({ series: updated });
-  }
-}
-
-function wbHighlight(idx, on) {
-  const name = WB_RUNS[idx]?.label;
-  if (!name) return;
-  for (const [metric, chart] of Object.entries(WB_INSTANCES)) {
-    if (metric === 'summary_bar') continue;
-    chart.dispatchAction({ type: on ? 'highlight' : 'downplay', seriesName: name });
-  }
-}
-
-function wbOpenDiff(idx) {
-  const card = document.getElementById('run-diff-' + idx);
-  if (!card) return;
-  const det = card.querySelector('details');
-  if (det) det.open = true;
-}
-
-window.addEventListener('resize', () => {
-  Object.values(WB_INSTANCES).forEach(c => c.resize());
-});
-window.addEventListener('DOMContentLoaded', wbInit);
-</script>
-"#,
-    );
+    html.push('\n');
+    html.push_str(DASHBOARD_JS);
+    html.push_str("</script>\n");
 }
 
 fn append_traces(html: &mut String, seq: &[Value]) {
@@ -426,90 +262,5 @@ pub(super) fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-pub(super) const HEADER: &str = r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>baux — Publication &amp; W&amp;B Run Explorer</title>
-<style>
-  * { box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; background: #f8fafc; color: #0f172a; margin: 0; }
-  body.theme-dark { background: #0b0d13; color: #e2e8f0; }
-  .wb-shell { display: flex; min-height: 100vh; }
-  .wb-sidebar { width: 356px; min-width: 356px; background: #ffffff; border-right: 1px solid #e2e8f0; display: flex; flex-direction: column; height: 100vh; position: sticky; top: 0; }
-  body.theme-dark .wb-sidebar { background: #11141d; border-right-color: #222738; }
-  .wb-brand { padding: 14px 16px; border-bottom: 1px solid #e2e8f0; }
-  body.theme-dark .wb-brand { border-bottom-color: #222738; }
-  .wb-brand h1 { margin: 0 0 4px 0; font-size: 15px; color: #0f172a; }
-  body.theme-dark .wb-brand h1 { color: #f8fafc; }
-  .wb-sub { font-size: 11px; color: #64748b; }
-  .wb-controls { padding: 12px 16px; border-bottom: 1px solid #e2e8f0; display: flex; flex-direction: column; gap: 9px; }
-  body.theme-dark .wb-controls { border-bottom-color: #222738; }
-  .wb-ctrl-label { font-size: 10px; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; font-weight: 700; }
-  .wb-ctrl-row { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; align-items: end; gap: 8px; }
-  .wb-btn-row { display: flex; flex-wrap: wrap; gap: 5px; }
-  .wb-btn { background: #f1f5f9; border: 1px solid #cbd5e1; color: #334155; border-radius: 5px; padding: 4px 8px; font-size: 11px; cursor: pointer; font-weight: 600; line-height: 1.2; }
-  body.theme-dark .wb-btn { background: #1e2436; border-color: #2e364f; color: #cbd5e1; }
-  .wb-btn.active { background: #0072B2; border-color: #0072B2; color: #ffffff; }
-  .wb-sec-hdr { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; padding: 4px 4px 2px 4px; }
-  .wb-run-list { flex: 1; overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
-  .wb-run-item { display: flex; gap: 8px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; align-items: flex-start; }
-  body.theme-dark .wb-run-item { background: #161a26; border-color: #23293d; }
-  .wb-run-item:hover { border-color: #0072B2; }
-  .wb-run-check { display: flex; align-items: center; gap: 6px; cursor: pointer; margin-top: 2px; }
-  .wb-swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; flex-shrink: 0; }
-  .wb-run-info { flex: 1; min-width: 0; }
-  .wb-run-title { display: flex; align-items: center; gap: 6px; font-size: 11px; margin-bottom: 3px; }
-  .wb-ctx { background: #e0f2fe; color: #0369a1; padding: 1px 5px; border-radius: 3px; font-family: ui-monospace, monospace; font-weight: 700; font-size: 10px; }
-  body.theme-dark .wb-ctx { background: #1e293b; color: #38bdf8; }
-  .wb-mod-sum { background: #fef3c7; color: #92400e; padding: 1px 5px; border-radius: 3px; font-size: 10px; font-weight: 600; }
-  body.theme-dark .wb-mod-sum { background: #3f2e12; color: #fbbf24; }
-  .wb-diff-link { margin-left: auto; color: #0072B2; text-decoration: none; font-family: ui-monospace, monospace; font-size: 11px; font-weight: 600; }
-  body.theme-dark .wb-diff-link { color: #60a5fa; }
-  .wb-run-name { font-size: 12px; color: #0f172a; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  body.theme-dark .wb-run-name { color: #f1f5f9; }
-  .wb-run-metrics { font-size: 11px; font-family: ui-monospace, monospace; font-variant-numeric: tabular-nums; color: #475569; margin-top: 4px; display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: baseline; }
-  body.theme-dark .wb-run-metrics { color: #cbd5e1; }
-  .wb-good { color: #009E73; font-weight: 700; }
-  .wb-bad { color: #D55E00; font-weight: 700; }
-  .wb-main { flex: 1; padding: 16px 22px; overflow-y: auto; }
-  .wb-ontology { background: #ffffff; border: 1px solid #cbd5e1; border-left: 4px solid #0072B2; border-radius: 6px; padding: 10px 14px; margin-bottom: 16px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
-  body.theme-dark .wb-ontology { background: #131722; border-color: #222738; border-left-color: #38bdf8; }
-  .wb-onto-right { color: #475569; font-size: 11px; }
-  body.theme-dark .wb-onto-right { color: #94a3b8; }
-  .wb-charts-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 16px; }
-  .wb-panel { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
-  body.theme-dark .wb-panel { background: #131722; border-color: #222738; box-shadow: none; }
-  .wb-panel-head { display: flex; justify-content: space-between; align-items: flex-start; padding: 0 4px 6px 4px; border-bottom: 1px solid #f1f5f9; margin-bottom: 6px; }
-  body.theme-dark .wb-panel-head { border-bottom-color: #1e2436; }
-  .wb-fig-title { font-size: 13px; color: #0f172a; font-weight: 700; }
-  body.theme-dark .wb-fig-title { color: #f8fafc; }
-  .wb-fig-sub { font-size: 11px; color: #64748b; margin-top: 2px; }
-  .wb-hint { font-size: 10px; color: #64748b; font-family: ui-monospace, monospace; white-space: nowrap; }
-  .wb-chart { width: 100%; height: 370px; }
-  .wb-diffs h2 { margin: 26px 0 12px 0; font-size: 16px; border-bottom: 1px solid #cbd5e1; padding-bottom: 8px; }
-  body.theme-dark .wb-diffs h2 { border-bottom-color: #222738; }
-  .run-card { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px 16px; margin-bottom: 10px; }
-  body.theme-dark .run-card { background: #131722; border-color: #222738; }
-  .run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 14px; }
-  .badge { background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, monospace; font-weight: 600; }
-  body.theme-dark .badge { background: #1e293b; color: #38bdf8; }
-  .mono { color: #64748b; font-size: 12px; font-family: ui-monospace, monospace; }
-  .run-meta { margin-top: 6px; font-size: 12px; color: #64748b; }
-  .traces { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-  .trace-pill { background: #f1f5f9; border: 1px solid #cbd5e1; padding: 3px 8px; border-radius: 4px; font-size: 12px; font-family: ui-monospace, monospace; }
-  body.theme-dark .trace-pill { background: #1a2030; border-color: #2a334d; color: #cbd5e1; }
-  details { margin-top: 10px; border-top: 1px solid #e2e8f0; padding-top: 8px; }
-  body.theme-dark details { border-top-color: #222736; }
-  summary { cursor: pointer; font-size: 13px; color: #0072B2; font-weight: 600; }
-  body.theme-dark summary { color: #60a5fa; }
-  .file-list { font-size: 12px; font-family: ui-monospace, monospace; color: #64748b; margin: 6px 0; }
-  pre.diff { background: #0f172a; border: 1px solid #1e293b; border-radius: 6px; padding: 10px; overflow-x: auto; font-size: 12px; line-height: 1.45; font-family: ui-monospace, monospace; color: #e2e8f0; margin: 6px 0 0 0; }
-  .diff-hdr { color: #94a3b8; font-weight: bold; }
-  .diff-hunk { color: #38bdf8; }
-  .diff-add { color: #4ade80; }
-  .diff-del { color: #f87171; }
-</style>
-</head>
-<body>
-"#;
+const DASHBOARD_JS: &str = include_str!("dashboard.js");
+pub(super) const HEADER: &str = include_str!("header.html");

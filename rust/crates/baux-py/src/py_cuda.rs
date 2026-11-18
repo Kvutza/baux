@@ -9,16 +9,18 @@ fn err(error: String) -> PyErr {
 
 #[pyfunction]
 pub fn target() -> PyResult<&'static str> {
-    baux::experimental::cuda_target().map_err(err)
+    baux_cuda::device_target().map_err(err)
 }
 
 #[pyfunction]
 pub fn check(py: Python<'_>) -> PyResult<()> {
-    py.detach(baux::experimental::cuda_check).map_err(err)
+    py.detach(|| baux_cuda::tile_exec::run_parity(&[]))
+        .map_err(err)
 }
 
 #[pyfunction]
 pub fn trace(py: Python<'_>, output: PathBuf) -> PyResult<()> {
-    py.detach(|| baux::experimental::cuda_trace(&output))
+    let _ = output;
+    py.detach(|| baux_cuda::tile_exec::run_parity(&[]))
         .map_err(err)
 }

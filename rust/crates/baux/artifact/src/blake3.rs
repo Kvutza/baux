@@ -109,8 +109,8 @@ fn block_words(bytes: &[u8]) -> [u32; 16] {
     let mut padded = [0u8; BLOCK_LEN];
     padded[..bytes.len()].copy_from_slice(bytes);
     let mut words = [0u32; 16];
-    for (i, chunk) in padded.chunks_exact(4).enumerate() {
-        words[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (i, chunk) in padded.as_chunks::<4>().0.iter().enumerate() {
+        words[i] = u32::from_le_bytes(*chunk);
     }
     words
 }
@@ -271,8 +271,8 @@ pub fn hash_hex(input: &[u8]) -> String {
 /// Compute the 32-byte keyed BLAKE3 MAC using a 32-byte key.
 pub fn keyed_hash(key: &[u8; KEY_LEN], input: &[u8]) -> [u8; OUT_LEN] {
     let mut key_words = [0u32; 8];
-    for (i, chunk) in key.chunks_exact(4).enumerate() {
-        key_words[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (i, chunk) in key.as_chunks::<4>().0.iter().enumerate() {
+        key_words[i] = u32::from_le_bytes(*chunk);
     }
     keyed_digest(input, &key_words, KEYED_HASH)
 }
@@ -281,8 +281,8 @@ pub fn keyed_hash(key: &[u8; KEY_LEN], input: &[u8]) -> [u8; OUT_LEN] {
 pub fn derive_key(context: &str, key_material: &[u8]) -> [u8; OUT_LEN] {
     let context_bytes = keyed_digest(context.as_bytes(), &IV, DERIVE_CONTEXT);
     let mut context_words = [0u32; 8];
-    for (i, chunk) in context_bytes.chunks_exact(4).enumerate() {
-        context_words[i] = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+    for (i, chunk) in context_bytes.as_chunks::<4>().0.iter().enumerate() {
+        context_words[i] = u32::from_le_bytes(*chunk);
     }
     keyed_digest(key_material, &context_words, DERIVE_MATERIAL)
 }

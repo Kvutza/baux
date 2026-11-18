@@ -7,9 +7,11 @@
 //! scalar (`real::Real`), and GPU layout (`abi`) primitives compile cleanly on
 //! `cuda-device`, Metal, CPU, and Charon/Aeneas slices.
 
+extern crate alloc;
+
 #[cfg(feature = "cuda-host")]
 pub use baux_cuda_device::semantics::{
-    abi, affine, categorical, context, float, gaussian, key, mhc4, morbo, muon, neighbor,
+    abi, affine, autotune, categorical, context, float, gaussian, key, mhc4, morbo, muon, neighbor,
     numerical, pool, proposal, random, real, recurrence, shape, stiefel, ybounds,
 };
 
@@ -19,6 +21,9 @@ pub mod abi;
 #[cfg(not(feature = "cuda-host"))]
 #[path = "affine.rs"]
 pub mod affine;
+#[cfg(not(feature = "cuda-host"))]
+#[path = "autotune.rs"]
+pub mod autotune;
 #[cfg(not(feature = "cuda-host"))]
 #[path = "categorical.rs"]
 pub mod categorical;
@@ -81,7 +86,17 @@ pub mod optimizer;
 pub use optimizer::*;
 
 #[cfg(not(feature = "cuda-device"))]
+#[path = "arena.rs"]
+pub mod arena;
+#[cfg(not(feature = "cuda-device"))]
+#[path = "bayes_op.rs"]
+pub mod bayes_op;
+#[cfg(not(feature = "cuda-device"))]
+#[path = "compute.rs"]
 pub mod compute;
+#[cfg(not(feature = "cuda-device"))]
+#[path = "cut.rs"]
+pub mod cut;
 #[cfg(not(feature = "cuda-device"))]
 #[path = "dispatch.rs"]
 pub mod dispatch;
@@ -95,14 +110,26 @@ pub mod hazard;
 #[path = "hnet.rs"]
 pub mod hnet;
 #[cfg(not(feature = "cuda-device"))]
+#[path = "ir.rs"]
+pub mod ir;
+#[cfg(not(feature = "cuda-device"))]
+#[path = "kernel.rs"]
+pub mod kernel;
+#[cfg(not(feature = "cuda-device"))]
 #[path = "memory.rs"]
 pub mod memory;
 #[cfg(not(feature = "cuda-device"))]
 #[path = "model.rs"]
 pub mod model;
 #[cfg(not(feature = "cuda-device"))]
+#[path = "plan.rs"]
+pub mod plan;
+#[cfg(not(feature = "cuda-device"))]
 #[path = "schedule.rs"]
 pub mod schedule;
+#[cfg(not(feature = "cuda-device"))]
+#[path = "target.rs"]
+pub mod target;
 #[cfg(not(feature = "cuda-device"))]
 #[path = "tensor.rs"]
 pub mod tensor;

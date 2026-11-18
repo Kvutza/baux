@@ -1,0 +1,75 @@
+id: no-pure-mutself
+valid:
+  - |
+    struct S(i32);
+    impl S {
+        pub fn step(mut self) -> Self { self.0 += 1; self }
+    }
+    impl Drop for S {
+        fn drop(&mut self) {}
+    }
+    #[cfg(test)]
+    mod tests {
+        impl super::S {
+            fn bump(&mut self) { self.0 += 1; }
+        }
+    }
+invalid:
+  - |
+    struct S(i32);
+    impl S {
+        pub fn bad(&mut self) { self.0 += 1; }
+    }
+  - |
+    #[cfg(test)]
+    mod tests {}
+    struct S(i32);
+    impl S {
+        pub fn sneaky(&mut self) { self.0 += 1; }
+    }
+---
+id: no-pure-rngcore
+valid:
+  - |
+    // RngCore in comment is fine
+    fn step(key: Key) -> Key { key }
+    #[cfg(test)]
+    mod tests {
+        fn h(r: &mut dyn RngCore) {}
+    }
+invalid:
+  - 'fn bad(r: &mut dyn RngCore) {}'
+  - 'use rand::RngCore;'
+---
+id: no-pure-unsafe
+valid:
+  - |
+    // unsafe in comment is fine
+    fn safe_add(a: i32, b: i32) -> i32 { a + b }
+invalid:
+  - 'fn bad() { unsafe { } }'
+  - 'unsafe fn raw() {}'
+---
+id: no-pure-celllock
+valid:
+  - |
+    // Mutex and RefCell in comments are fine
+    fn pure(x: i32) -> i32 { x + 1 }
+invalid:
+  - 'fn bad() { let _ = Mutex::new(0); }'
+  - 'struct S(RefCell<i32>);'
+  - 'static FLAG: AtomicBool = AtomicBool::new(false);'
+---
+id: no-pure-stdsidefx
+valid:
+  - 'use std::collections::BTreeMap;'
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn h() { let _ = std::fs::read("x"); }
+    }
+invalid:
+  - 'fn bad() { let _ = std::time::Instant::now(); }'
+  - 'fn bad() { let _ = std::fs::read("x"); }'
+  - 'use std::fs;'
+  - 'use std::env::var;'

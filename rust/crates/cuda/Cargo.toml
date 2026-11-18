@@ -1,6 +1,6 @@
 [package]
 name = "baux-cuda"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 publish = false
 
@@ -10,14 +10,20 @@ workspace = true
 [features]
 default = ["cuda-host"]
 cuda-host = []
+simt = ["dep:cuda-host", "dep:baux-cuda-device"]
 native-flame = []
 
 [dependencies]
 anstream = "1.0"
 anstyle = "1.0"
 cuda-core.workspace = true
-cuda-host.workspace = true
-baux-cuda-device = { path = "device" }
+cuda-host = { workspace = true, optional = true }
+baux-artifact = { path = "../baux/artifact" }
+baux-semantics = { path = "../baux/semantics", features = ["cuda"] }
+baux_opt = { package = "baux", path = "../baux", default-features = false, features = [
+  "disk-bpann",
+] }
+baux-cuda-device = { path = "device", optional = true }
 charming = { version = "=0.6.0", default-features = false }
 deser-cbor = "=0.9.1"
 deser-json = { version = "=0.9.1", features = ["speedups"] }

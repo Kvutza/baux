@@ -1,6 +1,4 @@
 use std::ffi::{c_char, c_void};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use pyo3::exceptions::{PyBufferError, PyTypeError, PyValueError};
 use pyo3::ffi;
@@ -12,7 +10,6 @@ type PyObject = Py<PyAny>;
 const CUDA: i32 = 2;
 const WEBGPU: i32 = baux::webgpu::WEBGPU_DEVICE;
 const FLOAT: u8 = 2;
-const BF16: u8 = 4;
 const READ_ONLY: u64 = 1;
 const LEGACY: &[u8] = b"dltensor\0";
 const LEGACY_USED: &[u8] = b"used_dltensor\0";
@@ -86,7 +83,6 @@ pub(crate) struct Input {
     legacy: *mut Managed,
     versioned: *mut ManagedV1,
     pub(crate) pointer: u64,
-    pub(crate) len: usize,
     pub(crate) offset: usize,
     pub(crate) shape: Vec<usize>,
 }
@@ -111,14 +107,6 @@ fn open_capsule<'py>(
 }
 
 impl Input {
-    pub(crate) fn new(source: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::read(source, BF16, 16, "BF16", CUDA)
-    }
-
-    pub(crate) fn f32(source: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::read(source, FLOAT, 32, "FP32", CUDA)
-    }
-
     pub(crate) fn posterior(source: &Bound<'_, PyAny>, device: i32) -> PyResult<Self> {
         Self::read(source, FLOAT, 32, "FP32", device)
     }
@@ -191,7 +179,6 @@ impl Input {
             legacy,
             versioned,
             pointer,
-            len,
             offset: if kind_expected == CUDA {
                 0
             } else {
@@ -234,13 +221,10 @@ impl Drop for Input {
     }
 }
 
-type Lease = (Option<Arc<AtomicBool>>, Option<Arc<AtomicUsize>>);
-
 struct LegacyOwner {
     managed: Managed,
     shape: [i64; 2],
     _owner: PyObject,
-    lease: Lease,
 }
 
 struct VersionOwner {
@@ -248,7 +232,6 @@ struct VersionOwner {
     shape: [i64; 2],
     strides: [i64; 2],
     _owner: PyObject,
-    lease: Lease,
 }
 
 #[derive(Clone, Copy)]
@@ -262,41 +245,19 @@ struct ExportShape {
 }
 
 impl ExportShape {
-    fn vector(len: usize) -> PyResult<Self> {
-        let len =
-            i64::try_from(len).map_err(|_| PyValueError::new_err("BF16 length exceeds i64"))?;
-        Ok(Self {
-            values: [len, 1],
-            strides: [1, 1],
-            rank: 1,
-            device: CUDA,
-            bits: 16,
-            code: BF16,
-        })
-    }
-
-    fn matrix(rows: usize, columns: usize) -> PyResult<Self> {
-        let rows =
-            i64::try_from(rows).map_err(|_| PyValueError::new_err("BF16 row count exceeds i64"))?;
+    fn matrix(rows: usize, columns: usize, device: i32, bits: u8, code: u8) -> PyResult<Self> {
+        let rows = i64::try_from(rows)
+            .map_err(|_| PyValueError::new_err("DLPack row count exceeds i64"))?;
         let columns = i64::try_from(columns)
-            .map_err(|_| PyValueError::new_err("BF16 column count exceeds i64"))?;
+            .map_err(|_| PyValueError::new_err("DLPack column count exceeds i64"))?;
         Ok(Self {
             values: [rows, columns],
             strides: [columns, 1],
             rank: 2,
-            device: CUDA,
-            bits: 16,
-            code: BF16,
+            device,
+            bits,
+            code,
         })
-    }
-}
-
-fn release_lease(lease: &Lease) {
-    if let Some(flag) = &lease.0 {
-        flag.store(false, Ordering::Release);
-    }
-    if let Some(count) = &lease.1 {
-        count.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -307,8 +268,8 @@ unsafe extern "C" fn release_legacy(managed: *mut Managed) {
     let context = unsafe { (*managed).context.cast::<LegacyOwner>() };
     if !context.is_null() {
         let owner = unsafe { Box::from_raw(context) };
-        release_lease(&owner.lease);
-        // Py<T> queues decrefs off-GIL; CUDA cleanup must not wait for the GIL.
+        // Py<T> queues decrefs off-GIL; device cleanup must not wait for the
+        // GIL.
         drop(owner);
     }
 }
@@ -320,7 +281,6 @@ unsafe extern "C" fn release_versioned(managed: *mut ManagedV1) {
     let context = unsafe { (*managed).context.cast::<VersionOwner>() };
     if !context.is_null() {
         let owner = unsafe { Box::from_raw(context) };
-        release_lease(&owner.lease);
         drop(owner);
     }
 }
@@ -353,61 +313,6 @@ unsafe extern "C" fn drop_versioned(capsule: *mut ffi::PyObject) {
     }
 }
 
-pub(crate) fn export(
-    py: Python<'_>,
-    owner: PyObject,
-    lease: Arc<AtomicBool>,
-    pointer: u64,
-    len: usize,
-    max_version: Option<(u32, u32)>,
-) -> PyResult<PyObject> {
-    export_with(
-        py,
-        owner,
-        (Some(lease), None),
-        pointer,
-        ExportShape::vector(len)?,
-        max_version,
-    )
-}
-
-pub(crate) fn export_count(
-    py: Python<'_>,
-    owner: PyObject,
-    lease: Arc<AtomicUsize>,
-    pointer: u64,
-    len: usize,
-    max_version: Option<(u32, u32)>,
-) -> PyResult<PyObject> {
-    export_with(
-        py,
-        owner,
-        (None, Some(lease)),
-        pointer,
-        ExportShape::vector(len)?,
-        max_version,
-    )
-}
-
-pub(crate) fn export_batch(
-    py: Python<'_>,
-    owner: PyObject,
-    lease: Arc<AtomicUsize>,
-    pointer: u64,
-    rows: usize,
-    columns: usize,
-    max_version: Option<(u32, u32)>,
-) -> PyResult<PyObject> {
-    export_with(
-        py,
-        owner,
-        (None, Some(lease)),
-        pointer,
-        ExportShape::matrix(rows, columns)?,
-        max_version,
-    )
-}
-
 pub(crate) fn export_array(
     py: Python<'_>,
     owner: PyObject,
@@ -418,17 +323,13 @@ pub(crate) fn export_array(
     bits: u8,
     max_version: Option<(u32, u32)>,
 ) -> PyResult<PyObject> {
-    let mut shape = ExportShape::matrix(rows, columns)?;
-    shape.device = device;
-    shape.bits = bits;
-    shape.code = FLOAT;
-    export_with(py, owner, (None, None), pointer, shape, max_version)
+    let shape = ExportShape::matrix(rows, columns, device, bits, FLOAT)?;
+    export_with(py, owner, pointer, shape, max_version)
 }
 
 fn export_with(
     py: Python<'_>,
     owner: PyObject,
-    lease: Lease,
     pointer: u64,
     shape: ExportShape,
     max_version: Option<(u32, u32)>,
@@ -438,16 +339,15 @@ fn export_with(
             major: 1,
             minor: if major == 1 { minor.min(3) } else { 3 },
         };
-        export_versioned(py, owner, lease, pointer, shape, version)
+        export_versioned(py, owner, pointer, shape, version)
     } else {
-        export_legacy(py, owner, lease, pointer, shape)
+        export_legacy(py, owner, pointer, shape)
     }
 }
 
 fn export_legacy(
     py: Python<'_>,
     owner: PyObject,
-    lease: Lease,
     pointer: u64,
     shape: ExportShape,
 ) -> PyResult<PyObject> {
@@ -465,7 +365,6 @@ fn export_legacy(
         },
         shape: shape.values,
         _owner: owner,
-        lease,
     });
     state.managed.tensor.shape = state.shape.as_mut_ptr();
     state.managed.context = (&mut *state as *mut LegacyOwner).cast();
@@ -479,7 +378,6 @@ fn export_legacy(
 fn export_versioned(
     py: Python<'_>,
     owner: PyObject,
-    lease: Lease,
     pointer: u64,
     shape: ExportShape,
     version: Version,
@@ -501,7 +399,6 @@ fn export_versioned(
         shape: shape.values,
         strides: shape.strides,
         _owner: owner,
-        lease,
     });
     state.managed.tensor.shape = state.shape.as_mut_ptr();
     state.managed.tensor.strides = state.strides.as_mut_ptr();

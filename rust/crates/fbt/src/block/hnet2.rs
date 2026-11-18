@@ -207,6 +207,7 @@ impl BlockDecoder {
             .push(route_sample(self.buffers.fine_grained.route_stats()));
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn repair_target(
         &self,
         score: bool,
@@ -233,7 +234,14 @@ impl BlockDecoder {
 
     pub(in crate::moe) fn clear_pair(&self) {
         self.paired_losses_ready.set(false);
-        self.pair_gen.set(self.pair_gen.get().wrapping_add(1));
+    }
+
+    pub(in crate::moe) fn is_paired(&self) -> bool {
+        self.paired_losses_ready.get()
+    }
+
+    pub(in crate::moe) fn restore_pair(&self) {
+        self.paired_losses_ready.set(true);
     }
 
     /// Preserve the incumbent's aligned per-token losses on device. Candidate
@@ -243,7 +251,7 @@ impl BlockDecoder {
         &self,
         runtime: &Runtime,
         tokens: usize,
-    ) -> Result<PairToken, String> {
+    ) -> Result<(), String> {
         let bytes = u64::try_from(
             tokens
                 .checked_mul(size_of::<f32>())
@@ -253,33 +261,12 @@ impl BlockDecoder {
         if bytes > self.buffers.losses.length() || bytes > self.paired_losses.length() {
             return Err("paired-loss capture exceeds the scorer loss buffers".into());
         }
-        let generation = self.pair_gen.get().wrapping_add(1);
-        self.pair_gen.set(generation);
         let command = runtime.queue.new_command_buffer();
         let blit = command.new_blit_command_encoder();
         blit.copy_from_buffer(&self.buffers.losses, 0, &self.paired_losses, 0, bytes);
         blit.end_encoding();
         complete(command)?;
         self.paired_losses_ready.set(true);
-        Ok(PairToken {
-            owner: self.owner,
-            generation,
-            tokens,
-        })
-    }
-
-    pub(in crate::moe) fn verify_pair(
-        &self,
-        token: PairToken,
-        tokens: usize,
-    ) -> Result<(), String> {
-        if token.owner != self.owner
-            || token.generation != self.pair_gen.get()
-            || token.tokens != tokens
-            || !self.paired_losses_ready.get()
-        {
-            return Err("paired-loss capability token does not match active scorer state".into());
-        }
         Ok(())
     }
 

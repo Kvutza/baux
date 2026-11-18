@@ -4,7 +4,7 @@
 use super::RawAny as Value;
 use super::compiler::{array, call};
 use super::graph::Node;
-use crate::portable::Result;
+use crate::portable::tensor_layout::Result;
 
 pub(super) fn dimensions(text: &str, key: &str) -> Result<Vec<usize>> {
     let Some((_, tail)) = text.split_once(&format!("{key} = [")) else {

@@ -1,22 +1,14 @@
 //! Python bindings for ENN core algorithms using PyO3.
 
-#![allow(
-    clippy::pedantic,
-    clippy::nursery,
-    clippy::cargo,
-    clippy::useless_conversion
-)]
+#![allow(clippy::useless_conversion)]
 
 use pyo3::prelude::*;
 use pyo3::wrap_pymodule;
 
 pub mod adapter;
-#[cfg_attr(
-    not(all(target_os = "linux", target_arch = "x86_64", feature = "cuda")),
-    allow(dead_code)
-)]
 mod dlpack;
 pub mod link_rpath;
+pub mod py_boep;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 pub mod py_cuda;
 pub mod py_device;
@@ -44,8 +36,8 @@ pub mod py_util;
 mod pymodule_wrappers;
 
 pub use pymodule_wrappers::{
-    pymodule_cuda, pymodule_experimental, pymodule_fit, pymodule_hash, pymodule_hypervolume,
-    pymodule_model, pymodule_optimizer, pymodule_util,
+    pymodule_cuda, pymodule_experimental, pymodule_fbt, pymodule_fit, pymodule_hash,
+    pymodule_hypervolume, pymodule_model, pymodule_optimizer, pymodule_util,
 };
 
 /// Main module, packaged by Bazel as `baux.baux_rust`.
@@ -80,6 +72,7 @@ pub(crate) fn baux_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_wrapped(wrap_pymodule!(pymodule_model))?;
     m.add_wrapped(wrap_pymodule!(pymodule_fit))?;
     m.add_wrapped(wrap_pymodule!(pymodule_experimental))?;
+    m.add_wrapped(wrap_pymodule!(pymodule_fbt))?;
     m.add_wrapped(wrap_pymodule!(pymodule_optimizer))?;
     Ok(())
 }

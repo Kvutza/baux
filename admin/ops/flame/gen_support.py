@@ -242,15 +242,19 @@ def render_report(record):
     return (
         '<!doctype html><html lang="en"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">"
+        '<meta http-equiv="Content-Security-Policy" '
+        "content=\"default-src 'none'; style-src 'unsafe-inline'\">"
         "<title>FLAME generation comparison</title><style>"
-        "body{font:15px system-ui;margin:24px auto;padding:0 20px;max-width:1400px;color:#172121;background:#fff}"
-        "h1{font-size:26px}h2{font-size:20px}h3{font-size:16px}section{border-top:1px solid #ccd4d4;padding:20px 0}"
+        "body{font:15px system-ui;margin:24px auto;padding:0 20px;"
+        "max-width:1400px;color:#172121;background:#fff}"
+        "h1{font-size:26px}h2{font-size:20px}h3{font-size:16px}"
+        "section{border-top:1px solid #ccd4d4;padding:20px 0}"
         ".pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}"
         "pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.5}"
         "@media(max-width:700px){.pair{grid-template-columns:1fr}}"
         "</style><body><h1>FLAME generation comparison</h1>"
-        f"<p>{len(record['cases'])}-problem TRAIN sanity check. Public tests are in the prompts. "
+        f"<p>{len(record['cases'])}-problem TRAIN sanity check. "
+        "Public tests are in the prompts. "
         "Candidate zero is greedy; nearby first-token candidates are completed with "
         "the same model and budget. No reference tokens are fed to the model. "
         "The checker selects a passing raw candidate without repair. This is not "

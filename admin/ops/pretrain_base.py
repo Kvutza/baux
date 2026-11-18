@@ -15,8 +15,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-SOURCE_ID = "HuggingFaceCode/stack-v3-train"
-SOURCE_REVISION = "1f61b735bc0a5698345ce2196730f24bfa467f33"
+from ops.pins import pin
+
+_STACK_V3 = pin("stack_v3")
+SOURCE_ID = _STACK_V3["id"]
+SOURCE_REVISION = _STACK_V3["rev"]
 CORPUS_PRESET = "stack_v3_python_pilot_v1"
 CORPUS_800K = "stack_v3_python_800k_v1"
 CORPUS_GEMMA4 = "stack_v3_python_gemma4_v1"
@@ -61,11 +64,6 @@ MODEL_PRESETS = (
     "pisa_looped_mhc4_v1",
     "pisa_diffusion_mhc4_v1",
     "pisa_hnet_mhc4_v1",
-    "fbt_pisa1_legacy_v1",
-    "fbt_pisa1_residual1_v1",
-    "fbt_pisa1_projected_boundary_v1",
-    "fbt_pisa1_hc4_v1",
-    "fbt_pisa1_mhc4_v1",
 )
 MAGIC = b"BAUXPTN1"
 VOCAB = 8192

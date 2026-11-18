@@ -126,9 +126,13 @@ pub fn verify_fresh(root: &Path) -> Result<(), String> {
         );
     }
 
+    let n_mods = manifest_val["lean_module_count"].as_u64().unwrap_or(0);
+    let n_funcs = manifest_val["registry_function_count"]
+        .as_u64()
+        .unwrap_or(0);
     println!(
-        "o|research [site]: OK -- 189 Lean modules, 835 Registry functions, 4366 Charon LLBC \
-         bodies, 108 constructions verified up to date"
+        "o|research [site]: OK -- {n_mods} Lean modules, {n_funcs} upstream functions verified up \
+         to date"
     );
     Ok(())
 }
@@ -195,16 +199,16 @@ fn shared_root(root: &Path) -> PathBuf {
         } else {
             root.join(".jj").join(p)
         };
-        if let Some(main_root) = resolved.parent().and_then(|d| d.parent()) {
-            if main_root.exists() {
-                return main_root.to_path_buf();
-            }
+        if let Some(main_root) = resolved.parent().and_then(|d| d.parent())
+            && main_root.exists()
+        {
+            return main_root.to_path_buf();
         }
     }
-    if let Some(candidate) = root.parent().map(|p| p.join("baux")) {
-        if candidate.exists() {
-            return candidate;
-        }
+    if let Some(candidate) = root.parent().map(|p| p.join("baux"))
+        && candidate.exists()
+    {
+        return candidate;
     }
     root.to_path_buf()
 }

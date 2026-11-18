@@ -1,220 +1,107 @@
-"""PyTree-native parameter specifications, non-Cartesian manifold embeddings, and codomain maps.
+"""PyTree parameter specifications, manifold embeddings, and codomain maps.
 
-References: Stein (1956); James & Stein (1961); Efron & Morris (1973); Higham (1986) (`Stiefel`);
-Aitken (1935); Vovk et al. (2005); Lei et al. (2018) (`Affine`); Johnson & Lindenstrauss (1984);
-Achlioptas (2003); Bhattacharyya (1943); Čencov (1982) (`Categorical`, `Periodic`, `Simplex`, `Log`).
+References: Stein (1956); James & Stein (1961); Efron & Morris (1973);
+Higham (1986) (`Stiefel`); Aitken (1935); Vovk et al. (2005); Lei et al.
+(2018) (`Affine`); Johnson & Lindenstrauss (1984); Achlioptas (2003);
+Bhattacharyya (1943); Čencov (1982) (`Categorical`, `Periodic`, `Simplex`,
+`Log`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, is_dataclass
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from ._embeddings import (
     Affine,
+    Categorical,
+    EmbedLeaf,
     Log,
     Periodic,
     Simplex,
     Stiefel,
-    _catseed,
     _iscontainer,
     _isnamedtuple,
-    _logwidth,
     _readonly,
     _rebuild,
     _spacekey,
     _walkleaves,
     argmax_dot,
+    categorical,
     code_hash,
     flat_mlp,
     mlp_forward,
 )
+from ._types import PathKey
 
-
-@dataclass(frozen=True)
-class Categorical:
-    """Isometric one-hot or Rademacher JL specification (Johnson & Lindenstrauss, 1984; Achlioptas, 2003)."""
-
-    categories: tuple[Any, ...]
-    encoding: str = "auto"
-    seed: Any = None
-    separation: float = 10.0
-    dim_cap: int = 48
-    key: Any = None
-
-    def __post_init__(self) -> None:
-        if not self.categories or self.encoding not in ("auto", "onehot", "rademacher"):
-            raise ValueError("invalid categories or encoding")
-        if not (
-            1 <= self.dim_cap <= 64
-            and np.isfinite(self.separation)
-            and self.separation > 0.0
-        ):
-            raise ValueError("invalid dim_cap or separation")
-        cats = tuple(self.categories)
-        object.__setattr__(self, "categories", cats)
-        object.__setattr__(self, "seed", _catseed(cats, self.seed, self.key))
-
-    @property
-    def card(self) -> int:
-        """Number of discrete categories."""
-        return len(self.categories)
-
-    @property
-    def kind(self) -> str:
-        """Resolved encoding scheme (`'onehot'` or `'rademacher'`)."""
-        cap = _logwidth(max(len(self.categories), 2), self.dim_cap)
-        return (
-            ("onehot" if len(self.categories) <= cap else "rademacher")
-            if self.encoding == "auto"
-            else self.encoding
-        )
-
-    @property
-    def width(self) -> int:
-        """Embedding dimension in continuous optimization space."""
-        return (
-            len(self.categories)
-            if self.kind == "onehot"
-            else _logwidth(len(self.categories), self.dim_cap)
-        )
-
-    @property
-    def bounds(self) -> tuple[float, float]:
-        """Per-coordinate lower and upper bounds for the embedded representation."""
-        s = float(self.separation) / float(np.sqrt(self.width))
-        return (0.0, 1.0) if self.kind == "onehot" else (-s, s)
-
-    def codebook(self, variable_idx: int = 0) -> np.ndarray:
-        """Return the `(card, width)` isometric embedding codebook matrix."""
-        if self.kind == "onehot":
-            return np.eye(len(self.categories), dtype=float)
-        w, s = self.width, float(self.separation) / float(np.sqrt(self.width))
-        bits = [
-            [
-                s if ((code_hash(i, variable_idx, self.seed) >> j) & 1) else -s
-                for j in range(w)
-            ]
-            for i in range(len(self.categories))
-        ]
-        return np.array(bits, dtype=float)
-
-    def encode(self, value: Any, variable_idx: int = 0) -> np.ndarray:
-        """Encode a category value into its `width`-dimensional codeword vector."""
-        m = [
-            i
-            for i, c in enumerate(self.categories)
-            if type(c) is type(value) and c == value
-        ]
-        if not m and not isinstance(value, bool):
-            m = [
-                i
-                for i, c in enumerate(self.categories)
-                if not isinstance(c, bool) and c == value
-            ]
-        idx = (
-            m[0]
-            if m
-            else (
-                int(value)
-                if isinstance(value, (int, np.integer)) and not isinstance(value, bool)
-                else -1
-            )
-        )
-        if not (0 <= idx < len(self.categories)):
-            raise ValueError(f"unknown category {value!r}")
-        return self.codebook(variable_idx)[idx].copy()
-
-    def snap(
-        self, vec: Any, variable_idx: int = 0, weights: np.ndarray | None = None
-    ) -> Any:
-        """Decode a continuous vector to the nearest category by inner product."""
-        return argmax_dot(
-            np.asarray(vec, dtype=float),
-            self.codebook(variable_idx),
-            self.categories,
-            weights=weights,
-        )
-
+if TYPE_CHECKING:
+    from .baux_rust import Key as RustKey
 
 _LEAFTYPES = (Categorical, Periodic, Simplex, Log)
-
-
-def categorical(
-    categories: Sequence[Any],
-    *,
-    encoding: str = "auto",
-    key: Any = None,
-    seed: Any = None,
-    separation: float = 10.0,
-    dim_cap: int = 48,
-) -> Categorical:
-    """Construct an isometric `Categorical` leaf specification."""
-    return Categorical(
-        tuple(categories),
-        encoding=encoding,
-        seed=seed,
-        separation=separation,
-        dim_cap=dim_cap,
-        key=key,
-    )
 
 
 @dataclass(frozen=True)
 class LeafSpec:
     """Metadata and natural bounds for a single leaf in a parameter PyTree."""
 
-    path: tuple[Any, ...]
+    path: tuple[PathKey, ...]
     shape: tuple[int, ...]
     offset: int
     size: int
     low: np.ndarray
     high: np.ndarray
     categorical: Categorical | None = None
-    embed: Any = None
+    embed: EmbedLeaf | Categorical | None = None
 
 
 @dataclass(frozen=True, init=False)
 class PyTreeSpec:
-    """Immutable structural specification, manifold embeddings, and bounds for a parameter PyTree."""
+    """Immutable spec, manifold embeddings, and bounds for a parameter PyTree."""
 
     dim: int
     bounds: np.ndarray
     leaves: tuple[LeafSpec, ...]
-    template: Any = None
+    template: object = None
 
     def __init__(
         self,
-        dim: Any,
-        bounds: Any = None,
-        leaves: Any = None,
-        template: Any = None,
+        dim: object,
+        bounds: object = None,
+        leaves: Sequence[LeafSpec] | None = None,
+        template: object = None,
         *,
-        low: Any = -1.0,
-        high: Any = 1.0,
+        low: object = -1.0,
+        high: object = 1.0,
     ) -> None:
         if leaves is None:
             built = pytree_bounds(dim, low=low if bounds is None else bounds, high=high)
-            dim, bounds, leaves, template = (
+            dim_i, b_val, leaf_seq, template = (
                 built.dim,
                 built.bounds,
                 built.leaves,
                 built.template,
             )
-        arr = _readonly(bounds)
-        if arr.shape != (int(dim), 2):
-            raise ValueError(f"bounds must have shape ({dim}, 2), got {arr.shape}")
-        object.__setattr__(self, "dim", int(dim))
+        else:
+            if not isinstance(dim, (int, np.integer)) or isinstance(dim, bool):
+                raise TypeError(f"dim must be int when leaves are given, got {dim!r}")
+            if bounds is None:
+                raise ValueError("bounds must be provided when leaves are given")
+            dim_i, b_val, leaf_seq = int(dim), bounds, tuple(leaves)
+        arr = _readonly(cast("ArrayLike", b_val))
+        if arr.shape != (dim_i, 2):
+            raise ValueError(f"bounds must have shape ({dim_i}, 2), got {arr.shape}")
+        object.__setattr__(self, "dim", dim_i)
         object.__setattr__(self, "bounds", arr)
-        object.__setattr__(self, "leaves", tuple(leaves))
+        object.__setattr__(self, "leaves", tuple(leaf_seq))
         object.__setattr__(self, "template", template)
 
     @property
     def tied_dims(self) -> tuple[tuple[int, ...], ...]:
-        """Column-index groups for multi-column manifold embedding leaves (`Categorical`, `Periodic`, `Simplex`)."""
+        """Column-index groups for multi-column manifold leaves."""
         return tuple(
             tuple(range(s.offset, s.offset + s.size))
             for s in self.leaves
@@ -222,28 +109,28 @@ class PyTreeSpec:
         )
 
     @property
-    def key(self) -> Any:
+    def key(self) -> RustKey:
         """Deterministic BLAKE3 key derived from the space structure and bounds."""
         return _spacekey(self.bounds, self.leaves)
 
-    def ravel(self, tree: Any) -> np.ndarray:
+    def ravel(self, tree: object) -> np.ndarray:
         """Flatten `tree` into a 1D vector or 2D batch matrix according to this spec."""
         return ravel(tree, self)
 
-    def unflatten(self, flat: Any, weights: np.ndarray | None = None) -> Any:
+    def unflatten(self, flat: ArrayLike, weights: np.ndarray | None = None) -> object:
         """Reconstruct a single parameter PyTree from a 1D flat vector."""
         return unflatten(flat, self, weights=weights)
 
     def unflatten_batch(
-        self, flat_batch: Any, weights: np.ndarray | None = None
-    ) -> tuple[Any, ...]:
+        self, flat_batch: ArrayLike, weights: np.ndarray | None = None
+    ) -> tuple[object, ...]:
         """Reconstruct a tuple of parameter PyTrees from a 2D batch matrix."""
         return unflatten_batch(flat_batch, self, weights=weights)
 
     def unflatten_stacked(
-        self, flat_batch: Any, weights: np.ndarray | None = None
-    ) -> Any:
-        """Reconstruct a single PyTree with batch-stacked leaves from a 2D batch matrix."""
+        self, flat_batch: ArrayLike, weights: np.ndarray | None = None
+    ) -> object:
+        """Reconstruct a PyTree with batch-stacked leaves from a 2D batch matrix."""
         return unflatten_stacked(flat_batch, self, weights=weights)
 
     flatten = ravel
@@ -252,21 +139,29 @@ class PyTreeSpec:
 Space = PyTreeSpec
 
 
-def _boundleaf(bound: Any, path: tuple[Any, ...], shape: tuple[int, ...]) -> np.ndarray:
-    cur = bound
+def _stepbound(cur: object, key: PathKey) -> object:
+    if isinstance(cur, Mapping):
+        return cur[key]
+    if isinstance(cur, (tuple, list)) and not _isnamedtuple(cur):
+        if not isinstance(key, int):
+            raise KeyError(key)
+        return cur[key]
+    return getattr(cur, str(key))
+
+
+def _boundleaf(
+    bound: object, path: tuple[PathKey, ...], shape: tuple[int, ...]
+) -> np.ndarray:
+    cur: object = bound
     for key in path:
         if not _iscontainer(cur, _LEAFTYPES):
             break
-        cur = (
-            cur[key]
-            if isinstance(cur, (Mapping, tuple, list)) and not _isnamedtuple(cur)
-            else getattr(cur, key)
-        )
+        cur = _stepbound(cur, key)
     return _readonly(np.broadcast_to(np.asarray(cur, dtype=float), shape))
 
 
 def _makespec(
-    path: tuple[Any, ...], leaf: Any, offset: int, low: Any, high: Any
+    path: tuple[PathKey, ...], leaf: object, offset: int, low: object, high: object
 ) -> LeafSpec:
     if isinstance(leaf, _LEAFTYPES):
         w, (lo_v, hi_v) = leaf.width, leaf.bounds
@@ -295,8 +190,8 @@ def _makespec(
     )
 
 
-def pytree_bounds(tree: Any, low: Any = -1.0, high: Any = 1.0) -> PyTreeSpec:
-    """Construct a `PyTreeSpec` (`Space`) from a template PyTree of arrays, shapes, or manifold embeddings."""
+def pytree_bounds(tree: object, low: object = -1.0, high: object = 1.0) -> PyTreeSpec:
+    """Build a `PyTreeSpec` from a template of arrays, shapes, or manifolds."""
     if isinstance(tree, PyTreeSpec):
         return tree
     entries = _walkleaves(tree, _LEAFTYPES)
@@ -317,17 +212,19 @@ def pytree_bounds(tree: Any, low: Any = -1.0, high: Any = 1.0) -> PyTreeSpec:
 def mlp_spec(
     layers: Sequence[tuple[int, int]], *, low: float = -1.0, high: float = 1.0
 ) -> PyTreeSpec:
-    """Build a `PyTreeSpec` for an MLP with `(out_dim, in_dim)` weight & `(out_dim,)` bias layers."""
+    """Build a `PyTreeSpec` for an MLP with `(out, in)` weight and `(out,)` bias."""
     if not layers:
         raise ValueError("layers must be non-empty")
     return pytree_bounds(
-        tuple({"weight": (int(o), int(i)), "bias": (int(o),)} for o, i in layers),
+        [{"weight": (int(o), int(i)), "bias": (int(o),)} for o, i in layers],
         low=low,
         high=high,
     )
 
 
-def _decodeleaf(arr: Any, leaf: LeafSpec, weights: np.ndarray | None = None) -> Any:
+def _decodeleaf(
+    arr: np.ndarray, leaf: LeafSpec, weights: np.ndarray | None = None
+) -> object:
     sub = arr[leaf.offset : leaf.offset + leaf.size]
     if leaf.categorical is not None:
         w_sub = None
@@ -339,20 +236,22 @@ def _decodeleaf(arr: Any, leaf: LeafSpec, weights: np.ndarray | None = None) -> 
                 else w_arr
             )
         return leaf.categorical.snap(sub, weights=w_sub)
-    return leaf.embed.decode(sub) if leaf.embed is not None else sub.reshape(leaf.shape)
+    if isinstance(leaf.embed, (Periodic, Simplex, Log)):
+        return leaf.embed.decode(sub)
+    return sub.reshape(leaf.shape)
 
 
-def unflatten(flat: Any, spec: PyTreeSpec, weights: np.ndarray | None = None) -> Any:
-    """Reconstruct a single parameter PyTree from a 1D flat vector of length `spec.dim`."""
+def unflatten(
+    flat: ArrayLike, spec: PyTreeSpec, weights: np.ndarray | None = None
+) -> object:
+    """Reconstruct a parameter PyTree from a 1D flat vector of length `spec.dim`."""
     arr = (
         flat
-        if hasattr(flat, "ndim") and getattr(flat, "ndim", 0) > 0
+        if isinstance(flat, np.ndarray) and flat.ndim > 0
         else np.atleast_1d(np.asarray(flat, dtype=float))
     )
-    if getattr(arr, "ndim", 0) != 1 or int(arr.shape[0]) != spec.dim:
-        raise ValueError(
-            f"flat vector must have shape ({spec.dim},), got {getattr(arr, 'shape', None)}"
-        )
+    if arr.ndim != 1 or int(arr.shape[0]) != spec.dim:
+        raise ValueError(f"flat vector must have shape ({spec.dim},), got {arr.shape}")
     return _rebuild(
         spec.template,
         {leaf.path: _decodeleaf(arr, leaf, weights) for leaf in spec.leaves},
@@ -361,56 +260,60 @@ def unflatten(flat: Any, spec: PyTreeSpec, weights: np.ndarray | None = None) ->
 
 
 def unflatten_stacked(
-    flat_batch: Any, spec: PyTreeSpec, weights: np.ndarray | None = None
-) -> Any:
-    """Reconstruct a single PyTree whose leaves have leading batch axis `(n, *leaf_shape)`."""
+    flat_batch: ArrayLike, spec: PyTreeSpec, weights: np.ndarray | None = None
+) -> object:
+    """Reconstruct a PyTree whose leaves have leading batch axis `(n, *shape)`."""
     arr = (
         flat_batch
-        if hasattr(flat_batch, "ndim")
+        if isinstance(flat_batch, np.ndarray)
         else np.asarray(flat_batch, dtype=float)
     )
-    if getattr(arr, "ndim", 0) != 2 or int(arr.shape[1]) != spec.dim:
-        raise ValueError(
-            f"flat_batch must have shape (n, {spec.dim}), got {getattr(arr, 'shape', None)}"
-        )
+    if arr.ndim != 2 or int(arr.shape[1]) != spec.dim:
+        raise ValueError(f"flat_batch must have shape (n, {spec.dim}), got {arr.shape}")
     n = int(arr.shape[0])
-    values = {}
+    values: dict[tuple[PathKey, ...], object] = {}
     for leaf in spec.leaves:
         sub = arr[:, leaf.offset : leaf.offset + leaf.size]
         if leaf.categorical is not None:
             values[leaf.path] = tuple(
                 _decodeleaf(arr[i], leaf, weights) for i in range(n)
             )
+        elif isinstance(leaf.embed, (Periodic, Simplex, Log)):
+            values[leaf.path] = leaf.embed.decode(sub)
         else:
-            values[leaf.path] = (
-                leaf.embed.decode(sub)
-                if leaf.embed is not None
-                else sub.reshape((n, *leaf.shape))
-            )
+            values[leaf.path] = sub.reshape((n, *leaf.shape))
     return _rebuild(spec.template, values, _LEAFTYPES)
 
 
 def unflatten_batch(
-    flat_batch: Any, spec: PyTreeSpec, weights: np.ndarray | None = None
-) -> tuple[Any, ...]:
-    """Reconstruct a tuple of `n` parameter PyTrees from a 2D `(n, spec.dim)` batch matrix."""
+    flat_batch: ArrayLike, spec: PyTreeSpec, weights: np.ndarray | None = None
+) -> tuple[object, ...]:
+    """Reconstruct a tuple of `n` PyTrees from a 2D `(n, spec.dim)` batch matrix."""
     arr = np.asarray(flat_batch, dtype=float)
     if arr.ndim != 2 or arr.shape[1] != spec.dim:
         raise ValueError(f"flat_batch must have shape (n, {spec.dim}), got {arr.shape}")
     return tuple(unflatten(arr[i], spec, weights=weights) for i in range(arr.shape[0]))
 
 
-def _encodeleaf(val: Any, leaf: LeafSpec) -> np.ndarray:
+def _encodecat(val: object, leaf: LeafSpec) -> np.ndarray:
+    cat = leaf.categorical
+    assert cat is not None
+    if isinstance(val, np.ndarray) and val.ndim == 1:
+        seq: Sequence[object] = val.tolist()
+    elif isinstance(val, (tuple, list)) and val not in cat.categories:
+        seq = val
+    else:
+        return cat.encode(val)
+    if len(seq) == 0:
+        return np.empty((0, leaf.size), dtype=float)
+    return np.vstack([cat.encode(item) for item in seq])
+
+
+def _encodeleaf(val: object, leaf: LeafSpec) -> np.ndarray:
     if leaf.categorical is not None:
-        if (
-            isinstance(val, np.ndarray)
-            and val.ndim == 1
-            and val.dtype.kind not in ("i", "u")
-        ):
-            return np.vstack([leaf.categorical.encode(item) for item in val])
-        return leaf.categorical.encode(val)
-    if leaf.embed is not None:
-        return leaf.embed.encode(val)
+        return _encodecat(val, leaf)
+    if isinstance(leaf.embed, (Periodic, Simplex, Log)):
+        return leaf.embed.encode(cast("ArrayLike", val))
     arr = np.asarray(val, dtype=float)
     if arr.shape == leaf.shape:
         return arr.ravel()
@@ -421,42 +324,102 @@ def _encodeleaf(val: Any, leaf: LeafSpec) -> np.ndarray:
     )
 
 
-def _ravelone(tree: Any, spec: PyTreeSpec | None) -> np.ndarray:
-    entries = dict(_walkleaves(tree, _LEAFTYPES))
+def _lookupstep(cur: object, key: PathKey) -> tuple[bool, object]:
+    if isinstance(cur, Mapping):
+        return (True, cur[key]) if key in cur else (False, None)
+    if isinstance(cur, (list, tuple)):
+        return (
+            (True, cur[key])
+            if isinstance(key, int) and 0 <= key < len(cur)
+            else (False, None)
+        )
+    if is_dataclass(cur) and isinstance(key, str) and hasattr(cur, key):
+        return True, getattr(cur, key)
+    return False, None
+
+
+def _lookuppath(tree: object, path: tuple[PathKey, ...]) -> tuple[bool, object]:
+    cur: object = tree
+    for key in path:
+        ok, cur = _lookupstep(cur, key)
+        if not ok:
+            return False, None
+    return True, cur
+
+
+def _ravelone(tree: object, spec: PyTreeSpec | None) -> np.ndarray:
     if spec is None:
+        entries = dict(_walkleaves(tree, _LEAFTYPES))
         parts = [np.asarray(v, dtype=float).ravel() for v in entries.values()]
         return np.concatenate(parts) if parts else np.empty((0,), dtype=float)
+    parts = []
     for leaf in spec.leaves:
-        if leaf.path not in entries:
+        ok, val = _lookuppath(tree, leaf.path)
+        if not ok:
             raise KeyError(f"missing PyTree leaf at path {leaf.path}")
-    return np.concatenate(
-        [_encodeleaf(entries[leaf.path], leaf) for leaf in spec.leaves]
-    )
+        parts.append(_encodeleaf(val, leaf))
+    return np.concatenate(parts)
 
 
-def ravel(tree: Any, spec: PyTreeSpec | None = None) -> np.ndarray:
-    """Flatten a single PyTree into `(dim,)` or a stacked/sequence batch into `(n, dim)`."""
-    if isinstance(tree, np.ndarray) and (
-        spec is None
-        or (spec.leaves[0].categorical is None and spec.leaves[0].embed is None)
+def _ravelroot(tree: np.ndarray, spec: PyTreeSpec) -> np.ndarray:
+    leaf = spec.leaves[0]
+    if leaf.categorical is not None or leaf.embed is not None:
+        return _encodeleaf(tree, leaf)
+    arr = np.asarray(tree, dtype=float)
+    if arr.shape == leaf.shape:
+        return arr.ravel()
+    if arr.ndim == len(leaf.shape) + 1 and arr.shape[1:] == leaf.shape:
+        return arr.reshape(arr.shape[0], leaf.size)
+    if (arr.ndim == 1 and arr.shape[0] == spec.dim) or (
+        arr.ndim == 2 and arr.shape[1] == spec.dim
     ):
-        return np.asarray(tree, dtype=float)
-    if spec is not None:
-        entries = dict(_walkleaves(tree, _LEAFTYPES))
-        first_leaf = spec.leaves[0]
-        if first_leaf.path in entries:
-            enc0 = _encodeleaf(entries[first_leaf.path], first_leaf)
-            if enc0.ndim == 1:
-                return _ravelone(tree, spec)
-            n = enc0.shape[0]
-            return np.hstack(
-                [
-                    _encodeleaf(entries[leaf.path], leaf).reshape(n, leaf.size)
-                    for leaf in spec.leaves
-                ]
+        return arr
+    return _encodeleaf(tree, leaf)
+
+
+def _ravelstack(tree: object, spec: PyTreeSpec, n: int) -> np.ndarray:
+    cols = []
+    for leaf in spec.leaves:
+        ok, val = _lookuppath(tree, leaf.path)
+        if not ok:
+            raise KeyError(f"missing PyTree leaf at path {leaf.path}")
+        cols.append(_encodeleaf(val, leaf).reshape(n, leaf.size))
+    return np.hstack(cols)
+
+
+def ravel(tree: object, spec: PyTreeSpec | None = None) -> np.ndarray:
+    """Flatten a PyTree into `(dim,)` or a stacked/sequence batch into `(n, dim)`."""
+    if spec is None:
+        return (
+            np.asarray(tree, dtype=float)
+            if isinstance(tree, np.ndarray)
+            else _ravelone(tree, None)
+        )
+    if (
+        isinstance(tree, np.ndarray)
+        and len(spec.leaves) == 1
+        and spec.leaves[0].path == ()
+    ):
+        return _ravelroot(tree, spec)
+    first = spec.leaves[0]
+    ok, val = _lookuppath(tree, first.path)
+    if ok:
+        if isinstance(tree, (list, tuple)) and first.path == () and len(tree) == 0:
+            out = np.empty((0, spec.dim), dtype=float)
+        else:
+            enc = _encodeleaf(val, first)
+            out = (
+                _ravelone(tree, spec)
+                if enc.ndim == 1
+                else _ravelstack(tree, spec, enc.shape[0])
             )
-        if isinstance(tree, (list, tuple)):
-            return np.vstack([_ravelone(item, spec) for item in tree])
+        return out
+    if isinstance(tree, (list, tuple)):
+        return (
+            np.vstack([_ravelone(item, spec) for item in tree])
+            if tree
+            else np.empty((0, spec.dim), dtype=float)
+        )
     return _ravelone(tree, spec)
 
 

@@ -1,76 +1,67 @@
-use cuda_device::{DisjointSlice, SharedArray, thread};
+use cuda_device::{DisjointSlice, SharedArray, thread, warp};
 
+use super::fbt_math::sigmoid;
 use super::fbt_route;
 use super::fbt_types::{
-    FBT_THREADS, PISA_GROUP_HEADS, PISA_HEAD_GROUPS, PISA_HEAD_SCORES, PISA_QUERIES, PISA_SCORES,
-    PISA_SELECTED, PISA_VALUES, PISA_WIDTH, PisaShape, ROUTE_THREADS, RouteShape,
+    FBT_THREADS, PISA_GROUP_HEADS, PISA_HEAD_SCORES, PISA_QUERIES, PISA_SCORES, PISA_SELECTED,
+    PISA_VALUES, PISA_WIDTH, PisaShape, RouteShape,
 };
 
+/// Zero-SMEM, zero-barrier warp-level Top-4 router (8 rows per 256-thread CTA,
+/// exact tie-breaking `score > best || (score == best && id < best_id)`).
 #[inline(always)]
 pub(crate) fn run_routetopk(
     scores_input: &[f32],
-    experts_output: DisjointSlice<u32>,
-    weights_output: DisjointSlice<f32>,
-    margin_output: DisjointSlice<f32>,
+    mut experts_output: DisjointSlice<u32>,
+    mut weights_output: DisjointSlice<f32>,
+    mut margin_output: DisjointSlice<f32>,
     shape: RouteShape,
 ) {
-    static mut SCORES: SharedArray<f32, 256> = SharedArray::UNINIT;
-    static mut IDS: SharedArray<u32, 256> = SharedArray::UNINIT;
-    static mut BEST_SCORES: SharedArray<f32, 4> = SharedArray::UNINIT;
-    static mut BEST_IDS: SharedArray<u32, 4> = SharedArray::UNINIT;
-    let row = thread::blockIdx_x();
     let tid = thread::threadIdx_x();
+    let (warp_id, lane) = (tid >> 5, tid & 31);
+    let row = thread::blockIdx_x() * 8 + warp_id;
     if row >= shape.rows {
         return;
     }
-    let scores = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SCORES) };
-    let ids = unsafe { SharedArray::as_raw_mut_ptr(&raw mut IDS) };
-    let best_scores = unsafe { SharedArray::as_raw_mut_ptr(&raw mut BEST_SCORES) };
-    let best_ids = unsafe { SharedArray::as_raw_mut_ptr(&raw mut BEST_IDS) };
-    let (score, id) = unsafe { fbt_route::find_initial(scores_input, row, tid, shape) };
-    unsafe {
-        scores.add(tid as usize).write(score);
-        ids.add(tid as usize).write(id);
-    }
-    thread::sync_threads();
-    let mut position = 0;
-    while position < 4 {
-        let mut stride = ROUTE_THREADS / 2;
-        while stride > 0 {
-            unsafe { fbt_route::reduce_pair(scores, ids, tid, stride) };
-            thread::sync_threads();
-            stride /= 2;
+    let base = (row * shape.experts) as usize;
+    let mut vals = [f32::NEG_INFINITY; 4];
+    for s in 0..4usize {
+        let e = lane + (s as u32) * 32;
+        if e < shape.experts {
+            vals[s] = unsafe { *scores_input.get_unchecked(base + e as usize) };
         }
-        let selected = unsafe { ids.read() };
-        if tid == 0 {
-            unsafe {
-                best_scores.add(position as usize).write(scores.read());
-                best_ids.add(position as usize).write(selected);
+    }
+    let (mut best_s, mut best_id) = ([0.0_f32; 4], [0_u32; 4]);
+    for pos in 0..4usize {
+        let (mut bs, mut bi) = (vals[0], lane);
+        for k in 1..4usize {
+            if vals[k] > bs {
+                (bs, bi) = (vals[k], lane + (k as u32) * 32);
             }
         }
-        thread::sync_threads();
-        let (next_score, next_id) = unsafe {
-            fbt_route::find_next(scores_input, best_ids, row, tid, selected, position, shape)
-        };
-        unsafe {
-            scores.add(tid as usize).write(next_score);
-            ids.add(tid as usize).write(next_id);
+        let mut mask = 16u32;
+        while mask > 0 {
+            let (os, oi) = (warp::shuffle_xor_f32(bs, mask), warp::shuffle_xor(bi, mask));
+            if os > bs || (os == bs && oi < bi) {
+                (bs, bi) = (os, oi);
+            }
+            mask >>= 1;
         }
-        thread::sync_threads();
-        position += 1;
+        (best_s[pos], best_id[pos]) = (bs, bi);
+        if (bi & 31) == lane && ((bi >> 5) as usize) < 4 {
+            vals[(bi >> 5) as usize] = f32::NEG_INFINITY;
+        }
     }
-    if tid == 0 {
-        unsafe {
-            fbt_route::write_routes(
-                experts_output,
-                weights_output,
-                margin_output,
-                best_scores,
-                best_ids,
-                row,
-                shape,
-            )
-        };
+    if lane == 0 {
+        let denom = (sigmoid(best_s[0]) + sigmoid(best_s[1]) + sigmoid(best_s[2])).max(1.0e-20);
+        for r in 0..shape.top_k {
+            let dst = (row * shape.top_k + r) as usize;
+            unsafe {
+                *experts_output.get_unchecked_mut(dst) = best_id[r as usize];
+                *weights_output.get_unchecked_mut(dst) = sigmoid(best_s[r as usize]) / denom;
+            }
+        }
+        unsafe { *margin_output.get_unchecked_mut(row as usize) = best_s[2] - best_s[3] };
     }
 }
 
@@ -160,32 +151,21 @@ pub(crate) fn run_multihead(
     static mut VALUES: SharedArray<f32, PISA_VALUES> = SharedArray::UNINIT;
     static mut BLOCKS: SharedArray<u32, PISA_SELECTED> = SharedArray::UNINIT;
     static mut TOTALS: SharedArray<f32, PISA_GROUP_HEADS> = SharedArray::UNINIT;
-    let group_index = thread::blockIdx_x() % PISA_HEAD_GROUPS;
-    let row = thread::blockIdx_x() / PISA_HEAD_GROUPS;
-    let head_base = group_index * PISA_GROUP_HEADS as u32;
+    let row = thread::blockIdx_x();
     let tid = thread::threadIdx_x();
     if row >= shape.rows {
         return;
     }
-    let lane = tid % 32;
-    let warp_index = tid / 32;
+    let lane = tid & 31;
+    let warp_index = tid >> 5;
     let scores = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SCORES) };
     let queries = unsafe { SharedArray::as_raw_mut_ptr(&raw mut QUERIES) };
     let values = unsafe { SharedArray::as_raw_mut_ptr(&raw mut VALUES) };
     let selected_blocks = unsafe { SharedArray::as_raw_mut_ptr(&raw mut BLOCKS) };
     let totals = unsafe { SharedArray::as_raw_mut_ptr(&raw mut TOTALS) };
     unsafe {
-        fbt_route::multihead_init(
-            qkv,
-            blocks,
-            queries,
-            selected_blocks,
-            row,
-            head_base,
-            tid,
-            shape,
-        )
-    };
+        fbt_route::multihead_init(qkv, blocks, queries, selected_blocks, row, tid, shape);
+    }
     thread::sync_threads();
     let selected_tokens = shape.selected << 6;
     let (sequence, position) = unsafe { fbt_route::attention_pos(row, shape) };
@@ -207,9 +187,7 @@ pub(crate) fn run_multihead(
         local += 8;
     }
     thread::sync_threads();
-    if warp_index < PISA_GROUP_HEADS as u32 {
-        unsafe { fbt_route::multihead_norm(scores, totals, warp_index, lane, selected_tokens) };
-    }
+    unsafe { fbt_route::multihead_norm(scores, totals, warp_index, lane, selected_tokens) };
     thread::sync_threads();
     let dim = tid & 63;
     let group = tid >> 6;
@@ -231,7 +209,5 @@ pub(crate) fn run_multihead(
         )
     };
     thread::sync_threads();
-    unsafe {
-        fbt_route::multihead_write(values, totals, output, row, head_base, tid, groups, shape)
-    };
+    unsafe { fbt_route::multihead_write(values, totals, output, row, tid) };
 }

@@ -1,0 +1,69 @@
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
+load("//admin:targets.bzl", "RUST_EDITION", "SEMANTICS_CRATES", "SEMANTICS_TEST_CRATES")
+
+cuda_simt = read_config("baux", "cuda_simt", "0") == "1"
+
+_SRCS = ["lib.rs"] + glob([
+    "src/**/*.cuh",
+    "src/**/*.metal",
+    "src/**/*.rs",
+])
+
+_DEPS = ["//rust:" + crate for crate in SEMANTICS_CRATES]
+_TEST_DEPS = ["//rust:" + crate for crate in SEMANTICS_TEST_CRATES]
+
+filegroup(
+    name = "source",
+    srcs = _SRCS + ["Cargo.toml"],
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "compute",
+    srcs = ["src/compute.rs"],
+    crate = "baux_compute",
+    crate_root = "src/compute.rs",
+    edition = RUST_EDITION,
+    visibility = ["PUBLIC"],
+    deps = [],
+)
+
+app_rust_test(
+    name = "compute-test",
+    srcs = ["src/compute.rs"],
+    crate = "baux_compute",
+    crate_root = "src/compute.rs",
+    edition = RUST_EDITION,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "semantics",
+    srcs = _SRCS,
+    crate = "baux_semantics",
+    crate_root = "lib.rs",
+    edition = RUST_EDITION,
+    features = select({
+        "//:linux-x86_64": ["cuda"] if cuda_simt else [],
+        "DEFAULT": [],
+    }),
+    rustc_flags = select({
+        "//:linux-x86_64": ["-Zalways-encode-mir"] if cuda_simt else [],
+        "DEFAULT": [],
+    }),
+    visibility = ["PUBLIC"],
+    deps = _DEPS + select({
+        "//:linux-x86_64": ["//rust:cuda-core"] if cuda_simt else [],
+        "DEFAULT": [],
+    }),
+)
+
+app_rust_test(
+    name = "semantics-unit",
+    srcs = _SRCS,
+    crate = "baux_semantics",
+    crate_root = "lib.rs",
+    edition = RUST_EDITION,
+    visibility = ["PUBLIC"],
+    deps = _TEST_DEPS,
+)

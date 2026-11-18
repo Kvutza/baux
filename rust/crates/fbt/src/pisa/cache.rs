@@ -45,18 +45,6 @@ impl Pisa {
         )
     }
 
-    pub(crate) fn cached_attention(
-        &self,
-        encoder: &ComputeCommandEncoderRef,
-        qkv: &BufferRef,
-        kv: &BufferRef,
-        tree: &BufferRef,
-        start: u32,
-        rows: u32,
-    ) -> Result<(), String> {
-        self.cached_csa(encoder, qkv, kv, tree, start, rows, false)
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn cached_csa(
         &self,

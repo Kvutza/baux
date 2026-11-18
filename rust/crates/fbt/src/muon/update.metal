@@ -3,122 +3,139 @@ using namespace metal;
 
 struct Shape { uint rows, cols, batch; };
 struct Step { float rate, momentum, decay, epsilon, beta2, bias1, bias2, scale; };
-struct Polynomial { float a, b, c; };
 
-kernel void muon_init(device const half* weights [[buffer(0)]],
-    device float* master [[buffer(1)]], device float* momentum [[buffer(2)]],
-    constant uint& count [[buffer(3)]], uint i [[thread_position_in_grid]]) {
-    if (i >= count) return;
-    master[i] = float(weights[i]);
-    momentum[i] = 0.0f;
-}
-
-// Consume the gradient, replacing it with the Nesterov lookahead. One partial
-// norm per 8192 elements; normalization never reads a scalar back to the host.
-kernel void muon_momentum(device float* gradient [[buffer(0)]],
-    device float* momentum [[buffer(1)]], device float* partials [[buffer(2)]],
-    constant Shape& p [[buffer(3)]], constant Step& s [[buffer(4)]],
-    uint group [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
-    uint lane [[thread_index_in_simdgroup]], uint simd [[simdgroup_index_in_threadgroup]]) {
-    const uint size = p.rows * p.cols;
-    const uint chunks = (size + 8191) / 8192;
-    const uint matrix = group / chunks;
-    const uint first = (group % chunks) * 8192;
-    threadgroup float sums[8];
-    float sum = 0.0f;
-    for (uint j = first + tid; j < min(first + 8192, size); j += 256) {
-        const uint i = matrix * size + j;
-        const float g = gradient[i];
-        const float m = s.momentum * momentum[i] + (1.0f - s.momentum) * g;
-        momentum[i] = m;
-        const float v = (1.0f - s.momentum) * g + s.momentum * m;
-        gradient[i] = v;
-        sum = fma(v, v, sum);
-    }
-    sum = simd_sum(sum);
-    if (lane == 0) sums[simd] = sum;
+// Bank-conflict-free 16x16 tiled transpose + normalize when rows > cols.
+kernel void muon_norm_tall(
+    device const float* gradient [[buffer(0)]],
+    device const float* norm [[buffer(1)]],
+    device half* x [[buffer(2)]],
+    constant Shape& p [[buffer(3)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint3 lid [[thread_position_in_threadgroup]]) {
+    threadgroup float tile[16][17];
+    const uint batch = tgid.z;
+    const ulong mat_base = ulong(batch) * ulong(p.rows) * ulong(p.cols);
+    const float scale = norm[batch];
+    const uint row = tgid.y * 16 + lid.y;
+    const uint col = tgid.x * 16 + lid.x;
+    tile[lid.y][lid.x] =
+        (row < p.rows && col < p.cols) ? gradient[mat_base + ulong(row) * p.cols + col] * scale : 0.0f;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (simd == 0) {
-        sum = simd_sum(lane < 8 ? sums[lane] : 0.0f);
-        if (lane == 0) partials[group] = sum;
+    const uint out_row = tgid.x * 16 + lid.y;
+    const uint out_col = tgid.y * 16 + lid.x;
+    if (out_row < p.cols && out_col < p.rows) {
+        x[mat_base + ulong(out_row) * p.rows + out_col] = half(tile[lid.x][lid.y]);
     }
 }
 
-kernel void muon_norm(device const float* partials [[buffer(0)]],
-    device float* norm [[buffer(1)]], constant Shape& p [[buffer(2)]],
-    constant Step& s [[buffer(3)]], uint group [[threadgroup_position_in_grid]],
-    uint tid [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
-    uint simd [[simdgroup_index_in_threadgroup]]) {
-    const uint chunks = (p.rows * p.cols + 8191) / 8192;
-    threadgroup float sums[8];
-    float sum = 0.0f;
-    for (uint i = tid; i < chunks; i += 256) sum += partials[group * chunks + i];
-    sum = simd_sum(sum);
-    if (lane == 0) sums[simd] = sum;
+// Bank-conflict-free 16x16 tiled transpose + weight update when rows > cols.
+kernel void muon_upd_tall(
+    device const half* direction [[buffer(0)]],
+    device float* master [[buffer(1)]],
+    device half* weights [[buffer(2)]],
+    constant Shape& p [[buffer(3)]],
+    constant Step& s [[buffer(4)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint3 lid [[thread_position_in_threadgroup]]) {
+    threadgroup half tile[16][17];
+    const uint batch = tgid.z;
+    const ulong mat_base = ulong(batch) * ulong(p.rows) * ulong(p.cols);
+    const uint dir_row = tgid.x * 16 + lid.y;
+    const uint dir_col = tgid.y * 16 + lid.x;
+    tile[lid.y][lid.x] =
+        (dir_row < p.cols && dir_col < p.rows)
+            ? direction[mat_base + ulong(dir_row) * p.rows + dir_col]
+            : half(0.0f);
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    if (simd == 0) {
-        sum = simd_sum(lane < 8 ? sums[lane] : 0.0f);
-        if (lane == 0) norm[group] = 1.0f / max(1.01f * sqrt(sum), s.epsilon);
+    const uint row = tgid.y * 16 + lid.y;
+    const uint col = tgid.x * 16 + lid.x;
+    if (row < p.rows && col < p.cols) {
+        const float decay = fma(-s.rate, s.decay, 1.0f);
+        const float step_scale = -s.rate * s.scale;
+        const ulong idx = mat_base + ulong(row) * p.cols + col;
+        const float val = fma(step_scale, float(tile[lid.x][lid.y]), decay * master[idx]);
+        master[idx] = val;
+        weights[idx] = half(val);
     }
 }
 
-kernel void muon_normalize(device const float* gradient [[buffer(0)]],
-    device const float* norm [[buffer(1)]], device half* x [[buffer(2)]],
-    constant Shape& p [[buffer(3)]], uint i [[thread_position_in_grid]]) {
-    const uint size = p.rows * p.cols;
-    if (i >= size * p.batch) return;
-    const uint j = i % size;
-    const uint source = p.rows > p.cols ? (j % p.rows) * p.cols + j / p.rows : j;
-    x[i] = half(gradient[(i / size) * size + source] * norm[i / size]);
+// MeqMuon column RMS on wide Polar output X (coalesced across columns).
+kernel void meq_col_rms(
+    device const half* x [[buffer(0)]],
+    device float* col_rms [[buffer(1)]],
+    constant Shape& p [[buffer(2)]],
+    uint2 tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]]) {
+    const uint col = tgid.x * 256 + tid;
+    if (col >= p.cols) return;
+    const uint batch = tgid.y;
+    const ulong mat_base = ulong(batch) * ulong(p.rows) * ulong(p.cols);
+    float acc = 0.0f;
+    for (uint r = 0; r < p.rows; ++r) {
+        const float v = float(x[mat_base + ulong(r) * p.cols + col]);
+        acc = fma(v, v, acc);
+    }
+    col_rms[ulong(batch) * p.cols + col] = sqrt(acc / float(p.rows));
 }
 
-kernel void muon_gram(device const float* product [[buffer(0)]],
-    device half* gram [[buffer(1)]], constant uint& count [[buffer(2)]],
-    uint i [[thread_position_in_grid]]) {
-    if (i < count) gram[i] = half(product[i]);
+// Bank-conflict-free 16x17 tiled transpose + equilibrated weight update when
+// rows > cols. Wide coordinates are (wide_row = col, wide_col = row).
+kernel void muon_vs_upd_tall(
+    device const half* direction [[buffer(0)]],
+    device const float* row_inv [[buffer(1)]],
+    device const float* col_inv [[buffer(2)]],
+    device const uint* axis_flags [[buffer(3)]],
+    device float* master [[buffer(4)]],
+    device half* weights [[buffer(5)]],
+    constant Shape& p [[buffer(6)]],
+    constant Step& s [[buffer(7)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint3 lid [[thread_position_in_threadgroup]]) {
+    threadgroup half tile[16][17];
+    const uint batch = tgid.z;
+    const ulong mat_base = ulong(batch) * ulong(p.rows) * ulong(p.cols);
+    const uint dir_row = tgid.x * 16 + lid.y;
+    const uint dir_col = tgid.y * 16 + lid.x;
+    tile[lid.y][lid.x] =
+        (dir_row < p.cols && dir_col < p.rows)
+            ? direction[mat_base + ulong(dir_row) * p.rows + dir_col]
+            : half(0.0f);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const uint row = tgid.y * 16 + lid.y;
+    const uint col = tgid.x * 16 + lid.x;
+    if (row < p.rows && col < p.cols) {
+        const float inv = (axis_flags[batch] != 0u)
+            ? row_inv[ulong(batch) * p.cols + col]
+            : col_inv[ulong(batch) * p.rows + row];
+        const float decay = fma(-s.rate, s.decay, 1.0f);
+        const float step_scale = -s.rate * s.scale;
+        const ulong idx = mat_base + ulong(row) * p.cols + col;
+        const float val = fma(step_scale, float(tile[lid.x][lid.y]) * inv, decay * master[idx]);
+        master[idx] = val;
+        weights[idx] = half(val);
+    }
 }
 
-kernel void muon_polynomial(device const half* gram [[buffer(0)]],
-    device const float* square [[buffer(1)]], device half* polynomial [[buffer(2)]],
-    constant uint& count [[buffer(3)]], constant Polynomial& c [[buffer(4)]],
-    uint i [[thread_position_in_grid]]) {
-    if (i < count) polynomial[i] = half(c.b * float(gram[i]) + c.c * square[i]);
-}
-
-kernel void muon_axpy(device const half* x [[buffer(0)]],
-    device const float* product [[buffer(1)]], device half* next [[buffer(2)]],
-    constant uint& count [[buffer(3)]], constant Polynomial& c [[buffer(4)]],
-    uint i [[thread_position_in_grid]]) {
-    if (i < count) next[i] = half(c.a * float(x[i]) + product[i]);
-}
-
-kernel void muon_update(device const half* direction [[buffer(0)]],
-    device float* master [[buffer(1)]], device half* weights [[buffer(2)]],
-    constant Shape& p [[buffer(3)]], constant Step& s [[buffer(4)]],
-    uint i [[thread_position_in_grid]]) {
-    const uint size = p.rows * p.cols;
-    if (i >= size * p.batch) return;
-    const uint j = i % size;
-    const uint source = p.rows > p.cols ? (j % p.cols) * p.rows + j / p.cols : j;
-    const float value = (1.0f - s.rate * s.decay) * master[i]
-        - s.rate * s.scale * float(direction[(i / size) * size + source]);
-    master[i] = value;
-    weights[i] = half(value);
-}
-
-kernel void adam_update(device const float* gradient [[buffer(0)]],
-    device float* first [[buffer(1)]], device float* second [[buffer(2)]],
-    device float* master [[buffer(3)]], device half* weights [[buffer(4)]],
-    constant uint& count [[buffer(5)]], constant Step& s [[buffer(6)]],
-    uint i [[thread_position_in_grid]]) {
-    if (i >= count) return;
-    const float g = gradient[i];
-    const float m = s.momentum * first[i] + (1.0f - s.momentum) * g;
-    const float v = s.beta2 * second[i] + (1.0f - s.beta2) * g * g;
-    first[i] = m;
-    second[i] = v;
-    const float update = (m / s.bias1) / (sqrt(v / s.bias2) + s.epsilon);
-    const float value = (1.0f - s.rate * s.decay) * master[i] - s.rate * update;
-    master[i] = value;
-    weights[i] = half(value);
+// MeqMuon two-sided normalization for non-hidden 2D matrices stored in
+// [rows, cols] ([WIDTH, VOCAB] for readout): column RMS first, then row RMS.
+kernel void meq_aux_col_rms(
+    device const float* gradient [[buffer(0)]],
+    device float* momentum [[buffer(1)]],
+    device float* col_inv [[buffer(2)]],
+    constant Shape& p [[buffer(3)]],
+    constant Step& s [[buffer(4)]],
+    uint tgid [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]]) {
+    const uint col = tgid * 256 + tid;
+    if (col >= p.cols) return;
+    const float beta = s.momentum;
+    float acc = 0.0f;
+    for (uint r = 0; r < p.rows; ++r) {
+        const ulong idx = ulong(r) * p.cols + col;
+        const float b = fma(beta, momentum[idx], gradient[idx]);
+        momentum[idx] = b;
+        acc = fma(b, b, acc);
+    }
+    const float rms = sqrt(acc / float(p.rows));
+    col_inv[col] = (rms > 1.0e-7f) ? (1.0f / rms) : 0.0f;
 }

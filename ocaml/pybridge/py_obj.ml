@@ -1,5 +1,4 @@
 module Iarray = Stdlib_stable.Iarray
-module U = Stdlib_upstream_compatible.Float_u
 
 type t
 
@@ -18,7 +17,6 @@ let with_release (acquire @ local) (body @ local) =
 
 external to_string : t @ local -> string = "baux_py_to_string"
 external to_int : t @ local -> int = "baux_py_to_int"
-external to_float : t @ local -> float = "baux_py_to_float"
 external to_f64_array : t @ local -> float array = "baux_py_to_f64_array"
 external refcount : t @ local -> int = "baux_py_refcount"
 
@@ -43,6 +41,19 @@ module Dict = struct
     = "baux_py_dict_set_string"
 end
 
+external gil_release : unit -> nativeint = "baux_py_gil_release"
+external gil_acquire : nativeint -> unit = "baux_py_gil_acquire"
+
+let without_gil (body @ local) =
+  let state = gil_release () in
+  match body () with
+  | result ->
+      gil_acquire state;
+      result
+  | exception exn ->
+      gil_acquire state;
+      raise exn
+
 module F64_buffer = struct
   type raw_handle : immediate
   type view = { handle : raw_handle; rows : int; cols : int }
@@ -56,13 +67,13 @@ module F64_buffer = struct
     = "baux_py_matrix_get_byte" "baux_py_matrix_get"
   [@@noalloc]
 
-  let rows v = v.rows
-  let cols v = v.cols
-  let[@inline always] get v r c = get_cell v.handle r c
+  let rows (v @ local) = v.rows
+  let cols (v @ local) = v.cols
+  let[@inline always] get (v @ local) r c = get_cell v.handle r c
 
   let with_matrix (obj @ local) (f @ local) =
     let handle, rows, cols = acquire_matrix obj in
-    let view = { handle; rows; cols } in
+    let local_ view = { handle; rows; cols } in
     match f view with
     | res ->
         release_matrix handle;

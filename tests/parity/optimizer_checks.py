@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import baux
 import numpy as np
-from baux.turbo.config.encode import supports
+from baux.config.encode import supports
 
 # Ensure BayesOptimizer matches the (next_opt, ...) signature expected by functional.py
 try:

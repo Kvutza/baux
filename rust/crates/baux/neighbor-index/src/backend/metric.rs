@@ -6,7 +6,7 @@ impl BpannBackend {
         self.with_metric(scale, true)
     }
 
-    pub fn with_metric(mut self, scale: &Array1<f64>, rebuild: bool) -> Result<Self, BpannError> {
+    pub fn with_metric(self, scale: &Array1<f64>, rebuild: bool) -> Result<Self, BpannError> {
         if scale.len() != self.num_dim || scale.iter().any(|v| !v.is_finite() || *v <= 0.0) {
             return Err(BpannError::InvalidParameter(
                 "metric scales must be positive, finite and dimension-matched".into(),
@@ -47,9 +47,12 @@ pub(super) fn metric_matches(dir: &std::path::Path, scaled: bool, scale: &Array1
     match fs::read(dir.join("metric.bin")) {
         Ok(bytes) => {
             bytes.len() == scale.len() * 8
-                && bytes.chunks_exact(8).enumerate().all(|(i, b)| {
-                    f64::from_le_bytes(b.try_into().unwrap()) == if scaled { scale[i] } else { 1.0 }
-                })
+                && bytes
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .enumerate()
+                    .all(|(i, b)| f64::from_le_bytes(*b) == if scaled { scale[i] } else { 1.0 })
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             !scaled || scale.iter().all(|&v| v == 1.0)

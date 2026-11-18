@@ -191,7 +191,7 @@ fn hnet2_oracle() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let d = WIDTH as usize;
@@ -314,7 +314,7 @@ fn hnet2_causality() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let flat = model.flatten(&runtime)?;
@@ -362,7 +362,7 @@ fn hnet2_interior() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let d = WIDTH as usize;
@@ -449,7 +449,7 @@ fn hnet2_bo() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let d = WIDTH as usize;
@@ -522,27 +522,23 @@ fn bo_step(
         scorer.score_batch(runtime, decoder, model.row(&flat)?, batch)?
     };
     let run = crate::config::parse_tune(
-        "version = 4\nexperiment = \"pretrain\"\nmodel = \"pisa-hnet-mhc4-v1\"\n\
+        "version = 4\nexperiment = \"pretrain\"\nmodel = \"hnet\"\n\
          recipe = \"fineweb-bytes-100m-v1\"\nobjective = \"cross-entropy\"\n\
          window-tokens = 1048576\nrounds = 4\nround-target-ms = 680\n\
          [optimizer]\nalgorithm = \"single-state-bo\"\n\
          distribution = \"gaussian\"\n\
          [optimizer.surrogate]\nneighbors = 8\nepistemic-scale = 0.1\n\
          aleatoric-scale = 0.05\ny-scale = 0.005\n\
-         [optimizer.trust-region]\nshape = \"tensor-family-static\"\n\
+         [optimizer.trust-region]\n\
          initial = 0.004\nmin = 0.001\nmax = 0.008\n",
     )?;
     let layout = Mhc4Layout::from_weights(&model, 0);
-    let (mut search, _) = model.search_shaped(
-        run.proposal_distribution(),
-        run.length(),
-        crate::config::TrustRegionShape::TensorFamilyStatic,
-    )?;
+    let (mut search, _) = model.search(run.proposal_distribution(), run.length())?;
     drop(model);
     let policy = run.resident_enn(run.acquisition_seed())?;
     search = search.configure_enn(policy)?;
     search = search.observe_objectives(init_score.observation)?;
-    let mut surrogate = baux::semantics::optimizer::Surrogate::with_spec(
+    let surrogate = baux::semantics::optimizer::Surrogate::with_spec(
         -init_score.quality.mean_nll,
         0.0,
         run.acquisition_seed(),
@@ -559,7 +555,7 @@ fn bo_step(
     )?;
     let (search, (cand_buf, proposal)) = search.materialize_selection(101, &sel)?;
     let cand_score = scorer.score_batch(runtime, decoder, layout.view(&cand_buf), batch)?;
-    let slot = surrogate.append(&geom[0], -cand_score.quality.mean_nll, 0.0, true)?;
+    let (_surrogate, slot) = surrogate.append(&geom[0], -cand_score.quality.mean_nll, 0.0, true)?;
     let search = search.commit_host(&proposal, slot, cand_score.observation, true, 0.004)?;
     let (search, accepted) = search.sync()?;
     assert_eq!(accepted, vec![true]);
@@ -570,7 +566,7 @@ fn bo_step(
 }
 
 #[test]
-#[ignore]
+#[ignore = "1M-context Metal HNetMhc4 benchmark"]
 fn hnet2_1m() -> Result<(), String> {
     autoreleasepool(|| {
         let runtime = Runtime::shared()?;
@@ -579,7 +575,7 @@ fn hnet2_1m() -> Result<(), String> {
         let model = CandidateWeights::initialized(
             &runtime,
             17,
-            crate::config::ModelInitialization::PisaMhc4,
+            crate::config::ModelInitialization::Mhc4,
             arch,
         )?;
         let decoder = decode::Decoder::with_visits(&runtime, CONTEXT, false, 1)?;
@@ -601,22 +597,18 @@ fn bench_1m(
     batch: &crate::pretrain_data::CausalBatch,
 ) -> Result<(), String> {
     let run = crate::config::parse_tune(
-        "version = 4\nexperiment = \"pretrain\"\nmodel = \"pisa-hnet-mhc4-v1\"\n\
+        "version = 4\nexperiment = \"pretrain\"\nmodel = \"hnet\"\n\
          recipe = \"fineweb-bytes-100m-v1\"\nobjective = \"cross-entropy\"\n\
          window-tokens = 1048576\nrounds = 5\nround-target-ms = 680\n\
          [optimizer]\nalgorithm = \"single-state-bo\"\n\
          distribution = \"gaussian\"\n\
          [optimizer.surrogate]\nneighbors = 8\nepistemic-scale = 0.1\n\
          aleatoric-scale = 0.05\ny-scale = 0.005\n\
-         [optimizer.trust-region]\nshape = \"tensor-family-static\"\n\
+         [optimizer.trust-region]\n\
          initial = 0.004\nmin = 0.001\nmax = 0.008\n",
     )?;
     let layout = Mhc4Layout::from_weights(&model, 0);
-    let (mut search, _) = model.search_shaped(
-        run.proposal_distribution(),
-        run.length(),
-        crate::config::TrustRegionShape::TensorFamilyStatic,
-    )?;
+    let (mut search, _) = model.search(run.proposal_distribution(), run.length())?;
     drop(model);
     let policy = run.resident_enn(run.acquisition_seed())?;
     search = search.configure_enn(policy)?;
@@ -644,7 +636,9 @@ fn bench_1m(
         let ask_ms = ask_t0.elapsed().as_secs_f64() * 1000.0;
         let cand = scorer.score_batch(runtime, decoder, layout.view(&cand_buf), batch)?;
         let tell_t0 = Instant::now();
-        let slot = surrogate.append(&geom[0], -cand.quality.mean_nll, 0.0, step == 0)?;
+        let (next_surrogate, slot) =
+            surrogate.append(&geom[0], -cand.quality.mean_nll, 0.0, step == 0)?;
+        surrogate = next_surrogate;
         search = search.commit_host(&proposal, slot, cand.observation, step == 0, 0.004)?;
         let (next_search, accepted) = search.sync()?;
         search = next_search;

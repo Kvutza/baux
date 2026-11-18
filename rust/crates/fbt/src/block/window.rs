@@ -161,8 +161,9 @@ pub(super) fn refresh_draft(
     tile_end: usize,
     prompt: usize,
 ) {
-    for position in cursor..tile_end.saturating_sub(1) {
-        tokens[position] = input[prompt + position];
+    let end = tile_end.saturating_sub(1);
+    if cursor < end {
+        tokens[cursor..end].copy_from_slice(&input[prompt + cursor..prompt + end]);
     }
 }
 

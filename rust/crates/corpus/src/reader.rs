@@ -12,6 +12,7 @@ use sha2::Digest;
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub(crate) type Counts = BTreeMap<String, BTreeMap<String, usize>>;
 pub(crate) const BUCKETS: [&str; 4] = ["implementation", "tests", "documentation", "configuration"];
+pub(crate) const MINFILE: usize = 64;
 pub(crate) const SPLITS: [&str; 3] = ["train", "validation", "test"];
 
 #[derive(Deserialize)]
@@ -73,7 +74,11 @@ fn one() -> u64 {
 pub(crate) fn split_with(repository: &str, holdout: u64) -> usize {
     let mut hash = sha2::Sha256::new();
     hash.update(repository);
-    let partition = u64::from_le_bytes(hash.finalize()[..8].try_into().unwrap()) % 20;
+    let partition = u64::from_le_bytes(
+        hash.finalize()[..8]
+            .try_into()
+            .expect("hash digest is at least 8 bytes by construction"),
+    ) % 20;
     if partition >= 20 - holdout {
         2
     } else if partition >= 20 - 2 * holdout {
@@ -103,6 +108,7 @@ pub(crate) fn classify(
     language: &str,
     languages: &[String],
     excluded_names: &[String],
+    strict: bool,
 ) -> Option<&'static str> {
     let path = format!("/{}", path.to_lowercase().trim_start_matches('/'));
     let name = path.rsplit('/').next().unwrap_or("");
@@ -110,11 +116,29 @@ pub(crate) fn classify(
         return None;
     }
     if languages.iter().any(|allowed| allowed == language) {
-        return Some(if test_file(&path, name) {
-            "tests"
+        let is_test = if strict {
+            path.contains("/test/")
+                || path.contains("/tests/")
+                || name.starts_with("test_")
+                || name.ends_with("_test.py")
         } else {
-            "implementation"
-        });
+            test_file(&path, name)
+        };
+        return Some(if is_test { "tests" } else { "implementation" });
+    }
+    if strict {
+        if matches!(language, "Markdown" | "reStructuredText")
+            || ["readme", "contributing", "architecture"]
+                .iter()
+                .any(|s| name.starts_with(s))
+        {
+            return Some("documentation");
+        }
+        return matches!(
+            language,
+            "Dockerfile" | "INI" | "JSON" | "Makefile" | "Shell" | "TOML" | "YAML"
+        )
+        .then_some("configuration");
     }
     if matches!(
         language,
@@ -214,6 +238,7 @@ fn eligible_files(
     holdout: u64,
     allowed_languages: &[String],
     excluded_names: &[String],
+    strict: bool,
 ) -> Result<BooleanArray> {
     let repos: &StringArray = column(batch, "repo_path")?;
     let lists: &ListArray = column(batch, "files")?;
@@ -229,14 +254,6 @@ fn eligible_files(
             let range = offsets[row] as usize..offsets[row + 1] as usize;
             Some(
                 lists.is_valid(row)
-                    && has_primary(
-                        range.clone(),
-                        files,
-                        file_languages,
-                        licenses,
-                        vendors,
-                        allowed_languages,
-                    )
                     && has_requested(
                         range,
                         files,
@@ -247,6 +264,7 @@ fn eligible_files(
                         needed,
                         allowed_languages,
                         excluded_names,
+                        strict,
                     ),
             )
         })
@@ -267,26 +285,6 @@ fn admissible(
         && licenses.value(index) == "permissive"
 }
 
-fn has_primary(
-    range: std::ops::Range<usize>,
-    files: &StructArray,
-    languages: &StringArray,
-    licenses: &StringArray,
-    vendors: &BooleanArray,
-    allowed: &[String],
-) -> bool {
-    for index in range {
-        if admissible(index, files, languages, licenses, vendors)
-            && allowed
-                .iter()
-                .any(|language| language == languages.value(index))
-        {
-            return true;
-        }
-    }
-    false
-}
-
 #[allow(clippy::too_many_arguments)]
 fn has_requested(
     range: std::ops::Range<usize>,
@@ -298,6 +296,7 @@ fn has_requested(
     needed: u16,
     allowed: &[String],
     excluded_names: &[String],
+    strict: bool,
 ) -> bool {
     for index in range {
         if admissible(index, files, languages, licenses, vendors)
@@ -308,6 +307,7 @@ fn has_requested(
                 needed,
                 allowed,
                 excluded_names,
+                strict,
             )
         {
             return true;
@@ -322,11 +322,15 @@ fn requested_bucket(
     needed: u16,
     languages: &[String],
     excluded_names: &[String],
+    strict: bool,
 ) -> bool {
-    let Some(bucket) = classify(path, language, languages, excluded_names) else {
+    let Some(bucket) = classify(path, language, languages, excluded_names, strict) else {
         return false;
     };
-    let bit = BUCKETS.iter().position(|name| *name == bucket).unwrap();
+    let bit = BUCKETS
+        .iter()
+        .position(|name| *name == bucket)
+        .expect("classify returns a BUCKETS name");
     needed & (1 << bit) != 0
 }
 
@@ -364,6 +368,14 @@ impl Selection {
         }
     }
 
+    pub(crate) fn seed(&self, job: &Job) -> Self {
+        let mut seeded = Self::new(job);
+        seeded.characters = self.characters.clone();
+        seeded.total_characters = self.total_characters.clone();
+        seeded.seen = self.seen.clone();
+        seeded
+    }
+
     pub(crate) fn active(&self, job: &Job) -> u16 {
         let mut mask = 0;
         if !job.target_characters.is_empty() {
@@ -391,6 +403,9 @@ impl Selection {
 
     fn merge(&mut self, shard: Selection, job: &Job) {
         for split in SPLITS {
+            if !shard.documents.contains_key(split) || !self.documents.contains_key(split) {
+                continue;
+            }
             for bucket in BUCKETS {
                 for document in shard.documents[split][bucket].iter() {
                     let characters = document.text.chars().count();
@@ -404,15 +419,18 @@ impl Selection {
                     }
                     self.characters
                         .get_mut(split)
-                        .unwrap()
+                        .expect("split initialized in Selection::new")
                         .entry(bucket.into())
                         .and_modify(|count| *count += characters);
-                    *self.total_characters.get_mut(split).unwrap() += characters;
+                    *self
+                        .total_characters
+                        .get_mut(split)
+                        .expect("split initialized in Selection::new") += characters;
                     self.documents
                         .get_mut(split)
-                        .unwrap()
+                        .expect("bucket initialized for split")
                         .get_mut(bucket)
-                        .unwrap()
+                        .expect("bucket initialized for split")
                         .push(Document {
                             repository: document.repository.clone(),
                             commit: document.commit.clone(),
@@ -447,17 +465,6 @@ impl Selection {
             }
             let mut used = 0;
             let offsets = lists.value_offsets();
-            let range = offsets[row] as usize..offsets[row + 1] as usize;
-            if !has_primary(
-                range.clone(),
-                files,
-                languages,
-                licenses,
-                vendors,
-                &job.languages,
-            ) {
-                continue;
-            }
             for index in offsets[row] as usize..offsets[row + 1] as usize {
                 if used >= job.max_repository {
                     break;
@@ -474,6 +481,7 @@ impl Selection {
                     languages.value(index),
                     &job.languages,
                     &job.excluded_names,
+                    job.target_characters.is_empty(),
                 ) else {
                     continue;
                 };
@@ -488,7 +496,7 @@ impl Selection {
                 let text = texts.value(index);
                 // Match Python len(str), not UTF-8 byte length.
                 let count = text.chars().count();
-                if !(1..=job.max_file).contains(&count)
+                if !(MINFILE..=job.max_file).contains(&count)
                     || count > job.max_repository - used
                     || text.contains('\0')
                 {
@@ -497,9 +505,9 @@ impl Selection {
                 self.seen.insert(ids.value(index).into());
                 self.documents
                     .get_mut(split)
-                    .unwrap()
+                    .expect("split initialized in Selection::new")
                     .get_mut(bucket)
-                    .unwrap()
+                    .expect("bucket initialized for split")
                     .push(Document {
                         repository: repository.into(),
                         commit: commit.into(),
@@ -511,10 +519,13 @@ impl Selection {
                 *self
                     .characters
                     .get_mut(split)
-                    .unwrap()
+                    .expect("bucket initialized for split")
                     .get_mut(bucket)
-                    .unwrap() += count;
-                *self.total_characters.get_mut(split).unwrap() += count;
+                    .expect("split initialized in Selection::new") += count;
+                *self
+                    .total_characters
+                    .get_mut(split)
+                    .expect("split initialized in Selection::new") += count;
                 used += count;
             }
             if self.active(job) == 0 {
@@ -581,31 +592,41 @@ pub(super) async fn collect(job: Job) -> Result<Selection> {
     .layer(layers::TimeoutLayer::new().with_timeout(std::time::Duration::from_secs(60)))
     .layer(layers::RetryLayer::new().with_max_times(3));
     let mut selected = Selection::new(&job);
-    let global = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(selected.active(&job)));
     let started = std::time::Instant::now();
-    let reads = futures::stream::iter(job.paths.iter().enumerate())
-        .map(|(index, path)| {
-            let operator = &operator;
-            let job = &job;
-            let global = global.clone();
-            async move {
-                eprintln!(
-                    "read | shard {}/{} | {}",
-                    index + 1,
-                    job.paths.len(),
-                    path.rsplit('/').next().unwrap_or(path)
-                );
-                read_shard(operator, path, job, global).await
+    loop {
+        let before = selected.seen.len();
+        let seed = selected.seed(&job);
+        let global = std::sync::Arc::new(std::sync::atomic::AtomicU16::new(selected.active(&job)));
+        {
+            let reads = futures::stream::iter(job.paths.iter().enumerate())
+                .map(|(index, path)| {
+                    let operator = &operator;
+                    let job = &job;
+                    let seed = &seed;
+                    let global = global.clone();
+                    async move {
+                        eprintln!(
+                            "read | shard {}/{} | {}",
+                            index + 1,
+                            job.paths.len(),
+                            path.rsplit('/').next().unwrap_or(path)
+                        );
+                        read_shard(operator, path, job, global, seed).await
+                    }
+                })
+                .buffered(8);
+            futures::pin_mut!(reads);
+            while let Some(shard) = reads.next().await {
+                selected.merge(shard?, &job);
+                selected.report(&job, started);
+                let mask = selected.active(&job);
+                global.store(mask, std::sync::atomic::Ordering::Relaxed);
+                if mask == 0 {
+                    break;
+                }
             }
-        })
-        .buffered(8);
-    futures::pin_mut!(reads);
-    while let Some(shard) = reads.next().await {
-        selected.merge(shard?, &job);
-        selected.report(&job, started);
-        let mask = selected.active(&job);
-        global.store(mask, std::sync::atomic::Ordering::Relaxed);
-        if mask == 0 {
+        }
+        if selected.active(&job) == 0 || selected.seen.len() == before {
             break;
         }
     }
@@ -621,9 +642,10 @@ async fn read_shard(
     path: &str,
     job: &Job,
     global: std::sync::Arc<std::sync::atomic::AtomicU16>,
+    base: &Selection,
 ) -> Result<Selection> {
     use std::sync::atomic::Ordering;
-    let mut selected = Selection::new(job);
+    let mut selected = base.seed(job);
     let init = selected.active(job) & global.load(Ordering::Relaxed);
     if init == 0 {
         return Ok(selected);
@@ -666,6 +688,7 @@ async fn read_shard(
     let holdout = job.holdout_partitions;
     let languages = job.languages.clone();
     let excluded_names = job.excluded_names.clone();
+    let strict = job.target_characters.is_empty();
     let files = ArrowPredicateFn::new(file_mask, move |batch| {
         Ok(eligible_files(
             &batch,
@@ -673,6 +696,7 @@ async fn read_shard(
             holdout,
             &languages,
             &excluded_names,
+            strict,
         )
         .map_err(|e| parquet::errors::ParquetError::General(e.to_string()))?)
     });

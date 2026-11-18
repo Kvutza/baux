@@ -42,25 +42,61 @@ mod tests {
     fn classification() {
         let languages = vec!["Rust".into(), "Go".into()];
         assert_eq!(
-            classify("tests/model.rs", "Rust", &languages, &[]),
+            classify("tests/model.rs", "Rust", &languages, &[], true),
             Some("tests")
         );
         assert_eq!(
-            classify("/src/model.rs", "Rust", &languages, &[]),
+            classify("/src/model.rs", "Rust", &languages, &[], true),
             Some("implementation")
         );
         assert_eq!(
-            classify("Readme.custom", "Other", &languages, &[]),
+            classify("Readme.custom", "Other", &languages, &[], true),
             Some("documentation")
         );
         assert_eq!(
-            classify("Cargo.toml", "TOML", &languages, &[]),
+            classify("Cargo.toml", "TOML", &languages, &[], true),
             Some("configuration")
         );
-        assert_eq!(classify("main.py", "Python", &languages, &[]), None);
+        assert_eq!(classify("main.py", "Python", &languages, &[], true), None);
         assert_eq!(
-            classify("Cargo.lock", "Rust", &languages, &["cargo.lock".into()]),
+            classify(
+                "Cargo.lock",
+                "Rust",
+                &languages,
+                &["cargo.lock".into()],
+                true
+            ),
             None
+        );
+        // Strict (pretrain-reference) policy rejects generalized-only buckets.
+        assert_eq!(
+            classify("notes.asciidoc", "AsciiDoc", &languages, &[], true),
+            None
+        );
+        assert_eq!(
+            classify("CMakeLists.txt", "CMake", &languages, &[], true),
+            None
+        );
+        assert_eq!(
+            classify("benches/model.py", "Python", &["Python".into()], &[], true),
+            Some("implementation")
+        );
+        // Generalized (stack) policy keeps the broader buckets.
+        assert_eq!(
+            classify("notes.asciidoc", "AsciiDoc", &languages, &[], false),
+            Some("documentation")
+        );
+        assert_eq!(
+            classify("CMakeLists.txt", "CMake", &languages, &[], false),
+            Some("configuration")
+        );
+        assert_eq!(
+            classify("benches/model.py", "Python", &["Python".into()], &[], false),
+            Some("tests")
+        );
+        assert_eq!(
+            classify("benches/model.rs", "Rust", &languages, &[], false),
+            Some("tests")
         );
     }
 

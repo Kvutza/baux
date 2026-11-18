@@ -1,80 +1,14 @@
 //! Optional per-metric output bounds for baux.
 
-use std::path::Path;
-
 use ndarray::{Array2, Array3, ArrayView2};
 
 use crate::error::ENNError;
 
-pub fn unbounded_bounds(metrics: usize) -> Array2<f64> {
-    Array2::from_shape_fn((metrics, 2), |(_, j)| {
-        if j == 0 {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        }
-    })
-}
-
-pub fn identity_bounds(bounds: &Array2<f64>) -> bool {
-    bounds
-        .rows()
-        .into_iter()
-        .all(|r| r[0] == f64::NEG_INFINITY && r[1] == f64::INFINITY)
-}
-
-pub fn validate_bounds(bounds: &Array2<f64>, metrics: usize) -> Result<(), ENNError> {
-    if bounds.dim() != (metrics, 2) {
-        return Err(ENNError::InvalidShape {
-            expected: vec![metrics, 2],
-            got: bounds.shape().to_vec(),
-        });
-    }
-    for i in 0..metrics {
-        let (a, b) = (bounds[[i, 0]], bounds[[i, 1]]);
-        if a.is_nan() || b.is_nan() || (a.is_finite() && b.is_finite() && a >= b) {
-            return Err(ENNError::InvalidParameter(format!(
-                "invalid y_bounds row {i}: ({a}, {b})"
-            )));
-        }
-        if (!a.is_finite() && a != f64::NEG_INFINITY) || (!b.is_finite() && b != f64::INFINITY) {
-            return Err(ENNError::InvalidParameter(format!(
-                "open y_bounds must use -inf/+inf at row {i}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-#[inline(always)]
-pub fn warp_scalar(y: f64, a: f64, b: f64) -> f64 {
-    baux::semantics::ybounds::warp_scalar(y, a, b)
-}
-
-#[inline(always)]
-pub fn inv_scalar(z: f64, a: f64, b: f64) -> f64 {
-    baux::semantics::ybounds::inv_scalar(z, a, b)
-}
-
-#[inline(always)]
-pub fn jac_inv(z: f64, a: f64, b: f64) -> f64 {
-    baux::semantics::ybounds::jac_inv(z, a, b)
-}
-
-#[inline(always)]
-pub fn warp_var(y: f64, yvar: f64, a: f64, b: f64) -> f64 {
-    baux::semantics::ybounds::warp_var(y, yvar, a, b).unwrap_or(f64::NAN)
-}
-
-#[inline(always)]
-pub fn inv_var(z: f64, zvar: f64, a: f64, b: f64) -> f64 {
-    baux::semantics::ybounds::natural_var(z, zvar, a, b)
-}
-
-#[inline(always)]
-pub fn project_mu(mu: f64, a: f64, b: f64) -> f64 {
-    baux::semantics::ybounds::project_mu(mu, a, b)
-}
+mod scalar;
+pub use scalar::{
+    identity_bounds, inv_scalar, inv_var, jac_inv, project_mu, unbounded_bounds, validate_bounds,
+    warp_scalar, warp_var,
+};
 
 /// Per-metric invertible output-space transformation between natural `y` and
 /// unconstrained `z`.
@@ -201,131 +135,70 @@ pub fn naturalize_yvar(
     })
 }
 
-fn bounds_json(bounds: &Array2<f64>) -> String {
-    let rows = bounds
+fn bounds_value(bounds: &Array2<f64>) -> Result<baux::artifact::json::Value, ENNError> {
+    let rows: Vec<[Option<f64>; 2]> = bounds
         .rows()
         .into_iter()
         .map(|row| {
-            let value = |v: f64| {
-                if v.is_finite() {
-                    v.to_string()
+            [
+                if row[0].is_finite() {
+                    Some(row[0])
                 } else {
-                    "null".to_string()
-                }
-            };
-            format!("[{},{}]", value(row[0]), value(row[1]))
+                    None
+                },
+                if row[1].is_finite() {
+                    Some(row[1])
+                } else {
+                    None
+                },
+            ]
         })
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("[{rows}]")
+        .collect();
+    baux::artifact::json::to_value(&rows).map_err(|e| invalid(&e.to_string()))
 }
 
-pub fn persist_metadata(work_dir: &Path, bounds: &Array2<f64>) -> Result<(), ENNError> {
-    let path = work_dir.join("metadata.json");
-    if !path.exists() {
-        return Ok(());
-    }
-    let text =
-        std::fs::read_to_string(&path).map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-    let field = format!("\"y_bounds\":{}", bounds_json(bounds));
-    let updated = if let Some(start) = text.find("\"y_bounds\":") {
-        let array_start = text[start..]
-            .find('[')
-            .map(|v| start + v)
-            .ok_or_else(|| ENNError::InvalidParameter("malformed y_bounds metadata".to_string()))?;
-        let mut depth = 0usize;
-        let mut array_end = None;
-        for (offset, ch) in text[array_start..].char_indices() {
-            match ch {
-                '[' => depth += 1,
-                ']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        array_end = Some(array_start + offset + 1);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        let end = array_end
-            .ok_or_else(|| ENNError::InvalidParameter("malformed y_bounds metadata".to_string()))?;
-        format!("{}{}{}", &text[..start], field, &text[end..])
-    } else {
-        let end = text
-            .rfind('}')
-            .ok_or_else(|| ENNError::InvalidParameter("malformed metadata.json".to_string()))?;
-        let comma = if text[..end].trim_end().ends_with('{') {
-            ""
-        } else {
-            ","
-        };
-        format!("{}{}{}{}", &text[..end], comma, field, &text[end..])
-    };
-    std::fs::write(path, updated).map_err(|e| ENNError::InvalidParameter(e.to_string()))
+fn invalid(message: &str) -> ENNError {
+    ENNError::InvalidParameter(message.to_string())
 }
 
-pub fn load_metadata(work_dir: &Path, metrics: usize) -> Result<Option<Array2<f64>>, ENNError> {
-    let path = work_dir.join("metadata.json");
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text =
-        std::fs::read_to_string(path).map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-    let Some(field_start) = text.find("\"y_bounds\":") else {
+pub fn patch_metadata(text: &str, bounds: &Array2<f64>) -> Result<String, ENNError> {
+    let mut value: baux::artifact::json::Value =
+        baux::artifact::json::from_str(text).map_err(|_| invalid("malformed metadata.json"))?;
+    let Some(map) = value.as_map_mut() else {
+        return Err(invalid("malformed metadata.json"));
+    };
+    map.insert(String::from("y_bounds"), bounds_value(bounds)?);
+    let bytes = baux::artifact::json::to_vec(&value).map_err(|e| invalid(&e.to_string()))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+pub fn parse_metadata(text: &str, metrics: usize) -> Result<Option<Array2<f64>>, ENNError> {
+    let value: baux::artifact::json::Value =
+        baux::artifact::json::from_str(text).map_err(|_| invalid("malformed y_bounds metadata"))?;
+    let Some(field) = value.get("y_bounds") else {
         return Ok(None);
     };
-    let start = text[field_start..]
-        .find('[')
-        .map(|v| field_start + v)
-        .ok_or_else(|| ENNError::InvalidParameter("malformed y_bounds metadata".to_string()))?;
-    let mut tokens = Vec::new();
-    let mut token = String::new();
-    let mut depth = 0usize;
-    for ch in text[start..].chars() {
-        match ch {
-            '[' => depth += 1,
-            ']' => {
-                if !token.trim().is_empty() {
-                    tokens.push(token.trim().to_string());
-                    token.clear();
-                }
-                depth -= 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-            ',' => {
-                if !token.trim().is_empty() {
-                    tokens.push(token.trim().to_string());
-                    token.clear();
-                }
-            }
-            c if !c.is_whitespace() => token.push(c),
-            _ => {}
-        }
+    let Some(rows) = field.as_seq() else {
+        return Err(invalid("malformed y_bounds metadata"));
+    };
+    if rows.len() != metrics {
+        return Err(invalid("persisted y_bounds shape mismatch"));
     }
-    if tokens.len() != metrics * 2 {
-        return Err(ENNError::InvalidParameter(
-            "persisted y_bounds shape mismatch".to_string(),
-        ));
+    fn num(value: &baux::artifact::json::Value, null: f64) -> Result<f64, ENNError> {
+        if value.is_null() {
+            return Ok(null);
+        }
+        value
+            .as_f64()
+            .ok_or_else(|| invalid("invalid y_bounds metadata"))
     }
     let mut bounds = Array2::zeros((metrics, 2));
-    for i in 0..metrics {
-        bounds[[i, 0]] = if tokens[2 * i] == "null" {
-            f64::NEG_INFINITY
-        } else {
-            tokens[2 * i]
-                .parse()
-                .map_err(|_| ENNError::InvalidParameter("invalid y_bounds metadata".to_string()))?
+    for (i, row) in rows.iter().enumerate() {
+        let Some(pair) = row.as_seq().filter(|p| p.len() == 2) else {
+            return Err(invalid("invalid y_bounds metadata"));
         };
-        bounds[[i, 1]] = if tokens[2 * i + 1] == "null" {
-            f64::INFINITY
-        } else {
-            tokens[2 * i + 1]
-                .parse()
-                .map_err(|_| ENNError::InvalidParameter("invalid y_bounds metadata".to_string()))?
-        };
+        bounds[[i, 0]] = num(&pair[0], f64::NEG_INFINITY)?;
+        bounds[[i, 1]] = num(&pair[1], f64::INFINITY)?;
     }
     validate_bounds(&bounds, metrics)?;
     Ok(Some(bounds))
@@ -381,24 +254,6 @@ pub fn naturalize_batch(
         se_epi[[p, i, j]] = e;
         se_ale[[p, i, j]] = a;
     }
-}
-
-/// Pure value-returning output naturalization over `(mu, se, se_epi, se_ale)`.
-pub fn naturalized(
-    mut mu: Array2<f64>,
-    mut se: Array2<f64>,
-    mut se_epi: Array2<f64>,
-    mut se_ale: Array2<f64>,
-    bounds: &Array2<f64>,
-) -> (Array2<f64>, Array2<f64>, Array2<f64>, Array2<f64>) {
-    naturalize(&mut mu, &mut se, &mut se_epi, &mut se_ale, bounds);
-    (mu, se, se_epi, se_ale)
-}
-
-/// Pure value-returning inverse warp for posterior sample tensors.
-pub fn mapped_draws(mut draws: Array3<f64>, bounds: &Array2<f64>) -> Array3<f64> {
-    inverse_draws(&mut draws, bounds);
-    draws
 }
 
 pub fn inverse_draws(draws: &mut Array3<f64>, bounds: &Array2<f64>) {

@@ -1,12 +1,9 @@
 use super::readout::Mhc4State;
 use super::*;
-use baux_cuda_device::{ObjectiveShape, ScoreStats};
 
 #[derive(Clone, Copy)]
 pub(super) enum Mhc4Stage {
-    Init,
     Gemm,
-    Project,
     Reduce,
 }
 
@@ -19,7 +16,7 @@ pub(super) struct Mhc4Profile {
 }
 
 impl FbtModel {
-    pub(super) fn prepare(&mut self, layer: usize, attention: bool) -> CudaResult<()> {
+    pub(crate) fn prepare(&mut self, layer: usize, attention: bool) -> CudaResult<()> {
         let weights = &self.weights.layers[layer];
         let site = if attention {
             &weights.attention
@@ -29,7 +26,7 @@ impl FbtModel {
         let rows = self.rows as u32;
         let launch = self
             .module
-            .prepare_mhc_predict(LaunchConfig1D::new(rows, 256, 0))
+            .prepare_mhc_predict(LaunchConfig1D::new(rows.div_ceil(8), 256, 0))
             .map_err(cuda_error)?;
         self.module
             .mhc_predict(
@@ -62,7 +59,7 @@ impl FbtModel {
             .map_err(cuda_error)
     }
 
-    pub(super) fn update(&mut self) -> CudaResult<()> {
+    pub(crate) fn update(&mut self) -> CudaResult<()> {
         let rows = self.rows as u32;
         let launch = self
             .module
@@ -80,7 +77,7 @@ impl FbtModel {
             .map_err(cuda_error)
     }
 
-    pub(super) fn attention(
+    pub(crate) fn attention(
         &mut self,
         layer: usize,
         ordinal: usize,
@@ -146,7 +143,7 @@ impl FbtModel {
         let s = &mut self.scratch;
         let launch = self
             .module
-            .prepare_pisa_multihead(LaunchConfig1D::new(rows * 2, 256, 0))
+            .prepare_pisa_multihead(LaunchConfig1D::new(rows, 256, 0))
             .map_err(cuda_error)?;
         self.module
             .pisa_multihead(
@@ -181,21 +178,7 @@ impl FbtModel {
                 .diffusion
                 .as_ref()
                 .ok_or("missing diffusion index weights")?;
-            let launch = state
-                .module
-                .prepare_project_index(LaunchConfig1D::new(rows, 64, 0))
-                .map_err(cuda_error)?;
-            state
-                .module
-                .project_index(
-                    &self.stream,
-                    &launch,
-                    &s.qkv,
-                    &weights.index,
-                    &mut state.index,
-                    rows,
-                )
-                .map_err(cuda_error)?;
+            state.project(&self.stream, &s.qkv, &weights.index, rows)?;
         }
         let index_query = self.diffusion.as_ref().map_or(&s.qkv, |state| &state.index);
         let shadow = self.mhc4.as_ref().is_some_and(|state| state.index_shadow);
@@ -340,18 +323,6 @@ impl FbtModel {
         read_prefix(&state.output, &self.stream, state.output.len())
     }
 
-    pub(super) fn score_targets(&mut self, targets: &[u32]) -> CudaResult<()> {
-        if targets.is_empty() || targets.iter().any(|&token| token >= VOCAB as u32) {
-            return Err("CUDA mHC-4 scoring requires vocabulary-valid target macros".into());
-        }
-        self.scoring = Some(Scoring {
-            targets: DeviceBuffer::from_host(&self.stream, targets).map_err(cuda_error)?,
-            losses: DeviceBuffer::zeroed(&self.stream, targets.len()).map_err(cuda_error)?,
-            count: targets.len(),
-        });
-        Ok(())
-    }
-
     pub(super) fn expand_patches(&self, macros: &[u32]) -> CudaResult<(Vec<u32>, f32)> {
         let (tokens, elapsed) = self.expand_device(macros)?;
         Ok((read_prefix(&tokens, &self.stream, tokens.len())?, elapsed))
@@ -364,24 +335,6 @@ impl FbtModel {
         let count = u32::try_from(macros.len()).map_err(|_| "too many mHC-4 patches")?;
         let macros = DeviceBuffer::from_host(&self.stream, macros).map_err(cuda_error)?;
         self.expand(&macros, 0, count)
-    }
-
-    pub(super) fn expand_generated(
-        &self,
-        first: usize,
-        count: usize,
-    ) -> CudaResult<(DeviceBuffer<u32>, f32)> {
-        let end = first
-            .checked_add(count)
-            .ok_or("mHC-4 patch range overflow")?;
-        if count == 0 || end > self.scratch.sampled.len() {
-            return Err("mHC-4 generated patch range is invalid".into());
-        }
-        self.expand(
-            &self.scratch.sampled,
-            u32::try_from(first).map_err(|_| "mHC-4 patch offset is too large")?,
-            u32::try_from(count).map_err(|_| "too many mHC-4 patches")?,
-        )
     }
 
     fn expand(
@@ -411,46 +364,6 @@ impl FbtModel {
         let end = timing_event(&self.stream)?;
         Ok((tokens, start.elapsed_ms(&end).map_err(cuda_error)?))
     }
-
-    pub(super) fn objective(
-        &self,
-        generated: &DeviceBuffer<u32>,
-        targets: &DeviceBuffer<u32>,
-    ) -> CudaResult<(ScoreStats, f32)> {
-        let scoring = self
-            .scoring
-            .as_ref()
-            .ok_or("CUDA mHC-4 target scoring was not configured")?;
-        if generated.len() == 0 || generated.len() != targets.len() {
-            return Err("CUDA mHC-4 objective requires aligned generated and target tokens".into());
-        }
-        let losses = u32::try_from(scoring.count).map_err(|_| "too many scored positions")?;
-        let tokens = u32::try_from(generated.len()).map_err(|_| "too many generated tokens")?;
-        let mut output = DeviceBuffer::zeroed(&self.stream, 1).map_err(cuda_error)?;
-        let launch = self
-            .module
-            .prepare_objective(LaunchConfig1D::new(1, 256, 0))
-            .map_err(cuda_error)?;
-        let start = timing_event(&self.stream)?;
-        self.module
-            .objective(
-                &self.stream,
-                &launch,
-                &scoring.losses,
-                generated,
-                targets,
-                &mut output,
-                ObjectiveShape {
-                    losses,
-                    tokens,
-                    patch: 1,
-                },
-            )
-            .map_err(cuda_error)?;
-        let end = timing_event(&self.stream)?;
-        let stats = read_prefix(&output, &self.stream, 1)?[0];
-        Ok((stats, start.elapsed_ms(&end).map_err(cuda_error)?))
-    }
 }
 
 impl Mhc4Profile {
@@ -458,26 +371,22 @@ impl Mhc4Profile {
         start: &CudaEvent,
         events: &[(Mhc4Stage, CudaEvent)],
     ) -> CudaResult<Self> {
-        let mut init_ms = 0.0;
         let mut gemm_ms = 0.0;
-        let mut project_ms = 0.0;
         let mut reduce_ms = 0.0;
         let mut previous = start;
         for (stage, event) in events {
             let elapsed = previous.elapsed_ms(event).map_err(cuda_error)?;
             match stage {
-                Mhc4Stage::Init => init_ms += elapsed,
                 Mhc4Stage::Gemm => gemm_ms += elapsed,
-                Mhc4Stage::Project => project_ms += elapsed,
                 Mhc4Stage::Reduce => reduce_ms += elapsed,
             }
             previous = event;
         }
         let end = &events.last().ok_or("mHC-4 generation profile is empty")?.1;
         Ok(Self {
-            init_ms,
+            init_ms: 0.0,
             gemm_ms,
-            project_ms,
+            project_ms: 0.0,
             reduce_ms,
             total_ms: start.elapsed_ms(end).map_err(cuda_error)?,
         })

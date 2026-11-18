@@ -1,6 +1,6 @@
 //! End-to-end model compilation, not just ABI or individual kernel checks.
 use super::{TvmExecutable, TvmTensor};
-use crate::portable::Tensor;
+use crate::portable::tensor_layout::Tensor;
 
 // JAX 0.12 jit(model).lower(...).compiler_ir("stablehlo"), where model is
 // hidden=tanh(x@w1+b1); return hidden@w2+b2,hidden. Parameters stay explicit.
@@ -234,7 +234,7 @@ fn native_kernel() {
     use std::sync::Arc;
     let owner = Arc::new(());
     let weak = Arc::downgrade(&owner);
-    let spec = crate::portable::Tensor::new(vec![2], "float32").unwrap();
+    let spec = Tensor::new(vec![2], "float32").unwrap();
     let model =
         super::TvmExecutable::native(vec![spec.clone()], vec![spec], "cpu", move |inputs| {
             let _held = &owner;
@@ -250,7 +250,7 @@ fn native_kernel() {
         weak.upgrade().is_none(),
         "VM or registry leaked callback state"
     );
-    let spec = crate::portable::Tensor::new(vec![2], "float32").unwrap();
+    let spec = Tensor::new(vec![2], "float32").unwrap();
     let failed = super::TvmExecutable::native(vec![spec.clone()], vec![spec], "cpu", |_| {
         Err("kernel failure".into())
     })
@@ -267,7 +267,8 @@ fn metal_alias() {
     use std::sync::Arc;
     let spec = Tensor::new(vec![2], "float32").unwrap();
     let storage =
-        crate::portable::Executable::native("metal", vec![], vec![], |_, _| Ok(vec![])).unwrap();
+        crate::portable::session::Executable::native("metal", vec![], vec![], |_, _| Ok(vec![]))
+            .unwrap();
     let data = [2f32, -3.]
         .into_iter()
         .flat_map(f32::to_ne_bytes)

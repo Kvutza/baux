@@ -7,7 +7,7 @@ use core::marker::PhantomData;
 
 use ndarray::{Array2, ArrayView1, ArrayView2};
 
-pub use embed::{Categorical, LogEmbed, PeriodicEmbed, SimplexEmbed};
+pub use embed::{Categorical, Embedding, LogEmbed, PeriodicEmbed, SimplexEmbed};
 
 /// Zero-sized coordinate-space tag for the unit hypercube $[0, 1]^d$.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub enum DomainSpace {}
 /// (`UnitSpace` or `DomainSpace`).
 #[repr(transparent)]
 #[diagnostic::on_type_error(
-    note = "coordinate space mismatch (`{Expected}` vs `{Found}`): use `DomainFrame::encode_unit` / `decode_domain` or an `Embedding` to convert between `DomainSpace` and `UnitSpace`"
+    note = "coordinate space mismatch: use `DomainFrame::encode_unit` / `decode_domain` or an `Embedding` to convert between `DomainSpace` and `UnitSpace`"
 )]
 #[derive(Clone, Copy, Debug)]
 pub struct Coords<'a, Space>(ArrayView2<'a, f64>, PhantomData<fn() -> Space>);
@@ -57,7 +57,7 @@ impl<'a, Space> CoordPoint<'a, Space> {
 
 /// Owned 2D coordinate matrix statically tagged with its coordinate space.
 #[diagnostic::on_type_error(
-    note = "coordinate space mismatch (`{Expected}` vs `{Found}`): use `DomainFrame::encode_unit` / `decode_domain` or an `Embedding` to convert between `DomainSpace` and `UnitSpace`"
+    note = "coordinate space mismatch: use `DomainFrame::encode_unit` / `decode_domain` or an `Embedding` to convert between `DomainSpace` and `UnitSpace`"
 )]
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnedCoords<Space>(Array2<f64>, PhantomData<fn() -> Space>);
@@ -86,16 +86,6 @@ impl<Space> OwnedCoords<Space> {
 
 /// Reversible manifold embedding and retraction mapping a domain value into
 /// `[0, 1]^m` (`UnitSpace`).
-pub trait Embedding: Send + Sync {
-    type Value;
-    fn latent_dim(&self) -> usize;
-    fn is_tied(&self) -> bool {
-        self.latent_dim() > 1
-    }
-    fn encode(&self, value: &Self::Value, out: &mut [f64]);
-    fn decode(&self, latent: &[f64], weights: Option<&[f64]>) -> Self::Value;
-}
-
 /// Encode a batch of domain values into an [`OwnedCoords<UnitSpace>`] matrix.
 pub fn encode_batch<C: Embedding>(embed: &C, values: &[C::Value]) -> OwnedCoords<UnitSpace> {
     let dim = embed.latent_dim();

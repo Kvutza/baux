@@ -135,7 +135,9 @@ def run(directory: Path, tokens, *, require_t4=True):
         "tokens": tokens.tolist(),
         "evaluation_dtype": "float32",
         "storage_dtype": "bfloat16",
-        "reference": "independent unfused PyTorch equations; not released Megatron runtime",
+        "reference": (
+            "independent unfused PyTorch equations; not released Megatron runtime"
+        ),
         "compile_and_first_forward_seconds": compile_seconds,
         "forward_seconds": forward_seconds,
         "max_logit_error": float(np.max(np.abs(actual - expected))),

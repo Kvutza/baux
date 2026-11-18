@@ -222,8 +222,8 @@ pub(crate) fn validate_rows(
 ) -> Result<(), ENNError> {
     if d == 0
         || m == 0
-        || x.len() != n.checked_mul(d).unwrap_or(usize::MAX)
-        || y.len() != n.checked_mul(m).unwrap_or(usize::MAX)
+        || x.len() != n.saturating_mul(d)
+        || y.len() != n.saturating_mul(m)
         || x.iter().chain(y).any(|v| !v.is_finite())
     {
         return Err(ENNError::InvalidParameter(

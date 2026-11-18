@@ -193,19 +193,8 @@ impl NoTrustRegion {
 
     /// Pure consumed-`self` observation update (identity transition).
     #[inline(always)]
-    pub const fn updated(self, _y_new: &ArrayView1<f64>, _num_obs: usize) -> Self {
+    pub const fn update(self, _y_new: &ArrayView1<f64>, _num_obs: usize) -> Self {
         self
-    }
-
-    /// Pure consumed-`self` restart transition (identity transition).
-    #[inline(always)]
-    pub const fn restarted(self) -> Self {
-        self
-    }
-
-    /// Update (no-op adapter delegating to [`Self::updated`]).
-    pub fn update(&mut self, y_new: &ArrayView1<f64>, num_obs: usize) {
-        *self = self.updated(y_new, num_obs);
     }
 
     /// Compute trust region bounds (always returns [0, 1]^d).
@@ -219,8 +208,9 @@ impl NoTrustRegion {
         (lb, ub)
     }
 
-    /// Restart (no-op adapter delegating to [`Self::restarted`]).
-    pub fn restart(&mut self) {
-        *self = self.restarted();
+    /// Pure consumed-`self` restart transition (identity transition).
+    #[inline(always)]
+    pub const fn restart(self) -> Self {
+        self
     }
 }

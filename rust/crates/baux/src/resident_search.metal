@@ -2,7 +2,7 @@
 using namespace metal;
 #pragma clang fp contract(off)
 
-// BAUX_ZIGGURAT_TABLES
+// ZIGGURAT_TABLES
 
 struct Leaf {
     ulong key;
@@ -44,12 +44,12 @@ struct Params {
 };
 struct SelectionParams {
     ulong root_seed;
-    float outcomes[BAUX_HISTORY];
-    float variances[BAUX_HISTORY];
-    float draws[BAUX_HISTORY];
-    float base_distances[BAUX_HISTORY];
-    float local_scales[BAUX_HISTORY];
-    float axis_history[BAUX_HISTORY];
+    float outcomes[HISTORY_CAP];
+    float variances[HISTORY_CAP];
+    float draws[HISTORY_CAP];
+    float base_distances[HISTORY_CAP];
+    float local_scales[HISTORY_CAP];
+    float axis_history[HISTORY_CAP];
     float axis_base;
     float axis_weight;
     uint axis_enabled;
@@ -64,7 +64,7 @@ struct SelectionParams {
     uint tiles;
     uint mode;
     uint resident_history;
-    uint resident_indices[BAUX_HISTORY];
+    uint resident_indices[HISTORY_CAP];
     uint implicit_history;
     uint forced_candidate;
     uint distance_metric;
@@ -208,7 +208,7 @@ kernel void import_reduce(
     if (tid == 0) {
         distances[pair * 2] = first_parts[0];
         distances[pair * 2 + 1] = second_parts[0];
-        if (pair == 0) distances[2 * BAUX_HISTORY] = base_parts[0];
+        if (pair == 0) distances[2 * HISTORY_CAP] = base_parts[0];
     }
 }
 
@@ -1159,9 +1159,9 @@ inline float acquisition_score(
     thread float &mean_out,
     thread float &standard_error_out,
     thread uint &neighbors_out) {
-    float scaled_distances[BAUX_HISTORY];
+    float scaled_distances[HISTORY_CAP];
     if (q.distance_metric != 0) {
-        float query_neighbors[BAUX_HISTORY];
+        float query_neighbors[HISTORY_CAP];
         uint query_count = 0;
         for (uint i = 0; i < q.history; i++) {
             if (i == excluded_index || distances[i] <= 0.0f) continue;
@@ -1190,7 +1190,7 @@ inline float acquisition_score(
     } else {
         for (uint i = 0; i < q.history; i++) scaled_distances[i] = distances[i];
     }
-    uint nearest[BAUX_HISTORY];
+    uint nearest[HISTORY_CAP];
     uint available = 0;
     for (uint i = 0; i < q.history; i++) {
         if (i == excluded_index) continue;
@@ -1295,7 +1295,7 @@ kernel void dense_posterior_probe(
     device const float *input [[buffer(1)]],
     device float *output [[buffer(2)]],
     constant uint &excluded [[buffer(3)]]) {
-    float distances[BAUX_HISTORY];
+    float distances[HISTORY_CAP];
     for (uint i = 0; i < q.history; ++i) distances[i] = input[i];
     float mean, error;
     uint neighbors;
@@ -1385,7 +1385,7 @@ kernel void dense_score_candidates(
     device const float *axis_candidates [[buffer(4)]],
     uint candidate [[thread_position_in_grid]]) {
     if (candidate >= q.pool_count) return;
-    float distances[BAUX_HISTORY];
+    float distances[HISTORY_CAP];
     float proposal_norm = aggregates[candidate].squared;
     bool changed = false;
     bool invalid = false;
@@ -1431,7 +1431,7 @@ kernel void dense_score_candidates(
     float mean = NAN;
     float standard_error = NAN;
     uint neighbors = 0u;
-    float score = acquisition_score(distances, q, BAUX_HISTORY, mean, standard_error, neighbors);
+    float score = acquisition_score(distances, q, HISTORY_CAP, mean, standard_error, neighbors);
     bool finite_ok = isfinite(score) && isfinite(mean) && isfinite(standard_error);
     candidate_scores[candidate] = {
         mean,
@@ -1469,7 +1469,7 @@ kernel void dense_select(
     threadgroup float inc_se_sh;
     threadgroup uint inc_nb_sh;
     if (tid == 0u) {
-        float incumbent_distances[BAUX_HISTORY];
+        float incumbent_distances[HISTORY_CAP];
         for (uint row = 0; row < q.history; row++) {
             incumbent_distances[row] = q.base_distances[row]
                 + (q.axis_enabled != 0
@@ -1479,7 +1479,7 @@ kernel void dense_select(
         }
         float im = 0.0f, ise = 0.0f;
         uint inb = 0u;
-        acquisition_score(incumbent_distances, q, BAUX_HISTORY, im, ise, inb);
+        acquisition_score(incumbent_distances, q, HISTORY_CAP, im, ise, inb);
         inc_mean_sh = im;
         inc_se_sh = ise;
         inc_nb_sh = inb;

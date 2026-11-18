@@ -183,10 +183,6 @@ fn build_summary(
         .candidate_tokens
         .checked_add(state.incumbent_tokens)
         .ok_or("CUDA mHC-4 evaluated-token count overflow")?;
-    let shape_name = match cfg.trust_shape {
-        baux::semantics::mhc4::ScaleShape::Scalar => "scalar",
-        baux::semantics::mhc4::ScaleShape::TensorFamilyStatic => "tensor-family-static",
-    };
     Ok(json!({
         "schema": "baux.cuda.mhc4-bo-round.v7",
         "target": target_name(&model.context)?,
@@ -221,7 +217,7 @@ fn build_summary(
             "used_for_acceptance": false, "excluded_from_round_timing": true
         },
         "proposal": {
-            "trust_region_shape": shape_name, "method": "independent", "distribution": "gaussian", "full_coordinate_innovation": true,
+            "method": "independent", "distribution": "gaussian", "full_coordinate_innovation": true,
             "arms": cfg.arms, "candidates": cfg.candidates, "candidates_per_arm": cfg.candidates / cfg.arms,
             "radius_initial": cfg.radius, "radius_final": state.controller.radius(), "radius_min": cfg.radius_min, "radius_max": cfg.radius_max,
             "device_ms": state.proposal_ms, "logical_parameter_coordinates": params.0, "materialized_physical_elements": params.1

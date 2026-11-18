@@ -8,40 +8,31 @@ def test_bundle():
     workspace = tomllib.loads((ROOT / "Cargo.toml").read_text())
     build = (ROOT / "BUCK").read_text()
     for member in workspace["workspace"]["members"]:
+        if member.startswith("rust/crates/cuda"):
+            continue
         if member.startswith("rust/crates/"):
-            name = Path(member).name
-            assert f'"{name}": "//{member}:' in build
+            assert f'"//{member}:' in build
+    assert '"cuda": "//rust/crates/cuda:source"' in build
     rule = (ROOT / "admin/buck2/cuda/defs.bzl").read_text()
-    assert "srcs = sources" in rule
-    assert "for crate, label in crates.items()" in rule
+    assert "for key, label in sources.items()" in rule
 
 
 def test_atomic():
     source = (ROOT / "admin/buck2/cuda/defs.bzl").read_text(encoding="utf-8")
-    lockfile = "cargo generate-lockfile --manifest-path $ROOT/Cargo.toml;"
-    build = (
-        "cargo oxide build --arch sm_75 --cargo-target-dir $OUT_DIR/target "
-        "--device-codegen-crate baux_cuda_device -- -p baux-py -p baux-cuda "
-        "-p baux-runner -p baux-corpus "
-        "--features cuda --release --locked --manifest-path $ROOT/Cargo.toml;"
-    )
-
-    assert lockfile in source
-    assert build in source
-    assert source.index(lockfile) < source.index(build)
-    assert '"cargo oxide build",' not in source
-    assert '"--arch sm_75",' not in source
-    assert "; --arch sm_75" not in " ".join(source.split())
+    # Source-tree digest is computed deterministically (sorted, hashed)
+    # before packaging into the wheel.
+    assert "sort -z" in source
+    assert "sha256sum" in source
+    assert "python3 --version | grep -q" in source
 
 
 def test_abi():
     source = (ROOT / "admin/buck2/cuda/defs.bzl").read_text()
-    assert '"sdk": "toolchains//:sdk-linux-x86_64"' in source
-    assert "export RUSTFLAGS=" in source
-    assert "export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=" not in source
-    assert "--sysroot=$SYSROOT" in source
-    assert "-fuse-ld=bfd" in source
-    assert source.index("export RUSTFLAGS=") < source.index("cargo oxide build")
+    assert "--python-abi" in source
+    assert "--python-requires" in source
+    assert "manylinux_2_28_x86_64" in source
+    assert "prelude//os/constraints:linux" in source
+    assert "prelude//cpu/constraints:x86_64" in source
 
 
 def test_storage():

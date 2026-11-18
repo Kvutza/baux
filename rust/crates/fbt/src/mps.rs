@@ -133,7 +133,7 @@ impl<'a> Matrix<'a> {
             || (self.stride != 0 && self.stride < elements)
             || self.row_stride_cols < self.cols
             || self.origin_col + u64::from(self.cols) > row_stride
-            || (self.stride != 0 && self.stride % row_stride != 0)
+            || (self.stride != 0 && !self.stride.is_multiple_of(row_stride))
             || (self.batch > 1 && self.stride != 0 && self.offset + elements > self.stride)
             || end > self.buffer.length()
             || self.buffer.device().registry_id() != device.registry_id()
@@ -212,15 +212,17 @@ impl<'a> Matrix<'a> {
     }
 }
 
+type KernelKey = (u32, u32, u32, bool, bool, u64, u64, u32);
 type MatrixKey = (usize, u32, u32, u32, u64, u64, u64, u64, u32, u32);
 
 #[derive(Default)]
 pub struct Matmul {
-    kernels: HashMap<(u32, u32, u32, bool, bool, u64, u64, u32), StrongPtr>,
+    kernels: HashMap<KernelKey, StrongPtr>,
     matrices: HashMap<MatrixKey, StrongPtr>,
 }
 
 impl Matmul {
+    #[allow(clippy::too_many_arguments)]
     pub fn encode(
         &mut self,
         device: &DeviceRef,

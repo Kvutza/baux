@@ -280,9 +280,9 @@ fn single_pass() {
         let (search, distances) = search.sample_distances(root2).unwrap();
         assert_eq!(distances.len(), 1);
 
-        let mut surrogate =
+        let surrogate =
             baux::semantics::optimizer::NeighborValueEstimator::new(0.0, 0.0, 7).unwrap();
-        surrogate
+        let (surrogate, _) = surrogate
             .append(&distances[0][..1], -0.5, 0.0, false)
             .unwrap();
         let selection = surrogate

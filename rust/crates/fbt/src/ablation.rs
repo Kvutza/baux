@@ -16,7 +16,7 @@ fn load_config(path: &str) -> Result<crate::config::RunConfig, String> {
     if run.experiment != Some(crate::config::ExperimentKind::Pretrain)
         || !matches!(
             enn.ask.acquisition.kind,
-            crate::weights::AcquisitionKind::Ucb
+            baux::weights::AcquisitionKind::Ucb
         )
         || enn.ask.surrogate.neighbors != 10
     {
@@ -60,12 +60,7 @@ fn scaling_search(
     rep: u32,
     metric: crate::config::Dissimilarity,
 ) -> Result<(SearchState, crate::config::ResidentEnnConfig), String> {
-    let (mut search, _) = weights.search_shaped(
-        run.proposal_distribution(),
-        run.length(),
-        run.trust_region_shape
-            .unwrap_or(crate::config::TrustRegionShape::TensorFamilyStatic),
-    )?;
+    let (mut search, _) = weights.search(run.proposal_distribution(), run.length())?;
     let acquisition_seed = run.derived_seed(rep, "scaling-acquisition", 0);
     let mut enn = run.resident_enn(acquisition_seed)?;
     enn.distance_metric = metric;
@@ -152,12 +147,8 @@ fn selection_ablation() -> Result<(), String> {
             };
             for policy in policies {
                 autoreleasepool(|| -> Result<(), String> {
-                    let (mut search, _) = weights.search_shaped(
-                        run.proposal_distribution(),
-                        run.length(),
-                        run.trust_region_shape
-                            .unwrap_or(crate::config::TrustRegionShape::TensorFamilyStatic),
-                    )?;
+                    let (mut search, _) =
+                        weights.search(run.proposal_distribution(), run.length())?;
                     let acquisition_seed = run.derived_seed(rep as u32, "selection-acquisition", 0);
                     let enn = run.resident_enn(acquisition_seed)?;
                     search = search.configure_enn(enn)?;
@@ -299,12 +290,7 @@ fn pool_ablation() -> Result<(), String> {
         for rep in 0..3u32 {
             autoreleasepool(|| -> Result<(), String> {
                 let seed = run.derived_seed(rep, "pool-run", 0);
-                let (mut search, _) = weights.search_shaped(
-                    run.proposal_distribution(),
-                    run.length(),
-                    run.trust_region_shape
-                        .unwrap_or(crate::config::TrustRegionShape::TensorFamilyStatic),
-                )?;
+                let (mut search, _) = weights.search(run.proposal_distribution(), run.length())?;
                 let enn = run.resident_enn(run.derived_seed(rep, "pool-acquisition", 0))?;
                 search = search.configure_enn(enn)?;
                 pretrain_batch(&buffers, &train, 0)?;

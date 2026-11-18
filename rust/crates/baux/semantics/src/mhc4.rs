@@ -15,7 +15,7 @@
 //! - Richard Sinkhorn and Paul Knopp, "Concerning nonnegative matrices and
 //!   doubly stochastic matrices", Pacific J. Math. 21(2):343-348 (1967).
 
-use baux::semantics::abi::{metal_field, metal_kind, record};
+use baux::semantics::abi::record;
 #[path = "mhc4/objective.rs"]
 mod objective;
 pub use objective::{LossEstimate, ObjectiveStats, PairShape};
@@ -27,9 +27,7 @@ mod initialization;
 pub mod layout;
 #[path = "mhc4/probe.rs"]
 pub mod probe;
-pub use initialization::{
-    Initialization, ScaleShape, columns, expert_multiplier, family_multiplier,
-};
+pub use initialization::{Initialization, columns};
 pub use layout::{LAYOUT, LayerVisit, MHC4_VISITS, Mhc4Layout, Slot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,7 +109,7 @@ pub fn shape(
     score: bool,
 ) -> Result<WaveShape, String> {
     if prompt < PATCH
-        || prompt % PATCH != 0
+        || !prompt.is_multiple_of(PATCH)
         || generated == 0
         || !temperature.is_finite()
         || temperature < 0.0

@@ -18,17 +18,17 @@ float64x2_t baux_neon_log(float64x2_t x) { return Sleef_logd2_u10advsimd(x); }
 float64x2_t baux_neon_pow(float64x2_t x, float64x2_t y) {
   return Sleef_powd2_u10advsimd(x, y);
 }
-/* The compiler also retains external addresses in its metadata. These native
-   definitions match the builtins when a call is not intrinsified. */
-float64x2_t caml_neon_float64x2_add(float64x2_t x, float64x2_t y) { return vaddq_f64(x,y); }
-float64x2_t caml_neon_float64x2_sub(float64x2_t x, float64x2_t y) { return vsubq_f64(x,y); }
-float64x2_t caml_neon_float64x2_mul(float64x2_t x, float64x2_t y) { return vmulq_f64(x,y); }
-float64x2_t caml_neon_float64x2_div(float64x2_t x, float64x2_t y) { return vdivq_f64(x,y); }
-float64x2_t caml_neon_float64x2_sqrt(float64x2_t x) { return vsqrtq_f64(x); }
-float64x2_t caml_neon_float64x2_zip1(float64x2_t x, float64x2_t y) { return vzip1q_f64(x,y); }
-float64x2_t caml_neon_float64x2_zip2(float64x2_t x, float64x2_t y) { return vzip2q_f64(x,y); }
-float64x2_t caml_float64x2_low_of_float(double x) { return vsetq_lane_f64(x,vdupq_n_f64(0),0); }
-double caml_float64x2_low_to_float(float64x2_t x) { return vgetq_lane_f64(x,0); }
+/* OxCaml retains these symbol addresses in native object metadata. Any
+   executed call means instruction selection missed a required builtin. */
+float64x2_t caml_neon_float64x2_add(float64x2_t x, float64x2_t y) { __builtin_trap(); }
+float64x2_t caml_neon_float64x2_sub(float64x2_t x, float64x2_t y) { __builtin_trap(); }
+float64x2_t caml_neon_float64x2_mul(float64x2_t x, float64x2_t y) { __builtin_trap(); }
+float64x2_t caml_neon_float64x2_div(float64x2_t x, float64x2_t y) { __builtin_trap(); }
+float64x2_t caml_neon_float64x2_sqrt(float64x2_t x) { __builtin_trap(); }
+float64x2_t caml_neon_float64x2_zip1(float64x2_t x, float64x2_t y) { __builtin_trap(); }
+float64x2_t caml_neon_float64x2_zip2(float64x2_t x, float64x2_t y) { __builtin_trap(); }
+float64x2_t caml_float64x2_low_of_float(double x) { __builtin_trap(); }
+double caml_float64x2_low_to_float(float64x2_t x) { __builtin_trap(); }
 
 #include <time.h>
 double baux_monotonic_seconds(value unit) {

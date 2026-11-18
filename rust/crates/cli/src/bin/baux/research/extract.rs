@@ -26,7 +26,7 @@ const LOCAL_ROOTS: [&str; 5] = [
     "crate::optimizer_dispatch::tell_gate",
     "crate::optimizer_dispatch::variance_gate",
 ];
-const ACTION_ROOTS: [&str; 24] = [
+const ACTION_ROOTS: [&str; 172] = [
     "crate::gaussian::normal_bounds",
     "crate::gaussian::mix32",
     "crate::gaussian::bits",
@@ -48,9 +48,157 @@ const ACTION_ROOTS: [&str; 24] = [
     "crate::optimizer::transaction::commit_round",
     "crate::float::single_lt",
     "crate::float::double_lt",
-    "crate::float::to_double",
     "crate::random::sobol_base",
     "crate::random::sobol_seed",
+    "crate::arena::ArenaPlan::total_peak",
+    "crate::arena::BlockLayout::f16",
+    "crate::arena::BlockLayout::f32",
+    "crate::arena::BlockLayout::fp8",
+    "crate::arena::BlockLayout::mx_fp4",
+    "crate::arena::BlockLayout::nv_fp4",
+    "crate::arena::BlockLayout::scale_bytes",
+    "crate::autotune::HardwareCaps::cuda_device",
+    "crate::autotune::HardwareProfile::is_cpu",
+    "crate::autotune::HardwareProfile::is_cuda",
+    "crate::autotune::HardwareProfile::tag",
+    "crate::autotune::NeighborRoute::tag",
+    "crate::autotune::OpFamily::tag",
+    "crate::autotune::ShapeContext::bucket_key",
+    "crate::autotune::gemm_smem",
+    "crate::autotune::log_bucket",
+    "crate::autotune::neighbor_valid",
+    "crate::autotune::roofline::OpDtype::elem_bytes",
+    "crate::autotune::roofline::OpDtype::peak_gflops",
+    "crate::autotune::roofline::OpWorkload::gemm",
+    "crate::autotune::roofline::OpWorkload::readout",
+    "crate::autotune::roofline::occ_blocks",
+    "crate::autotune::roofline::wave_count",
+    "crate::compute::Program::inputs",
+    "crate::compute::Program::outputs",
+    "crate::context::Layout::kv_bytes",
+    "crate::context::Layout::leaves",
+    "crate::context::Layout::nodes",
+    "crate::context::Layout::tree_bytes",
+    "crate::context::Layout::work_bytes",
+    "crate::cut::ArefRing::consumed",
+    "crate::cut::ArefRing::depth",
+    "crate::cut::ArefRing::get",
+    "crate::cut::ArefRing::put",
+    "crate::cut::ArefRing::slot",
+    "crate::cut::ArefState::consumed",
+    "crate::cut::ArefState::get",
+    "crate::cut::ArefState::init",
+    "crate::cut::ArefState::mutex",
+    "crate::cut::ArefState::put",
+    "crate::float::bits::double_abs",
+    "crate::float::bits::double_neg",
+    "crate::float::bits::exp_double",
+    "crate::float::bits::exp_single",
+    "crate::float::bits::frac_double",
+    "crate::float::bits::frac_single",
+    "crate::float::bits::sign_double",
+    "crate::float::bits::sign_single",
+    "crate::float::bits::single_abs",
+    "crate::float::bits::single_neg",
+    "crate::float::bits::to_double",
+    "crate::float::double_eq",
+    "crate::float::double_finite",
+    "crate::float::double_ge",
+    "crate::float::double_gt",
+    "crate::float::double_inf",
+    "crate::float::double_le",
+    "crate::float::double_nan",
+    "crate::float::double_order",
+    "crate::float::double_total",
+    "crate::float::double_zero",
+    "crate::float::single_eq",
+    "crate::float::single_finite",
+    "crate::float::single_ge",
+    "crate::float::single_gt",
+    "crate::float::single_inf",
+    "crate::float::single_le",
+    "crate::float::single_nan",
+    "crate::float::single_order",
+    "crate::float::single_total",
+    "crate::float::single_zero",
+    "crate::ir::layout::Swizzle::bytes",
+    "crate::ir::layout::planar_snake",
+    "crate::ir::schedule::tile_target",
+    "crate::ir::tile::TileTarget::blackwell",
+    "crate::ir::tile::TileTarget::direct_mma",
+    "crate::ir::tile::TileTarget::hopper",
+    "crate::ir::tile::TileTarget::metal_apple",
+    "crate::ir::tile::TileTarget::sram_limit",
+    "crate::ir::uop::DType::bits",
+    "crate::ir::uop::DType::bytes",
+    "crate::ir::uop::DType::cuda",
+    "crate::ir::uop::DType::hlo",
+    "crate::ir::uop::DType::metal",
+    "crate::ir::uop::DType::rust",
+    "crate::ir::uop::TileSchedule::metal4_tops",
+    "crate::ir::uop::TileSchedule::vectorized",
+    "crate::ir::uop::TileSchedule::wide_map",
+    "crate::ir::uop::TileSchedule::wide_row",
+    "crate::ir::uop::buf",
+    "crate::ir::uop::sp",
+    "crate::kernel::Access::writes",
+    "crate::kernel::Elem::bytes",
+    "crate::kernel::Scale::inv",
+    "crate::mhc4::layout::Mhc4Layout::byte_len",
+    "crate::mhc4::layout::Mhc4Layout::slots",
+    "crate::mhc4::sampling_bits",
+    "crate::muon::Shape::chunks",
+    "crate::muon::Shape::elements",
+    "crate::muon::Shape::norm_groups",
+    "crate::muon::Shape::tri_tiles",
+    "crate::neighbor::Dissimilarity::code",
+    "crate::neighbor::Dissimilarity::kind",
+    "crate::neighbor::Dissimilarity::scale_k",
+    "crate::neighbor::UncertaintyLaw::code",
+    "crate::neighbor::UncertaintyLaw::from_code",
+    "crate::neighbor::simd::MetricKind::code",
+    "crate::neighbor::simd::MetricKind::from_code",
+    "crate::neighbor::simd::MetricKind::from_metric",
+    "crate::numerical::Kind::code",
+    "crate::numerical::Outcome::label",
+    "crate::optimizer::lean_kernels::cone_scratch",
+    "crate::optimizer::lean_kernels::diaginv_scratch",
+    "crate::optimizer::lean_kernels::kacz_scratch",
+    "crate::optimizer::lean_kernels::kron_scratch",
+    "crate::optimizer::lean_kernels::polya_scratch",
+    "crate::optimizer::lean_kernels::precema_scratch",
+    "crate::optimizer::portfolio::ticket::RegionTicket::from_parts",
+    "crate::optimizer::portfolio::ticket::RegionTicket::sequence",
+    "crate::optimizer::provenance::WorldId::key",
+    "crate::optimizer::transaction::TellDecision::accepted",
+    "crate::optimizer::transaction::TellDecision::retained",
+    "crate::optimizer::trust_region::controller::RadiusAction::name",
+    "crate::optimizer::trust_region::pool::PoolShape::arms",
+    "crate::optimizer::trust_region::pool::PoolShape::checked",
+    "crate::optimizer::trust_region::pool::PoolShape::count",
+    "crate::optimizer::trust_region::pool::PoolShape::legacy",
+    "crate::optimizer::trust_region::pool::PoolShape::seed",
+    "crate::optimizer::trust_region::pool::arm_seed",
+    "crate::optimizer::trust_region::pool::candidate_seed",
+    "crate::optimizer::trust_region::pool::legacy_seed",
+    "crate::optimizer::trust_region::pool::stream_word",
+    "crate::pool::forced_dim",
+    "crate::pool::sobol::base_dirs",
+    "crate::pool::sobol::gray_code",
+    "crate::pool::sobol::joe_kuo",
+    "crate::pool::sobol::sobol_dirs",
+    "crate::proposal::fp16_flags",
+    "crate::random::domain_seed",
+    "crate::random::splitmix64",
+    "crate::random::stream_seed",
+    "crate::recurrence::RecurrentCore::selective_fbt",
+    "crate::shape::Mhc4Shape::coeffs",
+    "crate::stiefel::Stiefel::cols",
+    "crate::stiefel::Stiefel::count",
+    "crate::stiefel::Stiefel::loadings",
+    "crate::stiefel::Stiefel::projector",
+    "crate::stiefel::Stiefel::rows",
+    "crate::target::PersistentMap::total_bytes",
 ];
 
 #[derive(Default)]
@@ -58,9 +206,6 @@ pub struct ExtractOpts<'a> {
     pub check: bool,
     pub probe: &'a [String],
     pub floats: bool,
-    pub dyn_traits: bool,
-    pub charon_callsite: bool,
-    pub upstream: bool,
     pub local: bool,
     pub production: bool,
     pub opaque: &'a [String],
@@ -73,7 +218,7 @@ impl ExtractOpts<'_> {
     }
 
     pub(super) fn float_backend(&self) -> bool {
-        self.floats || self.dyn_traits || self.tracked_local() || self.production
+        self.floats || self.tracked_local() || self.production
     }
 
     pub(super) fn family(&self) -> &'static str {
@@ -87,9 +232,7 @@ impl ExtractOpts<'_> {
     }
 
     pub(super) fn source_mode(&self) -> &'static str {
-        if self.upstream {
-            "upstream"
-        } else if self.production {
+        if self.production {
             "local-production"
         } else if self.local {
             "local"
@@ -115,9 +258,7 @@ fn charon_cmd(
     if opts.local && !opts.production {
         lower.args(["--sysroot", "default"]);
     }
-    let dir = if opts.upstream {
-        "upstream-target"
-    } else if opts.production {
+    let dir = if opts.production {
         "local-production-target"
     } else if opts.local {
         "local-default-target"
@@ -150,14 +291,13 @@ fn charon_cmd(
         .arg(llbc)
         .args(["--", "--no-default-features"]);
     if opts.local && !opts.production {
-        lower.args(["--offline", "--features", "extraction"]);
+        lower.args(["--features", "extraction"]);
     } else if opts.production {
         lower.args(["--locked", "--lib", "--features", "extraction"]);
-    } else if opts.upstream {
-        lower.arg("--locked");
-    } else {
-        lower.arg("--offline");
     }
+    // Semantics-slice extraction resolves its pinned deps online: the
+    // buck-vendored crates never populate the cargo registry cache that
+    // --offline resolution needs.
     lower
 }
 
@@ -169,10 +309,10 @@ fn run_charon(
     prod_digest: Option<&str>,
 ) -> Result<(), String> {
     let lowered = extraction_step(lower, probe_root, "charon").and_then(|()| {
-        if let Some(initial) = prod_digest {
-            if tree_digest(&source.join("src"))? != initial {
-                return Err("production optimizer source changed during extraction".into());
-            }
+        if let Some(initial) = prod_digest
+            && tree_digest(&source.join("src"))? != initial
+        {
+            return Err("production optimizer source changed during extraction".into());
         }
         let bytes = fs::read(llbc).map_err(|error| error.to_string())?;
         if let Some(path) = probe_root {
@@ -184,14 +324,14 @@ fn run_charon(
         }
         validate_llbc(&bytes)
     });
-    if let Err(error) = &lowered {
-        if let Some(path) = probe_root {
-            fs::write(
-                path.join("result.txt"),
-                format!("Lowering rejected: {error}\n"),
-            )
-            .map_err(|e| e.to_string())?;
-        }
+    if let Err(error) = &lowered
+        && let Some(path) = probe_root
+    {
+        fs::write(
+            path.join("result.txt"),
+            format!("Lowering rejected: {error}\n"),
+        )
+        .map_err(|e| e.to_string())?;
     }
     lowered
 }

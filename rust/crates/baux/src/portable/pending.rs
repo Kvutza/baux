@@ -4,8 +4,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
 
-use super::Buffer;
-
 type Outcome<T> = Result<Vec<T>, String>;
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -67,7 +65,7 @@ struct Completion<T> {
 
 /// One invocation. Dropping it discards interest, not an in-flight device call.
 /// Queued work retains its input buffers until native completion.
-pub struct Pending<T = Buffer>(Arc<Completion<T>>);
+pub struct Pending<T>(Arc<Completion<T>>);
 impl<T> Pending<T> {
     pub fn is_ready(&self) -> bool {
         self.0

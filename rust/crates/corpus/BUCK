@@ -1,4 +1,4 @@
-load("//admin/buck2:reindeer_rules.bzl", "app_rust_binary")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_binary", "app_rust_test")
 
 filegroup(
     name = "source",
@@ -34,14 +34,12 @@ app_rust_binary(
     visibility = ["PUBLIC"],
 )
 
-rust_test(
+app_rust_test(
     name = "corpus-test",
     srcs = glob(["src/**/*.rs"]),
     crate = "baux_corpus_test",
     crate_root = "src/main.rs",
     edition = "2024",
     deps = _DEPS,
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     visibility = ["PUBLIC"],
 )

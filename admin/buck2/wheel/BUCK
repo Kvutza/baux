@@ -2,7 +2,8 @@ rust_binary(
     name = "pack",
     srcs = ["pack.rs"],
     crate_root = "pack.rs",
-    deps = ["//rust:miniz_oxide"],
+    deps = ["//rust:miniz_oxide", "//rust:rayon"],
     edition = "2024",
+    rustc_flags = ["-Copt-level=3", "-Cdebug-assertions=off"],
     visibility = ["PUBLIC"],
 )

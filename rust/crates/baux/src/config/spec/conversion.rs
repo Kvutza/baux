@@ -5,10 +5,8 @@ use super::{spec_execution::*, spec_optimizer::*};
 impl ExperimentSpec {
     pub fn from_runtime(config: &RunConfig) -> Result<Self, String> {
         config.validate_experiment()?;
-        let matrix = matches!(
-            config.optimizer(),
-            TrainingOptimizer::MuonV1 | TrainingOptimizer::AdamwV1
-        ) && config.experiment == Some(ExperimentKind::Pretrain);
+        let matrix =
+            config.optimizer().is_matrix() && config.experiment == Some(ExperimentKind::Pretrain);
         let fixed = config.window_tokens.is_some();
         Ok(Self {
             version: 4,
@@ -62,10 +60,7 @@ impl ExperimentSpec {
         &self,
         optimizer: TrainingOptimizer,
     ) -> Result<Option<GenerationConfig>, String> {
-        let matrix = matches!(
-            optimizer,
-            TrainingOptimizer::MuonV1 | TrainingOptimizer::AdamwV1
-        );
+        let matrix = optimizer.is_matrix();
         if self.experiment != ExperimentKind::Pretrain {
             if self.objective.is_some() || self.window_tokens.is_some() {
                 return Err("pretraining objective fields require experiment='pretrain'".into());
@@ -117,13 +112,13 @@ impl ExperimentSpec {
 fn matrix_generation(model: Option<ModelArchitecture>) -> Result<GenerationConfig, String> {
     if !matches!(
         model,
-        Some(ModelArchitecture::PisaMhc4V1 | ModelArchitecture::PisaHnetMhc4V1)
+        Some(ModelArchitecture::Mhc4 | ModelArchitecture::Hnet)
     ) {
-        return Err("natural Muon and AdamW pretraining require pisa-mhc4-v1".into());
+        return Err("natural Muon and AdamW pretraining require mhc4 or hnet".into());
     }
     Ok(GenerationConfig {
         purpose: GenerationPurpose::Pretrain,
-        initialization: ModelInitialization::PisaMhc4,
+        initialization: ModelInitialization::Mhc4,
         feedback_transition: FeedbackTransition::default(),
         max_tokens: crate::context::MAX_TOKENS,
         temperature: 1.0,
@@ -156,18 +151,21 @@ fn matrix_generation(model: Option<ModelArchitecture>) -> Result<GenerationConfi
 
 impl OptimizerSpec {
     fn from_config(config: &RunConfig) -> Result<Self, String> {
-        if config.optimizer() == TrainingOptimizer::MuonV1 {
+        if config.optimizer() == TrainingOptimizer::Muon {
             return Ok(Self::Muon);
         }
-        if config.optimizer() == TrainingOptimizer::AdamwV1 {
+        if config.optimizer() == TrainingOptimizer::MuonVs {
+            return Ok(Self::MuonVs);
+        }
+        if config.optimizer() == TrainingOptimizer::Adamw {
             return Ok(Self::Adamw);
         }
         let candidate_generation = CandidateGenerationSpec::from_config(config)?;
         let surrogate = SurrogateRecipe::from_config(config)?;
         let trust_region = TrustRegionBounds::from_config(config);
-        if config.optimizer() == TrainingOptimizer::SingleStateBo {
+        if config.optimizer() == TrainingOptimizer::SingleBo {
             if candidate_generation.candidates != 1 || candidate_generation.arms != 1 {
-                return Err("single-state-bo requires 1 candidate and 1 arm".into());
+                return Err("single-bo requires 1 candidate and 1 arm".into());
             }
             return Ok(Self::SingleStateBo {
                 distribution: candidate_generation.distribution.unwrap_or_default(),
@@ -192,16 +190,17 @@ impl OptimizerSpec {
 
     const fn training_optimizer(&self) -> TrainingOptimizer {
         match self {
-            Self::SingleStateBo { .. } => TrainingOptimizer::SingleStateBo,
-            Self::BayesianSearch { .. } => TrainingOptimizer::ResidentEnnV1,
-            Self::Muon => TrainingOptimizer::MuonV1,
-            Self::Adamw | Self::Ppo => TrainingOptimizer::AdamwV1,
+            Self::SingleStateBo { .. } => TrainingOptimizer::SingleBo,
+            Self::BayesianSearch { .. } => TrainingOptimizer::Enn,
+            Self::Muon => TrainingOptimizer::Muon,
+            Self::MuonVs => TrainingOptimizer::MuonVs,
+            Self::Adamw | Self::Ppo => TrainingOptimizer::Adamw,
         }
     }
 
     fn apply(&self, config: &mut RunConfig) -> Result<(), String> {
         match self {
-            Self::Muon | Self::Adamw | Self::Ppo => Ok(()),
+            Self::Muon | Self::MuonVs | Self::Adamw | Self::Ppo => Ok(()),
             Self::SingleStateBo {
                 distribution,
                 perturbation,
@@ -299,8 +298,31 @@ impl CandidateGenerationSpec {
 
 impl SurrogateRecipe {
     fn from_config(config: &RunConfig) -> Result<Self, String> {
+        let family = config.surrogate_family.unwrap_or_default();
+        if family != SurrogateFamily::Enn {
+            let recipe = Self {
+                family,
+                neighbors: config.k_neighbors.unwrap_or_else(default_neighbors),
+                epistemic_scale: config.epistemic_scale.unwrap_or_else(epistemic_default),
+                aleatoric_scale: config.aleatoric_scale.unwrap_or_else(aleatoric_default),
+                y_scale: config.y_scale.unwrap_or_else(default_scale),
+                krig_kernel: config.krig_kernel,
+                lengthscale: config.lengthscale,
+                nugget: config.nugget,
+                auto_tune: config.auto_tune,
+                coreset_size: config.coreset_size,
+                lambda: config.lambda,
+                noise_eta: config.noise_eta,
+                initial_radius: config.initial_radius,
+                ..Self::default()
+            };
+            crate::optimizer_config::SurrogateConfig::from_recipe(&recipe)
+                .map_err(|e| e.to_string())?;
+            return Ok(recipe);
+        }
         let resident = config.resident_enn(config.acquisition_seed())?;
         Ok(Self {
+            family: SurrogateFamily::Enn,
             neighbors: config.k_neighbors.unwrap_or_else(default_neighbors),
             neighbor_rule: if resident.adapt_neighbors {
                 NeighborRule::RiskPrefix
@@ -320,10 +342,34 @@ impl SurrogateRecipe {
             },
             fit_candidates: resident.fit_params.then_some(resident.num_candidates),
             fit_samples: resident.fit_params.then_some(resident.num_samples),
+            krig_kernel: None,
+            lengthscale: None,
+            nugget: None,
+            auto_tune: None,
+            coreset_size: None,
+            lambda: None,
+            noise_eta: None,
+            initial_radius: None,
         })
     }
 
     fn apply(&self, config: &mut RunConfig) -> Result<(), String> {
+        config.surrogate_family =
+            (self.family != SurrogateFamily::default()).then_some(self.family);
+        if self.family != SurrogateFamily::Enn {
+            crate::optimizer_config::SurrogateConfig::from_recipe(self)
+                .map_err(|e| e.to_string())?;
+            config.k_neighbors = Some(self.neighbors);
+            config.krig_kernel = self.krig_kernel;
+            config.lengthscale = self.lengthscale;
+            config.nugget = self.nugget;
+            config.auto_tune = self.auto_tune;
+            config.coreset_size = self.coreset_size;
+            config.lambda = self.lambda;
+            config.noise_eta = self.noise_eta;
+            config.initial_radius = self.initial_radius;
+            return Ok(());
+        }
         let (fit_candidates, fit_samples) = self.fit_budget()?;
         config.k_neighbors = Some(self.neighbors);
         config.local_scale_neighbors = self.local_neighbors;
@@ -395,7 +441,6 @@ impl TrustRegionBounds {
             initial: length.length_init,
             min: length.length_min,
             max: length.length_max,
-            shape: config.trust_region_shape,
         }
     }
 }
@@ -405,6 +450,5 @@ fn apply_bounds(config: &mut RunConfig, bounds: &TrustRegionBounds) -> Result<()
     config.length_init = Some(bounds.initial);
     config.length_min = Some(bounds.min);
     config.length_max = Some(bounds.max);
-    config.trust_region_shape = bounds.shape;
     Ok(())
 }

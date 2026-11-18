@@ -1,0 +1,76 @@
+id: no-bare-ignore
+language: Rust
+severity: error
+files:
+  - rust/crates/**/*.rs
+message: Every `#[ignore]` attribute must state an explicit reason (`#[ignore = "..."]`) so skipped tests cannot rot silently.
+rule:
+  kind: attribute_item
+  has:
+    kind: attribute
+    regex: '^ignore$'
+---
+id: no-rust-testsleep
+language: Rust
+severity: error
+files:
+  - rust/crates/**/*.rs
+message: Do not sleep for fixed real-time durations inside `#[test]` functions; synchronize on a channel, barrier, or deterministic signal instead.
+rule:
+  any:
+    - pattern: std::thread::sleep($$$)
+    - pattern: thread::sleep($$$)
+  inside:
+    matches: in-rust-test
+    stopBy: end
+---
+id: no-core-monkeypatch
+language: Python
+severity: error
+files:
+  - tests/python_api/**/*.py
+  - tests/parity/**/*.py
+message: Core API and parity tests must exercise the real compiled engine without `monkeypatch.setattr` / `monkeypatch.setitem` doubles.
+rule:
+  any:
+    - pattern: $MP.setattr($$$)
+    - pattern: $MP.setitem($$$)
+---
+id: no-py-testsleep
+language: Python
+severity: error
+files:
+  - tests/**/*.py
+message: "Do not wait on fixed `time.sleep(...)` delays in tests; await a real signal or event (or justify simulated latency with `# ast-grep-ignore: no-py-testsleep`)."
+rule:
+  pattern: time.sleep($$$)
+---
+id: no-argparse
+language: Python
+severity: error
+files:
+  - python/**/*.py
+  - admin/**/*.py
+  - evals/**/*.py
+  - tests/**/*.py
+ignores:
+  # Filed click refactor (blckbaux-c9bg); remove ignore when migrated.
+  - python/baux/experiment/cli.py
+message: Python CLIs use click (the sanctioned framework); argparse is banned in new code. Tiny zero-dependency bare-python3 tools hand-parse `sys.argv` instead.
+rule:
+  any:
+    - pattern: import argparse
+    - pattern: from argparse import $$$
+---
+id: no-js-eval
+language: JavaScript
+severity: error
+files:
+  - forest/**/*.js
+ignores:
+  - forest/theme/coi-serviceworker.js
+message: Never use `eval(...)` or `new Function(...)` in browser documentation/REPL assets; it violates strict CSP (`script-src 'self'`).
+rule:
+  any:
+    - pattern: eval($$$)
+    - pattern: new Function($$$)

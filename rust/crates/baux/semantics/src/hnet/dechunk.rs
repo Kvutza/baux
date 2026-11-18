@@ -217,6 +217,7 @@ impl DeChunkLayer {
         DeChunkState::new(batch_size, self.d_model)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn forward(
         &self,
         chunk_states: &[f32],
@@ -361,6 +362,7 @@ impl DeChunkLayer {
     /// Continuous multi-tile EMA dechunking forward pass carrying
     /// [`DeChunkState`] across tile boundaries, including continuation tiles
     /// whose first token is not a boundary or that contain zero boundaries.
+    #[allow(clippy::too_many_arguments)]
     pub fn forward_continuous(
         &self,
         chunk_states: &[f32],

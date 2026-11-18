@@ -262,8 +262,11 @@ def search_parity():
 
 
 def _checkfullhashes(checkpoint, corpus):
+    from ops.pins import pin
+
+    flame = pin("flame_moe")
     # These exact inputs and losses were archived by the native CUDA T4 run.
-    expected_corpus = "78ea8e3b8a7e443fe7918a34c99fde648efcf14ba128c322c6e555700e95c69f"
+    expected_corpus = flame["parity_corpus_sha256"]
     if hashlib.sha256(corpus.read_bytes()).hexdigest() != expected_corpus:
         raise ValueError("Full parity requires the pinned 312-problem TRAIN corpus")
     manifest = json.loads((checkpoint / "manifest.json").read_text())
@@ -272,10 +275,7 @@ def _checkfullhashes(checkpoint, corpus):
         sort_keys=True,
         separators=(",", ":"),
     ).encode()
-    if (
-        hashlib.sha256(tensor_hashes).hexdigest()
-        != "3d55c614eeb5c1a06e886380fed2cedc86cd5399360d048f39d7e683c2d060dc"
-    ):
+    if hashlib.sha256(tensor_hashes).hexdigest() != flame["parity_tensors_sha256"]:
         raise ValueError("Full parity requires the original checkpoint tensor hashes")
 
 

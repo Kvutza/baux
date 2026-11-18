@@ -13,39 +13,9 @@ import pytest
 from baux._rust import ENN as _RustENN
 from baux.enn.enn_params import ENNParams, PosteriorFlags
 from baux.enn.enn_state import ENNState
+from enn_helpers import bind_obs
 
-if not hasattr(_RustENN, "x_obs"):
-
-    def _xobs(self):
-        n = len(self)
-        if n == 0:
-            return np.empty((0, self.num_dim), dtype=float)
-        return self.train_rows(list(range(n)))[0]
-
-    _RustENN.x_obs = _xobs
-
-if not hasattr(_RustENN, "y_obs"):
-
-    def _yobs(self):
-        n = len(self)
-        if n == 0:
-            return np.empty((0, self.num_outputs), dtype=float)
-        return self.train_rows(list(range(n)))[1]
-
-    _RustENN.y_obs = _yobs
-
-if not hasattr(_RustENN, "yvar_obs"):
-
-    def _yvarobs(self):
-        try:
-            n = len(self)
-            rows = list(range(n))
-            _, _, yvar = self.train_rows(rows)
-            return yvar
-        except Exception:
-            return None
-
-    _RustENN.yvar_obs = _yvarobs
+bind_obs(_RustENN)
 
 pytestmark = pytest.mark.slow
 
@@ -54,13 +24,20 @@ _POSTERIOR_SPEED_BASELINE = (
 )
 
 
-def enn_data(num_samples: int, k: int, noise: float, m: int = 1):
-    x = np.sort(np.random.rand(num_samples + 4))
+def enn_data(
+    num_samples: int,
+    k: int,
+    noise: float,
+    m: int = 1,
+    rng: np.random.Generator | None = None,
+):
+    gen = np.random.default_rng(0) if rng is None else rng
+    x = np.sort(gen.random(num_samples + 4))
     x[-3] = x[-4]
     x[-2] = x[-4]
     x[-1] = x[-4]
     x[1] = x[0] + 0.03
-    eps = np.random.randn(num_samples + 4)
+    eps = gen.standard_normal(num_samples + 4)
     y = np.sin(2 * m * np.pi * x) + noise * eps
     yvar = (noise**2) * np.ones_like(y)
     state = baux.enn_init(x[:, None], y[:, None], yvar[:, None])
@@ -85,9 +62,11 @@ def enn_logic(state: ENNState, params: ENNParams):
 
 @pytest.mark.skip(reason="Timing unreliable across machines; run manually to verify")
 def test_enndemoperformance():
-    np.random.seed(1)
+    rng = np.random.default_rng(1)
     t0 = time.time()
-    _x, _y, state, params = enn_data(num_samples=1_000_000, k=5, noise=0.3, m=3)
+    _x, _y, state, params = enn_data(
+        num_samples=1_000_000, k=5, noise=0.3, m=3, rng=rng
+    )
     _mu, _se = enn_logic(state, params)
     elapsed = time.time() - t0
     print(f"\nTime taken: {elapsed:.3f} seconds")
@@ -114,7 +93,7 @@ def _medianratio(
     warmup: int = _PERF_WARMUP,
     reps: int = _PERF_REPS,
 ) -> float:
-    """Median of per-rep num/den ratios with interleaved warmup and alternating order."""
+    """Median per-rep num/den ratios with interleaved warmup and alternating order."""
     for i in range(warmup):
         if i % 2 == 0:
             fn_den()

@@ -58,6 +58,8 @@ pub enum OptimizerSpec {
     },
     #[deser(rename = "muon")]
     Muon,
+    #[deser(rename = "muon-vs")]
+    MuonVs,
     #[deser(rename = "adamw")]
     Adamw,
     #[deser(rename = "ppo")]
@@ -89,7 +91,7 @@ impl OptimizerSpec {
                 distribution: *distribution,
                 perturbation: perturbation.clone(),
             }),
-            Self::Muon | Self::Adamw | Self::Ppo => None,
+            Self::Muon | Self::MuonVs | Self::Adamw | Self::Ppo => None,
         }
     }
 
@@ -101,36 +103,8 @@ impl OptimizerSpec {
             | Self::BayesianSearch {
                 regional_search, ..
             } => regional_search.as_ref(),
-            Self::Muon | Self::Adamw | Self::Ppo => None,
+            Self::Muon | Self::MuonVs | Self::Adamw | Self::Ppo => None,
         }
-    }
-
-    pub(crate) fn strategy(
-        &self,
-        dimensions: usize,
-        num_init: usize,
-        rng: &mut dyn rand::RngCore,
-    ) -> Result<crate::optimizer::Strategy, crate::error::ENNError> {
-        use crate::optimizer::{Strategy, StrategyState};
-        use crate::optimizer_config::InitStrategy;
-        let Some(regions) = self.regional_search() else {
-            return Ok(if num_init > 0 {
-                Strategy::hybrid(InitStrategy::LHD, num_init)
-            } else {
-                Strategy::turbo()
-            });
-        };
-        let bounds = match self {
-            Self::SingleStateBo { trust_region, .. }
-            | Self::BayesianSearch { trust_region, .. } => trust_region,
-            Self::Muon | Self::Adamw | Self::Ppo => unreachable!("matrix optimizer handled above"),
-        };
-        let config = regions
-            .runtime(bounds)
-            .map_err(crate::error::ENNError::InvalidParameter)?;
-        Ok(Strategy::Experimental(StrategyState::configured(
-            dimensions, config, num_init, rng,
-        )?))
     }
 }
 
@@ -161,12 +135,68 @@ pub struct CandidateGenerationSpec {
     pub perturbation: Option<PerturbationSpec>,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[deser(rename_all = "kebab-case")]
+pub enum SurrogateFamily {
+    #[default]
+    Enn,
+    #[deser(alias = "kriging", alias = "lagp")]
+    Krig,
+    #[deser(alias = "signed_coreset", alias = "coreset")]
+    SignedCoreset,
+    #[deser(alias = "zero")]
+    None,
+}
+
+impl SurrogateFamily {
+    pub fn from_name(name: &str) -> Result<Self, crate::error::ENNError> {
+        match name.trim() {
+            "enn" => Ok(Self::Enn),
+            "krig" | "kriging" | "lagp" => Ok(Self::Krig),
+            "signed-coreset" | "signed_coreset" | "coreset" => Ok(Self::SignedCoreset),
+            "none" | "zero" => Ok(Self::None),
+            other => Err(crate::error::ENNError::InvalidParameter(format!(
+                "unknown surrogate family '{other}'; expected 'enn', 'krig', 'signed-coreset', or 'none'"
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[deser(rename_all = "kebab-case")]
+pub enum KrigKernelSpec {
+    #[default]
+    #[deser(rename = "matern52", alias = "matern-52", alias = "matern_52")]
+    Matern52,
+    #[deser(rename = "squared-exp", alias = "squared_exp", alias = "rbf")]
+    SquaredExp,
+}
+
+impl KrigKernelSpec {
+    pub const fn into_kernel(self) -> crate::semantics::optimizer::KrigKernel {
+        match self {
+            Self::Matern52 => crate::semantics::optimizer::KrigKernel::Matern52,
+            Self::SquaredExp => crate::semantics::optimizer::KrigKernel::SquaredExp,
+        }
+    }
+
+    pub const fn from_kernel(kernel: crate::semantics::optimizer::KrigKernel) -> Self {
+        match kernel {
+            crate::semantics::optimizer::KrigKernel::Matern52 => Self::Matern52,
+            crate::semantics::optimizer::KrigKernel::SquaredExp => Self::SquaredExp,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[deser(default, deny_unknown_fields, rename_all = "kebab-case")]
 /// Geometry, uncertainty scales, and fitting policy for retained data.
 /// These settings do not by themselves define how a trial direction is
 /// generated.
 pub struct SurrogateRecipe {
+    /// Surrogate model family (`enn`, `krig`, `signed-coreset`, `none`).
+    #[deser(alias = "kind", alias = "model")]
+    pub family: SurrogateFamily,
     /// Fixed k, or the configured neighbor budget when a local rule is enabled.
     pub neighbors: i32,
     /// Query-local neighbor policy, independent of hyperparameter fitting.
@@ -182,11 +212,30 @@ pub struct SurrogateRecipe {
     pub fit_candidates: Option<usize>,
     /// Fitter's leave-one-out scoring budget, not fresh model evaluations.
     pub fit_samples: Option<usize>,
+    /// Stationary kernel for Local Ordinary Kriging (`matern52` or
+    /// `squared-exp`).
+    pub krig_kernel: Option<KrigKernelSpec>,
+    /// Isotropic correlation lengthscale (`ell > 0`) for `krig` or
+    /// `signed-coreset`.
+    pub lengthscale: Option<f64>,
+    /// Base diagonal nugget (`eta >= 0`) for `krig`.
+    pub nugget: Option<f64>,
+    /// Enable closed-form Dubrule LOO tuning on `krig`.
+    pub auto_tune: Option<bool>,
+    /// Support budget `r >= 1` (`O(r)` kernel evals) for `signed-coreset`.
+    pub coreset_size: Option<usize>,
+    /// Strong-convexity regularization `lambda > 0` for `signed-coreset`.
+    pub lambda: Option<f64>,
+    /// Dead-zone observation noise floor `eta >= 0` for `signed-coreset`.
+    pub noise_eta: Option<f64>,
+    /// Initial RKHS norm error radius `R_0 >= 0` for `signed-coreset`.
+    pub initial_radius: Option<f64>,
 }
 
 impl Default for SurrogateRecipe {
     fn default() -> Self {
         Self {
+            family: SurrogateFamily::default(),
             neighbors: default_neighbors(),
             neighbor_rule: NeighborRule::default(),
             epistemic_scale: epistemic_default(),
@@ -197,11 +246,31 @@ impl Default for SurrogateRecipe {
             fit: SurrogateFit::default(),
             fit_candidates: None,
             fit_samples: None,
+            krig_kernel: None,
+            lengthscale: None,
+            nugget: None,
+            auto_tune: None,
+            coreset_size: None,
+            lambda: None,
+            noise_eta: None,
+            initial_radius: None,
         }
     }
 }
 
 impl SurrogateRecipe {
+    pub fn from_name(name: &str) -> Result<Self, crate::error::ENNError> {
+        let family = SurrogateFamily::from_name(name)?;
+        let mut recipe = Self {
+            family,
+            ..Self::default()
+        };
+        if family == SurrogateFamily::Krig {
+            recipe.neighbors = crate::semantics::optimizer::KrigConfig::default().k as i32;
+        }
+        Ok(recipe)
+    }
+
     pub fn fit_budget(&self) -> Result<(usize, usize), String> {
         match (self.fit, self.fit_candidates, self.fit_samples) {
             (SurrogateFit::Fixed, None, None) => Ok((0, 0)),
@@ -312,12 +381,13 @@ impl crate::optimizer_config::OptimizerConfig {
         use crate::optimizer_config::{AcquisitionConfig, CandidateConfig, SurrogateConfig};
         use crate::trust_region::TrustRegionConfig;
         match spec {
-            OptimizerSpec::Muon | OptimizerSpec::Adamw | OptimizerSpec::Ppo => {
-                Err(ENNError::InvalidParameter(
-                    "Muon, AdamW, and PPO are gradient optimizers, not ask/tell BO recipes"
-                        .to_string(),
-                ))
-            }
+            OptimizerSpec::Muon
+            | OptimizerSpec::MuonVs
+            | OptimizerSpec::Adamw
+            | OptimizerSpec::Ppo => Err(ENNError::InvalidParameter(
+                "Muon, Muon-VS, AdamW, and PPO are direct-update optimizers, not ask/tell BO recipes"
+                    .to_string(),
+            )),
             OptimizerSpec::SingleStateBo {
                 surrogate,
                 trust_region,
@@ -369,60 +439,114 @@ impl crate::optimizer_config::OptimizerConfig {
 impl crate::optimizer_config::SurrogateConfig {
     pub fn from_recipe(recipe: &SurrogateRecipe) -> Result<Self, crate::error::ENNError> {
         use crate::error::ENNError;
+        use crate::optimizer_config::ENNSurrogateConfig;
         use crate::semantics::neighbor::DistanceMetric as GeomMetric;
-        use crate::surrogate::ENNSurrogateConfig;
-        if recipe.neighbors < 1 {
-            return Err(ENNError::InvalidParameter(format!(
-                "k (number of neighbors) must be > 0, got {}",
-                recipe.neighbors
-            )));
+        use crate::semantics::optimizer::{KrigConfig, SignedCoresetConfig};
+
+        match recipe.family {
+            SurrogateFamily::None => Ok(Self::None),
+            SurrogateFamily::Krig => {
+                if recipe.neighbors < 1 {
+                    return Err(ENNError::InvalidParameter(format!(
+                        "k (number of neighbors) must be > 0, got {}",
+                        recipe.neighbors
+                    )));
+                }
+                let k = usize::try_from(recipe.neighbors)
+                    .map_err(|_| ENNError::InvalidParameter("krig k must fit usize".into()))?;
+                let defaults = KrigConfig::default();
+                let cfg = KrigConfig {
+                    kernel: recipe.krig_kernel.unwrap_or_default().into_kernel(),
+                    k,
+                    lengthscale: recipe.lengthscale.unwrap_or(defaults.lengthscale),
+                    nugget: recipe.nugget.unwrap_or(defaults.nugget),
+                    auto_tune: recipe.auto_tune.unwrap_or(defaults.auto_tune),
+                }
+                .validate()
+                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+                Ok(Self::Krig(cfg))
+            }
+            SurrogateFamily::SignedCoreset => {
+                let defaults = SignedCoresetConfig::default();
+                let coreset_size = match recipe.coreset_size {
+                    Some(sz) => sz,
+                    None if recipe.neighbors != default_neighbors() => {
+                        if recipe.neighbors < 1 {
+                            return Err(ENNError::InvalidParameter(format!(
+                                "coreset_size must be > 0, got {}",
+                                recipe.neighbors
+                            )));
+                        }
+                        recipe.neighbors as usize
+                    }
+                    None => defaults.coreset_size,
+                };
+                let cfg = SignedCoresetConfig {
+                    coreset_size,
+                    lambda: recipe.lambda.unwrap_or(defaults.lambda),
+                    lengthscale: recipe.lengthscale.unwrap_or(defaults.lengthscale),
+                    noise_eta: recipe.noise_eta.unwrap_or(defaults.noise_eta),
+                    initial_radius: recipe.initial_radius.unwrap_or(defaults.initial_radius),
+                }
+                .validate()
+                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+                Ok(Self::SignedCoreset(cfg))
+            }
+            SurrogateFamily::Enn => {
+                if recipe.neighbors < 1 {
+                    return Err(ENNError::InvalidParameter(format!(
+                        "k (number of neighbors) must be > 0, got {}",
+                        recipe.neighbors
+                    )));
+                }
+                crate::params::ENNParams::new(
+                    recipe.neighbors,
+                    recipe.epistemic_scale,
+                    recipe.aleatoric_scale,
+                )
+                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+                if !recipe.y_scale.is_finite() || recipe.y_scale <= 0.0 {
+                    return Err(ENNError::InvalidParameter(format!(
+                        "y_scale must be finite and positive, got {}",
+                        recipe.y_scale
+                    )));
+                }
+                let local_k = recipe.local_neighbors.unwrap_or(8);
+                if local_k == 0 || local_k > 128 {
+                    return Err(ENNError::InvalidParameter(
+                        "local-neighbors must be in 1..=128".into(),
+                    ));
+                }
+                if recipe.metric == DistanceMetric::Euclidean && recipe.local_neighbors.is_some() {
+                    return Err(ENNError::InvalidParameter(
+                        "local-neighbors requires metric = 'conformal', 'hyperbolic', or 'wasserstein'"
+                            .into(),
+                    ));
+                }
+                let geometry = match recipe.metric {
+                    DistanceMetric::Euclidean => GeomMetric::Euclidean,
+                    DistanceMetric::Conformal => GeomMetric::Conformal { local_k },
+                    DistanceMetric::Hyperbolic => GeomMetric::Hyperbolic { local_k },
+                    DistanceMetric::Wasserstein => GeomMetric::Wasserstein { local_k },
+                };
+                let (num_candidates, num_samples) =
+                    recipe.fit_budget().map_err(ENNError::InvalidParameter)?;
+                let y_scale = (recipe.fit == SurrogateFit::Fixed
+                    && (recipe.y_scale - default_scale()).abs() > 1.0e-12)
+                    .then_some(recipe.y_scale);
+                Ok(Self::ENN(ENNSurrogateConfig {
+                    k: recipe.neighbors,
+                    num_candidates,
+                    num_samples,
+                    epistemic_scale: recipe.epistemic_scale,
+                    aleatoric_scale: recipe.aleatoric_scale,
+                    y_scale,
+                    adapt_neighbors: recipe.neighbor_rule == NeighborRule::RiskPrefix,
+                    geometry,
+                    ..Default::default()
+                }))
+            }
         }
-        crate::params::ENNParams::new(
-            recipe.neighbors,
-            recipe.epistemic_scale,
-            recipe.aleatoric_scale,
-        )
-        .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-        if !recipe.y_scale.is_finite() || recipe.y_scale <= 0.0 {
-            return Err(ENNError::InvalidParameter(format!(
-                "y_scale must be finite and positive, got {}",
-                recipe.y_scale
-            )));
-        }
-        let local_k = recipe.local_neighbors.unwrap_or(8);
-        if local_k == 0 || local_k > 128 {
-            return Err(ENNError::InvalidParameter(
-                "local-neighbors must be in 1..=128".into(),
-            ));
-        }
-        if recipe.metric == DistanceMetric::Euclidean && recipe.local_neighbors.is_some() {
-            return Err(ENNError::InvalidParameter(
-                "local-neighbors requires metric = 'conformal', 'hyperbolic', or 'wasserstein'"
-                    .into(),
-            ));
-        }
-        let geometry = match recipe.metric {
-            DistanceMetric::Euclidean => GeomMetric::Euclidean,
-            DistanceMetric::Conformal => GeomMetric::Conformal { local_k },
-            DistanceMetric::Hyperbolic => GeomMetric::Hyperbolic { local_k },
-            DistanceMetric::Wasserstein => GeomMetric::Wasserstein { local_k },
-        };
-        let (num_candidates, num_samples) =
-            recipe.fit_budget().map_err(ENNError::InvalidParameter)?;
-        let y_scale = (recipe.fit == SurrogateFit::Fixed
-            && (recipe.y_scale - default_scale()).abs() > 1.0e-12)
-            .then_some(recipe.y_scale);
-        Ok(Self::ENN(ENNSurrogateConfig {
-            k: recipe.neighbors,
-            num_candidates,
-            num_samples,
-            epistemic_scale: recipe.epistemic_scale,
-            aleatoric_scale: recipe.aleatoric_scale,
-            y_scale,
-            adapt_neighbors: recipe.neighbor_rule == NeighborRule::RiskPrefix,
-            geometry,
-            ..Default::default()
-        }))
     }
 }
 

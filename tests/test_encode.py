@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     AcquisitionKind,
     CandidateConfig,
     CandidateSampler,
@@ -11,8 +11,8 @@ from baux.turbo.config import (
     UCBAcquisitionConfig,
     turbo_enn,
 )
-from baux.turbo.config.encode import encode
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.config.encode import encode
+from baux.surrogate import NeighborIndex
 
 
 @pytest.mark.parametrize(

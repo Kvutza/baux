@@ -4,7 +4,7 @@ use super::fbt_types::{
 };
 use super::pisa_score::{
     PISA_LEAF_PAIR, PISA_SHARED_KEY_STRIDE, PISA_SHARED_KEYS, select_query, select_score,
-    select_top, shared_leaf_score,
+    select_top, shared_pair,
 };
 use cuda_device::{DisjointSlice, SharedArray, thread};
 
@@ -22,37 +22,61 @@ unsafe fn load_keys(
     shape: PisaShape,
 ) {
     let previous = current.saturating_sub(1);
-    let mut index = tid as usize;
-    while index < PISA_LEAF_PAIR * 64 * 64 {
-        let key_slot = index >> 12;
-        let local = index & 4095;
-        let token = local >> 6;
-        let dim = local & 63;
-        let candidate_slot = pair as usize * PISA_LEAF_PAIR + key_slot;
-        let leaf = unsafe { candidates.add(candidate_slot).read() };
-        let scoreable = leaf != u32::MAX && leaf < current && leaf != 0 && leaf != previous;
-        let value = if scoreable {
-            let source = sequence * shape.context + (leaf << 6) + token as u32;
-            let source_index = u64::from(source) * u64::from(shape.kv_stride)
-                + u64::from(shape.key_offset + dim as u32);
-            unsafe { *kv.get_unchecked(source_index as usize) }
-        } else {
-            0.0
+    let aligned = ((kv.as_ptr() as usize) & 15) == 0
+        && (shape.kv_stride & 3) == 0
+        && (shape.key_offset & 3) == 0;
+    let mut vec_idx = tid as usize;
+    while vec_idx < PISA_LEAF_PAIR * 64 * 16 {
+        let key_slot = vec_idx >> 10;
+        let local = vec_idx & 1023;
+        let token = local >> 4;
+        let dim0 = (local & 15) << 2;
+        let leaf = unsafe {
+            candidates
+                .add(pair as usize * PISA_LEAF_PAIR + key_slot)
+                .read()
         };
-        let destination =
-            key_slot * 64 * PISA_SHARED_KEY_STRIDE + dim * PISA_SHARED_KEY_STRIDE + token;
-        unsafe { keys.add(destination).write(value) };
-        index += FBT_THREADS as usize;
+        let scoreable = leaf != u32::MAX && leaf < current && leaf != 0 && leaf != previous;
+        let (v0, v1, v2, v3) = if scoreable {
+            let source = sequence * shape.context + (leaf << 6) + token as u32;
+            let src = (u64::from(source) * u64::from(shape.kv_stride)
+                + u64::from(shape.key_offset + dim0 as u32)) as usize;
+            if aligned {
+                let [a, b, c, d] = unsafe { kv.as_ptr().add(src).cast::<[f32; 4]>().read() };
+                (a, b, c, d)
+            } else {
+                unsafe {
+                    (
+                        *kv.get_unchecked(src),
+                        *kv.get_unchecked(src + 1),
+                        *kv.get_unchecked(src + 2),
+                        *kv.get_unchecked(src + 3),
+                    )
+                }
+            }
+        } else {
+            (0.0, 0.0, 0.0, 0.0)
+        };
+        let dst = key_slot * 64 * PISA_SHARED_KEY_STRIDE + dim0 * PISA_SHARED_KEY_STRIDE + token;
+        unsafe {
+            keys.add(dst).write(v0);
+            keys.add(dst + PISA_SHARED_KEY_STRIDE).write(v1);
+            keys.add(dst + 2 * PISA_SHARED_KEY_STRIDE).write(v2);
+            keys.add(dst + 3 * PISA_SHARED_KEY_STRIDE).write(v3);
+        }
+        vec_idx += FBT_THREADS as usize;
     }
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 unsafe fn score_leaves(
     kv: &[f32],
     query: *const f32,
     candidates: *const u32,
     scores: *mut f32,
     keys: *mut f32,
+    hscores: *mut f32,
     sequence: u32,
     current: u32,
     tid: u32,
@@ -60,24 +84,44 @@ unsafe fn score_leaves(
 ) {
     let lane = tid & 31;
     let warp_index = tid >> 5;
+    let key_slot = warp_index >> 2;
+    let head0 = ((warp_index & 3) << 1) as usize;
     let previous = current.saturating_sub(1);
     let mut pair = 0u32;
     while pair < (PISA_CANDIDATES / PISA_LEAF_PAIR) as u32 {
         unsafe { load_keys(kv, keys, candidates, sequence, current, pair, tid, shape) };
         thread::sync_threads();
-        if warp_index < PISA_LEAF_PAIR as u32 {
-            let slot = pair * PISA_LEAF_PAIR as u32 + warp_index;
-            let leaf = unsafe { candidates.add(slot as usize).read() };
-            let score = if leaf == u32::MAX || leaf > current {
+        let slot = pair * PISA_LEAF_PAIR as u32 + key_slot;
+        let leaf = unsafe { candidates.add(slot as usize).read() };
+        if leaf != u32::MAX && leaf < current && leaf != 0 && leaf != previous {
+            let (s0, s1) = unsafe { shared_pair(keys, query, key_slot, head0, lane) };
+            if lane == 0 {
+                let hb = (key_slot as usize) * 8 + head0;
+                unsafe {
+                    hscores.add(hb).write(s0);
+                    hscores.add(hb + 1).write(s1);
+                }
+            }
+        }
+        thread::sync_threads();
+        if tid < PISA_LEAF_PAIR as u32 {
+            let s = pair * PISA_LEAF_PAIR as u32 + tid;
+            let lf = unsafe { candidates.add(s as usize).read() };
+            let score = if lf == u32::MAX || lf > current {
                 f32::NEG_INFINITY
-            } else if leaf == 0 || leaf == previous || leaf == current {
+            } else if lf == 0 || lf == previous || lf == current {
                 f32::INFINITY
             } else {
-                unsafe { shared_leaf_score(keys, query, warp_index, lane) }
+                let hb = (tid as usize) * 8;
+                let mut sum = 0.0_f32;
+                let mut h = 0usize;
+                while h < 8 {
+                    sum += unsafe { hscores.add(hb + h).read() };
+                    h += 1;
+                }
+                sum
             };
-            if lane == 0 {
-                unsafe { scores.add(slot as usize).write(score) };
-            }
+            unsafe { scores.add(s as usize).write(score) };
         }
         thread::sync_threads();
         pair += 1;
@@ -169,16 +213,21 @@ pub(crate) fn run_select(
     static mut SCORES: SharedArray<f32, PISA_CANDIDATES> = SharedArray::UNINIT;
     static mut CHOSEN: SharedArray<u32, PISA_SELECTED> = SharedArray::UNINIT;
     static mut KEYS: SharedArray<f32, PISA_SHARED_KEYS> = SharedArray::UNINIT;
-    let row = thread::blockIdx_x();
-    let tid = thread::threadIdx_x();
+    static mut HSCORES: SharedArray<f32, 16> = SharedArray::UNINIT;
+    let (row, tid) = (thread::blockIdx_x(), thread::threadIdx_x());
     if row >= shape.rows {
         return;
     }
-    let query = unsafe { SharedArray::as_raw_mut_ptr(&raw mut QUERY) };
-    let candidates = unsafe { SharedArray::as_raw_mut_ptr(&raw mut CANDIDATES) };
-    let scores = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SCORES) };
-    let chosen = unsafe { SharedArray::as_raw_mut_ptr(&raw mut CHOSEN) };
-    let keys = unsafe { SharedArray::as_raw_mut_ptr(&raw mut KEYS) };
+    let (query, candidates, scores, chosen, keys, hscores) = unsafe {
+        (
+            SharedArray::as_raw_mut_ptr(&raw mut QUERY),
+            SharedArray::as_raw_mut_ptr(&raw mut CANDIDATES),
+            SharedArray::as_raw_mut_ptr(&raw mut SCORES),
+            SharedArray::as_raw_mut_ptr(&raw mut CHOSEN),
+            SharedArray::as_raw_mut_ptr(&raw mut KEYS),
+            SharedArray::as_raw_mut_ptr(&raw mut HSCORES),
+        )
+    };
     unsafe { select_query(qkv, query, row, tid, shape) };
     if tid < PISA_CANDIDATES as u32 {
         unsafe { candidates.add(tid as usize).write(tid) };
@@ -192,7 +241,7 @@ pub(crate) fn run_select(
         if level == 0 {
             unsafe {
                 score_leaves(
-                    kv, query, candidates, scores, keys, sequence, current, tid, shape,
+                    kv, query, candidates, scores, keys, hscores, sequence, current, tid, shape,
                 )
             };
         } else {

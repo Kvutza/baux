@@ -4,6 +4,13 @@
 //! <https://openxla.org/stablehlo/spec>. This module owns the call contract;
 //! it does not infer a signature by parsing arbitrary MLIR text.
 
+#[cfg(test)]
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
 /// A tensor argument or result. Shape and dtype are part of specialization.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tensor {

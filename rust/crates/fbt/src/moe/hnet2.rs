@@ -39,7 +39,6 @@ pub(crate) struct Hnet2Stats {
 
 pub(super) struct Hnet2Scratch {
     pub(super) waves: crate::hnet_metal::HNetWaves,
-    pub(super) cap_bytes: u32,
     pub(super) cap_c0: u32,
     pub(super) cap_c1: u32,
     pub(super) mean_z: Buffer,
@@ -117,7 +116,6 @@ impl Hnet2Scratch {
         let cb = cap_bytes as usize;
         Self {
             waves,
-            cap_bytes,
             cap_c0,
             cap_c1,
             mean_z: runtime.buffer::<f32>(d),

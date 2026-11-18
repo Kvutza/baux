@@ -31,11 +31,9 @@ pub struct BpannIndex {
     pub index_dir: PathBuf,
 }
 
-const _: () = {
+const _: fn() = || {
     fn assert_sync<T: Send + Sync>() {}
-    fn check() {
-        assert_sync::<BpannIndex>();
-    }
+    assert_sync::<BpannIndex>();
 };
 
 /// Skip edges are written only for the middle row-count band. Limits come from
@@ -341,6 +339,7 @@ impl BpannIndex {
         Ok(index)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn build_tree(
         row_ids: &[u32],
         vectors: &[Vec<f32>],
@@ -572,23 +571,39 @@ fn read_edges(path: &Path) -> Result<HashMap<u32, Vec<u32>>, BpannError> {
     if data.len() < 4 {
         return Ok(HashMap::new());
     }
-    let n = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
+    let n = u32::from_le_bytes(
+        data[0..4]
+            .try_into()
+            .expect("fixed-width slice converts infallibly"),
+    ) as usize;
     let mut off = 4;
     let mut out = HashMap::new();
     for _ in 0..n {
         if off + 8 > data.len() {
             break;
         }
-        let from = u32::from_le_bytes(data[off..off + 4].try_into().unwrap());
+        let from = u32::from_le_bytes(
+            data[off..off + 4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        );
         off += 4;
-        let m = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
+        let m = u32::from_le_bytes(
+            data[off..off + 4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        ) as usize;
         off += 4;
         let mut tos = Vec::with_capacity(m);
         for _ in 0..m {
             if off + 4 > data.len() {
                 break;
             }
-            tos.push(u32::from_le_bytes(data[off..off + 4].try_into().unwrap()));
+            tos.push(u32::from_le_bytes(
+                data[off..off + 4]
+                    .try_into()
+                    .expect("fixed-width slice converts infallibly"),
+            ));
             off += 4;
         }
         out.insert(from, tos);

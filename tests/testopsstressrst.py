@@ -12,14 +12,14 @@ _STRESS_ROW_RE = re.compile(r" *\d+ \d+\.\d{4} \d+\.\d{4}")
 def test_001():
     from ops.stress import format_header
 
-    assert (
-        format_header(
-            num_dim=10,
-            num_obs=100_000_000,
-            work_dir="_bpann",
-            num_obs_existing=3_000_000,
-        )
-        == "restarting num_dim=10 num_obs=100000000 num_obs_existing=3000000 work_dir=_bpann"
+    assert format_header(
+        num_dim=10,
+        num_obs=100_000_000,
+        work_dir="_bpann",
+        num_obs_existing=3_000_000,
+    ) == (
+        "restarting num_dim=10 num_obs=100000000 "
+        "num_obs_existing=3000000 work_dir=_bpann"
     )
 
 

@@ -48,10 +48,7 @@ impl RunConfig {
         }
         if self.experiment == Some(ExperimentKind::Pretrain)
             && self.generation.is_some()
-            && !matches!(
-                self.optimizer(),
-                TrainingOptimizer::MuonV1 | TrainingOptimizer::AdamwV1
-            )
+            && !self.optimizer().is_matrix()
         {
             return Err(
                 "Bayesian pretraining uses objective.window-tokens; generation configuration is \
@@ -94,14 +91,12 @@ impl RunConfig {
         if self.experiment != Some(ExperimentKind::Pretrain) {
             return Err("objective.window-tokens requires a pretrain experiment".into());
         }
-        if matches!(
-            self.optimizer(),
-            TrainingOptimizer::MuonV1 | TrainingOptimizer::AdamwV1
-        ) && (tokens != crate::artifact::pretrain::CONTEXT
-            || self.model != Some(ModelArchitecture::PisaMhc4V1)
-            || self.objective_function() != ObjectiveFunction::CrossEntropy)
+        if self.optimizer().is_matrix()
+            && (tokens != crate::artifact::pretrain::CONTEXT
+                || self.model != Some(ModelArchitecture::Mhc4)
+                || self.objective_function() != ObjectiveFunction::CrossEntropy)
         {
-            return Err("gradient-based matrix training requires MHC4, cross-entropy and window-tokens=4096".into());
+            return Err("gradient-based matrix training requires mhc4, cross-entropy and window-tokens=4096".into());
         }
         if !(128..=crate::context::MAX_TOKENS).contains(&tokens) || tokens % 128 != 0 {
             return Err(
@@ -111,15 +106,15 @@ impl RunConfig {
         if tokens > crate::artifact::pretrain::CONTEXT
             && !matches!(
                 self.model,
-                Some(ModelArchitecture::PisaMhc4V1 | ModelArchitecture::PisaHnetMhc4V1)
+                Some(ModelArchitecture::Mhc4 | ModelArchitecture::Hnet)
             )
         {
-            return Err("pretraining sequences above 4096 positions require MHC4".into());
+            return Err("pretraining sequences above 4096 positions require mhc4 or hnet".into());
         }
         if tokens > crate::artifact::pretrain::CONTEXT
             && !matches!(
                 self.optimizer(),
-                TrainingOptimizer::ResidentEnnV1 | TrainingOptimizer::SingleStateBo
+                TrainingOptimizer::Enn | TrainingOptimizer::SingleBo
             )
         {
             return Err(
@@ -139,7 +134,7 @@ impl RunConfig {
     }
 
     fn validate_hnet(&self, tokens: u32) -> Result<(), String> {
-        if self.model == Some(ModelArchitecture::PisaHnetMhc4V1)
+        if self.model == Some(ModelArchitecture::Hnet)
             && (tokens > crate::context::MAX_TOKENS
                 || self.objective_function() != ObjectiveFunction::CrossEntropy)
         {
@@ -153,24 +148,22 @@ impl RunConfig {
             .generation
             .as_ref()
             .is_some_and(|generation| generation.draft.is_some());
-        let diffusion_model = self.model == Some(ModelArchitecture::PisaDiffusionMhc4V1);
+        let diffusion_model = self.model == Some(ModelArchitecture::Diff);
         if diffusion != diffusion_model {
             return Err(
-                "pisa-diffusion-mhc4-v1 requires generation.draft; causal models cannot run \
-                 diffusion"
-                    .into(),
+                "diff requires generation.draft; causal models cannot run diffusion".into(),
             );
         }
         if self
             .generation
             .as_ref()
-            .is_some_and(|generation| generation.initialization == ModelInitialization::PisaMhc4)
+            .is_some_and(|generation| generation.initialization == ModelInitialization::Mhc4)
             && !matches!(
                 self.model,
-                Some(ModelArchitecture::PisaMhc4V1 | ModelArchitecture::PisaHnetMhc4V1)
+                Some(ModelArchitecture::Mhc4 | ModelArchitecture::Hnet)
             )
         {
-            return Err("initialization pisa-mhc4 requires model pisa-mhc4-v1".into());
+            return Err("initialization mhc4 requires model mhc4 or hnet".into());
         }
         if self.kernel_trial.is_some() && !pretrain {
             return Err("kernel trials require a pretrain experiment".into());
@@ -270,9 +263,6 @@ impl RunConfig {
         if self.trust_region_kind == Some(TrustRegionKind::Morbo) {
             return Err("the LocalV1 FBT latency run requires the TuRBO trust region".into());
         }
-        if !pretrain && self.trust_region_shape.is_some() {
-            return Err("trust-region shape is supported only by pretrain experiments".into());
-        }
         let effective = self.apply_to(turbo_enn());
         match effective.acquisition {
             AcquisitionConfig::Random | AcquisitionConfig::Pareto => {
@@ -286,7 +276,11 @@ impl RunConfig {
             }
             AcquisitionConfig::UCB { .. } | AcquisitionConfig::Thompson => {}
         }
-        self.resident_enn(self.acquisition_seed())?;
+        if pretrain || self.surrogate_family.unwrap_or_default() == SurrogateFamily::Enn {
+            self.resident_enn(self.acquisition_seed())?;
+        } else {
+            effective.surrogate.validate(1).map_err(|e| e.to_string())?;
+        }
         let TrustRegionConfig::Turbo(length) = effective.trust_region else {
             return Err("the LocalV1 FBT latency run requires the TuRBO trust region".into());
         };

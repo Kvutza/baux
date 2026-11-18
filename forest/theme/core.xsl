@@ -20,10 +20,13 @@
     </xsl:copy>
   </xsl:template>
 
-  <!-- HTML and MathML nodes should be copied with namespace prefixes stripped.-->
+  <!-- HTML and MathML nodes should be copied with namespace prefixes stripped,
+       blocking executable tags and inline event-handler attributes. -->
+  <xsl:template match="html:script | html:iframe | html:object | html:embed | html:base | html:form | html:meta" />
+
   <xsl:template match="html:*">
     <xsl:element namespace="http://www.w3.org/1999/xhtml" name="{local-name()}">
-      <xsl:apply-templates select="@* | node()" />
+      <xsl:apply-templates select="@*[not(starts-with(translate(local-name(), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'on'))] | node()" />
     </xsl:element>
   </xsl:template>
 
@@ -625,10 +628,16 @@
   </xsl:template>
 
   <xsl:template match="fr:img[@src]">
-    <img src="{@src}" />
+    <xsl:variable name="check-src"
+      select="translate(normalize-space(@src), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ&#9;&#10;&#13; ', 'abcdefghijklmnopqrstuvwxyz')" />
+    <xsl:variable name="unsafe-src"
+      select="starts-with($check-src, 'javascript:') or starts-with($check-src, 'vbscript:') or starts-with($check-src, 'data:') or starts-with($check-src, 'blob:') or starts-with($check-src, 'file:') or starts-with($check-src, 'http:') or starts-with($check-src, '//')" />
+    <xsl:if test="not($unsafe-src)">
+      <img src="{normalize-space(@src)}" />
+    </xsl:if>
   </xsl:template>
 
-  <xsl:template match="fr:error | fr:info">
+  <xsl:template match="fr:error">
     <span class="error">
       <xsl:apply-templates />
     </span>

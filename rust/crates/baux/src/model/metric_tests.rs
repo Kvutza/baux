@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::EnnStorage;
 use ndarray::array;
 use tempfile::TempDir;
 

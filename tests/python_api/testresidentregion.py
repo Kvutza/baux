@@ -26,7 +26,7 @@ def test_residentloop():
     assert view.size == 17
     view_snapshot = view.read().copy()
 
-    # COW snapshot isolation: holding a view across tell/ask no longer raises BufferError
+    # COW snapshot isolation: holding a view across tell/ask avoids BufferError
     with pytest.raises(ValueError):
         opt.tell(first, float("nan"))
     opt, accepted = opt.tell(second, 3.0)
@@ -232,7 +232,7 @@ def test_cowsnapshot():
     view = trial.weights()
     view_snapshot = view.read().copy()
 
-    # Holding view across tell/ask on Region does not raise BufferError; yields COW snapshot
+    # Holding a view across tell/ask on Region avoids BufferError via COW snapshot
     new_region, accepted = region.tell(trial, 1.0)
     assert accepted
     new_region, synced = new_region.sync()

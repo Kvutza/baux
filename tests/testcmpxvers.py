@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from click.testing import CliRunner
 
-from scripts.cmpxvers import (
+from admin.ops.cmpxvers import (
     BASELINE_LABEL,
     CURRENT_LABEL,
     _comparesummary,
@@ -18,7 +18,7 @@ from scripts.cmpxvers import (
     cli,
     main,
 )
-from scripts.cmpxverscore import (
+from admin.ops.cmpxverscore import (
     OPTIMIZER_NAMES,
     PROBLEMS,
     BenchmarkResult,
@@ -164,7 +164,7 @@ def test_013():
 
 
 def test_014(monkeypatch):
-    from scripts import cmpxvers as module
+    from admin.ops import cmpxvers as module
 
     expected = BenchmarkResult(
         optimizer="turbo_enn",
@@ -194,7 +194,7 @@ def test_014(monkeypatch):
 
 
 def test_mainquicksmoke(monkeypatch, tmp_path):
-    from scripts import cmpxvers as module
+    from admin.ops import cmpxvers as module
 
     def fake_worker(*, optimizer, problem, version_label, quick):
         return BenchmarkResult(
@@ -219,7 +219,7 @@ def test_mainquicksmoke(monkeypatch, tmp_path):
 
 
 def test_workermainandparser(monkeypatch, capsys):
-    from scripts import cmpxvers as module
+    from admin.ops import cmpxvers as module
 
     monkeypatch.setattr(
         module,

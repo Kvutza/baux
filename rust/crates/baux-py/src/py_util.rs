@@ -1,10 +1,7 @@
 //! Utility functions Python bindings.
 
 use ndarray::Array1;
-use numpy::{
-    IntoPyArray, PyArray1, PyArray2, PyArrayDyn, PyReadonlyArray1, PyReadonlyArray2,
-    PyReadonlyArrayDyn,
-};
+use numpy::{IntoPyArray, PyArray1, PyArray2, PyArrayDyn, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -58,10 +55,10 @@ pub fn capabilities(py: Python<'_>, probe: bool) -> PyResult<Bound<'_, pyo3::typ
 /// Python wrapper for standardize_y
 #[pyfunction(name = "standardize_y")]
 pub fn y_py<'py>(py: Python<'py>, y: PyReadonlyArray1<f64>) -> PyResult<(f64, f64)> {
-    let y_arr = y.as_array();
+    let y_view = y.as_array();
 
     // Release GIL for computation
-    let (center, scale) = py.detach(|| baux::standardize_y(&y_arr));
+    let (center, scale) = py.detach(|| baux::standardize_y(&y_view));
 
     Ok((center, scale))
 }
@@ -131,6 +128,13 @@ pub fn sobol_py<'py>(
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let x_arr = x.as_array();
     let y_arr = y.as_array();
+    if x_arr.nrows() != y_arr.len() {
+        return Err(PyValueError::new_err(format!(
+            "x rows ({}) must match y length ({})",
+            x_arr.nrows(),
+            y_arr.len()
+        )));
+    }
 
     let sobol = py.detach(|| baux::sobol_indices(&x_arr, &y_arr));
     Ok(Array1::from_vec(sobol.to_vec()).into_pyarray(py))
@@ -174,16 +178,11 @@ pub fn arms_py<'py>(
             se_arr.len()
         )));
     }
+    if mu_arr.iter().any(|v| !v.is_finite()) || se_arr.iter().any(|v| !v.is_finite()) {
+        return Err(PyValueError::new_err("mu and se must be finite"));
+    }
 
-    let indices = py.detach(|| {
-        baux::util::pareto_arms(
-            &x_arr.view(),
-            &mu_arr.view(),
-            &se_arr.view(),
-            num_arms,
-            seed,
-        )
-    });
+    let indices = py.detach(|| baux::util::pareto_arms(&x_arr, &mu_arr, &se_arr, num_arms, seed));
     if indices.is_empty() {
         let empty = ndarray::Array2::<f64>::zeros((0, x_arr.ncols()));
         return Ok(empty.into_pyarray(py));
@@ -225,6 +224,7 @@ pub fn ensure_py(path: Option<&str>) -> PyResult<String> {
 
 /// Format an optional search profile into a 4-tuple of milliseconds:
 /// `(score_ms, pick_ms, materialize_ms, total_ms)`.
+#[cfg(all(target_os = "macos", feature = "metal"))]
 pub(crate) fn format_profile<P>(profile: Option<P>) -> Option<(f32, f32, f32, f32)>
 where
     P: ProfileLike,
@@ -232,27 +232,12 @@ where
     profile.map(|p| (p.score_ms(), p.pick_ms(), p.materialize_ms(), p.total_ms()))
 }
 
+#[cfg(all(target_os = "macos", feature = "metal"))]
 pub(crate) trait ProfileLike {
     fn score_ms(&self) -> f32;
     fn pick_ms(&self) -> f32;
     fn materialize_ms(&self) -> f32;
     fn total_ms(&self) -> f32;
-}
-
-#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-impl ProfileLike for baux::experimental::ProfileInfo {
-    fn score_ms(&self) -> f32 {
-        self.score_ms
-    }
-    fn pick_ms(&self) -> f32 {
-        self.pick_ms
-    }
-    fn materialize_ms(&self) -> f32 {
-        self.materialize_ms
-    }
-    fn total_ms(&self) -> f32 {
-        self.total_ms
-    }
 }
 
 #[cfg(all(target_os = "macos", feature = "metal"))]

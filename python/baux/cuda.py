@@ -8,14 +8,17 @@ import shutil
 import subprocess
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
-
-import click
+from typing import TYPE_CHECKING
 
 from ._rust import cuda as _cuda
 
+if TYPE_CHECKING:
+    import click
 
-def _backend() -> Any:
+    from .baux_rust import _CudaModule
+
+
+def _backend() -> _CudaModule:
     if _cuda is None:
         raise RuntimeError("CUDA support requires the Baux CUDA wheel on Linux x86-64")
     return _cuda
@@ -39,7 +42,7 @@ def trace(output: str | Path) -> Path:
     return path
 
 
-def read_trace(path: str | Path) -> dict[str, Any]:
+def read_trace(path: str | Path) -> dict[str, object]:
     """Read and minimally validate an initialized parity trace."""
     source = Path(path)
     report = json.loads(source.read_text(encoding="utf-8"))
@@ -54,7 +57,7 @@ def read_trace(path: str | Path) -> dict[str, Any]:
 def _stageworkspace(package: Path) -> tuple[Path, Path, dict[str, str]]:
     packaged = package / "bin"
     digest = package / "source.sha256"
-    names = ("baux-runner", "baux-corpus", "baux-cuda")
+    names = ("baux", "baux-corpus", "baux-cuda")
     missing = [packaged / name for name in names if not (packaged / name).is_file()]
     if not digest.is_file():
         missing.append(digest)
@@ -83,7 +86,7 @@ def _stageworkspace(package: Path) -> tuple[Path, Path, dict[str, str]]:
             "BAUX_SOURCE_DIGEST": digest.read_text(encoding="utf-8").strip(),
         }
     )
-    return workspace, binaries / "baux-runner", environment
+    return workspace, binaries / "baux", environment
 
 
 def run(config: str | Path, output: str | Path) -> Path:
@@ -105,38 +108,50 @@ def run(config: str | Path, output: str | Path) -> Path:
     return destination
 
 
-@click.group(help=__doc__)
-def main() -> None:
-    """Entry point for the Baux CUDA command-line interface."""
+def _buildcli() -> click.Group:
+    import click
+
+    @click.group(help=__doc__)
+    def cli() -> None:
+        """Entry point for the Baux CUDA command-line interface."""
+
+    @cli.command("target")
+    def target_cmd() -> None:
+        """Print the selected device target."""
+        click.echo(target())
+
+    @cli.command("check")
+    def check_cmd() -> None:
+        """Run the production CUDA model checks."""
+        try:
+            check()
+        except RuntimeError as error:
+            raise click.ClickException(str(error)) from error
+        click.echo("ok")
+
+    @click.argument("output", type=click.Path(dir_okay=False, path_type=Path))
+    def trace_cmd(output: Path) -> None:
+        """Write an initialized-model parity trace."""
+        try:
+            click.echo(trace(output))
+        except RuntimeError as error:
+            raise click.ClickException(str(error)) from error
+
+    cli.command("trace")(trace_cmd)
+    return cli
 
 
-@main.command("target")
-def target_cmd() -> None:
-    """Print the selected device target."""
-    click.echo(target())
+_CLI: click.Group | None = None
 
 
-@main.command("check")
-def check_cmd() -> None:
-    """Run the production CUDA model checks."""
-    try:
-        check()
-    except RuntimeError as error:
-        raise click.ClickException(str(error)) from error
-    click.echo("ok")
-
-
-@click.argument("output", type=click.Path(dir_okay=False, path_type=Path))
-def trace_cmd(output: Path) -> None:
-    """Write an initialized-model parity trace."""
-    try:
-        click.echo(trace(output))
-    except RuntimeError as error:
-        raise click.ClickException(str(error)) from error
-
-
-main.command("trace")(trace_cmd)
+def __getattr__(name: str) -> click.Group:
+    global _CLI
+    if name == "main":
+        if _CLI is None:
+            _CLI = _buildcli()
+        return _CLI
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 if __name__ == "__main__":
-    main()
+    _buildcli()()

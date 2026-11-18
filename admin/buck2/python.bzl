@@ -59,3 +59,12 @@ def python_extension_suffix_for(platform, version):
 
 def python_extension_suffix(platform):
     return python_extension_suffix_for(platform, PYTHON_VERSION)
+
+def test_python():
+    """Hermetic test interpreter for the configured ABI (see pythondeps)."""
+    short = PYTHON_VERSION.replace(".", "")
+    return select({
+        "//:linux-arm64": "$(location //admin/buck2/pythondeps:testenv-py" + short + "-linux-aarch64)/bin/python" + PYTHON_VERSION,
+        "//:linux-x86_64": "$(location //admin/buck2/pythondeps:testenv-py" + short + "-linux-x86_64)/bin/python" + PYTHON_VERSION,
+        "//:macos-arm64": "$(location //admin/buck2/pythondeps:testenv-py" + short + "-osx-arm64)/bin/python" + PYTHON_VERSION,
+    })

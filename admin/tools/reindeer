@@ -4,50 +4,50 @@
   "name": "reindeer",
   "platforms": {
     "macos-aarch64": {
-      "size": 10537365,
-      "hash": "blake3",
-      "digest": "e3bba587a1c592f27a6db28092d9100a6784f95d300568740fb445d134102745",
+      "size": 12711545,
+      "hash": "sha256",
+      "digest": "501283d852c0e0bb53fccb07a9385dd530f2fbc9ddc42a6c2c68d3ab73d69eca",
       "format": "zst",
       "path": "reindeer-aarch64-apple-darwin",
       "providers": [
         {
-          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.10.05.00/reindeer-aarch64-apple-darwin.zst"
+          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.12.07.00/reindeer-aarch64-apple-darwin.zst"
         }
       ]
     },
     "linux-aarch64": {
-      "size": 12423102,
-      "hash": "blake3",
-      "digest": "9c8a3bf913f05239552952bde59e169972e8894d8d244266aafdaf1cee29b360",
+      "size": 14624393,
+      "hash": "sha256",
+      "digest": "789028f5c707e07411048f67ce16553b9e9d9f745d02a4b9fe3ee7553c0a0a6a",
       "format": "zst",
       "path": "reindeer-aarch64-unknown-linux-musl",
       "providers": [
         {
-          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.10.05.00/reindeer-aarch64-unknown-linux-musl.zst"
+          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.12.07.00/reindeer-aarch64-unknown-linux-musl.zst"
         }
       ]
     },
     "macos-x86_64": {
-      "size": 10656781,
-      "hash": "blake3",
-      "digest": "f5da62484e04265ef55949023c31a2cd050fe32b7067f7279f3f88a71a2c768a",
+      "size": 12966746,
+      "hash": "sha256",
+      "digest": "14d2a60e2f73261df59d21dd7a2375c370915129bda35f3998733cb02619d28c",
       "format": "zst",
       "path": "reindeer-x86_64-apple-darwin",
       "providers": [
         {
-          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.10.05.00/reindeer-x86_64-apple-darwin.zst"
+          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.12.07.00/reindeer-x86_64-apple-darwin.zst"
         }
       ]
     },
     "linux-x86_64": {
-      "size": 12531005,
-      "hash": "blake3",
-      "digest": "27c3f545ba404bad57149705de2d164ef5a0364c41e5e0d25fa7d705442d38eb",
+      "size": 14728275,
+      "hash": "sha256",
+      "digest": "efa0e9cbc444dfb13341749887f2391e153a090421949aa97f956d58a5663d5f",
       "format": "zst",
       "path": "reindeer-x86_64-unknown-linux-musl",
       "providers": [
         {
-          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.10.05.00/reindeer-x86_64-unknown-linux-musl.zst"
+          "url": "https://github.com/facebookincubator/reindeer/releases/download/v2026.12.07.00/reindeer-x86_64-unknown-linux-musl.zst"
         }
       ]
     }

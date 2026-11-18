@@ -21,15 +21,15 @@ impl SearchState {
         if self.started {
             return Err("Set Metal BF16 failure tolerance before any asks".into());
         }
-        self.trust
+        self.trust = self
+            .trust
             .set_tolerance(failures)
             .map_err(|error| error.to_string())?;
-        if let Some(morbo) = self
-            .objective_selector
-            .as_mut()
-            .and_then(|selector| selector.morbo.as_mut())
-        {
-            morbo.set_tolerance(failures)?;
+        if let Some(mut selector) = self.objective_selector.take() {
+            if let Some(morbo) = selector.morbo.take() {
+                selector.morbo = Some(morbo.set_tolerance(failures)?);
+            }
+            self.objective_selector = Some(selector);
         }
         Ok(self)
     }
@@ -71,8 +71,7 @@ impl SearchState {
         }
         let k = i32::try_from(config.ask.surrogate.neighbors)
             .map_err(|_| "Implicit ENN k does not fit i32")?;
-        let mut fitter = ENNFitter::new(k, true);
-        fitter.set_params(
+        let fitter = ENNFitter::new(k, true).with_params(
             ENNParams::new(
                 k,
                 f64::from(config.ask.surrogate.epistemic_scale),
@@ -85,7 +84,7 @@ impl SearchState {
         self.fit_samples = config.num_samples;
         self.fit_params = config.fit_params;
         self.adapt_neighbors = config.adapt_neighbors;
-        self.fit_seed = config.ask.acquisition.seed;
+        self.fit_seed = Some(config.ask.acquisition.seed);
         self.distance_metric = config.distance_metric;
         self.local_scale_neighbors = config.local_scale_neighbors;
         self.fitter = Some(fitter);

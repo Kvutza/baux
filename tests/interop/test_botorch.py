@@ -26,7 +26,7 @@ def model():
     x = np.random.default_rng(12).normal(size=(16, 2))
     y = np.column_stack((np.sin(x[:, 0]), np.cos(x[:, 1])))
     st = baux.enn_init(x, y, np.full_like(y, 0.01))
-    return Model(st._model, ENNParams(4, 1.0, 1.0))
+    return Model(st, ENNParams(4, 1.0, 1.0))
 
 
 def test_joint(model):
@@ -82,7 +82,7 @@ def test_moments(model, noise):
 def test_batching(model):
     train_x, train_y, _ = model.enn.train_rows(range(16))
     st = baux.enn_init(train_x, train_y[:, :1])
-    scalar = Model(st._model, model.params)
+    scalar = Model(st, model.params)
     x = torch.linspace(0, 1, 12, dtype=torch.double).reshape(3, 2, 2)
     sampler = Sampler(torch.Size([32]), seed=14)
     samples = sampler(scalar.posterior(x))
@@ -95,7 +95,7 @@ def test_batching(model):
 def test_acquisitions(model):
     train_x, train_y, _ = model.enn.train_rows(range(16))
     st = baux.enn_init(train_x, train_y[:, :1])
-    scalar = Model(st._model, model.params)
+    scalar = Model(st, model.params)
     x = torch.linspace(0, 1, 12, dtype=torch.double).reshape(3, 2, 2)
     sampler = Sampler(torch.Size([32]), seed=14)
     acquisitions = [
@@ -122,7 +122,7 @@ def test_acquisitions(model):
 def test_selection(model):
     train_x, train_y, _ = model.enn.train_rows(range(16))
     st = baux.enn_init(train_x, train_y[:, :1])
-    scalar = Model(st._model, model.params)
+    scalar = Model(st, model.params)
     x = torch.linspace(0, 1, 12, dtype=torch.double).reshape(6, 2)
     acquisition = qLogExpectedImprovement(
         scalar, best_f=0.0, sampler=Sampler(torch.Size([32]), seed=14)
@@ -147,7 +147,9 @@ def test_rejections(model):
     posterior = model.posterior(x)
     with pytest.raises(ValueError, match="int64"):
         posterior.rsample_from_base_samples(torch.Size([2]), torch.zeros(2))
-    model.enn.add(np.ones((1, 2)), np.ones((1, 2)), np.full((1, 2), 0.01))
+    model.enn = baux.append(
+        model.enn, np.ones((1, 2)), np.ones((1, 2)), np.full((1, 2), 0.01)
+    )
     with pytest.raises(RuntimeError, match="fresh posterior"):
         posterior.rsample()
 
@@ -169,7 +171,7 @@ def test_rng(model):
 def test_backends(backend, noise):
     """Exercise the existing ENN backend through the real BoTorch interface."""
     from baux import capabilities
-    from baux.turbo.config.surrogate import NeighborIndex
+    from baux.surrogate import NeighborIndex
 
     row = next(row for row in capabilities(probe=True) if row.name == backend)
     if not row.available:
@@ -179,11 +181,11 @@ def test_backends(backend, noise):
     variance = np.full_like(values, 0.01)
     params = ENNParams(3, 0.7, 0.13)
     ref_st = baux.enn_init(train, values, variance)
-    reference = Model(ref_st._model, params)
+    reference = Model(ref_st, params)
     native_st = baux.enn_init(
         train, values, variance, index_driver=NeighborIndex[backend.upper()]
     )
-    native = Model(native_st._model, params)
+    native = Model(native_st, params)
     queries = torch.tensor([[0.125, 0.25], [0.5, 0.625], [0.125, 0.25]])
     expected = reference.posterior(queries, observation_noise=noise)
     actual = native.posterior(queries, observation_noise=noise)
@@ -205,7 +207,7 @@ def test_transfers(model):
     else:
         pytest.skip("no Torch CUDA or MPS runtime")
     queries = torch.tensor([[0.125, 0.25], [0.5, 0.625]], device=device)
-    with pytest.raises(ValueError, match="explicit CUDA or Metal"):
+    with pytest.raises(ValueError, match="explicit CUDA, Metal, or WebGPU"):
         model.posterior(queries)
     permitted = Model(model.enn, model.params, allow_host_transfer=True)
     actual = permitted.posterior(queries)

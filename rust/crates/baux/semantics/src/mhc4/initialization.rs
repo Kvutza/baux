@@ -1,63 +1,6 @@
 //! Host-side mHC-4 initialization and dimensionless perturbation scales.
 //! These are construction rules, not statistical guarantees about a network.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScaleShape {
-    Scalar,
-    TensorFamilyStatic,
-}
-
-impl ScaleShape {
-    pub fn parse(name: &str) -> Result<Self, String> {
-        match name {
-            "scalar" => Ok(Self::Scalar),
-            "tensor-family-static" => Ok(Self::TensorFamilyStatic),
-            _ => Err(format!("unsupported mHC-4 trust-region shape {name}")),
-        }
-    }
-    pub fn multiplier(self, family: &str) -> f32 {
-        match self {
-            Self::Scalar => 1.0,
-            Self::TensorFamilyStatic => family_multiplier(family),
-        }
-    }
-}
-
-pub fn expert_multiplier(family: &str, expert: Option<usize>) -> f32 {
-    if matches!(
-        family,
-        "expert_gate_up"
-            | "expert_down"
-            | "qkv"
-            | "attention_output"
-            | "embedding_readout"
-            | "mask_embed"
-            | "index_query"
-            | "router"
-            | "feedback_state"
-            | "feedback_gate"
-            | "mhc_attention_predictor"
-            | "mhc_moe_predictor"
-            | "mhc_attention_bias"
-            | "mhc_attention_control"
-            | "mhc_moe_bias"
-            | "mhc_moe_control"
-            | "attention_norm"
-            | "ffn_norm"
-            | "final_norm"
-    ) {
-        let tree = baux::semantics::optimizer::ParamTree::<usize>::active_multipliers();
-        let mapped = baux::semantics::optimizer::ParamFamily::from_expert(family, expert);
-        *tree.get(mapped)
-    } else {
-        1.0
-    }
-}
-
-pub fn family_multiplier(family: &str) -> f32 {
-    expert_multiplier(family, None)
-}
-
 /// Fill complete row-major matrices. Draw order and FP64 column normalization
 /// precede one caller-supplied FP16 rounding step. Keeping allocation and RNG
 /// ownership with the caller permits both packed Metal and per-layer CUDA
@@ -75,7 +18,7 @@ pub fn columns<T: Copy>(
         .filter(|&v| v != 0)
         .ok_or("invalid column shape")?;
     if values.is_empty()
-        || values.len() % size != 0
+        || !values.len().is_multiple_of(size)
         || !column_norm.is_finite()
         || column_norm < 0.0
     {

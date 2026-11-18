@@ -6,12 +6,15 @@
 
 use baux::semantics::optimizer::portfolio::{Allocation, RegionTicket, RegionalLedger};
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
-use rand::RngCore;
+
+use crate::hash::Prng;
 
 use crate::optimizer_config::AcquisitionConfig;
 use crate::trust_region::{TRLengthConfig, TrustRegionError};
 mod policy;
 mod selection;
+pub(crate) mod spec;
+mod wire;
 pub use policy::{
     AllocationPolicy, RegionController, RestartCenterPolicy, RestartCenterSelection,
     RestartMemoryPolicy, SharingPolicy,
@@ -145,11 +148,15 @@ impl PendingProposal {
 
 pub type MultiTrustRegion = MultiTrustRegionState;
 
+fn invalid_state(error: impl std::fmt::Display) -> TrustRegionError {
+    TrustRegionError::InvalidState(error.to_string())
+}
+
 /// Multi-Trust Region engine storing $M$ regions in contiguous flat memory.
 #[derive(Debug, Clone)]
 pub struct MultiTrustRegionState {
-    num_regions: usize,
-    num_dim: usize,
+    pub(super) num_regions: usize,
+    pub(super) num_dim: usize,
 
     /// Contiguous center matrix of shape `[num_regions, num_dim]` in unit
     /// hypercube `[0, 1]^d`.
@@ -162,25 +169,19 @@ pub struct MultiTrustRegionState {
     pub fail_counts: Vec<i32>,
     /// Active mask per region (false when region needs restart).
     pub active_mask: Vec<bool>,
-    ledger: RegionalLedger,
+    pub(super) ledger: RegionalLedger,
 
     pub(crate) config: MultiTrustRegionConfig,
 }
 
 impl MultiTrustRegionState {
-    /// Default floor for evaluation ID generation when no pending proposal is
-    /// active.
-    pub(crate) fn id_floor(&self) -> u64 {
-        1
-    }
-
     /// Initialize a new MultiTrustRegionState.
     pub fn new(
         num_dim: usize,
         config: MultiTrustRegionConfig,
         initial_centers: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, TrustRegionError> {
+        mut rng: Prng,
+    ) -> Result<(Self, Prng), TrustRegionError> {
         let length = config.length;
         if num_dim == 0
             || config.succ_tolerance <= 0
@@ -193,7 +194,9 @@ impl MultiTrustRegionState {
             || length.length_init > length.length_max
         {
             return Err(TrustRegionError::InvalidParameter(
-                "regions require positive dimensions/tolerances and finite 0 < min <= initial <= max lengths".into(),
+                "regions require positive dimensions/tolerances and finite 0 < min <= initial <= \
+                 max lengths"
+                    .into(),
             ));
         }
         if config.num_regions == 0 {
@@ -213,9 +216,18 @@ impl MultiTrustRegionState {
                 config.num_regions
             )));
         }
-        if config.region_acquisitions.iter().flatten().any(|acquisition| {
-            matches!(acquisition, AcquisitionConfig::UCB { beta } if !beta.is_finite() || !(*beta as f32).is_finite())
-        }) {
+        if config
+            .region_acquisitions
+            .iter()
+            .flatten()
+            .any(|acquisition| {
+                matches!(
+                    acquisition,
+                    AcquisitionConfig::UCB { beta }
+                        if !beta.is_finite() || !(*beta as f32).is_finite()
+                )
+            })
+        {
             return Err(TrustRegionError::InvalidParameter(
                 "regional UCB beta must be finite FP32".into(),
             ));
@@ -249,7 +261,9 @@ impl MultiTrustRegionState {
             // Uniformly sample centers in unit hypercube [0, 1]^d
             for r in 0..num_regions {
                 for d in 0..num_dim {
-                    centers[[r, d]] = rand::Rng::gen_range(rng, 0.0..1.0);
+                    let (next, val) = rng.range_f64(0.0, 1.0);
+                    rng = next;
+                    centers[[r, d]] = val;
                 }
             }
         }
@@ -269,17 +283,20 @@ impl MultiTrustRegionState {
         let ledger = RegionalLedger::new(&vec![f64::NEG_INFINITY; num_regions], allocation)
             .map_err(|error| TrustRegionError::InvalidParameter(error.to_string()))?;
 
-        Ok(Self {
-            num_regions,
-            num_dim,
-            centers,
-            lengths,
-            succ_counts,
-            fail_counts,
-            active_mask,
-            ledger,
-            config,
-        })
+        Ok((
+            Self {
+                num_regions,
+                num_dim,
+                centers,
+                lengths,
+                succ_counts,
+                fail_counts,
+                active_mask,
+                ledger,
+                config,
+            },
+            rng,
+        ))
     }
 
     pub fn num_regions(&self) -> usize {
@@ -337,63 +354,59 @@ impl MultiTrustRegionState {
         })
     }
 
-    pub(crate) fn issue(&mut self, region: usize) -> Result<RegionTicket, TrustRegionError> {
-        self.ledger
-            .issue(region)
-            .map_err(|error| TrustRegionError::InvalidState(error.to_string()))
+    pub(crate) fn issue(mut self, region: usize) -> Result<(Self, RegionTicket), TrustRegionError> {
+        let (ledger, ticket) = self.ledger.issue(region).map_err(invalid_state)?;
+        self.ledger = ledger;
+        Ok((self, ticket))
     }
 
     pub(crate) fn validate(&self, ticket: RegionTicket) -> Result<(), TrustRegionError> {
-        self.ledger
-            .validate(ticket)
-            .map_err(|error| TrustRegionError::InvalidState(error.to_string()))
+        self.ledger.validate(ticket).map_err(invalid_state)
     }
 
-    pub(crate) fn finish(&mut self, ticket: RegionTicket) -> Result<(), TrustRegionError> {
-        self.ledger
-            .finish(ticket)
-            .map_err(|error| TrustRegionError::InvalidState(error.to_string()))
+    pub(crate) fn finish(mut self, ticket: RegionTicket) -> Result<Self, TrustRegionError> {
+        self.ledger = self.ledger.finish(ticket).map_err(invalid_state)?;
+        Ok(self)
     }
 
-    pub(crate) fn retire(&mut self, ticket: RegionTicket) -> Result<(), TrustRegionError> {
-        self.ledger
-            .retire(ticket)
-            .map_err(|error| TrustRegionError::InvalidState(error.to_string()))
+    pub(crate) fn retire(mut self, ticket: RegionTicket) -> Result<Self, TrustRegionError> {
+        self.ledger = self.ledger.retire(ticket).map_err(invalid_state)?;
+        Ok(self)
     }
 
     /// Update trust regions with newly observed batch points `x_batch` (shape
     /// [N, d]) and `y_batch` (shape [N]).
     pub fn tell_update(
-        &mut self,
+        self,
         x_batch: &ArrayView2<f64>,
         y_batch: &ArrayView1<f64>,
-    ) -> Result<(), TrustRegionError> {
+    ) -> Result<Self, TrustRegionError> {
         self.tell_scaled(x_batch, y_batch, None, None)
     }
 
     /// Update regions, optionally preserving each observation's generating
     /// region.
     pub fn tell(
-        &mut self,
+        self,
         x_batch: &ArrayView2<f64>,
         y_batch: &ArrayView1<f64>,
         regions: Option<&[usize]>,
-    ) -> Result<(), TrustRegionError> {
+    ) -> Result<Self, TrustRegionError> {
         self.tell_scaled(x_batch, y_batch, regions, None)
     }
 
     /// Update regions with optional generating region IDs and surrogate
     /// lengthscales.
     pub fn tell_scaled(
-        &mut self,
+        mut self,
         x_batch: &ArrayView2<f64>,
         y_batch: &ArrayView1<f64>,
         regions: Option<&[usize]>,
         lengthscales: Option<&ArrayView1<f64>>,
-    ) -> Result<(), TrustRegionError> {
+    ) -> Result<Self, TrustRegionError> {
         let n = x_batch.nrows();
         if n == 0 {
-            return Ok(());
+            return Ok(self);
         }
         if x_batch.ncols() != self.num_dim || y_batch.len() != n {
             return Err(TrustRegionError::InvalidParameter(format!(
@@ -446,15 +459,15 @@ impl MultiTrustRegionState {
                 }
             }
 
-            if region_improved {
-                if let Some(idx) = best_x_idx {
-                    self.ledger
-                        .adopt_shared(r, y_batch[idx])
-                        .map_err(|error| TrustRegionError::InvalidState(error.to_string()))?;
-                    let x_best = x_batch.row(idx);
-                    for d in 0..self.num_dim {
-                        self.centers[[r, d]] = x_best[d];
-                    }
+            if region_improved && let Some(idx) = best_x_idx {
+                let (ledger, _) = self
+                    .ledger
+                    .adopt_shared(r, y_batch[idx])
+                    .map_err(invalid_state)?;
+                self.ledger = ledger;
+                let x_best = x_batch.row(idx);
+                for d in 0..self.num_dim {
+                    self.centers[[r, d]] = x_best[d];
                 }
             }
             if credited_rewards.is_empty() {
@@ -464,13 +477,14 @@ impl MultiTrustRegionState {
                 .ledger
                 .best(r)
                 .expect("regional ledger matches numerical state");
-            self.ledger
+            self.ledger = self
+                .ledger
                 .observe(r, &credited_rewards, incumbent)
-                .map_err(|error| TrustRegionError::InvalidState(error.to_string()))?;
-            self.update_controller(r, credit_improved);
+                .map_err(invalid_state)?;
+            self = self.update_controller(r, credit_improved);
         }
 
-        Ok(())
+        Ok(self)
     }
 
     fn validate_regions(
@@ -492,11 +506,11 @@ impl MultiTrustRegionState {
         Ok(())
     }
 
-    fn update_controller(&mut self, region: usize, improved: bool) {
+    fn update_controller(mut self, region: usize, improved: bool) -> Self {
         // baux's fixed-length baseline keeps observation relevance and origin
         // credit but deliberately disables TuRBO length adaptation.
         if self.config.controller == RegionController::FixedRadius {
-            return;
+            return self;
         }
         if improved {
             self.succ_counts[region] += 1;
@@ -517,14 +531,15 @@ impl MultiTrustRegionState {
                 }
             }
         }
+        self
     }
 
-    /// Restart a inactive region `r` with a new center location.
+    /// Restart an inactive region `r` with a new center location.
     pub fn restart_region(
-        &mut self,
+        mut self,
         r: usize,
         new_center: &ArrayView1<f64>,
-    ) -> Result<(), TrustRegionError> {
+    ) -> Result<Self, TrustRegionError> {
         if r >= self.num_regions {
             return Err(TrustRegionError::InvalidParameter(format!(
                 "region_idx {} out of bounds {}",
@@ -538,10 +553,17 @@ impl MultiTrustRegionState {
                 self.num_dim
             )));
         }
+        if new_center.iter().any(|v| !v.is_finite()) {
+            return Err(TrustRegionError::InvalidParameter(
+                "new_center must contain only finite values".to_string(),
+            ));
+        }
 
-        self.ledger
+        let (ledger, _) = self
+            .ledger
             .restart(r, f64::NEG_INFINITY)
-            .map_err(|error| TrustRegionError::InvalidState(error.to_string()))?;
+            .map_err(invalid_state)?;
+        self.ledger = ledger;
 
         for d in 0..self.num_dim {
             self.centers[[r, d]] = if self.config.clamp_domain {
@@ -555,289 +577,7 @@ impl MultiTrustRegionState {
         self.fail_counts[r] = 0;
         self.active_mask[r] = true;
 
-        Ok(())
-    }
-
-    fn write_core(&self, buf: &mut Vec<u8>) {
-        use crate::snapshot_io::{
-            write_arr, write_bool, write_int, write_len, write_mat, write_real, write_word,
-        };
-        write_len(buf, self.num_regions);
-        write_mat(buf, &self.centers);
-        write_arr(buf, &self.lengths);
-        for &c in &self.succ_counts {
-            write_int(buf, c);
-        }
-        for &c in &self.fail_counts {
-            write_int(buf, c);
-        }
-        for &a in &self.active_mask {
-            write_bool(buf, a);
-        }
-        write_word(buf, self.ledger.next_ticket());
-        for s in self.ledger.slots() {
-            write_word(buf, s.generation);
-            match s.pending_seq {
-                Some(seq) => {
-                    write_bool(buf, true);
-                    write_word(buf, seq);
-                }
-                None => write_bool(buf, false),
-            }
-            write_word(buf, s.trials);
-            write_real(buf, s.mean);
-            write_real(buf, s.m2);
-            write_real(buf, s.best);
-        }
-    }
-
-    pub(crate) fn freeze_multi(&self, pending: Option<&PendingProposal>, buf: &mut Vec<u8>) {
-        use crate::snapshot_io::{
-            write_bool, write_byte, write_len, write_mat, write_real, write_word,
-        };
-        self.write_core(buf);
-        match pending {
-            None => write_bool(buf, false),
-            Some(prop) => {
-                write_bool(buf, true);
-                write_len(buf, prop.ids.len());
-                for id in &prop.ids {
-                    write_word(buf, id.0);
-                }
-                match &prop.arms {
-                    None => write_bool(buf, false),
-                    Some(arms) => {
-                        write_bool(buf, true);
-                        for arm in arms {
-                            write_len(buf, arm.slot);
-                            write_word(buf, arm.generation);
-                            write_word(buf, arm.ticket.sequence());
-                            write_len(buf, arm.ticket.region.slot);
-                            write_word(buf, arm.ticket.region.generation);
-                        }
-                    }
-                }
-                write_mat(buf, &prop.x);
-                for outcome in &prop.outcomes {
-                    match *outcome {
-                        EvaluationStatus::Pending => write_byte(buf, 0),
-                        EvaluationStatus::Observed(v) => {
-                            write_byte(buf, 1);
-                            write_real(buf, v);
-                        }
-                        EvaluationStatus::Cancelled => write_byte(buf, 2),
-                    }
-                }
-                write_bool(buf, prop.ordered_tell_allowed);
-            }
-        }
-    }
-
-    pub(crate) fn hash_multi(&self, pending: Option<&PendingProposal>, buf: &mut Vec<u8>) {
-        use crate::snapshot_io::{
-            write_bool, write_byte, write_len, write_mat, write_real, write_word,
-        };
-        self.write_core(buf);
-        match pending {
-            None => write_bool(buf, false),
-            Some(prop) => {
-                write_bool(buf, true);
-                write_len(buf, prop.ids.len());
-                match &prop.arms {
-                    None => write_bool(buf, false),
-                    Some(arms) => {
-                        write_bool(buf, true);
-                        for arm in arms {
-                            write_len(buf, arm.slot);
-                            write_word(buf, arm.generation);
-                            write_word(buf, arm.ticket.sequence());
-                        }
-                    }
-                }
-                write_mat(buf, &prop.x);
-                for outcome in &prop.outcomes {
-                    match *outcome {
-                        EvaluationStatus::Pending => write_byte(buf, 0),
-                        EvaluationStatus::Observed(v) => {
-                            write_byte(buf, 1);
-                            write_real(buf, v);
-                        }
-                        EvaluationStatus::Cancelled => write_byte(buf, 2),
-                    }
-                }
-                write_bool(buf, prop.ordered_tell_allowed);
-            }
-        }
-    }
-
-    pub(crate) fn thaw_multi(
-        &mut self,
-        reader: &mut crate::snapshot_io::WireReader<'_>,
-    ) -> Result<Option<PendingProposal>, crate::error::ENNError> {
-        use crate::snapshot_io::{MAX_PENDING, MAX_REGIONS, bad_state};
-        use baux::semantics::optimizer::portfolio::RegionSlotState;
-        let nr = reader.read_len(MAX_REGIONS)?;
-        if nr != self.num_regions {
-            return Err(bad_state("frozen multi-region count mismatch"));
-        }
-        let centers = reader.read_mat(nr, self.num_dim, true)?;
-        if centers.shape() != [nr, self.num_dim] {
-            return Err(bad_state("frozen multi-region centers shape mismatch"));
-        }
-        let lengths = reader.read_arr(nr, true)?;
-        if lengths
-            .iter()
-            .any(|&l| l <= 0.0 || l > self.config.length.length_max)
-        {
-            return Err(bad_state("frozen multi-region lengths out of range"));
-        }
-        let mut succ_counts = Vec::new();
-        succ_counts
-            .try_reserve_exact(nr)
-            .map_err(|_| bad_state("allocation failed"))?;
-        for _ in 0..nr {
-            let c = reader.read_int()?;
-            if c < 0 {
-                return Err(bad_state("negative multi-region succ_count"));
-            }
-            succ_counts.push(c);
-        }
-        let mut fail_counts = Vec::new();
-        fail_counts
-            .try_reserve_exact(nr)
-            .map_err(|_| bad_state("allocation failed"))?;
-        for _ in 0..nr {
-            let c = reader.read_int()?;
-            if c < 0 {
-                return Err(bad_state("negative multi-region fail_count"));
-            }
-            fail_counts.push(c);
-        }
-        let mut active_mask = Vec::new();
-        active_mask
-            .try_reserve_exact(nr)
-            .map_err(|_| bad_state("allocation failed"))?;
-        for _ in 0..nr {
-            active_mask.push(reader.read_bool()?);
-        }
-        let next_ticket = reader.read_word()?;
-        let mut slots = Vec::new();
-        slots
-            .try_reserve_exact(nr)
-            .map_err(|_| bad_state("allocation failed"))?;
-        for _ in 0..nr {
-            let generation = reader.read_word()?;
-            let pending_seq = if reader.read_bool()? {
-                Some(reader.read_word()?)
-            } else {
-                None
-            };
-            let trials = reader.read_word()?;
-            let mean = reader.read_finite()?;
-            let m2 = reader.read_finite()?;
-            let best = reader.read_real()?;
-            slots.push(RegionSlotState {
-                generation,
-                pending_seq,
-                trials,
-                mean,
-                m2,
-                best,
-            });
-        }
-        let owner = self
-            .ledger
-            .restore(next_ticket, &slots)
-            .map_err(|e| bad_state(e.to_string()))?;
-
-        let pending = if !reader.read_bool()? {
-            None
-        } else {
-            let rows = reader.read_len(MAX_PENDING)?;
-            if rows == 0 {
-                return Err(bad_state("empty PendingProposal in frozen state"));
-            }
-            let id_bytes = reader.read_bytes(
-                rows.checked_mul(8)
-                    .ok_or_else(|| bad_state("pending ID byte overflow"))?,
-            )?;
-            let mut ids = Vec::new();
-            ids.try_reserve_exact(rows)
-                .map_err(|_| bad_state("allocation failed"))?;
-            let mut seen = std::collections::HashSet::new();
-            seen.try_reserve(rows)
-                .map_err(|_| bad_state("allocation failed"))?;
-            for chunk in id_bytes.chunks_exact(8) {
-                let mut arr = [0u8; 8];
-                arr.copy_from_slice(chunk);
-                let val = u64::from_le_bytes(arr);
-                if !seen.insert(val) {
-                    return Err(bad_state("duplicate EvaluationId in frozen state"));
-                }
-                ids.push(EvaluationId(val));
-            }
-
-            let arms = if reader.read_bool()? {
-                let mut arm_vec = Vec::new();
-                arm_vec
-                    .try_reserve_exact(rows)
-                    .map_err(|_| bad_state("allocation failed"))?;
-                for _ in 0..rows {
-                    let slot = reader.read_len(nr)?;
-                    if slot >= nr {
-                        return Err(bad_state("frozen arm slot out of range"));
-                    }
-                    let generation = reader.read_word()?;
-                    let seq = reader.read_word()?;
-                    let t_slot = reader.read_len(nr)?;
-                    let t_gen = reader.read_word()?;
-                    if t_slot != slot || t_gen != generation || seq < 1 || seq >= next_ticket {
-                        return Err(bad_state("inconsistent frozen arm provenance"));
-                    }
-                    arm_vec.push(RegionProvenance {
-                        slot,
-                        generation,
-                        ticket: RegionTicket::from_parts(owner, seq, t_slot, t_gen),
-                    });
-                }
-                Some(arm_vec)
-            } else {
-                None
-            };
-
-            let x = reader.read_mat(rows, self.num_dim, true)?;
-            if x.shape() != [rows, self.num_dim] {
-                return Err(bad_state("frozen PendingProposal x shape mismatch"));
-            }
-            let mut outcomes = Vec::new();
-            outcomes
-                .try_reserve_exact(rows)
-                .map_err(|_| bad_state("allocation failed"))?;
-            for _ in 0..rows {
-                let status = match reader.read_byte()? {
-                    0 => EvaluationStatus::Pending,
-                    1 => EvaluationStatus::Observed(reader.read_finite()?),
-                    2 => EvaluationStatus::Cancelled,
-                    _ => return Err(bad_state("invalid EvaluationStatus tag in frozen state")),
-                };
-                outcomes.push(status);
-            }
-            let ordered_tell_allowed = reader.read_bool()?;
-            Some(PendingProposal {
-                ids,
-                arms,
-                x,
-                outcomes,
-                ordered_tell_allowed,
-            })
-        };
-
-        self.centers = centers;
-        self.lengths = lengths;
-        self.succ_counts = succ_counts;
-        self.fail_counts = fail_counts;
-        self.active_mask = active_mask;
-        Ok(pending)
+        Ok(self)
     }
 }
 
@@ -846,14 +586,12 @@ mod tests {
     use super::*;
     use crate::optimizer_config::AcquisitionConfig;
     use ndarray::array;
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
 
     #[test]
     fn test_001() {
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let cfg = MultiTrustRegionConfig::new(4, TRLengthConfig::default());
-        let tr = MultiTrustRegionState::new(3, cfg, None, &mut rng).unwrap();
+        let (tr, _) = MultiTrustRegionState::new(3, cfg, None, rng).unwrap();
 
         assert_eq!(tr.num_regions(), 4);
         assert_eq!(tr.num_dim(), 3);
@@ -863,27 +601,27 @@ mod tests {
 
     #[test]
     fn acquisitionoverride() {
-        let mut rng = StdRng::seed_from_u64(2);
+        let rng = Prng::from_seed(2);
         let mut config = MultiTrustRegionConfig::new(2, TRLengthConfig::default());
         config.region_acquisitions[1] = Some(AcquisitionConfig::Random);
-        let state = MultiTrustRegionState::new(1, config.clone(), None, &mut rng).unwrap();
+        let (state, rng) = MultiTrustRegionState::new(1, config.clone(), None, rng).unwrap();
         let global = AcquisitionConfig::UCB { beta: 1.25 };
         assert_eq!(state.acquisition_for(0, global), global);
         assert_eq!(state.acquisition_for(1, global), AcquisitionConfig::Random);
 
         config.region_acquisitions.pop();
-        assert!(MultiTrustRegionState::new(1, config, None, &mut rng).is_err());
+        assert!(MultiTrustRegionState::new(1, config, None, rng.clone()).is_err());
 
         let mut config = MultiTrustRegionConfig::new(1, TRLengthConfig::default());
         config.region_acquisitions[0] = Some(AcquisitionConfig::UCB {
             beta: f64::INFINITY,
         });
-        assert!(MultiTrustRegionState::new(1, config, None, &mut rng).is_err());
+        assert!(MultiTrustRegionState::new(1, config, None, rng).is_err());
     }
 
     #[test]
     fn fixedlength() {
-        let mut rng = StdRng::seed_from_u64(3);
+        let rng = Prng::from_seed(3);
         let mut config = MultiTrustRegionConfig::new(
             1,
             TRLengthConfig {
@@ -896,9 +634,9 @@ mod tests {
         config.succ_tolerance = 1;
         config.fail_tolerance = 1;
         let center = array![[0.5]];
-        let mut state =
-            MultiTrustRegionState::new(1, config, Some(&center.view()), &mut rng).unwrap();
-        state
+        let state = MultiTrustRegionState::new(1, config, Some(&center.view()), rng)
+            .unwrap()
+            .0
             .tell(&array![[0.5]].view(), &array![4.0].view(), Some(&[0]))
             .unwrap();
         assert_eq!(state.incumbent(0), Some(4.0));
@@ -911,50 +649,51 @@ mod tests {
 
     #[test]
     fn test_002() {
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let mut cfg = MultiTrustRegionConfig::new(2, TRLengthConfig::default());
         cfg.succ_tolerance = 2;
         cfg.fail_tolerance = 2;
 
         let init_centers = array![[0.5, 0.5], [0.1, 0.1]];
-        let mut tr =
-            MultiTrustRegionState::new(2, cfg, Some(&init_centers.view()), &mut rng).unwrap();
+        let (tr, _) = MultiTrustRegionState::new(2, cfg, Some(&init_centers.view()), rng).unwrap();
 
         let initial_len0 = tr.lengths[0];
 
         // Tell improvement near center 0
         let x_batch = array![[0.51, 0.51]];
         let y_batch = array![10.0];
-        tr.tell(&x_batch.view(), &y_batch.view(), Some(&[0]))
+        let tr = tr
+            .tell(&x_batch.view(), &y_batch.view(), Some(&[0]))
             .unwrap();
         assert_eq!(tr.succ_counts[0], 1);
 
         let y_batch2 = array![15.0];
-        tr.tell(&x_batch.view(), &y_batch2.view(), Some(&[0]))
+        let tr = tr
+            .tell(&x_batch.view(), &y_batch2.view(), Some(&[0]))
             .unwrap();
         assert!(tr.lengths[0] > initial_len0, "Region 0 should expand");
     }
 
     #[test]
     fn sharing_credit() {
-        let mut rng = StdRng::seed_from_u64(8);
+        let rng = Prng::from_seed(8);
         let centers = array![[0.5], [0.5]];
-        let mut state = MultiTrustRegionState::new(
+        let state = MultiTrustRegionState::new(
             1,
             MultiTrustRegionConfig::new(2, Default::default()),
             Some(&centers.view()),
-            &mut rng,
+            rng,
         )
+        .unwrap()
+        .0
+        .tell(&array![[0.5]].view(), &array![10.0].view(), Some(&[0]))
         .unwrap();
-        state
-            .tell(&array![[0.5]].view(), &array![10.0].view(), Some(&[0]))
-            .unwrap();
         assert_eq!(state.incumbents().to_vec(), vec![10.0, 10.0]);
         assert_eq!(state.trial_counts(), vec![1, 0]);
         assert_eq!(state.succ_counts, vec![1, 0]);
         assert_eq!(state.fail_counts, vec![0, 0]);
 
-        state
+        let state = state
             .tell(
                 &array![[0.5], [0.5]].view(),
                 &array![9.0, 20.0].view(),
@@ -966,7 +705,7 @@ mod tests {
         assert_eq!(state.fail_counts, vec![1, 0]);
         assert_eq!(state.succ_counts, vec![0, 1]);
 
-        state
+        let state = state
             .tell_update(&array![[0.5]].view(), &array![30.0].view())
             .unwrap();
         assert_eq!(state.incumbents().to_vec(), vec![30.0, 30.0]);
@@ -977,17 +716,18 @@ mod tests {
 
     #[test]
     fn allocation_trajectory() {
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let x = array![[0.1, 0.1], [0.9, 0.9]];
-        let mut tr = MultiTrustRegionState::new(
+        let tr = MultiTrustRegionState::new(
             2,
             MultiTrustRegionConfig::new(2, Default::default()),
             Some(&x.view()),
-            &mut rng,
+            rng,
         )
+        .unwrap()
+        .0
+        .tell(&x.view(), &array![10.0, 1.0].view(), Some(&[0, 1]))
         .unwrap();
-        tr.tell(&x.view(), &array![10.0, 1.0].view(), Some(&[0, 1]))
-            .unwrap();
 
         let plan = tr.allocate(8).unwrap();
         assert!(plan[0].len > plan[1].len);
@@ -996,12 +736,12 @@ mod tests {
 
     #[test]
     fn allocation_regions() {
-        let mut rng = StdRng::seed_from_u64(42);
-        let tr = MultiTrustRegionState::new(
+        let rng = Prng::from_seed(42);
+        let (tr, _) = MultiTrustRegionState::new(
             2,
             MultiTrustRegionConfig::new(2, Default::default()),
             None,
-            &mut rng,
+            rng,
         )
         .unwrap();
 
@@ -1014,12 +754,12 @@ mod tests {
 
     #[test]
     fn allocation_utility() {
-        let mut rng = StdRng::seed_from_u64(42);
-        let tr = MultiTrustRegionState::new(
+        let rng = Prng::from_seed(42);
+        let (tr, _) = MultiTrustRegionState::new(
             2,
             MultiTrustRegionConfig::new(2, Default::default()),
             None,
-            &mut rng,
+            rng,
         )
         .unwrap();
 
@@ -1030,16 +770,16 @@ mod tests {
 
     #[test]
     fn allocation_budgets() {
-        let mut rng = StdRng::seed_from_u64(42);
-        let mut tr = MultiTrustRegionState::new(
+        let rng = Prng::from_seed(42);
+        let (mut tr, _) = MultiTrustRegionState::new(
             2,
             MultiTrustRegionConfig::new(4, Default::default()),
             None,
-            &mut rng,
+            rng,
         )
         .unwrap();
         for (slot, reward) in [1.0, 4.0, 2.0, 3.0].into_iter().enumerate() {
-            tr.ledger.observe(slot, &[reward], reward).unwrap();
+            tr.ledger = tr.ledger.observe(slot, &[reward], reward).unwrap();
         }
 
         let plan = tr.allocate(2).unwrap();
@@ -1051,10 +791,10 @@ mod tests {
 
     #[test]
     fn selection_diverse() {
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let mut cfg = MultiTrustRegionConfig::new(2, Default::default());
         cfg.min_seed_distance = 0.25;
-        let tr = MultiTrustRegionState::new(2, cfg, None, &mut rng).unwrap();
+        let (tr, _) = MultiTrustRegionState::new(2, cfg, None, rng).unwrap();
         let candidates = [
             RegionCandidate {
                 index: 0,
@@ -1082,22 +822,25 @@ mod tests {
 
     #[test]
     fn independent_region() {
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let mut cfg = MultiTrustRegionConfig::new(2, Default::default());
         cfg.sharing_policy = SharingPolicy::OriginOnly;
         let centers = array![[0.5], [0.5]];
-        let mut tr = MultiTrustRegionState::new(1, cfg, Some(&centers.view()), &mut rng).unwrap();
+        let (tr, _) = MultiTrustRegionState::new(1, cfg, Some(&centers.view()), rng).unwrap();
 
         assert!(
-            tr.tell_update(&array![[0.5]].view(), &array![3.0].view())
+            tr.clone()
+                .tell_update(&array![[0.5]].view(), &array![3.0].view())
                 .is_err()
         );
-        tr.tell(&array![[0.5]].view(), &array![3.0].view(), Some(&[1]))
+        let tr = tr
+            .tell(&array![[0.5]].view(), &array![3.0].view(), Some(&[1]))
             .unwrap();
         assert_eq!(tr.incumbent(0), Some(f64::NEG_INFINITY));
         assert_eq!(tr.incumbent(1), Some(3.0));
         assert_eq!(tr.trial_counts(), [0, 1]);
-        tr.tell(&array![[0.6]].view(), &array![5.0].view(), Some(&[1]))
+        let tr = tr
+            .tell(&array![[0.6]].view(), &array![5.0].view(), Some(&[1]))
             .unwrap();
         assert_eq!(tr.variance(1), Some(2.0));
         assert_eq!(tr.variance(2), None);
@@ -1105,12 +848,12 @@ mod tests {
 
     #[test]
     fn nearest_explicit() {
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let mut cfg = MultiTrustRegionConfig::new(2, Default::default());
         cfg.sharing_policy = SharingPolicy::NearestCenter;
         cfg.min_seed_distance = 0.5;
         let centers = array![[0.0], [1.0]];
-        let tr = MultiTrustRegionState::new(1, cfg, Some(&centers.view()), &mut rng).unwrap();
+        let (tr, _) = MultiTrustRegionState::new(1, cfg, Some(&centers.view()), rng).unwrap();
         let x = array![0.1];
         let lb = array![0.0];
         let ub = array![1.0];
@@ -1124,12 +867,12 @@ mod tests {
 
     #[test]
     fn generation_restart() {
-        let mut rng = StdRng::seed_from_u64(42);
-        let mut tr = MultiTrustRegionState::new(
+        let rng = Prng::from_seed(42);
+        let (tr, _) = MultiTrustRegionState::new(
             2,
             MultiTrustRegionConfig::new(2, Default::default()),
             None,
-            &mut rng,
+            rng,
         )
         .unwrap();
 
@@ -1137,11 +880,11 @@ mod tests {
         assert_eq!(tr.generation(1), Some(0));
         assert_eq!(tr.generation(2), None);
 
-        tr.restart_region(0, &array![0.25, 0.75].view()).unwrap();
+        let tr = tr.restart_region(0, &array![0.25, 0.75].view()).unwrap();
         assert_eq!(tr.generation(0), Some(1));
         assert_eq!(tr.generation(1), Some(0));
 
-        tr.restart_region(0, &array![0.75, 0.25].view()).unwrap();
+        let tr = tr.restart_region(0, &array![0.75, 0.25].view()).unwrap();
         assert_eq!(tr.generation(0), Some(2));
     }
 }

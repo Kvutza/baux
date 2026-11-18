@@ -85,15 +85,24 @@ impl RunArtifacts {
             "failure\n"
         };
         std::fs::write(self.output.join("exit.txt"), status).map_err(|error| error.to_string())?;
-        if let Err(error) = result {
-            if !self.output.join("result.toml").exists() {
-                let message = error.replace('"', "'");
-                std::fs::write(
-                    self.output.join("result.toml"),
-                    format!("status = \"failure\"\nstage = \"runner\"\nmessage = {message:?}\n"),
-                )
-                .map_err(|error| error.to_string())?;
+        if let Err(error) = result
+            && !self.output.join("result.toml").exists()
+        {
+            #[derive(deser::Serialize)]
+            struct FailureStatus<'a> {
+                status: &'static str,
+                stage: &'static str,
+                message: &'a str,
             }
+
+            let doc = FailureStatus {
+                status: "failure",
+                stage: "runner",
+                message: &error,
+            };
+            let toml = baux::artifact::toml::to_string(&doc).map_err(|e| e.to_string())?;
+            std::fs::write(self.output.join("result.toml"), toml)
+                .map_err(|error| error.to_string())?;
         }
         Ok(())
     }
@@ -250,16 +259,8 @@ fn plan_record(run: &baux::config::RunConfig) -> Result<Option<String>, String> 
         return Ok(None);
     };
     let model = run.model.ok_or("generation model is required")?;
-    let optimizer = match run.optimizer.unwrap_or_default() {
-        baux::config::TrainingOptimizer::ResidentEnnV1 => "resident-enn-v1",
-        baux::config::TrainingOptimizer::SingleStateBo => "single-state-bo",
-        baux::config::TrainingOptimizer::MuonV1 => "muon-v1",
-        baux::config::TrainingOptimizer::AdamwV1 => "adamw-v1",
-    };
-    if matches!(
-        run.optimizer(),
-        baux::config::TrainingOptimizer::MuonV1 | baux::config::TrainingOptimizer::AdamwV1
-    ) {
+    let optimizer = run.optimizer().name();
+    if run.optimizer().is_matrix() {
         return Ok(Some(format!(
             "experiment.plan model={} optimizer={} rounds={} sampling=natural \
              objective=cross-entropy validation_interval={} target_ms={}\n",
@@ -359,6 +360,17 @@ mod tests {
 
     #[test]
     fn live_output() {
+        struct LineSignal(std::sync::mpsc::Sender<String>);
+        impl Write for LineSignal {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                let _ = self.0.send(String::from_utf8_lossy(buf).into_owned());
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("run.log");
         let ack = directory.path().join("ack");
@@ -370,24 +382,28 @@ mod tests {
             "test",
         ]);
         command.arg(&ack);
+        let (tx, rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let mut terminal = Terminal::new(std::io::sink());
+            let mut terminal = Terminal::new(LineSignal(tx));
             let result = run_command(command, &log, &mut terminal);
             terminal.finish();
             result
         });
-        let started = std::time::Instant::now();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let mut seen = false;
-        while started.elapsed().as_secs() < 5 {
-            if std::fs::read_to_string(&path)
-                .unwrap()
-                .lines()
-                .any(|line| line.ends_with(" ready"))
+        while let Some(rem) = deadline.checked_duration_since(std::time::Instant::now()) {
+            let Ok(chunk) = rx.recv_timeout(rem) else {
+                break;
+            };
+            if chunk.contains("ready")
+                && std::fs::read_to_string(&path)
+                    .unwrap()
+                    .lines()
+                    .any(|line| line.ends_with(" ready"))
             {
                 seen = true;
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
         }
         std::fs::write(ack, "").unwrap();
         worker.join().unwrap().unwrap();

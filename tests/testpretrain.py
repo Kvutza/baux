@@ -188,7 +188,7 @@ def test_cachepaths(tmp_path):
     assert first["output"].parent.parent == tmp_path / ".cache" / "baux" / "runs"
     extended = pretrain.plan_study({**document, "rounds": 100}, tmp_path, "source-a")
     repeated = pretrain.plan_study({**document, "rounds": 100}, tmp_path, "source-b")
-    assert first["corpus_id"] == "32ae5743e5be31ebda8e"
+    assert first["corpus_id"] == "4e5d9c57e0c027493c90"
     assert extended["corpus"] == repeated["corpus"] == first["corpus"]
     assert extended["corpus_id"] == repeated["corpus_id"] == first["corpus_id"]
     assert extended["stage"] == first["stage"] == repeated["stage"]

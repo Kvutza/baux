@@ -241,8 +241,12 @@ sentinel = object()
 class Namespace:
     def __getattr__(self, name):
         return sentinel
-extension = ModuleType('baux.baux_rust')
-for name in ('hypervolume', 'hash', 'util', 'model', 'fit', 'optimizer', 'experimental'):
+class StubModule(ModuleType):
+    def __getattr__(self, name):
+        return Namespace()
+extension = StubModule('baux.baux_rust')
+names = ('hypervolume', 'hash', 'util', 'model', 'fit', 'optimizer', 'experimental')
+for name in names:
     setattr(extension, name, Namespace())
 sys.modules['baux.baux_rust'] = extension
 from baux.experimental import Span, Region, FlameEvaluator
@@ -254,7 +258,12 @@ assert not any(n.split('.')[0] in ('jax', 'jaxlib') for n in sys.modules)
         check=False,
         capture_output=True,
         text=True,
-        env={**os.environ, "PYTHONPATH": str(root / "python")},
+        env={
+            **os.environ,
+            "PYTHONPATH": str(root / "python")
+            + os.pathsep
+            + os.environ.get("PYTHONPATH", ""),
+        },
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr

@@ -17,10 +17,6 @@ _baux_home.mkdir(parents=True, exist_ok=True)
 os.environ["HOME"] = str(_baux_home)
 
 import baux
-import baux.enn.enn_fit as _enn_fit
-
-if not hasattr(_enn_fit, "enn_fit"):
-    _enn_fit.enn_fit = getattr(baux, "fit", None)
 
 pytestmark = pytest.mark.slow
 

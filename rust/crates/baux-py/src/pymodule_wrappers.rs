@@ -81,6 +81,22 @@ pub fn pymodule_experimental(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// Functional FBT / BO-EP / Muon training module.
+#[pymodule(gil_used = false)]
+#[pyo3(name = "fbt")]
+pub fn pymodule_fbt(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(crate::py_boep::schedule_eta, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::py_boep::train_boep, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::py_boep::checkpoint_steps, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::py_boep::rollback, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::py_boep::save_states, m)?)?;
+    m.add_function(wrap_pyfunction!(crate::py_boep::load_states, m)?)?;
+    m.add_class::<crate::py_boep::PyStepGuard>()?;
+    m.add_class::<crate::py_boep::PyArena>()?;
+    m.add_class::<crate::py_boep::PyPending>()?;
+    Ok(())
+}
+
 /// Optimizer module
 #[pymodule(gil_used = false)]
 #[pyo3(name = "optimizer")]

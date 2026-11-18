@@ -7,7 +7,7 @@ from typing import Any
 
 import baux
 import numpy as np
-from baux.turbo.config import (
+from baux.config import (
     AcquisitionKind,
     ENNSurrogate,
     SurrogateFit,
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.optqualcore import y_best
+from admin.ops.optqualcore import y_best
 
 from .optimizer_checks import OptimizerAdapter
 

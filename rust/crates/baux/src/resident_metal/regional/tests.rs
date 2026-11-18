@@ -1,6 +1,8 @@
 use super::tell::retire_aftertell;
 use super::*;
+use crate::config::{ObservationSharing, RegionAllocation, RegionController, RegionalSearchSpec};
 use crate::objective_observation::{ObjectiveEstimate, ObjectiveObservation};
+use baux::semantics::optimizer::portfolio::Allocation;
 
 fn state() -> SearchState {
     SearchState::new_fp16(
@@ -73,8 +75,8 @@ fn typed_policy() {
 #[test]
 fn completion_cleanup() {
     let state = state();
-    let mut ledger = RegionalLedger::new(&[-1.0], Allocation::LeastTrials).unwrap();
-    let ticket = ledger.issue(0).unwrap();
+    let ledger = RegionalLedger::new(&[-1.0], Allocation::LeastTrials).unwrap();
+    let (mut ledger, ticket) = ledger.issue(0).unwrap();
     let mut states = vec![state];
     let mut proposals = vec![None];
     let mut tickets = vec![Some(ticket)];
@@ -368,8 +370,7 @@ fn arms_winner() {
     use crate::morbo::Rescalarize;
     use crate::objective_observation::{ObjectiveEstimate, ObjectiveObservation};
     autoreleasepool(|| {
-        // 1. Scalar 4-arm batch where arm 2 (not arm 0) strictly improves
-        //    incumbent!
+        // 1. Scalar 4-arm batch where arm 2 (not arm 0) strictly improves incumbent!
         let dims = 8usize;
         let pool = crate::procedural_pool::ProceduralPoolConfig {
             arms: 4,

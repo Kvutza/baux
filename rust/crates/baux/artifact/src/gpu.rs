@@ -4,7 +4,7 @@
 //! Call after successful compilation/loading, outside the kernel launch loop.
 //! Metal source or PTX capture does not imply possession of native device code.
 
-use baux::artifact::{cbor, runs::digest};
+use baux::artifact::{blake3::hash_hex as digest, cbor};
 use deser::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};

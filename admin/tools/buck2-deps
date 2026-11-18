@@ -9,6 +9,6 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-cargo generate-lockfile
+./admin/tools/reindeerw generate-lockfile
 ./admin/tools/reindeerw --cargo-options=--locked buckify
 cleanup

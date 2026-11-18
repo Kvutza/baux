@@ -117,18 +117,18 @@ targets=(
     //:wheel-py314
     //:wheel-py313
     //:wheel-py312
-    //admin/buck2/tests:all
-    //rust/crates/cli:baux
 )
+if [ -n "$verification" ]; then
+    targets+=(//admin/buck2/tests:all //rust/crates/cli:baux)
+fi
 
-echo "o|wheels: building all wheels and tests in parallel..."
+echo "o|wheels: building distribution wheels..."
 build_report=$(mktemp "${TMPDIR:-/tmp}/baux-buck2-report.XXXXXX")
 ./admin/tools/buck2w \
     build "${targets[@]}" \
     --build-test-info \
     --local-only \
-    --console simple \
-    -v 2 \
+    --console auto \
     --build-report "$build_report"
 
 for index in "${!python_versions[@]}"; do

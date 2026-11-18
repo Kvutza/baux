@@ -90,6 +90,22 @@ pub(super) enum Forward {
     Tvm(TvmExecutable, TvmTensor),
 }
 
+fn tvm_invoke(state: &Mutex<State>, inputs: &[TvmTensor]) -> Result<Vec<TvmTensor>, String> {
+    autoreleasepool(|| {
+        let (pointer, offset) = unsafe { inputs[0].metal()? };
+        if offset != 0 {
+            return Err("causal scorer requires whole weights allocation".into());
+        }
+        // The input DLPack lease stays live until this synchronous call
+        // completes.
+        let weights = unsafe { BufferRef::from_ptr(pointer.cast()) };
+        state
+            .lock()
+            .map_err(|_| "causal scorer mutex poisoned")?
+            .tensors(weights)
+    })
+}
+
 impl Forward {
     pub fn new(
         state: State,
@@ -110,19 +126,7 @@ impl Forward {
         let state = Mutex::new(state);
         let compiled =
             TvmExecutable::native(vec![spec.clone()], outputs, "metal", move |inputs| {
-                autoreleasepool(|| {
-                    let (pointer, offset) = unsafe { inputs[0].metal()? };
-                    if offset != 0 {
-                        return Err("causal scorer requires whole weights allocation".into());
-                    }
-                    // The input DLPack lease stays live until this synchronous
-                    // call completes.
-                    let weights = unsafe { BufferRef::from_ptr(pointer.cast()) };
-                    state
-                        .lock()
-                        .map_err(|_| "causal scorer mutex poisoned")?
-                        .tensors(weights)
-                })
+                tvm_invoke(&state, inputs)
             })?;
         let pointer = weights.as_ptr().cast();
         let weights = unsafe { TvmTensor::import_metal(spec, pointer, 0, Arc::new(weights))? };
@@ -138,8 +142,11 @@ impl Forward {
                 let wall_seconds = start.elapsed().as_secs_f64();
                 let bytes = outputs[0].read()?;
                 let metrics = bytes
-                    .chunks_exact(8)
-                    .map(|chunk| f64::from_ne_bytes(chunk.try_into().expect("eight-byte chunk")))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(f64::from_ne_bytes)
                     .collect::<Vec<_>>();
                 Ok(Sample {
                     mean_nll: metrics[0],

@@ -17,7 +17,7 @@ pub struct KernelTrial {
 }
 
 impl KernelTrial {
-    pub fn resolve(&mut self, parent: &Path) -> Result<(), String> {
+    pub fn resolve(mut self, parent: &Path) -> Result<Self, String> {
         for path in [
             &mut self.pisa,
             &mut self.moe,
@@ -34,6 +34,6 @@ impl KernelTrial {
                 .canonicalize()
                 .map_err(|error| format!("kernel source {}: {error}", path.display()))?;
         }
-        Ok(())
+        Ok(self)
     }
 }

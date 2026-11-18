@@ -36,25 +36,6 @@ pub struct DiffusionMetrics {
     pub cache_gpu_seconds: f64,
 }
 
-pub fn corrupt(clean: &[u32], block: usize, seed: u64) -> (Vec<u32>, Vec<bool>) {
-    assert!(block != 0);
-    let mut tokens = clean.to_vec();
-    let mut scored = vec![false; clean.len()];
-    for (index, (token, score)) in tokens.iter_mut().zip(&mut scored).enumerate() {
-        let group = index / block;
-        let rate = uniform(seed ^ group as u64 ^ 0x6e6f_6973_65).max(1.0 / block as f32);
-        if uniform(seed ^ index as u64 ^ 0x6d61_736b) < rate || index % block == 0 {
-            *token = MASK;
-            *score = true;
-        }
-    }
-    (tokens, scored)
-}
-
-pub fn uniform(seed: u64) -> f32 {
-    ((baux::splitmix64(seed) >> 40) as f32 + 0.5) / 16_777_216.0
-}
-
 pub fn visits(config: DiffusionConfig, seed: u64) -> u32 {
     config.visits[0]
         + (baux::splitmix64(seed ^ 0x6c6f_6f70)
@@ -86,6 +67,7 @@ struct Session<'a> {
     trace: Option<scorer::ScorerStageTrace>,
 }
 
+#[allow(clippy::mut_from_ref)]
 fn words(buffer: &BufferRef) -> &mut [u32] {
     // SAFETY: Session submits and completes GPU work before host access. The
     // mutable view is scoped to that access; no other CPU view may be retained.
@@ -97,7 +79,10 @@ fn words(buffer: &BufferRef) -> &mut [u32] {
     }
 }
 
+#[allow(clippy::mut_from_ref)]
 fn floats(buffer: &BufferRef) -> &mut [f32] {
+    // SAFETY: Same host-synchronized shared-buffer access discipline as
+    // `words`.
     unsafe {
         std::slice::from_raw_parts_mut(
             buffer.contents().cast::<f32>(),
@@ -318,7 +303,7 @@ pub(super) fn propose(
     }
     let task = &tasks[0];
     if !task.prompt.len().is_multiple_of(diffusion.block as usize)
-        || config.max_tokens % diffusion.block != 0
+        || !config.max_tokens.is_multiple_of(diffusion.block)
     {
         return Err("diffusion prompt and output must align to its block".into());
     }
@@ -431,7 +416,11 @@ mod tests {
             config.validate()?;
             let compact = decode::Decoder::with_visits(&runtime, CONTEXT, true, 7)?;
             let direct = decode::Decoder::with_visits(&runtime, CONTEXT, false, 7)?;
-            let engine = block_decode::BlockDecoder::new(&runtime)?;
+            let engine = block_decode::BlockDecoder::with_architecture(
+                &runtime,
+                CONTEXT,
+                ResidualArchitecture::Legacy,
+            )?;
             let result = verify(
                 &engine,
                 &runtime,
@@ -570,26 +559,5 @@ mod tests {
             assert_eq!(words(&tokens)[0], 448);
             assert!((floats(&confidence)[0] - expected).abs() < 1e-7);
         });
-    }
-
-    #[test]
-    fn corruptions() {
-        let clean = vec![17; 1024];
-        let (tokens, score) = corrupt(&clean, 128, 41);
-        assert_eq!(corrupt(&clean, 128, 41), (tokens.clone(), score.clone()));
-        assert!(score.iter().any(|v| *v));
-        assert!(score.iter().any(|v| !*v));
-        for (index, token) in tokens.iter().enumerate() {
-            assert_eq!(*token == MASK, score[index]);
-            if !score[index] {
-                assert_eq!(*token, clean[index]);
-            }
-        }
-        assert!(tokens.chunks(128).all(|group| group.contains(&MASK)));
-        let count = score
-            .chunks(128)
-            .map(|group| group.iter().filter(|v| **v).count())
-            .collect::<Vec<_>>();
-        assert!(count.windows(2).any(|pair| pair[0] != pair[1]));
     }
 }

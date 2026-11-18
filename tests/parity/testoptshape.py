@@ -3,8 +3,8 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.turbo.config import turbo_zero
-from baux.turbo.config.encode import supports
+from baux.config import turbo_zero
+from baux.config.encode import supports
 
 pytest.importorskip("baux._rust")
 

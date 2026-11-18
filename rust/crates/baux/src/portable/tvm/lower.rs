@@ -2,11 +2,32 @@
 //! VM. All compiler operations use the pinned TVM registry; no Python
 //! registrations.
 use super::compiler::{array, build, call, placeholder, reduction, vm};
-use super::graph::{Graph, Node};
+use super::graph::{Attribute, Graph, Node};
 use super::{RawAny as Value, TvmModule, TvmTensor};
-use crate::portable::{Result, Tensor};
+use crate::portable::tensor_layout::{Result, Tensor, layout};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+
+impl Node {
+    pub(super) fn integer(&self, key: &str) -> Result<i64> {
+        match self.attributes.get(key) {
+            Some(Attribute::Integer(n)) => Ok(*n),
+            _ => Err(format!("{} requires integer attribute {key}", self.name)),
+        }
+    }
+    pub(super) fn integers(&self, key: &str) -> Result<&[i64]> {
+        match self.attributes.get(key) {
+            Some(Attribute::Integers(values)) => Ok(values),
+            _ => Err(format!("{} requires integer array {key}", self.name)),
+        }
+    }
+    pub(super) fn text(&self, key: &str) -> Result<&str> {
+        match self.attributes.get(key) {
+            Some(Attribute::Text(value)) => Ok(value),
+            _ => Err(format!("{} requires attribute {key}", self.name)),
+        }
+    }
+}
 
 fn import(source: &str, entry: &str, importer: &std::path::Path) -> Result<Graph> {
     use std::process::{Command, Stdio};
@@ -74,6 +95,174 @@ fn axes(values: &[i64]) -> Result<Value> {
     )
 }
 
+const BINARY_OPS: &[&str] = &["add", "subtract", "multiply", "divide"];
+const COMBINE_OPS: &[&str] = &["maximum", "minimum", "and", "or", "xor"];
+const UNARY_TOPI: &[(&str, &str)] = &[
+    ("tanh", "topi.tanh"),
+    ("exp", "topi.exp"),
+    ("exponential", "topi.exp"),
+    ("log", "topi.log"),
+    ("sqrt", "topi.sqrt"),
+    ("rsqrt", "topi.rsqrt"),
+    ("negative", "topi.negative"),
+    ("negate", "topi.negative"),
+    ("cos", "topi.cos"),
+    ("cosine", "topi.cos"),
+    ("sin", "topi.sin"),
+    ("sine", "topi.sin"),
+];
+const UNARY_INTRIN: &[(&str, &str)] = &[
+    ("floor", "tirx.floor"),
+    ("ceil", "prim.ceil"),
+    ("round_nearest_even", "tirx.nearbyint"),
+    ("is_finite", "tirx.isfinite"),
+    ("abs", "tirx.abs"),
+];
+
+fn lower_sign(node: &Node, arg: &Value) -> Result<Value> {
+    super::element::compute(&node.shape, "sign", |indices| {
+        use super::compiler::{binary, floating, integer};
+        let value = super::element::load(arg, indices)?;
+        let number = |n: i64| {
+            if node.dtype.starts_with("float") || node.dtype == "bfloat16" {
+                floating(&node.dtype, n as f64)
+            } else {
+                integer(&node.dtype, n)
+            }
+        };
+        let positive = binary("prim._OpGT", value.clone(), number(0)?)?;
+        let result = super::element::select(positive, number(1)?, value.clone())?;
+        if node.dtype.starts_with("uint") {
+            return Ok(result);
+        }
+        let negative = binary("prim._OpLT", value, number(0)?)?;
+        super::element::select(negative, number(-1)?, result)
+    })
+}
+
+fn lower_rem(node: &Node, args: &[Value]) -> Result<Value> {
+    super::element::compute(&node.shape, "remainder", |indices| {
+        if node.dtype.starts_with("float") || node.dtype == "bfloat16" {
+            // TVM 0.27 registers tirx.fmod but lacks its LLVM intrinsic
+            // rule. Use libm directly, preserving NaNs and signed zero.
+            let dtype = if node.dtype == "float64" {
+                "float64"
+            } else {
+                "float32"
+            };
+            let symbol = if dtype == "float64" { "fmod" } else { "fmodf" };
+            let name = call("ir.StringImm", &mut [Value::string(symbol)?, Value::none()])?;
+            let value = super::element::intrinsic(
+                "tirx.call_pure_extern",
+                dtype,
+                &[
+                    name,
+                    super::element::cast(super::element::load(&args[0], indices)?, dtype)?,
+                    super::element::cast(super::element::load(&args[1], indices)?, dtype)?,
+                ],
+            )?;
+            return super::element::cast(value, &node.dtype);
+        }
+        super::compiler::binary(
+            "prim._OpTruncMod",
+            super::element::load(&args[0], indices)?,
+            super::element::load(&args[1], indices)?,
+        )
+    })
+}
+
+fn lower_reduce(node: &Node, args: &[Value], shapes: &[Vec<i64>]) -> Result<Value> {
+    if node.dimensions.iter().any(|&axis| {
+        usize::try_from(axis)
+            .ok()
+            .and_then(|axis| shapes[node.inputs[0]].get(axis))
+            == Some(&0)
+    }) {
+        return call(
+            "topi.broadcast_to",
+            &mut [args[1].clone(), dims(&node.shape)?],
+        );
+    }
+    let reducer = if node.dtype == "bool" {
+        match node.reducer.as_str() {
+            "add" | "maximum" => "or",
+            "multiply" | "minimum" => "and",
+            reducer => reducer,
+        }
+    } else {
+        &node.reducer
+    };
+    reduction(
+        args[0].clone(),
+        args[1].clone(),
+        &shapes[node.inputs[0]],
+        &node.dimensions,
+        &node.dtype,
+        reducer,
+        "stablehlo_reduce",
+    )
+}
+
+fn lower_shape(op: &str, node: &Node, args: &[Value], shapes: &[Vec<i64>]) -> Result<Value> {
+    match op {
+        "dot_general" => super::contraction::lower(node, args, shapes),
+        "reshape" => call("topi.reshape", &mut [args[0].clone(), dims(&node.shape)?]),
+        "transpose" => call(
+            "topi.transpose",
+            &mut [args[0].clone(), axes(&node.dimensions)?],
+        ),
+        "broadcast_in_dim" => {
+            let mut shape = vec![1; node.shape.len()];
+            for (&axis, &size) in node.dimensions.iter().zip(&shapes[node.inputs[0]]) {
+                shape[axis as usize] = size;
+            }
+            let value = call("topi.reshape", &mut [args[0].clone(), dims(&shape)?])?;
+            call("topi.broadcast_to", &mut [value, dims(&node.shape)?])
+        }
+        _ => super::transform::lower(node, args, shapes),
+    }
+}
+
+fn lower_elem(op: &str, node: &Node, args: &[Value]) -> Result<Option<Value>> {
+    if let Some(&(_, intrin)) = UNARY_INTRIN.iter().find(|&&(k, _)| k == op) {
+        return super::element::compute(&node.shape, op, |indices| {
+            call(
+                intrin,
+                &mut [super::element::load(&args[0], indices)?, Value::none()],
+            )
+        })
+        .map(Some);
+    }
+    if COMBINE_OPS.contains(&op) {
+        return super::element::compute(&node.shape, op, |indices| {
+            super::compiler::combine(
+                &node.dtype,
+                op,
+                super::element::load(&args[0], indices)?,
+                super::element::load(&args[1], indices)?,
+            )
+        })
+        .map(Some);
+    }
+    match op {
+        "log_plus_one" => super::element::compute(&node.shape, op, |indices| {
+            super::element::intrinsic(
+                "tirx.log1p",
+                &node.dtype,
+                &[super::element::load(&args[0], indices)?],
+            )
+        })
+        .map(Some),
+        "sign" => lower_sign(node, &args[0]).map(Some),
+        "remainder" => lower_rem(node, args).map(Some),
+        "round_nearest_afz" => super::element::compute(&node.shape, op, |indices| {
+            super::element::round(super::element::load(&args[0], indices)?, &node.dtype)
+        })
+        .map(Some),
+        _ => Ok(None),
+    }
+}
+
 pub(super) fn lower(
     node: &Node,
     values: &[Value],
@@ -89,167 +278,26 @@ pub(super) fn lower(
         .name
         .strip_prefix("stablehlo.")
         .ok_or_else(|| format!("unsupported operation {}", node.name))?;
-    let binary = match op {
-        "add" => Some("add"),
-        "subtract" => Some("subtract"),
-        "multiply" => Some("multiply"),
-        "divide" => Some("divide"),
-        _ => None,
-    };
-    if let Some(name) = binary {
-        if node.dtype == "bool" && matches!(op, "add" | "multiply") {
-            return call(
-                if op == "add" {
-                    "topi.logical_or"
-                } else {
-                    "topi.logical_and"
-                },
-                &mut args,
-            );
-        }
-        return call(&format!("topi.{name}"), &mut args);
+    if BINARY_OPS.contains(&op) {
+        let name = if node.dtype == "bool" && op == "add" {
+            "topi.logical_or"
+        } else if node.dtype == "bool" && op == "multiply" {
+            "topi.logical_and"
+        } else {
+            return call(&format!("topi.{op}"), &mut args);
+        };
+        return call(name, &mut args);
+    }
+    if let Some(&(_, topi)) = UNARY_TOPI.iter().find(|&&(k, _)| k == op) {
+        return call(topi, &mut args);
+    }
+    if let Some(value) = lower_elem(op, node, &args)? {
+        return Ok(value);
     }
     match op {
-        "log_plus_one" => super::element::compute(&node.shape, op, |indices| {
-            super::element::intrinsic(
-                "tirx.log1p",
-                &node.dtype,
-                &[super::element::load(&args[0], indices)?],
-            )
-        }),
-        "sign" => super::element::compute(&node.shape, op, |indices| {
-            use super::compiler::{binary, floating, integer};
-            let value = super::element::load(&args[0], indices)?;
-            let number = |n: i64| {
-                if node.dtype.starts_with("float") || node.dtype == "bfloat16" {
-                    floating(&node.dtype, n as f64)
-                } else {
-                    integer(&node.dtype, n)
-                }
-            };
-            let positive = binary("prim._OpGT", value.clone(), number(0)?)?;
-            let result = super::element::select(positive, number(1)?, value.clone())?;
-            if node.dtype.starts_with("uint") {
-                return Ok(result);
-            }
-            let negative = binary("prim._OpLT", value, number(0)?)?;
-            super::element::select(negative, number(-1)?, result)
-        }),
-        "remainder" => super::element::compute(&node.shape, op, |indices| {
-            if node.dtype.starts_with("float") || node.dtype == "bfloat16" {
-                // TVM 0.27 registers tirx.fmod but lacks its LLVM intrinsic
-                // rule. Use libm directly, preserving NaNs and signed zero.
-                let dtype = if node.dtype == "float64" {
-                    "float64"
-                } else {
-                    "float32"
-                };
-                let symbol = if dtype == "float64" { "fmod" } else { "fmodf" };
-                let name = call("ir.StringImm", &mut [Value::string(symbol)?, Value::none()])?;
-                let value = super::element::intrinsic(
-                    "tirx.call_pure_extern",
-                    dtype,
-                    &[
-                        name,
-                        super::element::cast(super::element::load(&args[0], indices)?, dtype)?,
-                        super::element::cast(super::element::load(&args[1], indices)?, dtype)?,
-                    ],
-                )?;
-                return super::element::cast(value, &node.dtype);
-            }
-            super::compiler::binary(
-                "prim._OpTruncMod",
-                super::element::load(&args[0], indices)?,
-                super::element::load(&args[1], indices)?,
-            )
-        }),
-        "round_nearest_afz" => super::element::compute(&node.shape, op, |indices| {
-            super::element::round(super::element::load(&args[0], indices)?, &node.dtype)
-        }),
-        "floor" | "ceil" | "round_nearest_even" | "is_finite" => {
-            let intrinsic = match op {
-                "floor" => "tirx.floor",
-                "ceil" => "prim.ceil",
-                "round_nearest_even" => "tirx.nearbyint",
-                _ => "tirx.isfinite",
-            };
-            super::element::compute(&node.shape, op, |indices| {
-                call(
-                    intrinsic,
-                    &mut [super::element::load(&args[0], indices)?, Value::none()],
-                )
-            })
-        }
-        "maximum" | "minimum" | "and" | "or" | "xor" => {
-            super::element::compute(&node.shape, op, |indices| {
-                super::compiler::combine(
-                    &node.dtype,
-                    op,
-                    super::element::load(&args[0], indices)?,
-                    super::element::load(&args[1], indices)?,
-                )
-            })
-        }
         "compare" => super::comparison::lower(node, &args, &dtypes[node.inputs[0]]),
-        "reduce" => {
-            if node.dimensions.iter().any(|&axis| {
-                usize::try_from(axis)
-                    .ok()
-                    .and_then(|axis| shapes[node.inputs[0]].get(axis))
-                    == Some(&0)
-            }) {
-                return call(
-                    "topi.broadcast_to",
-                    &mut [args[1].clone(), dims(&node.shape)?],
-                );
-            }
-            let reducer = if node.dtype == "bool" {
-                match node.reducer.as_str() {
-                    "add" | "maximum" => "or",
-                    "multiply" | "minimum" => "and",
-                    reducer => reducer,
-                }
-            } else {
-                &node.reducer
-            };
-            reduction(
-                args[0].clone(),
-                args[1].clone(),
-                &shapes[node.inputs[0]],
-                &node.dimensions,
-                &node.dtype,
-                reducer,
-                "stablehlo_reduce",
-            )
-        }
-        "abs" => super::element::compute(&node.shape, op, |indices| {
-            call(
-                "tirx.abs",
-                &mut [super::element::load(&args[0], indices)?, Value::none()],
-            )
-        }),
-        "tanh" | "exp" | "log" | "sqrt" | "rsqrt" | "negative" | "cos" | "sin" => {
-            call(&format!("topi.{op}"), &mut args)
-        }
-        "exponential" => call("topi.exp", &mut args),
-        "negate" => call("topi.negative", &mut args),
-        "cosine" => call("topi.cos", &mut args),
-        "sine" => call("topi.sin", &mut args),
-        "dot_general" => super::contraction::lower(node, &args, shapes),
-        "reshape" => call("topi.reshape", &mut [args[0].clone(), dims(&node.shape)?]),
-        "transpose" => call(
-            "topi.transpose",
-            &mut [args[0].clone(), axes(&node.dimensions)?],
-        ),
-        "broadcast_in_dim" => {
-            let mut shape = vec![1; node.shape.len()];
-            for (&axis, &size) in node.dimensions.iter().zip(&shapes[node.inputs[0]]) {
-                shape[axis as usize] = size;
-            }
-            let value = call("topi.reshape", &mut [args[0].clone(), dims(&shape)?])?;
-            call("topi.broadcast_to", &mut [value, dims(&node.shape)?])
-        }
-        _ => super::transform::lower(node, &args, shapes),
+        "reduce" => lower_reduce(node, &args, shapes),
+        _ => lower_shape(op, node, &args, shapes),
     }
 }
 
@@ -265,7 +313,7 @@ pub(super) fn spec(shape: &[i64], dtype: &str) -> Result<Tensor> {
 
 struct Program {
     module: Option<TvmModule>,
-    registration: Option<super::callback::Registration>,
+    _registration: Option<super::callback::Registration>,
     constants: Vec<TvmTensor>,
     aliases: Option<Vec<usize>>,
 }
@@ -283,6 +331,14 @@ pub struct TvmExecutable {
     outputs: Vec<Tensor>,
     queue: crate::portable::pending::Queue,
     device: i32,
+}
+
+fn tensor_specs(shapes: &[Vec<i64>], dtypes: &[String]) -> Result<Vec<Tensor>> {
+    shapes
+        .iter()
+        .zip(dtypes)
+        .map(|(shape, dtype)| spec(shape, dtype))
+        .collect()
 }
 
 impl TvmExecutable {
@@ -376,23 +432,14 @@ impl TvmExecutable {
         Ok(Self {
             program: Arc::new(Mutex::new(Program {
                 module,
-                registration: None,
+                _registration: None,
                 constants,
                 aliases,
             })),
             device: 1,
             queue: crate::portable::pending::Queue::new()?,
-            inputs: graph
-                .inputs
-                .iter()
-                .zip(&graph.input_dtypes)
-                .map(|(shape, dtype)| spec(shape, dtype))
-                .collect::<Result<_>>()?,
-            outputs: output_shapes
-                .iter()
-                .zip(&output_dtypes)
-                .map(|(shape, dtype)| spec(shape, dtype))
-                .collect::<Result<_>>()?,
+            inputs: tensor_specs(&graph.inputs, &graph.input_dtypes)?,
+            outputs: tensor_specs(&output_shapes, &output_dtypes)?,
         })
     }
 
@@ -423,7 +470,7 @@ impl TvmExecutable {
         Ok(Self {
             program: Arc::new(Mutex::new(Program {
                 module: Some(module),
-                registration: None,
+                _registration: None,
                 constants,
                 aliases: None,
             })),
@@ -444,7 +491,7 @@ impl TvmExecutable {
         kernel: impl Fn(&[TvmTensor]) -> Result<Vec<TvmTensor>> + Send + Sync + 'static,
     ) -> Result<Self> {
         for spec in inputs.iter().chain(&outputs) {
-            crate::portable::layout(spec)?;
+            layout(spec)?;
         }
         let device = match device {
             "cpu" => 1,
@@ -461,7 +508,7 @@ impl TvmExecutable {
         Ok(Self {
             program: Arc::new(Mutex::new(Program {
                 module: Some(module),
-                registration: Some(registration),
+                _registration: Some(registration),
                 constants: vec![],
                 aliases: None,
             })),
@@ -472,7 +519,10 @@ impl TvmExecutable {
         })
     }
 
-    pub fn submit(&self, inputs: Vec<TvmTensor>) -> Result<crate::portable::Pending<TvmTensor>> {
+    pub fn submit(
+        &self,
+        inputs: Vec<TvmTensor>,
+    ) -> Result<crate::portable::pending::Pending<TvmTensor>> {
         if inputs.len() != self.inputs.len()
             || inputs
                 .iter()

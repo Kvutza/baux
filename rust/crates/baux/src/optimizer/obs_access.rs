@@ -118,6 +118,34 @@ impl PosteriorStore {
         }
     }
 
+    pub fn shares_slabs(&self, other: &Self) -> bool {
+        if self.shares_storage(other) {
+            return true;
+        }
+        match (&self.backend, &other.backend) {
+            (PosteriorBackend::Enn(e1), PosteriorBackend::Enn(e2)) => {
+                if let (Some(m1), Some(m2)) = (e1.model(), e2.model())
+                    && let (Some((x1, y1, _)), Some((x2, y2, _))) =
+                        (m1.backend.memory_logs(), m2.backend.memory_logs())
+                {
+                    return x1.shares_slabs(x2) && y1.shares_slabs(y2);
+                }
+                false
+            }
+            (
+                PosteriorBackend::Empirical {
+                    x_log: x1,
+                    y_log: y1,
+                },
+                PosteriorBackend::Empirical {
+                    x_log: x2,
+                    y_log: y2,
+                },
+            ) => x1.shares_slabs(x2) && y1.shares_slabs(y2),
+            _ => false,
+        }
+    }
+
     pub(crate) fn is_disk(&self) -> bool {
         #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
         {

@@ -222,6 +222,12 @@ class OptimizerState:
             _opt=new_opt,
         )
 
+    def shares_slabs(self, other: OptimizerState) -> bool:
+        """Return whether `self` and `other` share all sealed `ImLog` observation slabs."""
+        if hasattr(self._opt, "shares_slabs"):
+            return bool(self._opt.shares_slabs(other._opt))
+        return False
+
     def freeze(self) -> bytes:
         """Serialize this state into a portable binary checkpoint."""
         return freeze(self)

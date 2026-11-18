@@ -31,18 +31,23 @@ impl InMemoryEnnBackend {
         let num_dim = train_x.ncols();
         let num_metrics = train_y.ncols();
 
-        let train_x_scaled = if scale_x {
-            (&train_x / &x_scale.view().insert_axis(Axis(0))).to_owned()
+        let train_x_rows = ImLog::from_array(train_x);
+        let index = if driver == IndexDriver::Exact {
+            ENNIndex::from_log(train_x_rows.clone(), num_dim, x_scale, scale_x)
         } else {
-            train_x.clone()
+            let train_x = train_x_rows.to_array();
+            let train_x_scaled = if scale_x {
+                (&train_x / &x_scale.view().insert_axis(Axis(0))).to_owned()
+            } else {
+                train_x
+            };
+            ENNIndex::new(train_x_scaled, num_dim, x_scale, scale_x, driver)
+                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?
         };
-
-        let index = ENNIndex::new(train_x_scaled, num_dim, x_scale, scale_x, driver)
-            .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
         let index_synced_obs = index.len().min(num_obs);
 
         Ok(Self {
-            train_x_rows: ImLog::from_array(train_x),
+            train_x_rows,
             train_y_rows: ImLog::from_array(train_y),
             train_yvar_rows: train_yvar.map(ImLog::from_array),
             num_dim,
@@ -175,7 +180,15 @@ impl InMemoryEnnBackend {
             (None, None) => None,
         };
 
-        if !self.index_stale && !self.index.scales_x() && self.index_synced_obs == prev_rows {
+        if self.index.is_shared() {
+            let scale_x = self.index.scales_x();
+            let scale_vec = self.index.scale_vec();
+            self.index = self
+                .index
+                .sync_log(self.train_x_rows.clone(), scale_x, scale_vec);
+            self.index_synced_obs = self.train_x_rows.nrows();
+        } else if !self.index_stale && !self.index.scales_x() && self.index_synced_obs == prev_rows
+        {
             self.index = self
                 .index
                 .add(x)
@@ -197,6 +210,14 @@ impl InMemoryEnnBackend {
 
     pub fn ensure_sync(mut self, scale_x: bool, x_scale: &Array1<f64>) -> Result<Self, ENNError> {
         let num_obs = self.len();
+        if self.index.is_shared() {
+            self.index = self
+                .index
+                .sync_log(self.train_x_rows.clone(), scale_x, x_scale.clone());
+            self.index_stale = false;
+            self.index_synced_obs = num_obs;
+            return Ok(self);
+        }
         let scale_mismatch =
             self.index.scales_x() != scale_x || (scale_x && self.index.scale_vec() != *x_scale);
 

@@ -148,6 +148,7 @@ filegroup(
         "evals/torax/*.py",
         "evals/tokagym/*.py",
         "evals/geometry/*.py",
+        "evals/python/*.py",
         "research/upstream/*.lock.toml",
         "rust/crates/fbt/src/hnet/*.toml",
         "rust/crates/fbt/src/muon/*.toml",

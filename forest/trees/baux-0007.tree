@@ -8,15 +8,15 @@
   \pre{
 baux.init(
     domain: np.ndarray | PyTreeSpec | Any,
-    config: OptimizerConfig | Transform | None = None,
+    config: OptimizerConfig | Transform | PortfolioSpec | None = None,
     *,
-    pipe: OptimizerConfig | Transform | None = None,
+    pipe: OptimizerConfig | Transform | PortfolioSpec | None = None,
     key: Any = None,
     seed: int | Generator | None = None,
     low: Any = -1.0,
     high: Any = 1.0,
     device: str = "cpu",
-) -> OptimizerState
+) -> OptimizerState | PortfolioState
   }
   \p{Create an optimizer and its initial state.}
   \<dl>[class]{api-contract}{
@@ -49,16 +49,16 @@ assert state.num_observations == 12
 print(f"baux.init/ask/tell: n={state.num_observations} best_y={state.best_y:.5f}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L107)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L115)}
 }
 
 \<section>[id]{baux.ask}[class]{api-entry}[data-symbol]{baux.ask}[data-kind]{function}[data-module]{baux.functional}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.ask}](docs.html#baux.ask)}}
   \pre{
 baux.ask(
-    state: OptimizerState,
+    state: OptimizerState | PortfolioState,
     num_arms: int = 1,
-) -> tuple[OptimizerState, AskBatch]
+) -> tuple[Any, AskBatch]
   }
   \p{Propose points to evaluate.}
   \<dl>[class]{api-contract}{
@@ -72,20 +72,20 @@ baux.ask(
     \<dt>{Notes}
     \<dd>{Keep \code{next_state} for subsequent calls. Regional proposals become pending in that state. This function does not call the objective. Supplying a nonpositive count raises \code{ValueError}.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L174)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L193)}
 }
 
 \<section>[id]{baux.tell}[class]{api-entry}[data-symbol]{baux.tell}[data-kind]{function}[data-module]{baux.functional}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.tell}](docs.html#baux.tell)}}
   \pre{
 baux.tell(
-    state: OptimizerState,
+    state: OptimizerState | PortfolioState,
     x: Any,
     y: Any,
     *,
     y_var: Any = None,
     return_mu: bool = True,
-) -> tuple[OptimizerState, np.ndarray]
+) -> tuple[Any, np.ndarray]
   }
   \p{Record an evaluated batch and update the search.}
   \<dl>[class]{api-contract}{
@@ -102,7 +102,7 @@ baux.tell(
     \<dt>{Notes}
     \<dd>{For regional search, this is the ordered, whole-batch path. An \code{AskBatch} supplies coordinates here; its ticket IDs are not validated. Use [\code{complete}](docs.html#baux.complete) for ticket-based or out-of-order completion.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L257)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L278)}
 }
 
 \<section>[id]{baux.step}[class]{api-entry}[data-symbol]{baux.step}[data-kind]{function}[data-module]{baux.functional}{
@@ -128,7 +128,7 @@ baux.step(
     \<dt>{Returns}
     \<dd>{\code{(next_state, y)} after proposing, evaluating and recording the batch.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L356)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L390)}
 }
 
 \<section>[id]{baux.complete}[class]{api-entry}[data-symbol]{baux.complete}[data-kind]{function}[data-module]{baux.functional}{
@@ -172,7 +172,7 @@ assert len(state.pending_ids or ()) == 0
 print(f"Async complete/cancel verified: obs={state.num_observations} best_y={state.best_y:.5f}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L281)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L313)}
 }
 
 \<section>[id]{baux.cancel}[class]{api-entry}[data-symbol]{baux.cancel}[data-kind]{function}[data-module]{baux.functional}{
@@ -195,7 +195,7 @@ baux.cancel(
     \<dt>{Notes}
     \<dd>{Cancellation changes optimizer bookkeeping. The caller must stop any external job.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L311)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L343)}
 }
 
 \<section>[id]{baux.restart_region}[class]{api-entry}[data-symbol]{baux.restart_region}[data-kind]{function}[data-module]{baux.functional}{
@@ -220,7 +220,7 @@ baux.restart_region(
     \<dt>{Notes}
     \<dd>{The caller owns external jobs and decides whether to cancel them.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L325)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L357)}
 }
 
 \<section>[id]{baux.import_observations}[class]{api-entry}[data-symbol]{baux.import_observations}[data-kind]{function}[data-module]{baux.functional}{
@@ -248,13 +248,13 @@ baux.import_observations(
     \<dt>{Notes}
     \<dd>{Does not complete pending tickets. Use for historical data or an explicitly chosen import of a late result.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L269)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L301)}
 }
 
 \<section>[id]{baux.posterior_mu}[class]{api-entry}[data-symbol]{baux.posterior_mu}[data-kind]{function}[data-module]{baux.functional}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.posterior_mu}](docs.html#baux.posterior_mu)}}
   \pre{
-baux.posterior_mu(state: OptimizerState, x: Any) -> np.ndarray
+baux.posterior_mu(state: OptimizerState | PortfolioState, x: Any) -> np.ndarray
   }
   \p{Predict the fitted surrogate mean at query points.}
   \<dl>[class]{api-contract}{
@@ -266,7 +266,7 @@ baux.posterior_mu(state: OptimizerState, x: Any) -> np.ndarray
     \<dt>{Returns}
     \<dd>{A read-only NumPy array of predicted means in the objective's units. Does not advance the optimizer.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L348)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/functional.py}](https://github.com/Kvutza/baux/blob/main/python/baux/functional.py#L380)}
 }
 
 \<section>[id]{baux.OptimizerState}[class]{api-entry}[data-symbol]{baux.OptimizerState}[data-kind]{class}[data-module]{baux.functional}{
@@ -312,6 +312,7 @@ baux.AskId(value: int)
 \<p>[id]{baux.gp}[class]{reference-alias}{[\code{baux.gp} reference](api-pipelines.html#baux.gp)}
 \<p>[id]{baux.zero}[class]{reference-alias}{[\code{baux.zero} reference](api-pipelines.html#baux.zero)}
 \<p>[id]{baux.ucb}[class]{reference-alias}{[\code{baux.ucb} reference](api-pipelines.html#baux.ucb)}
+\<p>[id]{baux.lookahead}[class]{reference-alias}{[\code{baux.lookahead} reference](api-pipelines.html#baux.lookahead)}
 \<p>[id]{baux.thompson}[class]{reference-alias}{[\code{baux.thompson} reference](api-pipelines.html#baux.thompson)}
 \<p>[id]{baux.pareto}[class]{reference-alias}{[\code{baux.pareto} reference](api-pipelines.html#baux.pareto)}
 \<p>[id]{baux.random_acq}[class]{reference-alias}{[\code{baux.random_acq} reference](api-pipelines.html#baux.random_acq)}
@@ -326,6 +327,7 @@ baux.AskId(value: int)
 \<p>[id]{baux.calibrate}[class]{reference-alias}{[\code{baux.calibrate} reference](api-pipelines.html#baux.calibrate)}
 \<p>[id]{baux.Transform}[class]{reference-alias}{[\code{baux.Transform} reference](api-pipelines.html#baux.Transform)}
 \<p>[id]{baux.chain}[class]{reference-alias}{[\code{baux.chain} reference](api-pipelines.html#baux.chain)}
+\<p>[id]{baux.portfolio}[class]{reference-alias}{[\code{baux.portfolio} reference](api-pipelines.html#baux.portfolio)}
 \<p>[id]{baux.Space}[class]{reference-alias}{[\code{baux.Space} reference](api-domains.html#baux.Space)}
 \<p>[id]{baux.PyTreeSpec}[class]{reference-alias}{[\code{baux.PyTreeSpec} reference](api-domains.html#baux.PyTreeSpec)}
 \<p>[id]{baux.Log}[class]{reference-alias}{[\code{baux.Log} reference](api-domains.html#baux.Log)}

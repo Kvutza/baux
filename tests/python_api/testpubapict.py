@@ -60,9 +60,11 @@ EXPECTED_74_SYMBOLS: set[str] = {
     "init",
     "key",
     "lhd",
+    "lookahead",
     "pareto",
     "persist_index",
     "pmap",
+    "portfolio",
     "posterior",
     "posterior_mu",
     "pytree_bounds",
@@ -115,11 +117,11 @@ class TestPublicAPIExports:
     def test_exactsymbols(self):
         import baux
 
-        assert len(EXPECTED_74_SYMBOLS) == 74
+        assert len(EXPECTED_74_SYMBOLS) == 76
         assert set(baux.__all__) == EXPECTED_74_SYMBOLS
         assert set(baux._LAZY_ATTRS.keys()) == EXPECTED_74_SYMBOLS
         assert set(baux.__all__) == set(baux._LAZY_ATTRS.keys())
-        assert len(baux.__all__) == 74
+        assert len(baux.__all__) == 76
 
     def test_allimportable(self):
         import baux

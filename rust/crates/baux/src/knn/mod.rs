@@ -167,6 +167,36 @@ pub(crate) enum KnnBackend {
 }
 
 impl KnnBackend {
+    pub(crate) fn exact_log(num_dim: usize, rows: crate::scratch::ImLog) -> Self {
+        Self::Exact(ExactBackend::from_log(num_dim, rows))
+    }
+
+    pub(crate) fn is_shared(&self) -> bool {
+        matches!(self, Self::Exact(inner) if inner.unscaled)
+    }
+
+    pub(crate) fn with_log(self, rows: crate::scratch::ImLog) -> Self {
+        match self {
+            Self::Exact(inner) => Self::Exact(inner.with_log(rows)),
+            other => other,
+        }
+    }
+
+    pub(crate) fn search_unscaled(
+        &self,
+        queries: &ArrayView2<f64>,
+        x_scale: Option<&[f64]>,
+        k_eff: usize,
+        search_k: usize,
+    ) -> Result<(Array2<f64>, Array2<i64>), IndexError> {
+        match self {
+            Self::Exact(inner) => inner.search_scaled(queries, x_scale, k_eff, search_k),
+            _ => Err(IndexError::InvalidParameter(
+                "unscaled search requires ExactBackend".to_string(),
+            )),
+        }
+    }
+
     pub(crate) fn new(
         num_dim: usize,
         driver: IndexDriver,

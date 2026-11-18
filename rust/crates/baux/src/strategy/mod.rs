@@ -4,6 +4,7 @@
 use ndarray::{Array2, ArrayView1, ArrayView2, Axis, s};
 use rand::RngCore;
 
+mod lookahead;
 mod multi;
 mod selection;
 use multi::{ask_init, ask_multi, select_pending, tell_common, tell_multi, validate_multi};
@@ -385,11 +386,6 @@ impl BayesOptimizer {
         y: &ArrayView2<f64>,
         submission: Submission<'_>,
     ) -> Result<(), ENNError> {
-        if matches!(submission, Submission::Imported) && !self.regions.is_multi() {
-            return Err(ENNError::InvalidParameter(
-                "explicit imports currently require a multi-region optimizer".into(),
-            ));
-        }
         if self.regions.is_multi() && matches!(submission, Submission::Ordered) {
             if matches!(
                 self.regions.as_ref(),
@@ -439,6 +435,18 @@ impl BayesOptimizer {
         }
         if self.regions.is_multi() {
             return tell_multi(self, x, y, yvar, rng, submission);
+        }
+        if matches!(submission, Submission::Imported) {
+            let mut telemetry = std::mem::take(&mut self.telemetry);
+            let mut this = tell_common(self, x, y, yvar, Some(&mut telemetry), rng)?;
+            let obs_count = this.obs_count();
+            if let Some(y_inc) = this.y_scalar().map(|y| y[0]) {
+                this.update_regions(|r| r.seed_baseline(y_inc, obs_count));
+            } else {
+                this.update_regions(|r| r.set_obs(obs_count));
+            }
+            this.telemetry = telemetry;
+            return Ok(this);
         }
         let mut telemetry = std::mem::take(&mut self.telemetry);
         let mut this = tell_turbo(self, x, y, yvar, &mut telemetry, rng)?;

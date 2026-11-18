@@ -312,6 +312,244 @@ impl<'a> ScratchScope<'a> {
 /// Fixed row capacity per sealed persistent chunk in [`ImLog`].
 pub const CHUNK_ROWS: usize = 256;
 
+/// Lanes per 64-byte single-precision cache line.
+pub const COMPACT_LANES: usize = 16;
+
+/// Cache lines per 256-row column (`256 / 16 = 16`).
+pub const COL_LINES: usize = CHUNK_ROWS / COMPACT_LANES;
+
+/// 64-byte cache line holding 16 contiguous single-precision lanes.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug)]
+pub struct CompactLine(pub [f32; COMPACT_LANES]);
+
+impl Default for CompactLine {
+    fn default() -> Self {
+        Self([0.0; COMPACT_LANES])
+    }
+}
+
+/// Write-once spatial bounds and centered column-major single-precision layout
+/// cached on each sealed 256-row [`SealedSlab`].
+///
+/// Storing `c_{r, j} = (x_{r, j} - mean_j) as f32` column-major (`(ncols, 256)`
+/// C-contiguous) makes `SlabGeometry` independent of `x_scale` updates while
+/// feeding both 256-lane contiguous SIMD sparse perturbations and tiled
+/// `sgemm`.
+#[derive(Debug)]
+pub struct SlabGeometry {
+    ncols: usize,
+    mean: Vec<f64>,
+    lo: Vec<f64>,
+    hi: Vec<f64>,
+    cols: Vec<CompactLine>,
+    row_sq: [f32; CHUNK_ROWS],
+}
+
+impl SlabGeometry {
+    fn build(raw: &[f64], ncols: usize) -> Self {
+        debug_assert_eq!(raw.len(), CHUNK_ROWS * ncols);
+        if ncols == 0 {
+            return Self {
+                ncols: 0,
+                mean: Vec::new(),
+                lo: Vec::new(),
+                hi: Vec::new(),
+                cols: Vec::new(),
+                row_sq: [0.0; CHUNK_ROWS],
+            };
+        }
+        let mut mean = vec![0.0_f64; ncols];
+        let mut lo = vec![f64::INFINITY; ncols];
+        let mut hi = vec![f64::NEG_INFINITY; ncols];
+        let inv_rows = 1.0 / (CHUNK_ROWS as f64);
+
+        for r in 0..CHUNK_ROWS {
+            let row = &raw[r * ncols..(r + 1) * ncols];
+            for j in 0..ncols {
+                let v = row[j];
+                mean[j] += v;
+                if v < lo[j] {
+                    lo[j] = v;
+                }
+                if v > hi[j] {
+                    hi[j] = v;
+                }
+            }
+        }
+        for m in &mut mean {
+            *m *= inv_rows;
+        }
+
+        let mut cols = vec![CompactLine::default(); ncols * COL_LINES];
+        let mut row_sq = [0.0_f32; CHUNK_ROWS];
+        // SAFETY: CompactLine is #[repr(C, align(64))] wrapping [f32; 16] with
+        // zero padding.
+        let col_flat = unsafe {
+            core::slice::from_raw_parts_mut(cols.as_mut_ptr().cast::<f32>(), ncols * CHUNK_ROWS)
+        };
+        for r in 0..CHUNK_ROWS {
+            let row = &raw[r * ncols..(r + 1) * ncols];
+            let mut sq = 0.0_f32;
+            for j in 0..ncols {
+                let c = (row[j] - mean[j]) as f32;
+                col_flat[j * CHUNK_ROWS + r] = c;
+                sq = c.mul_add(c, sq);
+            }
+            row_sq[r] = sq;
+        }
+
+        Self {
+            ncols,
+            mean,
+            lo,
+            hi,
+            cols,
+            row_sq,
+        }
+    }
+
+    #[inline(always)]
+    pub fn mean(&self) -> &[f64] {
+        &self.mean
+    }
+
+    #[inline(always)]
+    pub fn lo(&self) -> &[f64] {
+        &self.lo
+    }
+
+    #[inline(always)]
+    pub fn hi(&self) -> &[f64] {
+        &self.hi
+    }
+
+    #[inline(always)]
+    pub fn row_sq(&self) -> &[f32; CHUNK_ROWS] {
+        &self.row_sq
+    }
+
+    /// Contiguous 64-byte-aligned 256-lane centered column `j`.
+    #[inline(always)]
+    pub fn col_slice(&self, j: usize) -> &[f32] {
+        let base = j * CHUNK_ROWS;
+        &self.cols_slice()[base..base + CHUNK_ROWS]
+    }
+
+    /// Flat `(ncols * 256)` C-contiguous slice backing `(ncols, 256)`.
+    #[inline(always)]
+    pub fn cols_slice(&self) -> &[f32] {
+        // SAFETY: CompactLine is #[repr(C, align(64))] wrapping [f32; 16].
+        unsafe {
+            core::slice::from_raw_parts(self.cols.as_ptr().cast::<f32>(), self.ncols * CHUNK_ROWS)
+        }
+    }
+
+    /// Standard-layout `(ncols, 256)` view ready for `general_mat_mul`.
+    #[inline(always)]
+    pub fn cols_view(&self) -> ArrayView2<'_, f32> {
+        ArrayView2::from_shape((self.ncols, CHUNK_ROWS), self.cols_slice())
+            .expect("SlabGeometry cols shape matches")
+    }
+
+    /// Compute scaled squared centered row norms `sum_j inv_sq[j] * c_{r,
+    /// j}^2`.
+    pub fn scaled_sq(&self, inv_sq: &[f32], out: &mut [f32; CHUNK_ROWS]) {
+        out.fill(0.0);
+        let all_cols = self.cols_slice();
+        for (j, &w2) in inv_sq.iter().enumerate().take(self.ncols) {
+            let col = &all_cols[j * CHUNK_ROWS..(j + 1) * CHUNK_ROWS];
+            for r in 0..CHUNK_ROWS {
+                let c = col[r];
+                out[r] = (w2 * c).mul_add(c, out[r]);
+            }
+        }
+    }
+
+    /// Exact minimum squared distance between query box `[q_lo, q_hi]` and this
+    /// slab's AABB `[lo, hi]`.
+    pub fn box_dist2(&self, q_lo: &[f64], q_hi: &[f64], x_scale: Option<&[f64]>) -> f64 {
+        let mut sum = 0.0_f64;
+        if let Some(sc) = x_scale {
+            for j in 0..self.ncols {
+                let gap = (self.lo[j] - q_hi[j]).max(q_lo[j] - self.hi[j]).max(0.0);
+                if gap > 0.0 {
+                    let g = gap / sc[j];
+                    sum += g * g;
+                }
+            }
+        } else {
+            for j in 0..self.ncols {
+                let gap = (self.lo[j] - q_hi[j]).max(q_lo[j] - self.hi[j]).max(0.0);
+                sum += gap * gap;
+            }
+        }
+        sum
+    }
+
+    /// Exact minimum squared distance between point `q` and this slab's AABB,
+    /// early-exiting once partial sum exceeds `limit`.
+    #[inline]
+    pub fn point_dist2(&self, q: &[f64], x_scale: Option<&[f64]>, limit: f64) -> f64 {
+        let mut sum = 0.0_f64;
+        if let Some(sc) = x_scale {
+            for j in 0..self.ncols {
+                let v = q[j];
+                let gap = (self.lo[j] - v).max(v - self.hi[j]);
+                if gap > 0.0 {
+                    let g = gap / sc[j];
+                    sum += g * g;
+                    if sum > limit {
+                        return sum;
+                    }
+                }
+            }
+        } else {
+            for j in 0..self.ncols {
+                let v = q[j];
+                let gap = (self.lo[j] - v).max(v - self.hi[j]);
+                if gap > 0.0 {
+                    sum += gap * gap;
+                    if sum > limit {
+                        return sum;
+                    }
+                }
+            }
+        }
+        sum
+    }
+}
+
+/// Write-once sealed 256-row persistent slab with lazy `Arc`-shared
+/// [`SlabGeometry`].
+#[derive(Debug)]
+pub struct SealedSlab {
+    raw: AlignedBuffer,
+    ncols: usize,
+    geom: std::sync::OnceLock<SlabGeometry>,
+}
+
+impl SealedSlab {
+    fn new(raw: AlignedBuffer, ncols: usize) -> Self {
+        Self {
+            raw,
+            ncols,
+            geom: std::sync::OnceLock::new(),
+        }
+    }
+
+    #[inline(always)]
+    pub fn raw_slice(&self) -> &[f64] {
+        &self.raw.as_slice()[..CHUNK_ROWS * self.ncols]
+    }
+
+    #[inline]
+    pub fn geometry(&self) -> &SlabGeometry {
+        self.geom
+            .get_or_init(|| SlabGeometry::build(self.raw_slice(), self.ncols))
+    }
+}
+
 fn append_view(buf: &mut AlignedBuffer, view: ArrayView2<'_, f64>) {
     if let Some(slice) = view.as_slice() {
         buf.extend_slice(slice);
@@ -335,12 +573,12 @@ fn append_view(buf: &mut AlignedBuffer, view: ArrayView2<'_, f64>) {
 /// - Linear `push_rows(self, ...)` mutates the active tail chunk **in place**
 ///   via `Arc::make_mut` whenever `strong_count == 1`, avoiding heap
 ///   reallocation until a 256-row chunk fills, and seals completed tail chunks
-///   into `slabs` by moving the `Arc<AlignedBuffer>` pointer without copying
-///   floats.
-/// - Committed rows are write-once immutable across branches.
+///   into `slabs` without copying floats.
+/// - Committed rows and [`SlabGeometry`] summaries are write-once immutable
+///   across branches.
 #[derive(Clone, Debug)]
 pub struct ImLog {
-    slabs: Arc<Vec<Arc<AlignedBuffer>>>,
+    slabs: Arc<Vec<Arc<SealedSlab>>>,
     tail: Arc<AlignedBuffer>,
     nrows: usize,
     ncols: usize,
@@ -396,7 +634,7 @@ impl ImLog {
         for _ in 0..full_chunks {
             let mut chunk = AlignedBuffer::with_capacity(chunk_elems);
             chunk.extend_slice(&slice[offset..offset + chunk_elems]);
-            slabs.push(Arc::new(chunk));
+            slabs.push(Arc::new(SealedSlab::new(chunk, ncols)));
             offset += chunk_elems;
         }
         let remainder = &slice[offset..];
@@ -435,6 +673,22 @@ impl ImLog {
         self.slabs.len()
     }
 
+    /// Borrow all write-once sealed 256-row slabs.
+    #[inline(always)]
+    pub fn sealed_slabs(&self) -> &[Arc<SealedSlab>] {
+        &self.slabs
+    }
+
+    /// Borrow the unsealed tail rows `(tail_start_row, tail_slice,
+    /// tail_nrows)`.
+    #[inline(always)]
+    pub fn tail_rows(&self) -> (usize, &[f64], usize) {
+        let tail_start = self.slabs.len() * CHUNK_ROWS;
+        let nrows = self.nrows.saturating_sub(tail_start);
+        let len = nrows * self.ncols;
+        (tail_start, &self.tail.as_slice()[..len], nrows)
+    }
+
     /// True if `self` and `other` share identical `Arc` slab directory and tail
     /// pointers.
     #[inline(always)]
@@ -443,7 +697,7 @@ impl ImLog {
     }
 
     /// True if `self` and `other` share the sealed slab directory `Arc`, or if
-    /// all sealed slab `Arc<AlignedBuffer>` entries up to `min(len)` are
+    /// all sealed slab `Arc<SealedSlab>` entries up to `min(len)` are
     /// pointer-equal.
     pub fn shares_slabs(&self, other: &Self) -> bool {
         if Arc::ptr_eq(&self.slabs, &other.slabs) {
@@ -472,7 +726,7 @@ impl ImLog {
         let start = row_in_chunk * self.ncols;
         let end = start + self.ncols;
         if chunk_idx < self.slabs.len() {
-            &self.slabs[chunk_idx].as_slice()[start..end]
+            &self.slabs[chunk_idx].raw_slice()[start..end]
         } else {
             &self.tail.as_slice()[start..end]
         }
@@ -519,8 +773,7 @@ impl ImLog {
             let chunk_elems = CHUNK_ROWS * self.ncols;
             let mut offset = 0;
             for slab in self.slabs.iter() {
-                out_slice[offset..offset + chunk_elems]
-                    .copy_from_slice(&slab.as_slice()[..chunk_elems]);
+                out_slice[offset..offset + chunk_elems].copy_from_slice(slab.raw_slice());
                 offset += chunk_elems;
             }
             let tail_rows = self.nrows - self.slabs.len() * CHUNK_ROWS;
@@ -569,8 +822,7 @@ impl ImLog {
             .enumerate()
             .filter_map(move |(idx, slab)| {
                 let start_row = idx * CHUNK_ROWS;
-                let len = CHUNK_ROWS * ncols;
-                ArrayView2::from_shape((CHUNK_ROWS, ncols), &slab.as_slice()[..len])
+                ArrayView2::from_shape((CHUNK_ROWS, ncols), slab.raw_slice())
                     .ok()
                     .map(|v| (start_row, v))
             });
@@ -641,11 +893,12 @@ impl ImLog {
             tail_mut.reserve_floats(chunk_elems);
             let head_view = extra.slice_axis(Axis(0), ndarray::Slice::from(..needed));
             append_view(tail_mut, head_view);
-            let sealed = core::mem::replace(
+            let sealed_arc = core::mem::replace(
                 &mut self.tail,
                 Arc::new(AlignedBuffer::with_capacity(chunk_elems)),
             );
-            Arc::make_mut(&mut self.slabs).push(sealed);
+            let raw_buf = Arc::try_unwrap(sealed_arc).unwrap_or_else(|shared| (*shared).clone());
+            Arc::make_mut(&mut self.slabs).push(Arc::new(SealedSlab::new(raw_buf, self.ncols)));
             extra_row_start = needed;
         }
 
@@ -657,7 +910,7 @@ impl ImLog {
                     extra.slice_axis(Axis(0), ndarray::Slice::from(extra_row_start..end));
                 let mut chunk_buf = AlignedBuffer::with_capacity(chunk_elems);
                 append_view(&mut chunk_buf, chunk_view);
-                slabs_mut.push(Arc::new(chunk_buf));
+                slabs_mut.push(Arc::new(SealedSlab::new(chunk_buf, self.ncols)));
                 extra_row_start = end;
             }
         }
@@ -776,5 +1029,29 @@ mod tests {
         assert_eq!(big_next.row_slice(0), &[0.0, 1.0, 2.0, 3.0]);
         assert_eq!(big_next.row_slice(256), &[256.0, 257.0, 258.0, 259.0]);
         assert_eq!(big_next.row_slice(600), &[600.0, 601.0, 602.0, 603.0]);
+    }
+
+    #[test]
+    fn slab_geometry() {
+        let data = Array2::from_shape_fn((300, 6), |(r, c)| {
+            if r < 256 {
+                0.1 + 0.001 * (r as f64) + 0.05 * (c as f64)
+            } else {
+                0.8 + 0.001 * (r as f64)
+            }
+        });
+        let log = ImLog::from_array(data);
+        assert_eq!(log.num_slabs(), 1);
+        let geom = log.sealed_slabs()[0].geometry();
+        assert_eq!((geom.col_slice(0).as_ptr() as usize) % 64, 0);
+        assert_eq!(geom.cols_view().dim(), (6, 256));
+        // Slab 0 rows lie strictly inside [0.1, 0.655]; a query box [0.85,
+        // 0.95]^6 has positive lower bound!
+        let q_lo = [0.85; 6];
+        let q_hi = [0.95; 6];
+        let lb = geom.box_dist2(&q_lo, &q_hi, None);
+        assert!(lb > 0.15, "expected positive AABB lower bound, got {lb}");
+        let inside = [0.2, 0.25, 0.30, 0.35, 0.40, 0.45];
+        assert_eq!(geom.point_dist2(&inside, None, 1.0), 0.0);
     }
 }

@@ -1297,6 +1297,27 @@ impl UnifiedEngine {
         }
     }
 
+    /// True when `self` and `other` share all sealed `ImLog` observation slabs.
+    pub fn shares_slabs(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Cpu(a), Self::Cpu(b)) => a.shares_slabs(b),
+            #[allow(unreachable_patterns)]
+            _ => self.shares_storage(other),
+        }
+    }
+
+    /// Share `donor`'s fitted CPU `PosteriorStore` and `IncumbentLedger` in
+    /// $O(1)$.
+    pub fn adopt_posterior(&self, donor: &Self) -> Result<Self, ENNError> {
+        match (self, donor) {
+            (Self::Cpu(a), Self::Cpu(b)) => Ok(Self::Cpu(a.adopt_posterior(b)?)),
+            #[allow(unreachable_patterns)]
+            _ => Err(ENNError::InvalidParameter(
+                "adopt_posterior requires CPU optimizers".into(),
+            )),
+        }
+    }
+
     /// Content-addressed BLAKE3 digest of canonical optimizer state.
     pub fn digest(&self) -> [u8; 32] {
         match self {

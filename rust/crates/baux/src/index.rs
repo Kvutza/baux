@@ -37,6 +37,41 @@ impl Index {
         })
     }
 
+    pub(crate) fn from_log(
+        rows: crate::scratch::ImLog,
+        num_dim: usize,
+        x_scale: Array1<f64>,
+        scale_x: bool,
+    ) -> Self {
+        Self {
+            inner: Arc::new(KnnBackend::exact_log(num_dim, rows)),
+            num_dim,
+            x_scale: Arc::new(x_scale),
+            scale_x,
+            driver: IndexDriver::Exact,
+        }
+    }
+
+    pub(crate) fn is_shared(&self) -> bool {
+        self.inner.is_shared()
+    }
+
+    pub(crate) fn sync_log(
+        mut self,
+        rows: crate::scratch::ImLog,
+        scale_x: bool,
+        x_scale: Array1<f64>,
+    ) -> Self {
+        let inner = match Arc::try_unwrap(self.inner) {
+            Ok(backend) => Arc::new(backend.with_log(rows)),
+            Err(_) => Arc::new(KnnBackend::exact_log(self.num_dim, rows)),
+        };
+        self.inner = inner;
+        self.scale_x = scale_x;
+        self.x_scale = Arc::new(x_scale);
+        self
+    }
+
     pub(crate) fn scale_vec(&self) -> Array1<f64> {
         (*self.x_scale).clone()
     }
@@ -147,7 +182,12 @@ impl Index {
             )
         } else {
             let k_eff = search_k.min(n_train);
-            if self.scale_x {
+            if self.inner.is_shared() {
+                let sc = self
+                    .scale_x
+                    .then(|| self.x_scale.as_slice().expect("x_scale contiguous"));
+                self.inner.search_unscaled(x, sc, k_eff, search_k)?
+            } else if self.scale_x {
                 let x_scaled = x / &self.x_scale.view().insert_axis(Axis(0));
                 self.inner.search(&x_scaled.view(), k_eff, search_k)?
             } else {

@@ -696,6 +696,20 @@ impl<'a, T: Real> DelayedPool<'a, T> {
         }
     }
 
+    /// Axis-aligned `(lower, upper)` bounding box enclosing every candidate in
+    /// this pool, when bounded.
+    #[inline(always)]
+    pub const fn box_bounds(&self) -> Option<(&'a [T], &'a [T])> {
+        match *self {
+            Self::Raasp { lower, upper, .. }
+            | Self::Sobol { lower, upper, .. }
+            | Self::SobolMasked { lower, upper, .. }
+            | Self::Uniform { lower, upper, .. }
+            | Self::Lhd { lower, upper, .. } => Some((lower, upper)),
+            Self::Gaussian { bounds, .. } | Self::Rademacher { bounds, .. } => bounds,
+        }
+    }
+
     /// Evaluate coordinate `(cand, j)` deterministically in `O(1)`.
     #[inline(always)]
     pub fn eval(&self, cand: usize, j: usize) -> T {

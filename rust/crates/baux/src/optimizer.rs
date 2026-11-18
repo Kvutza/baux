@@ -563,6 +563,38 @@ impl BayesOptimizer {
             && self.posterior.shares_storage(&other.posterior)
     }
 
+    /// True when `self` and `other` share all sealed `ImLog` observation slabs.
+    pub fn shares_slabs(&self, other: &Self) -> bool {
+        self.posterior.shares_slabs(&other.posterior)
+    }
+
+    /// Adopt `donor`'s fitted `PosteriorStore` and `IncumbentLedger` in $O(1)$
+    /// (`Arc::clone`) without mutating this policy arm's trust-region state.
+    pub fn adopt_posterior(&self, donor: &Self) -> Result<Self, ENNError> {
+        if self.num_dim() != donor.num_dim() {
+            return Err(ENNError::InvalidShape {
+                expected: vec![self.num_dim()],
+                got: vec![donor.num_dim()],
+            });
+        }
+        let mut next = self.clone();
+        next.posterior = donor.posterior.clone();
+        next.incumbent = donor.incumbent.clone();
+        let done = donor.obs_count();
+        if done > 0 {
+            if next.warmup.in_init() {
+                next.warmup.advance_init(done);
+                next.warmup.check_transition();
+            }
+            if let Some(y_inc) = next.y_scalar().map(|y| y[0]) {
+                next.update_regions(|r| r.seed_baseline(y_inc, done));
+            } else {
+                next.update_regions(|r| r.set_obs(done));
+            }
+        }
+        Ok(next)
+    }
+
     /// Deterministically issue sequential evaluation identities for pending
     /// batches.
     pub fn issue_ids(mut self, count: usize) -> Result<(Self, Vec<EvaluationId>), ENNError> {

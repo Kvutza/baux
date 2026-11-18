@@ -978,6 +978,8 @@ def test_cpuevals(tmp_path):
 
     report = run_cpu(quick=True, seed=0)
     assert report["fork_50d"]["unique_branch_ratio"] == 1.0
+    assert report["steady_cpu"]["12d_50a_scalex_n600"]["shares_slabs"] is True
+    assert "ackley_8d" in report["regret_bo"]
     assert report["sphere_100d"]["wls_nrmse"] < report["sphere_100d"]["raw_nrmse"]
     assert (
         report["stream_12d"]["different_ranges_12d"]["bpann_disk_auto"][-1][
@@ -985,6 +987,112 @@ def test_cpuevals(tmp_path):
         ]
         is True
     )
+
+
+def test_lookahead():
+    bounds = np.tile([-2.0, 2.0], (5, 1))
+    with pytest.raises(ValueError):
+        baux.lookahead(-0.1)
+    with pytest.raises(ValueError):
+        baux.lookahead(1.0, num_fantasies=0)
+    with pytest.raises(ValueError):
+        baux.lookahead(1.0, num_batches=0)
+
+    pipe = baux.chain(
+        baux.lhd(6),
+        baux.raasp(5, num_candidates=96),
+        baux.enn(k=4, num_samples=16),
+        baux.lookahead(1.0, num_fantasies=3, num_batches=5),
+    )
+    st = baux.init(bounds, pipe, seed=19)
+
+    def fn(x: np.ndarray) -> np.ndarray:
+        return -np.sum((x - 0.3) ** 2, axis=1)
+
+    st, _ = baux.step(st, fn, num_arms=6)
+    st, _, traces = baux.scan(st, st.key, 4, fn, num_arms=3)
+    assert len(traces) == 4
+    assert st.num_observations == 18
+    assert st.best_y is not None and np.isfinite(st.best_y)
+
+
+def test_scalex():
+    bounds = np.tile([-3.0, 3.0], (8, 1))
+    pipe = baux.chain(
+        baux.lhd(8),
+        baux.raasp(8, num_candidates=128),
+        baux.enn(k=5, num_samples=16, scale_x=True),
+        baux.ucb(1.0),
+    )
+    st = baux.init(bounds, pipe, seed=23)
+    rng = np.random.default_rng(23)
+    xw = rng.uniform(-3.0, 3.0, size=(300, 8))
+    yw = -np.sum(xw * xw, axis=1)
+    st, _ = baux.tell(st, xw, yw, return_mu=False)
+
+    branch = st.fork(baux.key(101))
+    xb = rng.uniform(-3.0, 3.0, size=(6, 8))
+    yb = -np.sum((xb - 0.5) ** 2, axis=1)
+    branch, _ = baux.tell(branch, xb, yb, return_mu=False)
+    assert st.shares_slabs(branch) is True
+
+    merged, echoed = baux.import_observations(st, xb, yb, return_mu=False)
+    np.testing.assert_array_equal(echoed, yb)
+    assert merged.num_observations == 306
+
+
+def test_portfolio():
+    bounds = np.tile([-2.0, 2.0], (6, 1))
+    arm1 = baux.chain(
+        baux.lhd(6),
+        baux.raasp(6, num_candidates=96),
+        baux.enn(k=4, num_samples=12, scale_x=True),
+        baux.ucb(1.0),
+    )
+    arm2 = baux.chain(
+        baux.lhd(6),
+        baux.sobol(96, num_pert=4),
+        baux.enn(k=4, num_samples=12, scale_x=True),
+        baux.lookahead(1.0, num_fantasies=2, num_batches=4),
+    )
+    spec = baux.portfolio(arm1, arm2, exploration=0.8, share_data=True)
+    ps = baux.init(bounds, spec, seed=31)
+    rng = np.random.default_rng(31)
+    xw = rng.uniform(-2.0, 2.0, size=(280, 6))
+    yw = -np.sum((xw - 0.2) ** 2, axis=1)
+    ps, _ = baux.tell(ps, xw, yw, return_mu=False)
+    assert ps.shares_slabs() is True
+
+    def fn(x: np.ndarray) -> np.ndarray:
+        return -np.sum((x - 0.2) ** 2, axis=1)
+
+    ps, _, traces = baux.scan(ps, ps.key, 3, fn, num_arms=4)
+    assert len(traces) == 3
+    assert ps.num_observations == 292
+    assert ps.shares_slabs() is True
+    mu = baux.posterior_mu(ps, xw[:5])
+    assert mu.shape == (5, 1) or mu.shape == (5,)
+    ps_fork = ps.fork(baux.key(77))
+    assert ps_fork.digest() != ps.digest()
+
+    het = baux.portfolio(
+        arm1,
+        baux.chain(
+            baux.lhd(6),
+            baux.raasp(6, num_candidates=64),
+            baux.enn(k=4, num_samples=12, geometry="conformal"),
+            baux.ucb(0.5),
+        ),
+        exploration=1.0,
+        share_data=True,
+    )
+    hp = baux.init(bounds, het, seed=41)
+    hp, _, _ = baux.scan(hp, hp.key, 3, fn, num_arms=4)
+    assert hp.num_observations == 12
+    hp, _ = baux.step(hp, fn, num_arms=8)
+    assert hp.num_observations == 20
+    assert hp.arms[0].num_observations == 20
+    assert hp.arms[1].num_observations == 20
 
 
 test_manifold_evals = test_manifolds

@@ -14,6 +14,14 @@ from numpy.random import Generator
 from . import pytree as _pytree
 from . import state as _state
 from ._lazy import module_attr
+from ._portfolio import (
+    PortfolioSpec,
+    PortfolioState,
+    portfolio_ask,
+    portfolio_init,
+    portfolio_mu,
+    portfolio_tell,
+)
 from .bo import AskBatch, AskId, Telemetry, _obs
 from .pytree import PyTreeSpec, pytree_bounds, ravel
 from .state import (
@@ -106,19 +114,30 @@ def _parsedomain(
 
 def init(
     domain: np.ndarray | PyTreeSpec | Any,
-    config: OptimizerConfig | Transform | None = None,
+    config: OptimizerConfig | Transform | PortfolioSpec | None = None,
     *,
-    pipe: OptimizerConfig | Transform | None = None,
+    pipe: OptimizerConfig | Transform | PortfolioSpec | None = None,
     key: Any = None,
     seed: int | Generator | None = None,
     low: Any = -1.0,
     high: Any = 1.0,
     device: str = "cpu",
-) -> OptimizerState:
-    """Initialize an immutable `OptimizerState` from bounds or a parameter PyTree."""
+) -> OptimizerState | PortfolioState:
+    """Initialize an immutable `OptimizerState` (or `PortfolioState`) from bounds or a parameter PyTree."""
     if config is not None and pipe is not None:
         raise ValueError("pass either `config` or `pipe`, not both")
     raw_cfg = pipe if config is None else config
+    if isinstance(raw_cfg, PortfolioSpec):
+        return portfolio_init(
+            init,
+            domain,
+            raw_cfg,
+            key=key,
+            seed=seed,
+            low=low,
+            high=high,
+            device=device,
+        )
     cfg = (
         OptimizerConfig()
         if raw_cfg is None
@@ -172,10 +191,12 @@ def init(
 
 
 def ask(
-    state: OptimizerState,
+    state: OptimizerState | PortfolioState,
     num_arms: int = 1,
-) -> tuple[OptimizerState, AskBatch]:
+) -> tuple[Any, AskBatch]:
     """Pure transition `(state, num_arms) -> (next_state, batch)`."""
+    if isinstance(state, PortfolioState):
+        return portfolio_ask(ask, state, num_arms)
     arms = int(num_arms)
     if arms <= 0:
         raise ValueError(f"num_arms must be > 0, got {arms}")
@@ -255,14 +276,25 @@ def _submitpure(
 
 
 def tell(
-    state: OptimizerState,
+    state: OptimizerState | PortfolioState,
     x: Any,
     y: Any,
     *,
     y_var: Any = None,
     return_mu: bool = True,
-) -> tuple[OptimizerState, np.ndarray]:
+) -> tuple[Any, np.ndarray]:
     """Pure transition `(state, x, y) -> (next_state, fitted_mu)` leaving `state` untouched."""
+    if isinstance(state, PortfolioState):
+        return portfolio_tell(
+            tell,
+            import_observations,
+            _coercedpoints,
+            state,
+            x,
+            y,
+            y_var=y_var,
+            return_mu=return_mu,
+        )
     return _submitpure(state, x, y, y_var, imported=False, return_mu=return_mu)
 
 
@@ -345,8 +377,10 @@ def restart_region(
     return next_state, tuple(AskId(i) for i in logical_abandoned)
 
 
-def posterior_mu(state: OptimizerState, x: Any) -> np.ndarray:
+def posterior_mu(state: OptimizerState | PortfolioState, x: Any) -> np.ndarray:
     """Pure query of fitted posterior means at `x` in natural units."""
+    if isinstance(state, PortfolioState):
+        return portfolio_mu(_coercedpoints, state, x)
     x_arr = _coercedpoints(state, x)
     if x_arr.ndim != 2 or x_arr.shape[1] != state.dim:
         raise ValueError(f"x must have shape (n, {state.dim}), got {x_arr.shape}")

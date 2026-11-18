@@ -29,8 +29,31 @@ pub fn fit_model(
     Ok(params)
 }
 
-/// FBIP persistent ENN fitter: `Arc`-shared running `y` moments and warm-start
-/// params.
+#[derive(Debug, Clone)]
+struct LooCache {
+    obs_len: usize,
+    max_k: usize,
+    scale_x: bool,
+    x_scale: Arc<Array1<f64>>,
+    first_ptr: usize,
+    anchors: Vec<usize>,
+    neighbors: Vec<Vec<(f64, usize)>>,
+}
+
+fn scale_drifted(a: &Array1<f64>, b: &Array1<f64>) -> bool {
+    if a.len() != b.len() {
+        return true;
+    }
+    a.iter().zip(b.iter()).any(|(&x, &y)| {
+        if x <= 0.0 || y <= 0.0 || !x.is_finite() || !y.is_finite() {
+            return true;
+        }
+        (x.ln() - y.ln()).abs() > 0.02
+    })
+}
+
+/// FBIP persistent ENN fitter: `Arc`-shared running `y` moments, warm-start
+/// params, and incremental steady-state LOO neighbor anchors.
 #[derive(Debug, Clone)]
 pub struct ENNFitter {
     k: i32,
@@ -41,6 +64,7 @@ pub struct ENNFitter {
     y_sumsq: Arc<Array1<f64>>,
     y_count: usize,
     num_metrics: usize,
+    loo_cache: Option<Arc<LooCache>>,
 }
 
 impl ENNFitter {
@@ -54,6 +78,7 @@ impl ENNFitter {
             y_sumsq: Arc::new(Array1::zeros(0)),
             y_count: 0,
             num_metrics: 0,
+            loo_cache: None,
         }
     }
 
@@ -135,6 +160,7 @@ impl ENNFitter {
             y_sumsq: Arc::new(y_sumsq),
             y_count,
             num_metrics,
+            loo_cache: None,
         })
     }
 
@@ -407,6 +433,171 @@ impl ENNFitter {
         Ok((this, best, next))
     }
 
+    fn step_cache(
+        &mut self,
+        model: &ENN,
+        paramss: &[ENNParams],
+        num_samples: usize,
+        rng: &mut dyn RngCore,
+    ) -> Result<Option<(Self, ENNParams)>, ENNError> {
+        use baux::semantics::neighbor::DistanceMetric;
+        use baux::semantics::neighbor::simd::{simd_l2, simd_scaled};
+        use rand::Rng;
+
+        let n_now = model.len();
+        if n_now <= crate::scratch::CHUNK_ROWS
+            || num_samples == 0
+            || paramss.is_empty()
+            || model.backend_driver() != crate::index::IndexDriver::Exact
+            || model.geometry() != DistanceMetric::Euclidean
+        {
+            self.loo_cache = None;
+            return Ok(None);
+        }
+        let Some((x_log, _, _)) = model.backend.memory_logs() else {
+            self.loo_cache = None;
+            return Ok(None);
+        };
+        let Some(first_slab) = x_log.sealed_slabs().first() else {
+            self.loo_cache = None;
+            return Ok(None);
+        };
+        let first_ptr = Arc::as_ptr(first_slab) as usize;
+        let max_k = paramss
+            .iter()
+            .map(|p| p.k_neighbors as usize)
+            .max()
+            .unwrap_or(1)
+            .min(n_now - 1);
+        let scale_x = model.scales_x();
+        let x_scale = model.x_scale.clone();
+        let sc_slice = scale_x.then(|| x_scale.as_slice().expect("x_scale contiguous"));
+        let target_p = num_samples.min(n_now);
+
+        let updated = if let Some(prev) = self.loo_cache.as_deref()
+            && prev.first_ptr == first_ptr
+            && prev.obs_len <= n_now
+            && n_now - prev.obs_len <= prev.obs_len
+            && prev.anchors.len() == target_p
+            && prev.max_k >= max_k
+            && prev.scale_x == scale_x
+            && (Arc::ptr_eq(&prev.x_scale, &x_scale) || !scale_drifted(&prev.x_scale, &x_scale))
+        {
+            if prev.obs_len == n_now {
+                self.loo_cache.clone().expect("loo_cache present")
+            } else {
+                let mut anchors = prev.anchors.clone();
+                let mut neighbors = prev.neighbors.clone();
+                let mut replaced = vec![false; target_p];
+                for r in prev.obs_len..n_now {
+                    let pick = rng.gen_range(0..=r);
+                    if pick < target_p {
+                        anchors[pick] = r;
+                        replaced[pick] = true;
+                    }
+                }
+                let keep_k = prev.max_k;
+                for slot in 0..target_p {
+                    if replaced[slot] {
+                        continue;
+                    }
+                    let q = x_log.row_slice(anchors[slot]);
+                    let list = &mut neighbors[slot];
+                    for r in prev.obs_len..n_now {
+                        if r == anchors[slot] {
+                            continue;
+                        }
+                        let d2 = match sc_slice {
+                            Some(sc) => simd_scaled(q, x_log.row_slice(r), sc),
+                            None => simd_l2(q, x_log.row_slice(r)),
+                        };
+                        let cand = (d2, r);
+                        if list.len() == keep_k {
+                            let last = list[keep_k - 1];
+                            if cand
+                                .0
+                                .total_cmp(&last.0)
+                                .then_with(|| cand.1.cmp(&last.1))
+                                .is_ge()
+                            {
+                                continue;
+                            }
+                        }
+                        let pos = list
+                            .binary_search_by(|probe| {
+                                probe
+                                    .0
+                                    .total_cmp(&cand.0)
+                                    .then_with(|| probe.1.cmp(&cand.1))
+                            })
+                            .unwrap_or_else(|e| e);
+                        if list.len() < keep_k {
+                            list.insert(pos, cand);
+                        } else if pos < keep_k {
+                            list.copy_within(pos..keep_k - 1, pos + 1);
+                            list[pos] = cand;
+                        }
+                    }
+                }
+                let fresh_slots: Vec<usize> = (0..target_p).filter(|&s| replaced[s]).collect();
+                if !fresh_slots.is_empty() {
+                    let fresh_ids: Vec<usize> = fresh_slots.iter().map(|&s| anchors[s]).collect();
+                    let fresh_nb = crate::fit::query_loo(model, &fresh_ids, keep_k)?;
+                    for (slot, nb) in fresh_slots.into_iter().zip(fresh_nb) {
+                        neighbors[slot] = nb;
+                    }
+                }
+                Arc::new(LooCache {
+                    obs_len: n_now,
+                    max_k: keep_k,
+                    scale_x,
+                    x_scale,
+                    first_ptr,
+                    anchors,
+                    neighbors,
+                })
+            }
+        } else {
+            let anchors = baux::semantics::neighbor::sampled_rows(n_now, num_samples, rng);
+            let neighbors = crate::fit::query_loo(model, &anchors, max_k)?;
+            Arc::new(LooCache {
+                obs_len: n_now,
+                max_k,
+                scale_x,
+                x_scale,
+                first_ptr,
+                anchors,
+                neighbors,
+            })
+        };
+
+        if self.y_count != model.num_obs() || self.num_metrics != model.num_metrics() {
+            self.y_count = model.num_obs();
+            self.num_metrics = model.num_metrics();
+            self.y_sum = model.y_sum.clone();
+            self.y_sumsq = model.y_sumsq.clone();
+        }
+        let y_std = self.y_std();
+        let logliks = crate::fit::score_cached(
+            model,
+            &updated.anchors,
+            &updated.neighbors,
+            paramss,
+            Some(&y_std.view()),
+        )?;
+        let best_idx = logliks
+            .iter()
+            .enumerate()
+            .filter(|(_, score)| score.is_finite())
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))
+            .map(|(idx, _)| idx)
+            .ok_or_else(|| ENNError::InvalidParameter("no valid likelihood candidates".into()))?;
+        let best = paramss[best_idx];
+        self.params = Some(best);
+        self.loo_cache = Some(updated);
+        Ok(Some((self.clone(), best)))
+    }
+
     /// Backwards-compatible `&mut dyn RngCore` adapter delegating to pure
     /// [`Self::fit_candidates`].
     pub fn ask(
@@ -435,6 +626,9 @@ impl ENNFitter {
             )
         };
         let paramss = self.with_warm(self.scales_params(&scales, 1.0)?, prior)?;
+        if let Some(res) = self.step_cache(model, &paramss, num_samples, rng)? {
+            return Ok(res);
+        }
         let indices = baux::semantics::neighbor::sampled_rows(model.len(), num_samples, rng);
         self.fit_candidates(model, &paramss, &indices)
     }

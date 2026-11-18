@@ -318,9 +318,9 @@ def check_docs() -> tuple[int, int, int, int]:
 
     # 1. Exact API reference symbol table invariants (mirrors tests/test_pages.py).
     symbols = re.findall(r"\[data-symbol\]\{(baux\.[^}]+)\}", ref_content)
-    if len(symbols) != len(set(symbols)) or len(symbols) != 75:
+    if len(symbols) != len(set(symbols)) or len(symbols) != 77:
         errors.append(
-            f"expected 75 unique [data-symbol] entries across API trees, found {len(symbols)} ({len(set(symbols))} unique)"
+            f"expected 77 unique [data-symbol] entries across API trees, found {len(symbols)} ({len(set(symbols))} unique)"
         )
     for symbol in symbols:
         if f"[id]{{{symbol}}}" not in ref_content:

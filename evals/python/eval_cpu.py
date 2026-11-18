@@ -394,12 +394,183 @@ def eval_fork(*, quick: bool = False, seed: int = 0) -> dict[str, float]:
     }
 
 
+def eval_steady(*, quick: bool = False, seed: int = 0) -> dict[str, dict[str, Any]]:
+    """Pre-warmed steady-state (`num_init=10`) CPU ask/tell latency and slab sharing."""
+    n_list = (600,) if quick else (2000, 20000)
+    rounds = 3 if quick else 8
+    nsamp = 20 if quick else 100
+    cases = (
+        ("12d_50a", 12, 512 if quick else 2400, 50, False),
+        ("12d_50a_scalex", 12, 512 if quick else 2400, 50, True),
+        ("99d_100a", 99, 512 if quick else 5000, 100, False),
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for label, dim, cands, arms, scx in cases:
+        bounds = np.tile([-5.0, 5.0], (dim, 1))
+        for n_warm in n_list:
+            rng = np.random.default_rng(seed + dim + n_warm)
+            pipe = baux.chain(
+                baux.lhd(10),
+                baux.raasp(20, num_candidates=cands),
+                baux.enn(k=10, num_samples=nsamp, scale_x=scx),
+                baux.ucb(1.0),
+            )
+            st = baux.init(bounds, pipe, seed=seed, device="cpu")
+            xw = rng.uniform(-5.0, 5.0, size=(n_warm, dim))
+            yw = -np.sum((xw - 0.25) ** 2, axis=1) / float(dim)
+            st, _ = baux.tell(st, xw, yw, return_mu=False)
+            forked = st.fork(baux.key(seed + 99))
+            xf = rng.uniform(-5.0, 5.0, size=(8, dim))
+            yf = -np.sum(xf * xf, axis=1) / float(dim)
+            forked, _ = baux.tell(forked, xf, yf, return_mu=False)
+            shares = st.shares_slabs(forked)
+
+            ask_ms, tell_ms = [], []
+            for _ in range(rounds):
+                t0 = time.perf_counter()
+                st, batch = baux.ask(st, num_arms=arms)
+                ask_ms.append((time.perf_counter() - t0) * 1e3)
+                yb = -np.sum((batch.points - 0.25) ** 2, axis=1) / float(dim)
+                t1 = time.perf_counter()
+                st, _ = baux.tell(st, batch, yb, return_mu=False)
+                tell_ms.append((time.perf_counter() - t1) * 1e3)
+            out[f"{label}_n{n_warm}"] = {
+                "n_warm": n_warm,
+                "median_ask_ms": float(np.median(ask_ms)),
+                "mean_ask_ms": float(np.mean(ask_ms)),
+                "median_tell_ms": float(np.median(tell_ms)),
+                "shares_slabs": bool(shares),
+            }
+    return out
+
+
+def ackley_obj(x: np.ndarray) -> np.ndarray:
+    """Maximized shifted Ackley objective (`y* = 0.0` at `x = 0.35`)."""
+    z = x - 0.35
+    d = float(z.shape[1])
+    s1 = np.sum(z * z, axis=1) / d
+    s2 = np.sum(np.cos(2.0 * np.pi * z), axis=1) / d
+    val = -20.0 * np.exp(-0.2 * np.sqrt(s1)) - np.exp(s2) + 20.0 + math.e
+    return -val
+
+
+def rastrigin_obj(x: np.ndarray) -> np.ndarray:
+    """Maximized shifted Rastrigin objective (`y* = 0.0` at `x = -0.25`)."""
+    z = x + 0.25
+    val = 10.0 * float(z.shape[1]) + np.sum(
+        z * z - 10.0 * np.cos(2.0 * np.pi * z), axis=1
+    )
+    return -val
+
+
+def aniso_obj(x: np.ndarray) -> np.ndarray:
+    """16D unequal-domain multimodal objective (`10^4x` coordinate range spread)."""
+    scales = 10.0 ** np.linspace(-2.0, 2.0, x.shape[1])
+    u = x / scales - 0.2
+    valley = np.sum(
+        u[:, :4] ** 2 + 0.5 * (1.0 - np.cos(2.0 * np.pi * u[:, :4])), axis=1
+    )
+    nuis = 0.02 * np.sum(u[:, 4:] ** 2, axis=1)
+    return -(valley + nuis)
+
+
+def eval_regret(*, quick: bool = False, seed: int = 0) -> dict[str, dict[str, Any]]:
+    """Multi-seed fixed-budget simple regret comparing `ucb`, `lookahead`, and `portfolio`."""
+    n_seeds = 3 if quick else 12
+    steps = 10 if quick else 28
+    q = 4
+    cands = 192 if quick else 512
+    nsamp = 16 if quick else 32
+    nfant = 4 if quick else 6
+    nbatch = 5 if quick else 8
+
+    scales_16 = 10.0 ** np.linspace(-2.0, 2.0, 16)
+    tasks: tuple[tuple[str, np.ndarray, Any], ...] = (
+        ("ackley_8d", np.tile([-4.0, 4.0], (8, 1)), ackley_obj),
+        ("rastrigin_6d", np.tile([-3.0, 3.0], (6, 1)), rastrigin_obj),
+        ("aniso_16d", np.column_stack([-2.0 * scales_16, 2.0 * scales_16]), aniso_obj),
+    )
+    out: dict[str, dict[str, Any]] = {}
+    for tname, bounds, fn in tasks:
+        dim = int(bounds.shape[0])
+        n_init = 8
+        ucb_pipe = baux.chain(
+            baux.lhd(n_init),
+            baux.raasp(min(12, dim), num_candidates=cands),
+            baux.enn(k=min(8, n_init - 1), num_samples=nsamp),
+            baux.ucb(1.0),
+        )
+        look_pipe = baux.chain(
+            baux.lhd(n_init),
+            baux.raasp(min(12, dim), num_candidates=cands),
+            baux.enn(k=min(8, n_init - 1), num_samples=nsamp),
+            baux.lookahead(1.0, num_fantasies=nfant, num_batches=nbatch),
+        )
+        port_pipe = baux.portfolio(
+            ucb_pipe,
+            baux.chain(
+                baux.lhd(n_init),
+                baux.raasp(min(12, dim), num_candidates=cands),
+                baux.enn(
+                    k=min(8, n_init - 1),
+                    num_samples=nsamp,
+                    scale_x=True,
+                ),
+                baux.lookahead(1.0, num_fantasies=nfant, num_batches=nbatch),
+            ),
+            baux.chain(
+                baux.lhd(n_init),
+                baux.sobol(cands, num_pert=min(8, dim)),
+                baux.enn(
+                    k=min(8, n_init - 1),
+                    num_samples=nsamp,
+                    geometry="conformal",
+                ),
+                baux.ucb(0.5),
+            ),
+            exploration=0.8,
+            share_data=True,
+        )
+        methods = (
+            ("ucb", ucb_pipe),
+            ("lookahead", look_pipe),
+            ("portfolio", port_pipe),
+        )
+        task_res: dict[str, Any] = {}
+        for mname, spec in methods:
+            regrets, step_ms = [], []
+            for s in range(n_seeds):
+                st: Any = baux.init(bounds, spec, seed=seed + 100 * s, device="cpu")
+                st, batch0 = baux.ask(st, num_arms=n_init)
+                y0 = fn(batch0.points)
+                st, _ = baux.tell(st, batch0, y0, return_mu=False)
+                for _ in range(steps):
+                    t0 = time.perf_counter()
+                    st, _ = baux.step(st, fn, num_arms=q)
+                    step_ms.append((time.perf_counter() - t0) * 1e3)
+                best = float(st.best_y) if st.best_y is not None else float(np.max(y0))
+                regrets.append(max(0.0, -best))
+            q25, q75 = np.percentile(regrets, [25.0, 75.0])
+            task_res[mname] = {
+                "budget": n_init + steps * q,
+                "seeds": n_seeds,
+                "mean_regret": float(np.mean(regrets)),
+                "median_regret": float(np.median(regrets)),
+                "iqr_regret": float(q75 - q25),
+                "mean_step_ms": float(np.mean(step_ms)),
+            }
+        out[tname] = task_res
+    return out
+
+
 def run_cpu(*, quick: bool = False, seed: int = 0) -> dict[str, Any]:
-    """Run all 5 functional CPU evaluation suites."""
+    """Run all functional CPU evaluation suites."""
     return {
         "tlunar_50arm": eval_tlunar(quick=quick, seed=seed),
         "ackley_99d": eval_ackley(quick=quick, seed=seed),
         "fork_50d": eval_fork(quick=quick, seed=seed),
+        "steady_cpu": eval_steady(quick=quick, seed=seed),
+        "regret_bo": eval_regret(quick=quick, seed=seed),
         "sphere_100d": eval_sphere(quick=quick, seed=seed),
         "stream_12d": eval_stream(quick=quick, seed=seed),
     }
@@ -427,12 +598,31 @@ def format_report(results: dict[str, Any]) -> str:
         f"| fork={fk['fork_us']:.2f} us (+{fk['fork_rss_delta_mib']:.2f} MiB) "
         f"| pmap={fk['pmap_ms']:.2f} ms (unique={fk['unique_branch_ratio']:.2f})"
     )
+    lines.append(
+        "\n4) Pre-Warmed Steady-State CPU Latency & Slab Sharing (num_init=10)"
+    )
+    for name, row in results["steady_cpu"].items():
+        lines.append(
+            f"  {name:24s} | ask_med={row['median_ask_ms']:6.2f} ms (mean={row['mean_ask_ms']:6.2f} ms) "
+            f"| tell_med={row['median_tell_ms']:5.2f} ms | shares_slabs={int(row['shares_slabs'])}"
+        )
+    lines.append(
+        "\n5) Multi-Seed Fixed-Budget Simple Regret (ucb vs. lookahead vs. portfolio)"
+    )
+    for tname, mrows in results["regret_bo"].items():
+        lines.append(f"  [{tname}]")
+        for mname, r in mrows.items():
+            lines.append(
+                f"    {mname:12s} | T={r['budget']:3d} seeds={r['seeds']:2d} "
+                f"| med_regret={r['median_regret']:8.4f} (mean={r['mean_regret']:8.4f}, iqr={r['iqr_regret']:7.4f}) "
+                f"| step={r['mean_step_ms']:5.2f} ms"
+            )
     sp = results["sphere_100d"]
     lines.append(
-        f"\n4) 100D Shifted Sphere + WLS Affine: raw_nRMSE={sp['raw_nrmse']:.4f} -> wls_nRMSE={sp['wls_nrmse']:.4f} "
+        f"\n6) 100D Shifted Sphere + WLS Affine: raw_nRMSE={sp['raw_nrmse']:.4f} -> wls_nRMSE={sp['wls_nrmse']:.4f} "
         f"| loglik={sp['raw_loglik']:+.4f} -> {sp['wls_loglik']:+.4f} (fit={sp['fit_ms']:.1f} ms, cal={sp['calibrate_ms']:.1f} ms)"
     )
-    lines.append("\n5) 12D Streaming Prediction & Scaling")
+    lines.append("\n7) 12D Streaming Prediction & Scaling")
     for tag, models in results["stream_12d"].items():
         lines.append(f"  [{tag}]")
         for mname, checkpoints in models.items():

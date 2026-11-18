@@ -183,8 +183,8 @@ pub use objective_observation::ConstObservation;
 pub use optimizer::obs_access::ObsAccess;
 pub use optimizer::{BayesOptimizer, Telemetry};
 pub use optimizer_config::{
-    AcquisitionConfig, CandidateConfig, InitStrategy, OptimizerConfig, SurrogateConfig, lhd_only,
-    turbo_enn, turbo_zero,
+    AcquisitionConfig, CandidateConfig, InitStrategy, LookaheadSpec, OptimizerConfig,
+    SurrogateConfig, lhd_only, turbo_enn, turbo_zero,
 };
 pub use optimizer_factory::{create_lhd, create_optimizer, enn_optimizer};
 pub use params::{ENNNormal, ENNParams, ParamsError, PosteriorFlags};

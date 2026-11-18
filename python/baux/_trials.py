@@ -68,11 +68,13 @@ class Loop:
         self.space = space
         resolved_config = turbo_enn() if config is None else config
         self._regional = isinstance(resolved_config.trust_region, RegionalSearchPolicy)
-        self.state: OptimizerState = init(
+        st = init(
             space.bounds,
             resolved_config,
             seed=seed,
         )
+        assert isinstance(st, OptimizerState)
+        self.state: OptimizerState = st
         self._seen: dict[str, tuple[np.ndarray, float, float | None]] = {}
         self._issued: dict[tuple[float, ...], AskId] = {}
 

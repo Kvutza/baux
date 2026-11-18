@@ -7,6 +7,14 @@ use crate::proposal_distribution::CoordSystem;
 use crate::surrogate::ENNSurrogateConfig;
 use crate::trust_region::TrustRegionConfig;
 
+/// Non-myopic two-step Bellman fantasy lookahead parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LookaheadSpec {
+    pub beta: f64,
+    pub num_fantasies: usize,
+    pub num_batches: usize,
+}
+
 /// Optimizer configuration decomposed by role.
 #[derive(Debug, Clone)]
 pub struct OptimizerConfig {
@@ -14,6 +22,7 @@ pub struct OptimizerConfig {
     pub trust_region: TrustRegionConfig,
     pub candidates: CandidateConfig,
     pub acquisition: AcquisitionConfig,
+    pub lookahead: Option<LookaheadSpec>,
     pub noise_aware: bool,
     pub failure_tolerance_dim: Option<f64>,
 }
@@ -25,6 +34,7 @@ impl Default for OptimizerConfig {
             trust_region: TrustRegionConfig::default(),
             candidates: CandidateConfig::default(),
             acquisition: AcquisitionConfig::default(),
+            lookahead: None,
             noise_aware: false,
             failure_tolerance_dim: None,
         }
@@ -138,6 +148,7 @@ pub fn turbo_enn() -> OptimizerConfig {
             ..CandidateConfig::default()
         },
         acquisition: AcquisitionConfig::UCB { beta: 1.0 },
+        lookahead: None,
         noise_aware: false,
         failure_tolerance_dim: None,
     }
@@ -152,6 +163,7 @@ pub fn turbo_zero() -> OptimizerConfig {
             ..CandidateConfig::default()
         },
         acquisition: AcquisitionConfig::Random,
+        lookahead: None,
         noise_aware: false,
         failure_tolerance_dim: None,
     }
@@ -173,6 +185,7 @@ pub fn lhd_only() -> OptimizerConfig {
             tied_dims: Vec::new(),
         },
         acquisition: AcquisitionConfig::Random,
+        lookahead: None,
         noise_aware: false,
         failure_tolerance_dim: None,
     }

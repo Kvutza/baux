@@ -124,6 +124,9 @@ pub struct RunConfig {
     pub num_metrics: Option<usize>,
     pub alpha: Option<f64>,
     pub rescalarize: Option<Rescalarize>,
+    pub lookahead_fantasies: Option<usize>,
+    pub lookahead_batches: Option<usize>,
+    pub lookahead_beta: Option<f64>,
     /// Artifact root for a file-driven optimizer run.
     pub output: Option<PathBuf>,
     /// Number of complete optimization rounds to measure.
@@ -396,6 +399,18 @@ impl RunConfig {
     pub fn apply_to(&self, mut config: OptimizerConfig) -> OptimizerConfig {
         if let Some(acq) = self.acquisition {
             config.acquisition = acq;
+        }
+        if let Some(fantasies) = self.lookahead_fantasies {
+            let batches = self.lookahead_batches.unwrap_or(8);
+            let beta = self.lookahead_beta.unwrap_or(match config.acquisition {
+                AcquisitionConfig::UCB { beta } => beta,
+                _ => 1.0,
+            });
+            config.lookahead = Some(crate::LookaheadSpec {
+                beta,
+                num_fantasies: fantasies,
+                num_batches: batches,
+            });
         }
         if let Some(rv) = self.candidate_rv {
             config.candidates.candidate_rv = rv;

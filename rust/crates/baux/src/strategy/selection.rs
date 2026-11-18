@@ -343,7 +343,7 @@ pub(super) fn thompson_segments(
     pick_thompson(optimizer, &samples, candidates.nrows(), segments, rng)
 }
 
-fn pick_thompson(
+pub(super) fn pick_thompson(
     optimizer: &BayesOptimizer,
     samples: &ndarray::Array3<f64>,
     n_cand: usize,
@@ -402,7 +402,7 @@ pub(super) fn ucb_segments(
     pick_ucb(optimizer, &prediction, segments, beta, rng)
 }
 
-fn pick_ucb(
+pub(super) fn pick_ucb(
     optimizer: &BayesOptimizer,
     prediction: &crate::surrogate::SurrogatePrediction,
     segments: &[CandidateSegment],
@@ -562,6 +562,11 @@ pub(super) fn pool_arms<P: crate::posterior::PullPool + ?Sized>(
         return Ok(crate::posterior::materialize_selected(pool, &indices));
     }
     if let Some(enn) = optimizer.posterior.enn() {
+        if let Some(spec) = optimizer.config().lookahead {
+            let indices =
+                super::lookahead::select_lookahead(optimizer, enn, pool, num_arms, spec, rng)?;
+            return Ok(crate::posterior::materialize_selected(pool, &indices));
+        }
         let indices = enn_select(optimizer, enn, pool, num_arms, acq, rng)?;
         return Ok(crate::posterior::materialize_selected(pool, &indices));
     }

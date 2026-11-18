@@ -9,6 +9,7 @@ import numpy as np
 
 from .acquisition import (
     DrawAcquisitionConfig,
+    LookaheadConfig,
     ParetoAcquisitionConfig,
     RandomAcquisitionConfig,
     UCBAcquisitionConfig,
@@ -46,6 +47,14 @@ def enn_k(cfg: OptimizerConfig) -> int:
 
 def _acq(cfg: OptimizerConfig) -> dict[str, Any]:
     acq = cfg.acquisition
+    if isinstance(acq, LookaheadConfig):
+        return {
+            "acquisition": "ucb",
+            "acquisition_beta": float(acq.beta),
+            "lookahead_beta": float(acq.beta),
+            "lookahead_fantasies": int(acq.num_fantasies),
+            "lookahead_batches": int(acq.num_batches),
+        }
     if isinstance(acq, UCBAcquisitionConfig):
         return {"acquisition": "ucb", "acquisition_beta": float(acq.beta)}
     if isinstance(acq, DrawAcquisitionConfig):

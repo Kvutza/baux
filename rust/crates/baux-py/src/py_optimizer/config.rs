@@ -40,6 +40,9 @@ fn apply_fields(
     config.failure_tolerance_dim = opt_val(dict, "failure_tolerance_dim")?;
     config.num_metrics = opt_val(dict, "num_metrics")?;
     config.alpha = opt_val(dict, "alpha")?;
+    config.lookahead_fantasies = opt_val(dict, "lookahead_fantasies")?;
+    config.lookahead_batches = opt_val(dict, "lookahead_batches")?;
+    config.lookahead_beta = opt_val(dict, "lookahead_beta")?;
     if let Some(s) = opt_val::<String>(dict, "enn_storage")? {
         config.enn_storage = Some(match s.to_lowercase().as_str() {
             "disk" => baux::EnnStorage::Disk,

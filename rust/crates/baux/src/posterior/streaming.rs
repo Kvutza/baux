@@ -11,7 +11,8 @@ use core::cmp::Ordering;
 
 use baux::semantics::neighbor::DistanceMetric;
 use baux::semantics::neighbor::simd::{simd_l2, simd_scaled};
-use ndarray::{Array2, Array3, ArrayView1, ArrayView2, s};
+use ndarray::linalg::general_mat_mul;
+use ndarray::{Array2, Array3, ArrayView1, ArrayView2, ArrayViewMut2, s};
 use rand::RngCore;
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
@@ -27,7 +28,7 @@ use crate::error::{ENNError, EPS_VAR};
 use crate::index::IndexDriver;
 use crate::model::ENN;
 use crate::params::{ENNParams, PosteriorFlags};
-use crate::scratch::{AlignedBuffer, ImLog};
+use crate::scratch::{AlignedBuffer, CHUNK_ROWS, ImLog};
 use crate::surrogate::{ENNSurrogate, SurrogatePrediction};
 
 /// Maximum tile height for non-exact / disk / non-Euclidean ENN backends so
@@ -42,6 +43,12 @@ pub trait PullPool: Sync {
 
     /// Materialize candidate `cand` into `out[..num_dim]`.
     fn write_row(&self, cand: usize, out: &mut [f64]);
+
+    /// Axis-aligned `(lower, upper)` box enclosing all candidates in this pool,
+    /// when known.
+    fn box_bounds(&self) -> Option<(&[f64], &[f64])> {
+        None
+    }
 
     /// Center vector when candidates are sparse coordinate perturbations around
     /// a shared center.
@@ -76,6 +83,11 @@ impl PullPool for baux::semantics::pool::DelayedPool<'_> {
     #[inline]
     fn write_row(&self, cand: usize, out: &mut [f64]) {
         baux::semantics::pool::DelayedPool::write_row(self, cand, out);
+    }
+
+    #[inline]
+    fn box_bounds(&self) -> Option<(&[f64], &[f64])> {
+        baux::semantics::pool::DelayedPool::box_bounds(self)
     }
 
     #[inline]
@@ -206,6 +218,11 @@ impl<P: PullPool + ?Sized> PullPool for RemappedPool<'_, P> {
     }
 
     #[inline]
+    fn box_bounds(&self) -> Option<(&[f64], &[f64])> {
+        self.inner.box_bounds()
+    }
+
+    #[inline]
     fn sparse_center(&self) -> Option<&[f64]> {
         self.inner.sparse_center()
     }
@@ -274,6 +291,16 @@ impl TopKScratch {
     fn as_slice(&self) -> &[(f64, usize)] {
         &self.items
     }
+
+    #[inline(always)]
+    fn full(&self) -> bool {
+        self.k > 0 && self.items.len() == self.k
+    }
+
+    #[inline(always)]
+    fn worst(&self) -> f64 {
+        self.items.last().map_or(f64::INFINITY, |e| e.0)
+    }
 }
 
 #[inline(always)]
@@ -284,27 +311,44 @@ fn exact_dist2(q: &[f64], t: &[f64], x_scale: Option<&[f64]>) -> f64 {
     }
 }
 
-struct WorkerScratch {
-    cand_row: AlignedBuffer,
-    center_loaded: bool,
+#[repr(C, align(64))]
+struct SlabAcc([f32; CHUNK_ROWS]);
+
+struct TileScratch {
+    q_rows: AlignedBuffer,
     pert_idx: Vec<usize>,
     pert_val: Vec<f64>,
+    pert_len: [usize; TILE_ROWS],
+    is_sparse: [bool; TILE_ROWS],
+    betas: Vec<f32>,
+    a_buf: Vec<f32>,
+    q_sq: [f32; TILE_ROWS],
+    dots: Vec<f32>,
+    acc: SlabAcc,
+    shortlists: Vec<TopKScratch>,
     topk: TopKScratch,
-    shortlist: TopKScratch,
     w_buf: Vec<f64>,
 }
 
-impl WorkerScratch {
+impl TileScratch {
     fn new(num_dim: usize, k: usize, shortlist_k: usize, sparse_cap: usize) -> Self {
-        let mut cand_row = AlignedBuffer::with_capacity(num_dim);
-        cand_row.resize(num_dim, 0.0);
+        let mut q_rows = AlignedBuffer::with_capacity(TILE_ROWS * num_dim.max(1));
+        q_rows.resize(TILE_ROWS * num_dim, 0.0);
         Self {
-            cand_row,
-            center_loaded: false,
-            pert_idx: vec![0usize; sparse_cap],
-            pert_val: vec![0.0f64; sparse_cap],
+            q_rows,
+            pert_idx: vec![0usize; TILE_ROWS * sparse_cap],
+            pert_val: vec![0.0f64; TILE_ROWS * sparse_cap],
+            pert_len: [0; TILE_ROWS],
+            is_sparse: [false; TILE_ROWS],
+            betas: vec![0.0f32; sparse_cap.max(1)],
+            a_buf: vec![0.0f32; TILE_ROWS * num_dim.max(1)],
+            q_sq: [0.0f32; TILE_ROWS],
+            dots: vec![0.0f32; TILE_ROWS * CHUNK_ROWS],
+            acc: SlabAcc([0.0; CHUNK_ROWS]),
+            shortlists: (0..TILE_ROWS)
+                .map(|_| TopKScratch::with_capacity(shortlist_k))
+                .collect(),
             topk: TopKScratch::with_capacity(k),
-            shortlist: TopKScratch::with_capacity(shortlist_k),
             w_buf: vec![0.0f64; k],
         }
     }
@@ -316,9 +360,14 @@ struct StreamCtx<'a, P: PullPool + ?Sized> {
     y_log: &'a ImLog,
     yvar_log: Option<&'a ImLog>,
     x_scale: Option<&'a [f64]>,
+    inv_scale: Option<Vec<f32>>,
+    inv_sq: Option<Vec<f32>>,
+    inv_sq64: Option<Vec<f64>>,
     y_scale: &'a [f64],
     y_scale_sq: Vec<f64>,
-    d2_center: Option<Vec<f64>>,
+    slab_order: Vec<(usize, f64)>,
+    slab_norms: Vec<[f32; CHUNK_ROWS]>,
+    d2_base: Option<Vec<[f32; CHUNK_ROWS]>>,
     center: Option<&'a [f64]>,
     num_dim: usize,
     num_metrics: usize,
@@ -344,36 +393,84 @@ impl<'a, P: PullPool + ?Sized> StreamCtx<'a, P> {
         let num_dim = model.num_dim();
         let num_metrics = model.num_metrics();
         let k = (params.k_neighbors as usize).min(n_train);
-        let shortlist_k = (k + 8).min(n_train);
+        let shortlist_k = (k + 16).min(n_train);
         let x_scale = if model.scale_x {
             model.x_scale.as_slice()
         } else {
             None
         };
+        let inv_scale: Option<Vec<f32>> =
+            x_scale.map(|sc| sc.iter().map(|&v| (1.0 / v) as f32).collect());
+        let inv_sq: Option<Vec<f32>> =
+            x_scale.map(|sc| sc.iter().map(|&v| (1.0 / (v * v)) as f32).collect());
+        let inv_sq64: Option<Vec<f64>> =
+            x_scale.map(|sc| sc.iter().map(|&v| 1.0 / (v * v)).collect());
+
         let y_scale = model
             .output_scale()
             .as_slice()
             .expect("output_scale contiguous");
         let y_scale_sq: Vec<f64> = y_scale.iter().map(|&v| v * v).collect();
 
+        let slabs = x_log.sealed_slabs();
+        #[cfg(not(target_arch = "wasm32"))]
+        if slabs.len() >= 4 && use_rayon() {
+            slabs.par_iter().for_each(|s| {
+                let _ = s.geometry();
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
+        for s in slabs {
+            let _ = s.geometry();
+        }
+
+        let mut slab_order: Vec<(usize, f64)> = match pool.box_bounds() {
+            Some((p_lo, p_hi)) if p_lo.len() == num_dim && p_hi.len() == num_dim => slabs
+                .iter()
+                .enumerate()
+                .map(|(idx, s)| (idx, s.geometry().box_dist2(p_lo, p_hi, x_scale)))
+                .collect(),
+            _ => (0..slabs.len()).map(|idx| (idx, 0.0)).collect(),
+        };
+        slab_order.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+
+        let slab_norms: Vec<[f32; CHUNK_ROWS]> = if slabs.is_empty() {
+            Vec::new()
+        } else {
+            match inv_sq.as_deref() {
+                Some(is2) => slabs
+                    .iter()
+                    .map(|s| {
+                        let mut out = [0.0_f32; CHUNK_ROWS];
+                        s.geometry().scaled_sq(is2, &mut out);
+                        out
+                    })
+                    .collect(),
+                None => slabs.iter().map(|s| *s.geometry().row_sq()).collect(),
+            }
+        };
+
         let center = pool
             .sparse_center()
-            .filter(|c| c.len() == num_dim && num_dim >= 32);
+            .filter(|c| c.len() == num_dim && num_dim >= 32 && !slabs.is_empty());
         let sparse_cap = if center.is_some() {
-            (num_dim / 4).max(1)
+            (num_dim / 2).max(1)
         } else {
             0
         };
-        let d2_center = center.map(|ctr| {
-            let mut d2 = Vec::with_capacity(n_train);
-            for (_, chunk) in x_log.iter_chunks() {
-                let chunk_slice = chunk.as_slice().expect("ImLog chunk contiguous");
-                for r in 0..chunk.nrows() {
-                    let t_row = &chunk_slice[r * num_dim..(r + 1) * num_dim];
-                    d2.push(exact_dist2(ctr, t_row, x_scale));
-                }
-            }
-            d2
+        let d2_base = center.map(|ctr| {
+            slabs
+                .iter()
+                .map(|s| {
+                    let raw = s.raw_slice();
+                    let mut arr = [0.0_f32; CHUNK_ROWS];
+                    for r in 0..CHUNK_ROWS {
+                        let t_row = &raw[r * num_dim..(r + 1) * num_dim];
+                        arr[r] = exact_dist2(ctr, t_row, x_scale) as f32;
+                    }
+                    arr
+                })
+                .collect()
         });
 
         Self {
@@ -382,9 +479,14 @@ impl<'a, P: PullPool + ?Sized> StreamCtx<'a, P> {
             y_log,
             yvar_log,
             x_scale,
+            inv_scale,
+            inv_sq,
+            inv_sq64,
             y_scale,
             y_scale_sq,
-            d2_center,
+            slab_order,
+            slab_norms,
+            d2_base,
             center,
             num_dim,
             num_metrics,
@@ -397,101 +499,259 @@ impl<'a, P: PullPool + ?Sized> StreamCtx<'a, P> {
         }
     }
 
-    fn find_topk(&self, cand: usize, scratch: &mut WorkerScratch) {
-        if let (Some(ctr), Some(d2_base)) = (self.center, self.d2_center.as_deref()) {
-            if let Some(kp) =
-                self.pool
-                    .pack_deltas(cand, &mut scratch.pert_idx, &mut scratch.pert_val)
-            {
-                if kp * 4 < self.num_dim {
-                    if !scratch.center_loaded {
-                        scratch.cand_row.slice_mut()[..self.num_dim].copy_from_slice(ctr);
-                        scratch.center_loaded = true;
+    fn find_tile(&self, cand_start: usize, tile_len: usize, scratch: &mut TileScratch) {
+        let d = self.num_dim;
+        let slabs = self.x_log.sealed_slabs();
+        if slabs.is_empty() || d == 0 {
+            let (tail_start, tail_slice, tail_nrows) = self.x_log.tail_rows();
+            for b in 0..tile_len {
+                let q_mut = &mut scratch.q_rows.slice_mut()[b * d..(b + 1) * d];
+                self.pool.write_row(cand_start + b, q_mut);
+                let sl = &mut scratch.shortlists[b];
+                sl.reset(self.k);
+                if d == 0 {
+                    for r in 0..self.x_log.nrows() {
+                        sl.push(0.0, r);
                     }
-                    {
-                        let row_mut = &mut scratch.cand_row.slice_mut()[..self.num_dim];
-                        for p in 0..kp {
-                            row_mut[scratch.pert_idx[p]] = scratch.pert_val[p];
-                        }
+                } else {
+                    for r in 0..tail_nrows {
+                        let target = &tail_slice[r * d..(r + 1) * d];
+                        sl.push(exact_dist2(q_mut, target, self.x_scale), tail_start + r);
                     }
+                }
+            }
+            return;
+        }
 
-                    scratch.shortlist.reset(self.shortlist_k);
-                    let p_idx = &scratch.pert_idx[..kp];
-                    let p_val = &scratch.pert_val[..kp];
-                    for (start_row, chunk) in self.x_log.iter_chunks() {
-                        let chunk_slice = chunk.as_slice().expect("ImLog chunk contiguous");
-                        for r in 0..chunk.nrows() {
-                            let t = start_row + r;
-                            let target = &chunk_slice[r * self.num_dim..(r + 1) * self.num_dim];
-                            let mut acc = d2_base[t];
-                            if let Some(sc) = self.x_scale {
-                                for p in 0..kp {
-                                    let j = p_idx[p];
-                                    let s = sc[j];
-                                    let dn = p_val[p] / s - target[j] / s;
-                                    let do_ = ctr[j] / s - target[j] / s;
-                                    acc += dn * dn - do_ * do_;
-                                }
-                            } else {
-                                for p in 0..kp {
-                                    let j = p_idx[p];
-                                    let dn = p_val[p] - target[j];
-                                    let do_ = ctr[j] - target[j];
-                                    acc += dn * dn - do_ * do_;
-                                }
-                            }
-                            scratch.shortlist.push(acc.max(0.0), t);
-                        }
+        let mut all_sparse = self.center.is_some() && self.d2_base.is_some();
+        if let Some(ctr) = self.center {
+            let cap = self.sparse_cap;
+            for b in 0..tile_len {
+                let cand = cand_start + b;
+                let q_mut = &mut scratch.q_rows.slice_mut()[b * d..(b + 1) * d];
+                let p_i = &mut scratch.pert_idx[b * cap..(b + 1) * cap];
+                let p_v = &mut scratch.pert_val[b * cap..(b + 1) * cap];
+                if let Some(kp) = self.pool.pack_deltas(cand, p_i, p_v)
+                    && kp * 2 < d
+                {
+                    q_mut.copy_from_slice(ctr);
+                    for p in 0..kp {
+                        q_mut[p_i[p]] = p_v[p];
                     }
+                    scratch.pert_len[b] = kp;
+                    scratch.is_sparse[b] = true;
+                } else {
+                    self.pool.write_row(cand, q_mut);
+                    scratch.pert_len[b] = 0;
+                    scratch.is_sparse[b] = false;
+                    all_sparse = false;
+                }
+                scratch.shortlists[b].reset(self.shortlist_k);
+            }
+        } else {
+            for b in 0..tile_len {
+                let q_mut = &mut scratch.q_rows.slice_mut()[b * d..(b + 1) * d];
+                self.pool.write_row(cand_start + b, q_mut);
+                scratch.is_sparse[b] = false;
+                scratch.shortlists[b].reset(self.shortlist_k);
+            }
+        }
 
-                    // Refine the shortlist (`k + 8` finalists) with exact SIMD
-                    // `f64` distance so exact tie-breaking
-                    // matches dense `f64` evaluation.
-                    scratch.topk.reset(self.k);
-                    let q_slice = &scratch.cand_row.as_slice()[..self.num_dim];
-                    for &(_, t) in scratch.shortlist.as_slice() {
-                        let d2_exact = exact_dist2(q_slice, self.x_log.row_slice(t), self.x_scale);
-                        scratch.topk.push(d2_exact, t);
-                    }
-
-                    {
-                        let row_mut = &mut scratch.cand_row.slice_mut()[..self.num_dim];
-                        for p in 0..kp {
-                            let j = scratch.pert_idx[p];
-                            row_mut[j] = ctr[j];
-                        }
-                    }
-                    return;
+        let q_all = scratch.q_rows.as_slice();
+        let (tail_start, tail_slice, tail_nrows) = self.x_log.tail_rows();
+        if tail_nrows > 0 {
+            for b in 0..tile_len {
+                let q_row = &q_all[b * d..(b + 1) * d];
+                let sl = &mut scratch.shortlists[b];
+                for r in 0..tail_nrows {
+                    let target = &tail_slice[r * d..(r + 1) * d];
+                    sl.push(exact_dist2(q_row, target, self.x_scale), tail_start + r);
                 }
             }
         }
 
-        scratch.center_loaded = false;
-        self.pool
-            .write_row(cand, &mut scratch.cand_row.slice_mut()[..self.num_dim]);
-        let q_slice = &scratch.cand_row.as_slice()[..self.num_dim];
-        scratch.topk.reset(self.k);
-        for (start_row, chunk) in self.x_log.iter_chunks() {
-            let chunk_slice = chunk.as_slice().expect("ImLog chunk contiguous");
-            for r in 0..chunk.nrows() {
-                let t = start_row + r;
-                let target = &chunk_slice[r * self.num_dim..(r + 1) * self.num_dim];
-                let d2 = exact_dist2(q_slice, target, self.x_scale);
-                scratch.topk.push(d2, t);
+        for &(s_idx, box_lb) in &self.slab_order {
+            if box_lb > 0.0 {
+                let mut all_full = true;
+                let mut max_worst = 0.0_f64;
+                for sl in scratch.shortlists.iter().take(tile_len) {
+                    if !sl.full() {
+                        all_full = false;
+                        break;
+                    }
+                    let w = sl.worst();
+                    if w > max_worst {
+                        max_worst = w;
+                    }
+                }
+                if all_full && box_lb > max_worst * 1.0001 + 1e-9 {
+                    break;
+                }
+            }
+
+            let geom = slabs[s_idx].geometry();
+            let mean = geom.mean();
+            let start_r = s_idx * CHUNK_ROWS;
+
+            if all_sparse
+                && let (Some(ctr), Some(d2_slabs)) = (self.center, self.d2_base.as_deref())
+            {
+                let base_d2 = &d2_slabs[s_idx];
+                let cap = self.sparse_cap;
+                let is2_64 = self.inv_sq64.as_deref();
+                for b in 0..tile_len {
+                    let sl = &mut scratch.shortlists[b];
+                    if box_lb > 0.0 && sl.full() && box_lb > sl.worst() * 1.0001 + 1e-9 {
+                        continue;
+                    }
+                    let kp = scratch.pert_len[b];
+                    let p_i = &scratch.pert_idx[b * cap..b * cap + kp];
+                    let p_v = &scratch.pert_val[b * cap..b * cap + kp];
+                    let mut sum_alpha = 0.0_f64;
+                    if let Some(w2) = is2_64 {
+                        for p in 0..kp {
+                            let j = p_i[p];
+                            let qv = p_v[p];
+                            let cv = ctr[j];
+                            let mv = mean[j];
+                            let delta = qv - cv;
+                            let sw2 = w2[j];
+                            sum_alpha += delta * ((qv - mv) + (cv - mv)) * sw2;
+                            scratch.betas[p] = (-2.0 * delta * sw2) as f32;
+                        }
+                    } else {
+                        for p in 0..kp {
+                            let j = p_i[p];
+                            let qv = p_v[p];
+                            let cv = ctr[j];
+                            let mv = mean[j];
+                            let delta = qv - cv;
+                            sum_alpha += delta * ((qv - mv) + (cv - mv));
+                            scratch.betas[p] = (-2.0 * delta) as f32;
+                        }
+                    }
+                    let alpha32 = sum_alpha as f32;
+                    let acc = &mut scratch.acc.0;
+                    for r in 0..CHUNK_ROWS {
+                        acc[r] = base_d2[r] + alpha32;
+                    }
+                    for p in 0..kp {
+                        let col = geom.col_slice(p_i[p]);
+                        let beta = scratch.betas[p];
+                        for r in 0..CHUNK_ROWS {
+                            acc[r] = beta.mul_add(col[r], acc[r]);
+                        }
+                    }
+                    let mut worst = if sl.full() {
+                        sl.worst() as f32
+                    } else {
+                        f32::INFINITY
+                    };
+                    for r in 0..CHUNK_ROWS {
+                        let est = acc[r].max(0.0);
+                        if est < worst {
+                            sl.push(f64::from(est), start_r + r);
+                            if sl.full() {
+                                worst = sl.worst() as f32;
+                            }
+                        }
+                    }
+                }
+            } else {
+                if let (Some(is), Some(is2)) = (self.inv_scale.as_deref(), self.inv_sq.as_deref()) {
+                    for b in 0..tile_len {
+                        let q_row = &q_all[b * d..(b + 1) * d];
+                        let a_row = &mut scratch.a_buf[b * d..(b + 1) * d];
+                        let mut sq = 0.0_f32;
+                        for j in 0..d {
+                            let diff = (q_row[j] - mean[j]) as f32;
+                            let qs = diff * is[j];
+                            sq = qs.mul_add(qs, sq);
+                            a_row[j] = diff * is2[j];
+                        }
+                        scratch.q_sq[b] = sq;
+                    }
+                } else {
+                    for b in 0..tile_len {
+                        let q_row = &q_all[b * d..(b + 1) * d];
+                        let a_row = &mut scratch.a_buf[b * d..(b + 1) * d];
+                        let mut sq = 0.0_f32;
+                        for j in 0..d {
+                            let diff = (q_row[j] - mean[j]) as f32;
+                            sq = diff.mul_add(diff, sq);
+                            a_row[j] = diff;
+                        }
+                        scratch.q_sq[b] = sq;
+                    }
+                }
+
+                let a_view = ArrayView2::from_shape((tile_len, d), &scratch.a_buf[..tile_len * d])
+                    .expect("a_view shape");
+                let mut dots_view = ArrayViewMut2::from_shape(
+                    (tile_len, CHUNK_ROWS),
+                    &mut scratch.dots[..tile_len * CHUNK_ROWS],
+                )
+                .expect("dots_view shape");
+                general_mat_mul(
+                    -2.0_f32,
+                    &a_view,
+                    &geom.cols_view(),
+                    0.0_f32,
+                    &mut dots_view,
+                );
+
+                let norms = &self.slab_norms[s_idx];
+                for b in 0..tile_len {
+                    let sl = &mut scratch.shortlists[b];
+                    if box_lb > 0.0 && sl.full() && box_lb > sl.worst() * 1.0001 + 1e-9 {
+                        continue;
+                    }
+                    let q2 = scratch.q_sq[b];
+                    let d_row = &scratch.dots[b * CHUNK_ROWS..(b + 1) * CHUNK_ROWS];
+                    let mut worst = if sl.full() {
+                        sl.worst() as f32
+                    } else {
+                        f32::INFINITY
+                    };
+                    for r in 0..CHUNK_ROWS {
+                        let est = (q2 + norms[r] + d_row[r]).max(0.0);
+                        if est < worst {
+                            sl.push(f64::from(est), start_r + r);
+                            if sl.full() {
+                                worst = sl.worst() as f32;
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
-    fn eval_moments(
+    #[inline]
+    fn refine_cand(&self, b: usize, scratch: &mut TileScratch) {
+        let d = self.num_dim;
+        if self.x_log.sealed_slabs().is_empty() || d == 0 {
+            core::mem::swap(&mut scratch.topk, &mut scratch.shortlists[b]);
+            return;
+        }
+        scratch.topk.reset(self.k);
+        let q_row = &scratch.q_rows.as_slice()[b * d..(b + 1) * d];
+        for &(_, t) in scratch.shortlists[b].as_slice() {
+            let d2_exact = exact_dist2(q_row, self.x_log.row_slice(t), self.x_scale);
+            scratch.topk.push(d2_exact, t);
+        }
+    }
+
+    fn write_moments(
         &self,
-        cand: usize,
-        scratch: &mut WorkerScratch,
+        b: usize,
+        scratch: &mut TileScratch,
         mu_out: &mut [f64],
         se_out: &mut [f64],
         epi_out: &mut [f64],
         ale_out: &mut [f64],
     ) {
-        self.find_topk(cand, scratch);
+        self.refine_cand(b, scratch);
         let top = scratch.topk.as_slice();
         let w_buf = &mut scratch.w_buf;
         let valid_k = top.len();
@@ -585,10 +845,10 @@ impl<'a, P: PullPool + ?Sized> StreamCtx<'a, P> {
         }
     }
 
-    fn eval_internals(
+    fn write_internals(
         &self,
-        cand: usize,
-        scratch: &mut WorkerScratch,
+        b: usize,
+        scratch: &mut TileScratch,
         idx_out: &mut [usize],
         w_out: &mut [f64],
         l2_out: &mut [f64],
@@ -597,7 +857,7 @@ impl<'a, P: PullPool + ?Sized> StreamCtx<'a, P> {
         epi_out: &mut [f64],
         ale_out: &mut [f64],
     ) {
-        self.find_topk(cand, scratch);
+        self.refine_cand(b, scratch);
         let top = scratch.topk.as_slice();
         let w_buf = &mut scratch.w_buf;
         let valid_k = top.len();
@@ -723,25 +983,40 @@ pub fn predict_pool<P: PullPool + ?Sized>(
                     let se_s = se.as_slice_memory_order_mut().unwrap();
                     let epi_s = se_epi.as_slice_memory_order_mut().unwrap();
                     let ale_s = se_ale.as_slice_memory_order_mut().unwrap();
+                    let tile_m = TILE_ROWS * m;
 
                     #[cfg(not(target_arch = "wasm32"))]
-                    let ran_par = if c >= 8 && use_rayon() {
-                        mu_s.par_chunks_mut(m)
-                            .zip(se_s.par_chunks_mut(m))
-                            .zip(epi_s.par_chunks_mut(m))
-                            .zip(ale_s.par_chunks_mut(m))
+                    let ran_par = if c >= TILE_ROWS && use_rayon() {
+                        mu_s.par_chunks_mut(tile_m)
+                            .zip(se_s.par_chunks_mut(tile_m))
+                            .zip(epi_s.par_chunks_mut(tile_m))
+                            .zip(ale_s.par_chunks_mut(tile_m))
                             .enumerate()
                             .for_each_init(
                                 || {
-                                    WorkerScratch::new(
+                                    TileScratch::new(
                                         ctx.num_dim,
                                         ctx.k,
                                         ctx.shortlist_k,
                                         ctx.sparse_cap,
                                     )
                                 },
-                                |scratch, (cand, (((mu_r, se_r), epi_r), ale_r))| {
-                                    ctx.eval_moments(cand, scratch, mu_r, se_r, epi_r, ale_r);
+                                |scratch, (tile_i, (((mu_t, se_t), epi_t), ale_t))| {
+                                    let cand_start = tile_i * TILE_ROWS;
+                                    let tile_len = mu_t.len() / m;
+                                    ctx.find_tile(cand_start, tile_len, scratch);
+                                    for b in 0..tile_len {
+                                        let lo = b * m;
+                                        let hi = lo + m;
+                                        ctx.write_moments(
+                                            b,
+                                            scratch,
+                                            &mut mu_t[lo..hi],
+                                            &mut se_t[lo..hi],
+                                            &mut epi_t[lo..hi],
+                                            &mut ale_t[lo..hi],
+                                        );
+                                    }
                                 },
                             );
                         true
@@ -753,18 +1028,24 @@ pub fn predict_pool<P: PullPool + ?Sized>(
 
                     if !ran_par {
                         let mut scratch =
-                            WorkerScratch::new(ctx.num_dim, ctx.k, ctx.shortlist_k, ctx.sparse_cap);
-                        for cand in 0..c {
-                            let lo = cand * m;
-                            let hi = lo + m;
-                            ctx.eval_moments(
-                                cand,
-                                &mut scratch,
-                                &mut mu_s[lo..hi],
-                                &mut se_s[lo..hi],
-                                &mut epi_s[lo..hi],
-                                &mut ale_s[lo..hi],
-                            );
+                            TileScratch::new(ctx.num_dim, ctx.k, ctx.shortlist_k, ctx.sparse_cap);
+                        let mut cand_start = 0;
+                        while cand_start < c {
+                            let tile_len = (c - cand_start).min(TILE_ROWS);
+                            ctx.find_tile(cand_start, tile_len, &mut scratch);
+                            for b in 0..tile_len {
+                                let lo = (cand_start + b) * m;
+                                let hi = lo + m;
+                                ctx.write_moments(
+                                    b,
+                                    &mut scratch,
+                                    &mut mu_s[lo..hi],
+                                    &mut se_s[lo..hi],
+                                    &mut epi_s[lo..hi],
+                                    &mut ale_s[lo..hi],
+                                );
+                            }
+                            cand_start += tile_len;
                         }
                     }
                     (mu, se, se_epi, se_ale)
@@ -867,6 +1148,9 @@ pub fn sample_pool<P: PullPool + ?Sized>(
                 );
                 let k = ctx.k;
                 let km = k * m;
+                let tile_k = TILE_ROWS * k;
+                let tile_km = TILE_ROWS * km;
+                let tile_m = TILE_ROWS * m;
                 let mut flat_idx = vec![0usize; c * k];
                 let mut w_normalized = Array3::zeros((c, k, m));
                 let mut l2 = Array2::zeros((c, m));
@@ -883,19 +1167,19 @@ pub fn sample_pool<P: PullPool + ?Sized>(
                 let ale_s = se_ale.as_slice_memory_order_mut().unwrap();
 
                 #[cfg(not(target_arch = "wasm32"))]
-                let ran_par = if c >= 8 && use_rayon() {
+                let ran_par = if c >= TILE_ROWS && use_rayon() {
                     flat_idx
-                        .par_chunks_mut(k)
-                        .zip(w_s.par_chunks_mut(km))
-                        .zip(l2_s.par_chunks_mut(m))
-                        .zip(mu_s.par_chunks_mut(m))
-                        .zip(se_s.par_chunks_mut(m))
-                        .zip(epi_s.par_chunks_mut(m))
-                        .zip(ale_s.par_chunks_mut(m))
+                        .par_chunks_mut(tile_k)
+                        .zip(w_s.par_chunks_mut(tile_km))
+                        .zip(l2_s.par_chunks_mut(tile_m))
+                        .zip(mu_s.par_chunks_mut(tile_m))
+                        .zip(se_s.par_chunks_mut(tile_m))
+                        .zip(epi_s.par_chunks_mut(tile_m))
+                        .zip(ale_s.par_chunks_mut(tile_m))
                         .enumerate()
                         .for_each_init(
                             || {
-                                WorkerScratch::new(
+                                TileScratch::new(
                                     ctx.num_dim,
                                     ctx.k,
                                     ctx.shortlist_k,
@@ -904,12 +1188,25 @@ pub fn sample_pool<P: PullPool + ?Sized>(
                             },
                             |scratch,
                              (
-                                cand,
-                                ((((((idx_r, w_r), l2_r), mu_r), se_r), epi_r), ale_r),
+                                tile_i,
+                                ((((((idx_t, w_t), l2_t), mu_t), se_t), epi_t), ale_t),
                             )| {
-                                ctx.eval_internals(
-                                    cand, scratch, idx_r, w_r, l2_r, mu_r, se_r, epi_r, ale_r,
-                                );
+                                let cand_start = tile_i * TILE_ROWS;
+                                let tile_len = mu_t.len() / m;
+                                ctx.find_tile(cand_start, tile_len, scratch);
+                                for b in 0..tile_len {
+                                    ctx.write_internals(
+                                        b,
+                                        scratch,
+                                        &mut idx_t[b * k..(b + 1) * k],
+                                        &mut w_t[b * km..(b + 1) * km],
+                                        &mut l2_t[b * m..(b + 1) * m],
+                                        &mut mu_t[b * m..(b + 1) * m],
+                                        &mut se_t[b * m..(b + 1) * m],
+                                        &mut epi_t[b * m..(b + 1) * m],
+                                        &mut ale_t[b * m..(b + 1) * m],
+                                    );
+                                }
                             },
                         );
                     true
@@ -921,19 +1218,26 @@ pub fn sample_pool<P: PullPool + ?Sized>(
 
                 if !ran_par {
                     let mut scratch =
-                        WorkerScratch::new(ctx.num_dim, ctx.k, ctx.shortlist_k, ctx.sparse_cap);
-                    for cand in 0..c {
-                        ctx.eval_internals(
-                            cand,
-                            &mut scratch,
-                            &mut flat_idx[cand * k..(cand + 1) * k],
-                            &mut w_s[cand * km..(cand + 1) * km],
-                            &mut l2_s[cand * m..(cand + 1) * m],
-                            &mut mu_s[cand * m..(cand + 1) * m],
-                            &mut se_s[cand * m..(cand + 1) * m],
-                            &mut epi_s[cand * m..(cand + 1) * m],
-                            &mut ale_s[cand * m..(cand + 1) * m],
-                        );
+                        TileScratch::new(ctx.num_dim, ctx.k, ctx.shortlist_k, ctx.sparse_cap);
+                    let mut cand_start = 0;
+                    while cand_start < c {
+                        let tile_len = (c - cand_start).min(TILE_ROWS);
+                        ctx.find_tile(cand_start, tile_len, &mut scratch);
+                        for b in 0..tile_len {
+                            let cand = cand_start + b;
+                            ctx.write_internals(
+                                b,
+                                &mut scratch,
+                                &mut flat_idx[cand * k..(cand + 1) * k],
+                                &mut w_s[cand * km..(cand + 1) * km],
+                                &mut l2_s[cand * m..(cand + 1) * m],
+                                &mut mu_s[cand * m..(cand + 1) * m],
+                                &mut se_s[cand * m..(cand + 1) * m],
+                                &mut epi_s[cand * m..(cand + 1) * m],
+                                &mut ale_s[cand * m..(cand + 1) * m],
+                            );
+                        }
+                        cand_start += tile_len;
                     }
                 }
 
@@ -1097,6 +1401,72 @@ mod tests {
             for (a, b) in draws_stream.iter().zip(draws_dense.iter()) {
                 assert!((a - b).abs() < 1e-12, "draw mismatch: {a} vs {b}");
             }
+        }
+    }
+
+    #[test]
+    fn sealed_slabs() {
+        let d = 99usize;
+        let n = 650usize;
+        let c = 150usize;
+        // Slab 0 localized near 0.1, Slab 1 localized near 0.85, tail across
+        // [0, 1].
+        let train_x = Array2::from_shape_fn((n, d), |(i, j)| {
+            let u = ((i as f64) * 0.618_033_988_75 + (j as f64) * 0.414_213_562_37).fract();
+            if i < 256 {
+                0.05 + 0.1 * u
+            } else if i < 512 {
+                0.80 + 0.1 * u
+            } else {
+                u
+            }
+        });
+        let train_y = Array2::from_shape_fn((n, 1), |(i, _)| ((i as f64) * 0.13).cos());
+        let mut rng = StdRng::seed_from_u64(2026);
+        let sur = ENNSurrogate::new(ENNSurrogateConfig {
+            k: 10,
+            scale_x: true,
+            adapt_neighbors: true,
+            num_candidates: 8,
+            num_samples: 8,
+            ..Default::default()
+        })
+        .fit(&train_x.view(), &train_y.view(), None, &mut rng)
+        .unwrap();
+
+        let center = vec![0.84; d];
+        let lo = vec![0.79; d];
+        let hi = vec![0.89; d];
+        let key = baux::semantics::key::Key::new(42);
+        let raasp_pool = baux::semantics::pool::DelayedPool::Raasp {
+            key,
+            center: &center,
+            lower: &lo,
+            upper: &hi,
+            num_candidates: c,
+            num_pert: 20,
+        };
+        let dense_raasp = materialize_selected(&raasp_pool, &(0..c).collect::<Vec<_>>());
+        let p_raasp = predict_pool(&sur, &raasp_pool).unwrap();
+        let p_dense = sur.predict(&dense_raasp.view()).unwrap();
+        for (a, b) in p_raasp.mu.iter().zip(p_dense.mu.iter()) {
+            assert!((a - b).abs() < 1e-12, "raasp mu mismatch: {a} vs {b}");
+        }
+        for (a, b) in p_raasp.se.iter().zip(p_dense.se.iter()) {
+            assert!((a - b).abs() < 1e-12, "raasp se mismatch: {a} vs {b}");
+        }
+
+        let unif_pool = baux::semantics::pool::DelayedPool::Uniform {
+            key,
+            lower: &lo,
+            upper: &hi,
+            num_candidates: c,
+        };
+        let dense_unif = materialize_selected(&unif_pool, &(0..c).collect::<Vec<_>>());
+        let p_unif = predict_pool(&sur, &unif_pool).unwrap();
+        let p_udense = sur.predict(&dense_unif.view()).unwrap();
+        for (a, b) in p_unif.mu.iter().zip(p_udense.mu.iter()) {
+            assert!((a - b).abs() < 1e-12, "dense sgemm mu mismatch: {a} vs {b}");
         }
     }
 }

@@ -598,6 +598,35 @@ fn loo_neighbors(
     Ok(neighbors)
 }
 
+pub(crate) fn query_loo(
+    model: &ENN,
+    rows: &[usize],
+    k: usize,
+) -> Result<Vec<Vec<(f64, usize)>>, ENNError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (x, _, _) = model.natural_rows(rows)?;
+    loo_neighbors(model, rows, &x.view(), k)
+}
+
+pub(crate) fn score_cached(
+    model: &ENN,
+    rows: &[usize],
+    neighbors: &[Vec<(f64, usize)>],
+    paramss: &[ENNParams],
+    y_std: Option<&ArrayView1<f64>>,
+) -> Result<Vec<f64>, ENNError> {
+    validate_params(paramss)?;
+    let num_rows = rows.len();
+    let n_obs = model.len();
+    if num_rows == 0 || n_obs <= 1 {
+        return Ok(vec![0.0; paramss.len()]);
+    }
+    let (_, y, _) = model.natural_rows(rows)?;
+    score_prepared(model, &y, neighbors, paramss, y_std)
+}
+
 fn score_rows(
     model: &ENN,
     rows: &[usize],
@@ -611,6 +640,24 @@ fn score_rows(
         return Ok(vec![0.0; paramss.len()]);
     }
     let (x, y, _) = model.natural_rows(rows)?;
+    let mut k = 0;
+    for p in paramss {
+        k = k.max(p.k_neighbors as usize);
+    }
+    k = k.min(n_obs - 1);
+    let neighbors = loo_neighbors(model, rows, &x.view(), k)?;
+    score_prepared(model, &y, &neighbors, paramss, y_std)
+}
+
+fn score_prepared(
+    model: &ENN,
+    y: &Array2<f64>,
+    neighbors: &[Vec<(f64, usize)>],
+    paramss: &[ENNParams],
+    y_std: Option<&ArrayView1<f64>>,
+) -> Result<Vec<f64>, ENNError> {
+    let num_rows = y.nrows();
+    let n_obs = model.len();
     let scale = match y_std {
         Some(s) => s.to_owned(),
         None if model.bounded_outputs() => {
@@ -626,13 +673,12 @@ fn score_rows(
         ));
     }
     let scale = scale.mapv(|v| if v.is_finite() && v > 0.0 { v } else { 1.0 });
-    let y_scaled = &y / &scale;
+    let y_scaled = y / &scale;
     let mut k = 0;
     for p in paramss {
         k = k.max(p.k_neighbors as usize);
     }
     k = k.min(n_obs - 1);
-    let neighbors = loo_neighbors(model, rows, &x.view(), k)?;
     let mut scores = Vec::with_capacity(paramss.len());
     let mut cache = std::collections::HashMap::new();
     for params in paramss {

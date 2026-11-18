@@ -677,3 +677,82 @@ fn fbip_lifecycle() {
     assert!(enn_opt.shares_storage(&enn_fork));
     assert_eq!(enn_opt.digest(), enn_fork.digest());
 }
+
+#[test]
+fn scalex_sharing() {
+    let bounds = Array2::from_shape_fn((6, 2), |(_, c)| if c == 0 { 0.0 } else { 1.0 });
+    let mut cfg = crate::turbo_enn();
+    if let crate::SurrogateConfig::ENN(ref mut enn) = cfg.surrogate {
+        enn.scale_x = true;
+        enn.num_samples = 10;
+        enn.num_candidates = 8;
+    }
+    let mut rng = StdRng::seed_from_u64(314);
+    let mut opt = BayesOptimizer::new_strategy(
+        bounds.clone(),
+        cfg.clone(),
+        Strategy::hybrid(crate::config::InitStrategy::LHD, 10),
+        &mut rng,
+    )
+    .unwrap();
+    let x_bulk = Array2::from_shape_fn((300, 6), |(i, j)| ((i * 17 + j * 13) % 97) as f64 / 97.0);
+    let y_bulk = Array2::from_shape_fn((300, 1), |(i, _)| ((i as f64) * 0.1).sin());
+    opt = opt
+        .tell(&x_bulk.view(), &y_bulk.view(), None, &mut rng)
+        .unwrap();
+
+    // Fork and append on one branch under scale_x = true: sealed ImLog slabs
+    // MUST stay shared!
+    let fork_a = opt.fork().unwrap();
+    let (fork_b, x_ask) = opt.ask(4, &mut rng).unwrap();
+    let y_ask = array![[0.2], [0.4], [0.6], [0.8]];
+    let fork_b = fork_b
+        .tell(&x_ask.view(), &y_ask.view(), None, &mut rng)
+        .unwrap();
+    assert!(fork_a.shares_slabs(&fork_b));
+    assert_eq!(fork_a.obs_count(), 300);
+    assert_eq!(fork_b.obs_count(), 304);
+
+    // Single-region import_observations & adopt_posterior across portfolio
+    // arms:
+    let imported = fork_a
+        .fork()
+        .unwrap()
+        .import_observations(&x_ask.view(), &y_ask.view(), None, &mut rng)
+        .unwrap();
+    assert_eq!(imported.obs_count(), 304);
+    assert!(fork_a.shares_slabs(&imported));
+    let (imp2, x_imp) = imported.ask(2, &mut rng).unwrap();
+    let y_imp = array![[0.5], [0.7]];
+    let imp2 = imp2
+        .tell(&x_imp.view(), &y_imp.view(), None, &mut rng)
+        .unwrap();
+    assert_eq!(imp2.obs_count(), 306);
+
+    let mut alt_cfg = cfg;
+    alt_cfg.lookahead = Some(crate::LookaheadSpec {
+        beta: 1.0,
+        num_fantasies: 3,
+        num_batches: 5,
+    });
+    let arm2 = BayesOptimizer::new_strategy(
+        bounds,
+        alt_cfg,
+        Strategy::hybrid(crate::config::InitStrategy::LHD, 10),
+        &mut rng,
+    )
+    .unwrap()
+    .adopt_posterior(&fork_b)
+    .unwrap();
+    assert_eq!(arm2.obs_count(), 304);
+    assert!(arm2.shares_slabs(&fork_b));
+    let (arm2, x_la) = arm2.ask(2, &mut rng).unwrap();
+    assert_eq!(x_la.dim(), (2, 6));
+    // Second post-warmup adopt_posterior -> ask -> tell cycle:
+    let arm2 = arm2.adopt_posterior(&imp2).unwrap();
+    let (arm2, x_la2) = arm2.ask(2, &mut rng).unwrap();
+    let arm2 = arm2
+        .tell(&x_la2.view(), &y_imp.view(), None, &mut rng)
+        .unwrap();
+    assert_eq!(arm2.obs_count(), 308);
+}

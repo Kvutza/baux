@@ -2,13 +2,15 @@ use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
+use baux::semantics::neighbor::simd::{simd_l2, simd_scaled};
 use deser::{Deserialize, Serialize};
+use ndarray::linalg::general_mat_mul;
 use ndarray::{Array2, ArrayView2};
 #[cfg(not(target_arch = "wasm32"))]
 use rayon::prelude::*;
 
 use crate::error::IndexError;
-use crate::scratch::ImLog;
+use crate::scratch::{CHUNK_ROWS, ImLog};
 
 /// Algorithmic structure used for nearest-neighbor lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -220,11 +222,22 @@ impl Ord for HeapEntry {
     }
 }
 
+const BATCH_TILE: usize = 64;
+
+#[inline(always)]
+fn row_dist2(a: &[f64], b: &[f64], x_scale: Option<&[f64]>) -> f64 {
+    match x_scale {
+        Some(sc) => simd_scaled(a, b, sc),
+        None => simd_l2(a, b),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct ExactBackend {
     pub(crate) rows: ImLog,
     pub(crate) keys: Option<Arc<Vec<u64>>>,
     pub(crate) num_dim: usize,
+    pub(crate) unscaled: bool,
 }
 
 impl ExactBackend {
@@ -239,7 +252,22 @@ impl ExactBackend {
             rows: ImLog::from_array(train_scaled.to_owned()),
             keys: None,
             num_dim,
+            unscaled: false,
         })
+    }
+
+    pub(crate) fn from_log(num_dim: usize, rows: ImLog) -> Self {
+        Self {
+            rows,
+            keys: None,
+            num_dim,
+            unscaled: true,
+        }
+    }
+
+    pub(crate) fn with_log(mut self, rows: ImLog) -> Self {
+        self.rows = rows;
+        self
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -272,6 +300,7 @@ impl ExactBackend {
         }
         self.rows = ImLog::from_array(train_scaled.to_owned());
         self.keys = None;
+        self.unscaled = false;
         Ok(self)
     }
 
@@ -310,6 +339,7 @@ impl ExactBackend {
     fn search_row(
         &self,
         query: &[f64],
+        x_scale: Option<&[f64]>,
         k_eff: usize,
         heap: &mut BinaryHeap<HeapEntry>,
         out_dist: &mut [f64],
@@ -334,15 +364,37 @@ impl ExactBackend {
                 }
             }
         } else {
-            for (chunk_start, chunk_view) in self.rows.iter_chunks() {
-                let slice = chunk_view.as_slice().expect("ImLog chunk is contiguous");
-                for (local_r, row) in slice.chunks_exact(d).enumerate() {
-                    let mut dist2 = 0.0_f64;
-                    for j in 0..d {
-                        let delta = row[j] - query[j];
-                        dist2 += delta * delta;
+            let slabs = self.rows.sealed_slabs();
+            for (s_idx, slab) in slabs.iter().enumerate() {
+                if heap.len() == k_eff
+                    && let Some(&worst) = heap.peek()
+                {
+                    let geom = slab.geometry();
+                    if geom.point_dist2(query, x_scale, worst.0) > worst.0 {
+                        continue;
                     }
-                    let global_r = chunk_start + local_r;
+                }
+                let start_r = s_idx * CHUNK_ROWS;
+                let slice = slab.raw_slice();
+                for (local_r, row) in slice.chunks_exact(d).enumerate() {
+                    let dist2 = row_dist2(query, row, x_scale);
+                    let global_r = start_r + local_r;
+                    let key = explicit.map_or(global_r as u64, |ks| ks[global_r]);
+                    let cand = HeapEntry(dist2, key);
+                    if heap.len() < k_eff {
+                        heap.push(cand);
+                    } else if let Some(&worst) = heap.peek()
+                        && cand < worst
+                    {
+                        *heap.peek_mut().expect("non-empty heap") = cand;
+                    }
+                }
+            }
+            let (tail_start, tail_slice, tail_nrows) = self.rows.tail_rows();
+            if tail_nrows > 0 {
+                for (local_r, row) in tail_slice.chunks_exact(d).enumerate() {
+                    let dist2 = row_dist2(query, row, x_scale);
+                    let global_r = tail_start + local_r;
                     let key = explicit.map_or(global_r as u64, |ks| ks[global_r]);
                     let cand = HeapEntry(dist2, key);
                     if heap.len() < k_eff {
@@ -363,19 +415,220 @@ impl ExactBackend {
         heap.reserve(k_eff.saturating_sub(heap.capacity()));
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn search_tile(
+        &self,
+        q_tile: &[f64],
+        tile_len: usize,
+        x_scale: Option<&[f64]>,
+        inv_scale: Option<&[f32]>,
+        inv_sq: Option<&[f32]>,
+        slab_norms: &[[f32; CHUNK_ROWS]],
+        k_eff: usize,
+        shortlist_k: usize,
+        a_buf: &mut [f32],
+        q_sq: &mut [f32],
+        dots: &mut [f32],
+        shortlists: &mut [BinaryHeap<HeapEntry>],
+        refine_heap: &mut BinaryHeap<HeapEntry>,
+        out_dist: &mut [f64],
+        out_idx: &mut [i64],
+    ) {
+        let d = self.num_dim;
+        let mut q_lo = vec![f64::INFINITY; d];
+        let mut q_hi = vec![f64::NEG_INFINITY; d];
+        for b in 0..tile_len {
+            shortlists[b].clear();
+            let q_row = &q_tile[b * d..(b + 1) * d];
+            for j in 0..d {
+                let v = q_row[j];
+                if v < q_lo[j] {
+                    q_lo[j] = v;
+                }
+                if v > q_hi[j] {
+                    q_hi[j] = v;
+                }
+            }
+        }
+
+        let (tail_start, tail_slice, tail_nrows) = self.rows.tail_rows();
+        if tail_nrows > 0 {
+            for b in 0..tile_len {
+                let q_row = &q_tile[b * d..(b + 1) * d];
+                let heap = &mut shortlists[b];
+                for (local_r, row) in tail_slice.chunks_exact(d).enumerate() {
+                    let dist2 = row_dist2(q_row, row, x_scale);
+                    let cand = HeapEntry(dist2, (tail_start + local_r) as u64);
+                    if heap.len() < shortlist_k {
+                        heap.push(cand);
+                    } else if let Some(&worst) = heap.peek()
+                        && cand < worst
+                    {
+                        *heap.peek_mut().expect("non-empty heap") = cand;
+                    }
+                }
+            }
+        }
+
+        let slabs = self.rows.sealed_slabs();
+        let mut order: Vec<(usize, f64)> = slabs
+            .iter()
+            .enumerate()
+            .map(|(s_idx, slab)| (s_idx, slab.geometry().box_dist2(&q_lo, &q_hi, x_scale)))
+            .collect();
+        order.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+
+        for &(s_idx, box_lb) in &order {
+            if box_lb > 0.0 {
+                let mut all_full = true;
+                let mut max_worst = 0.0_f64;
+                for heap in shortlists.iter().take(tile_len) {
+                    if heap.len() < shortlist_k {
+                        all_full = false;
+                        break;
+                    }
+                    if let Some(&w) = heap.peek()
+                        && w.0 > max_worst
+                    {
+                        max_worst = w.0;
+                    }
+                }
+                if all_full && box_lb > max_worst * 1.0001 + 1e-9 {
+                    break;
+                }
+            }
+
+            let geom = slabs[s_idx].geometry();
+            let mean = geom.mean();
+            if let (Some(is), Some(is2)) = (inv_scale, inv_sq) {
+                for b in 0..tile_len {
+                    let q_row = &q_tile[b * d..(b + 1) * d];
+                    let a_row = &mut a_buf[b * d..(b + 1) * d];
+                    let mut sq = 0.0_f32;
+                    for j in 0..d {
+                        let diff = (q_row[j] - mean[j]) as f32;
+                        let qs = diff * is[j];
+                        sq = qs.mul_add(qs, sq);
+                        a_row[j] = diff * is2[j];
+                    }
+                    q_sq[b] = sq;
+                }
+            } else {
+                for b in 0..tile_len {
+                    let q_row = &q_tile[b * d..(b + 1) * d];
+                    let a_row = &mut a_buf[b * d..(b + 1) * d];
+                    let mut sq = 0.0_f32;
+                    for j in 0..d {
+                        let diff = (q_row[j] - mean[j]) as f32;
+                        sq = diff.mul_add(diff, sq);
+                        a_row[j] = diff;
+                    }
+                    q_sq[b] = sq;
+                }
+            }
+
+            let a_view = ArrayView2::from_shape((tile_len, d), &a_buf[..tile_len * d])
+                .expect("a_view shape");
+            let mut dots_view = ndarray::ArrayViewMut2::from_shape(
+                (tile_len, CHUNK_ROWS),
+                &mut dots[..tile_len * CHUNK_ROWS],
+            )
+            .expect("dots_view shape");
+            general_mat_mul(
+                -2.0_f32,
+                &a_view,
+                &geom.cols_view(),
+                0.0_f32,
+                &mut dots_view,
+            );
+
+            let norms = &slab_norms[s_idx];
+            let start_r = (s_idx * CHUNK_ROWS) as u64;
+            for b in 0..tile_len {
+                let heap = &mut shortlists[b];
+                if box_lb > 0.0
+                    && heap.len() == shortlist_k
+                    && let Some(&w) = heap.peek()
+                    && box_lb > w.0 * 1.0001 + 1e-9
+                {
+                    continue;
+                }
+                let q2 = q_sq[b];
+                let d_row = &dots[b * CHUNK_ROWS..(b + 1) * CHUNK_ROWS];
+                let mut worst = if heap.len() == shortlist_k {
+                    heap.peek().map_or(f32::INFINITY, |e| e.0 as f32)
+                } else {
+                    f32::INFINITY
+                };
+                for r in 0..CHUNK_ROWS {
+                    let est = (q2 + norms[r] + d_row[r]).max(0.0);
+                    if est < worst || heap.len() < shortlist_k {
+                        let cand = HeapEntry(f64::from(est), start_r + r as u64);
+                        if heap.len() < shortlist_k {
+                            heap.push(cand);
+                            if heap.len() == shortlist_k {
+                                worst = heap.peek().map_or(f32::INFINITY, |e| e.0 as f32);
+                            }
+                        } else if let Some(&w_ent) = heap.peek()
+                            && cand < w_ent
+                        {
+                            *heap.peek_mut().expect("non-empty heap") = cand;
+                            worst = heap.peek().map_or(f32::INFINITY, |e| e.0 as f32);
+                        }
+                    }
+                }
+            }
+        }
+
+        for b in 0..tile_len {
+            let q_row = &q_tile[b * d..(b + 1) * d];
+            refine_heap.clear();
+            for entry in shortlists[b].iter() {
+                let idx = entry.1 as usize;
+                let exact = row_dist2(q_row, self.rows.row_slice(idx), x_scale);
+                let cand = HeapEntry(exact, entry.1);
+                if refine_heap.len() < k_eff {
+                    refine_heap.push(cand);
+                } else if let Some(&worst) = refine_heap.peek()
+                    && cand < worst
+                {
+                    *refine_heap.peek_mut().expect("non-empty heap") = cand;
+                }
+            }
+            let sorted = std::mem::take(refine_heap).into_sorted_vec();
+            let d_out = &mut out_dist[b * k_eff..(b + 1) * k_eff];
+            let i_out = &mut out_idx[b * k_eff..(b + 1) * k_eff];
+            for (ki, ent) in sorted.iter().enumerate() {
+                d_out[ki] = ent.0;
+                i_out[ki] = ent.1 as i64;
+            }
+            refine_heap.reserve(k_eff.saturating_sub(refine_heap.capacity()));
+        }
+    }
+
     pub fn search(
         &self,
         queries_scaled: &ArrayView2<f64>,
         k_eff: usize,
         search_k: usize,
     ) -> Result<(Array2<f64>, Array2<i64>), IndexError> {
-        if queries_scaled.ncols() != self.num_dim {
+        self.search_scaled(queries_scaled, None, k_eff, search_k)
+    }
+
+    pub(crate) fn search_scaled(
+        &self,
+        queries: &ArrayView2<f64>,
+        x_scale: Option<&[f64]>,
+        k_eff: usize,
+        search_k: usize,
+    ) -> Result<(Array2<f64>, Array2<i64>), IndexError> {
+        if queries.ncols() != self.num_dim {
             return Err(IndexError::InvalidShape {
                 expected: self.num_dim,
-                got: queries_scaled.ncols(),
+                got: queries.ncols(),
             });
         }
-        let n_query = queries_scaled.nrows();
+        let n_query = queries.nrows();
         let n_train = self.len();
         if n_query == 0 || k_eff == 0 || n_train == 0 {
             let dist2s = Array2::zeros((n_query, k_eff));
@@ -383,11 +636,126 @@ impl ExactBackend {
             return Ok(pad_k(dist2s, indices, search_k));
         }
 
-        let q_std = queries_scaled.as_standard_layout();
+        let q_std = queries.as_standard_layout();
         let q_slice = q_std.as_slice().expect("standard layout queries");
         let d = self.num_dim;
         let mut flat_dist = vec![0.0_f64; n_query * k_eff];
         let mut flat_idx = vec![0_i64; n_query * k_eff];
+
+        let slabs = self.rows.sealed_slabs();
+        if n_query >= 8 && !slabs.is_empty() && d > 0 && self.keys.is_none() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if slabs.len() >= 4 {
+                slabs.par_iter().for_each(|s| {
+                    let _ = s.geometry();
+                });
+            }
+            #[cfg(target_arch = "wasm32")]
+            for s in slabs {
+                let _ = s.geometry();
+            }
+
+            let inv_scale: Option<Vec<f32>> =
+                x_scale.map(|sc| sc.iter().map(|&v| (1.0 / v) as f32).collect());
+            let inv_sq: Option<Vec<f32>> =
+                x_scale.map(|sc| sc.iter().map(|&v| (1.0 / (v * v)) as f32).collect());
+            let slab_norms: Vec<[f32; CHUNK_ROWS]> = match inv_sq.as_deref() {
+                Some(is2) => slabs
+                    .iter()
+                    .map(|s| {
+                        let mut out = [0.0_f32; CHUNK_ROWS];
+                        s.geometry().scaled_sq(is2, &mut out);
+                        out
+                    })
+                    .collect(),
+                None => slabs.iter().map(|s| *s.geometry().row_sq()).collect(),
+            };
+            let shortlist_k = (k_eff + 16).min(n_train);
+
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                flat_dist
+                    .par_chunks_mut(BATCH_TILE * k_eff)
+                    .zip(flat_idx.par_chunks_mut(BATCH_TILE * k_eff))
+                    .enumerate()
+                    .for_each_init(
+                        || {
+                            (
+                                vec![0.0_f32; BATCH_TILE * d],
+                                vec![0.0_f32; BATCH_TILE],
+                                vec![0.0_f32; BATCH_TILE * CHUNK_ROWS],
+                                (0..BATCH_TILE)
+                                    .map(|_| BinaryHeap::with_capacity(shortlist_k))
+                                    .collect::<Vec<_>>(),
+                                BinaryHeap::with_capacity(k_eff),
+                            )
+                        },
+                        |(a_buf, q_sq, dots, shortlists, refine_heap), (tile_i, (d_out, i_out))| {
+                            let start_q = tile_i * BATCH_TILE;
+                            let tile_len = d_out.len() / k_eff;
+                            let q_tile = &q_slice[start_q * d..(start_q + tile_len) * d];
+                            self.search_tile(
+                                q_tile,
+                                tile_len,
+                                x_scale,
+                                inv_scale.as_deref(),
+                                inv_sq.as_deref(),
+                                &slab_norms,
+                                k_eff,
+                                shortlist_k,
+                                a_buf,
+                                q_sq,
+                                dots,
+                                shortlists,
+                                refine_heap,
+                                d_out,
+                                i_out,
+                            );
+                        },
+                    );
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let mut a_buf = vec![0.0_f32; BATCH_TILE * d];
+                let mut q_sq = vec![0.0_f32; BATCH_TILE];
+                let mut dots = vec![0.0_f32; BATCH_TILE * CHUNK_ROWS];
+                let mut shortlists: Vec<_> = (0..BATCH_TILE)
+                    .map(|_| BinaryHeap::with_capacity(shortlist_k))
+                    .collect();
+                let mut refine_heap = BinaryHeap::with_capacity(k_eff);
+                let mut start_q = 0;
+                while start_q < n_query {
+                    let tile_len = (n_query - start_q).min(BATCH_TILE);
+                    let q_tile = &q_slice[start_q * d..(start_q + tile_len) * d];
+                    let d_out = &mut flat_dist[start_q * k_eff..(start_q + tile_len) * k_eff];
+                    let i_out = &mut flat_idx[start_q * k_eff..(start_q + tile_len) * k_eff];
+                    self.search_tile(
+                        q_tile,
+                        tile_len,
+                        x_scale,
+                        inv_scale.as_deref(),
+                        inv_sq.as_deref(),
+                        &slab_norms,
+                        k_eff,
+                        shortlist_k,
+                        &mut a_buf,
+                        &mut q_sq,
+                        &mut dots,
+                        &mut shortlists,
+                        &mut refine_heap,
+                        d_out,
+                        i_out,
+                    );
+                    start_q += tile_len;
+                }
+            }
+
+            let dist2s = Array2::from_shape_vec((n_query, k_eff), flat_dist)
+                .expect("flat_dist shape matches (n_query, k_eff)");
+            let indices = Array2::from_shape_vec((n_query, k_eff), flat_idx)
+                .expect("flat_idx shape matches (n_query, k_eff)");
+            return Ok(pad_k(dist2s, indices, search_k));
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         let parallel =
@@ -410,7 +778,7 @@ impl ExactBackend {
                             } else {
                                 &q_slice[qi * d..(qi + 1) * d]
                             };
-                            self.search_row(q_row, k_eff, heap, d_out, i_out);
+                            self.search_row(q_row, x_scale, k_eff, heap, d_out, i_out);
                         },
                     );
             }
@@ -424,7 +792,7 @@ impl ExactBackend {
                 };
                 let d_out = &mut flat_dist[qi * k_eff..(qi + 1) * k_eff];
                 let i_out = &mut flat_idx[qi * k_eff..(qi + 1) * k_eff];
-                self.search_row(q_row, k_eff, &mut heap, d_out, i_out);
+                self.search_row(q_row, x_scale, k_eff, &mut heap, d_out, i_out);
             }
         }
 

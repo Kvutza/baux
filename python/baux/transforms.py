@@ -9,6 +9,7 @@ from typing import Any, cast
 
 from .turbo.config.acquisition import (
     DrawAcquisitionConfig,
+    LookaheadConfig,
     NDSOptimizerConfig,
     ParetoAcquisitionConfig,
     RAASPOptimizerConfig,
@@ -285,6 +286,33 @@ def ucb(beta: float = 1.0) -> Transform:
     return Transform(f"ucb(beta={beta})", apply)
 
 
+def lookahead(
+    beta: float = 1.0,
+    *,
+    num_fantasies: int = 4,
+    num_batches: int = 8,
+) -> Transform:
+    """Configure two-step Bellman Expected-Improvement fantasy lookahead acquisition."""
+    spec = LookaheadConfig(
+        beta=float(beta),
+        num_fantasies=int(num_fantasies),
+        num_batches=int(num_batches),
+    )
+
+    def apply(cfg: OptimizerConfig) -> OptimizerConfig:
+        return replace(
+            cfg,
+            surrogate=_ensurefit(cfg.surrogate),
+            acquisition=spec,
+            acq_optimizer=RAASPOptimizerConfig(),
+        )
+
+    return Transform(
+        f"lookahead(beta={beta}, fantasies={num_fantasies}, batches={num_batches})",
+        apply,
+    )
+
+
 def thompson() -> Transform:
     """Configure Thompson Sampling posterior draw acquisition."""
 
@@ -392,6 +420,7 @@ __all__ = [
     "enn",
     "gp",
     "lhd",
+    "lookahead",
     "pareto",
     "raasp",
     "random_acq",

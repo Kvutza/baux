@@ -332,6 +332,7 @@ impl crate::optimizer_config::OptimizerConfig {
                     trust_region,
                     candidates,
                     acquisition: AcquisitionConfig::UCB { beta: 1.0 },
+                    lookahead: None,
                     noise_aware: false,
                     failure_tolerance_dim: None,
                 })
@@ -356,6 +357,7 @@ impl crate::optimizer_config::OptimizerConfig {
                     trust_region: tr_cfg,
                     candidates,
                     acquisition: acq_cfg,
+                    lookahead: None,
                     noise_aware: false,
                     failure_tolerance_dim: None,
                 })

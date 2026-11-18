@@ -337,6 +337,24 @@ impl PyBayesOptimizer {
         self.inner.shares_storage(&other.inner)
     }
 
+    /// True when `self` and `other` share all sealed `ImLog` observation slabs.
+    fn shares_slabs(&self, other: &Self) -> bool {
+        self.inner.shares_slabs(&other.inner)
+    }
+
+    /// Adopt `donor`'s fitted CPU posterior store and incumbent ledger in
+    /// $O(1)$.
+    fn adopt_posterior(&self, donor: &Self) -> PyResult<Self> {
+        let inner = self
+            .inner
+            .adopt_posterior(&donor.inner)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        Ok(Self {
+            inner,
+            rng: self.rng.clone(),
+        })
+    }
+
     /// Hex-encoded BLAKE3 digest of the optimizer state.
     fn digest_hex(&self) -> String {
         self.inner.digest_hex()

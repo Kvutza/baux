@@ -1,4 +1,5 @@
-import BauxResearch
+import BauxResearch.Foundation
+import BauxResearch.Forward.Work
 
 open BauxResearch
 

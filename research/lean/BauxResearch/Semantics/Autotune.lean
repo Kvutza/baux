@@ -1,3 +1,8 @@
+import Mathlib.Algebra.BigOperators.Group.Finset.Basic
+import Mathlib.Algebra.Order.Archimedean.Real.Basic
+import Mathlib.Algebra.Order.Floor.Semiring
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.SplitIfs
 import BauxResearch.Optimization.EnnCommit
 import BauxResearch.Semantics.Dispatch
 

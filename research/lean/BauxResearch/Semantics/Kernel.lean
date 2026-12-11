@@ -1,7 +1,10 @@
 module
 
 public import Mathlib.Basic.Real.Basic
-import Mathlib.Tactic
+import Mathlib.Algebra.Order.GroupWithZero.Basic
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Ring
 
 /-!
 # Soundness of Modal GPU Kernel Launch Contracts
@@ -30,9 +33,8 @@ section ScaleAlgebra
 /-- Exact power-of-two scale factor `2^k` over `ℝ`. -/
 noncomputable def scaleVal (k : ℤ) : ℝ := (2 : ℝ) ^ k
 
-theorem scale_pos (k : ℤ) : 0 < scaleVal k := by
-  unfold scaleVal
-  positivity
+theorem scale_pos (k : ℤ) : 0 < scaleVal k :=
+  zpow_pos (by norm_num : (0 : ℝ) < 2) k
 
 theorem scale_add (a b : ℤ) : scaleVal (a + b) = scaleVal a * scaleVal b := by
   unfold scaleVal

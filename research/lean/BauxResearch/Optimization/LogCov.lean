@@ -5,7 +5,17 @@ public import Mathlib.Analysis.SpecialFunctions.Pow.Real
 public import Mathlib.Data.Matrix.Mul
 public import Mathlib.LinearAlgebra.Matrix.Determinant.Basic
 public import Mathlib.LinearAlgebra.Matrix.NonsingularInverse
-import Mathlib.Tactic
+import Mathlib.Algebra.BigOperators.Field
+import Mathlib.Tactic.Abel
+import Mathlib.Tactic.FieldSimp
+import Mathlib.Tactic.FinCases
+import Mathlib.Tactic.Linarith
+import Mathlib.Tactic.NormNum
+import Mathlib.Tactic.Positivity
+import Mathlib.Tactic.Push
+import Mathlib.Tactic.Ring
+import Mathlib.Tactic.SimpRw
+import Mathlib.Tactic.SplitIfs
 
 /-!
 # Logarithmic-Depth Full-Rank Covariance and Spectral Phase Transitions
@@ -846,6 +856,28 @@ theorem shared_cond {σ lam1 lam2 : ℝ} (hσ : 0 ≤ σ) (h1 : 0 < lam1) (h12 :
     nlinarith
   · exact (div_le_one hDen).mpr (by linarith)
 
+private theorem stepRange {u U : ℝ} (hu : 0 < u) (hU : u ≤ U) (c : ℝ) (hc : 0 < c) :
+    let eta := 1 / (c * max 1 U)
+    let m := 1 - eta * (u - 1)
+    1 - 1 / c ≤ m ∧ m ≤ 1 + 1 / c := by
+  intro eta m
+  have hMax : 1 ≤ max 1 U := le_max_left 1 U
+  have hPos : 0 < max 1 U := zero_lt_one.trans_le hMax
+  have he : 0 < eta := div_pos zero_lt_one (mul_pos hc hPos)
+  have scale : eta * max 1 U = 1 / c := by
+    dsimp only [eta]
+    field_simp [hPos.ne', hc.ne']
+  have hu' : eta * u ≤ 1 / c :=
+    (mul_le_mul_of_nonneg_left (le_trans hU (le_max_right 1 U)) he.le).trans scale.le
+  have he' : eta ≤ 1 / c := calc
+    eta = eta * 1 := (mul_one _).symm
+    _ ≤ eta * max 1 U := mul_le_mul_of_nonneg_left hMax he.le
+    _ = 1 / c := scale
+  dsimp only [m]
+  constructor
+  · linarith only [hu', he]
+  · linarith only [he', mul_pos he hu]
+
 /-- Exact SPD-preserving congruence step multiplier (`[Li24]`, eq. `update_quad2`) with
 Gershgorin upper bound `U ≥ u`: `m = 1 - (u - 1) / (4 max(1, U)) ∈ [3/4, 5/4]`, guaranteeing
 strict positive definiteness of `M P M` on every positive mode `u > 0`. -/
@@ -854,27 +886,9 @@ theorem cong_spd {u U : ℝ} (hu : 0 < u) (hU : u ≤ U) :
     let m : ℝ := 1 - eta * (u - 1)
     (3 / 4 : ℝ) ≤ m ∧ m ≤ 5 / 4 := by
   intro eta m
-  have hMax1 : 1 ≤ max 1 U := le_max_left 1 U
-  have hMaxU : U ≤ max 1 U := le_max_right 1 U
-  have hMaxPos : 0 < max 1 U := by linarith
-  have hEtaPos : 0 < eta := by
-    dsimp only [eta]
-    positivity
-  have hEtaLe : eta ≤ 1 / 4 := by
-    dsimp only [eta]
-    rw [div_le_div_iff₀ (by linarith) (by norm_num)]
-    linarith
-  have hEtaU : eta * u ≤ 1 / 4 := by
-    have h1 : eta * u ≤ eta * max 1 U := mul_le_mul_of_nonneg_left (le_trans hU hMaxU) hEtaPos.le
-    have h2 : eta * max 1 U = 1 / 4 := by
-      dsimp only [eta]
-      field_simp [hMaxPos.ne']
-    linarith
-  constructor
-  · dsimp only [m]
-    linarith
-  · dsimp only [m]
-    nlinarith
+  rw [show (3 / 4 : ℝ) = 1 - 1 / 4 by norm_num,
+      show (5 / 4 : ℝ) = 1 + 1 / 4 by norm_num]
+  exact stepRange hu hU 4 (by norm_num)
 
 /-- Global monotone non-overshooting convergence from below (`0 < u ≤ 1`) under the
 Gershgorin-bounded SPD congruence update `u' = u (1 - eta (u - 1))⁴`: for every `0 < eta ≤ 1/4`,
@@ -966,19 +980,9 @@ theorem lie_spd {u U : ℝ} (hu : 0 < u) (hU : u ≤ U) :
     let m : ℝ := 1 - eta * (u - 1)
     (1 / 2 : ℝ) ≤ m ∧ m ≤ 3 / 2 := by
   intro eta m
-  have hMax1 : 1 ≤ max 1 U := le_max_left 1 U
-  have hMaxU : U ≤ max 1 U := le_max_right 1 U
-  have hMaxPos : 0 < max 1 U := by linarith
-  have hEtaPos : 0 < eta := by dsimp only [eta]; positivity
-  have hEtaLe : eta ≤ 1 / 2 := by
-    dsimp only [eta]
-    rw [div_le_div_iff₀ (by linarith) (by norm_num)]
-    linarith
-  have hEtaU : eta * u ≤ 1 / 2 := by
-    have h1 : eta * u ≤ eta * max 1 U := mul_le_mul_of_nonneg_left (le_trans hU hMaxU) hEtaPos.le
-    have h2 : eta * max 1 U = 1 / 2 := by dsimp only [eta]; field_simp [hMaxPos.ne']
-    linarith
-  constructor <;> dsimp only [m] <;> nlinarith
+  rw [show (1 / 2 : ℝ) = 1 - 1 / 2 by norm_num,
+      show (3 / 2 : ℝ) = 1 + 1 / 2 by norm_num]
+  exact stepRange hu hU 2 (by norm_num)
 
 /-- Global monotone non-overshooting convergence from below (`0 < u ≤ 1`) for the left-Lie
 congruence `u' = u (1 - eta (u - 1))²` with `0 < eta ≤ 1/2`. -/

@@ -30,6 +30,14 @@ pub enum ResearchAction {
         #[arg(long = "via-build", visible_alias = "isolated", alias = "clean")]
         via_build: bool,
     },
+    /// Check selected Lean modules and their dependencies in one incremental
+    /// Lake build. Use `research check` for extraction, ABI checks and the
+    /// experiment contract.
+    Module {
+        /// Fully qualified names, e.g. BauxResearch.Semantics.Dispatch.
+        #[arg(required = true, value_name = "MODULE")]
+        modules: Vec<String>,
+    },
     /// Recheck accepted proofs with every kernel shipped by Lean (requires
     /// bubblewrap).
     Audit,
@@ -250,6 +258,14 @@ fn run_research(
 ) -> Result<(), String> {
     match action {
         ResearchAction::Check { via_build } => check(root, build_system, via_build),
+        ResearchAction::Module { modules } => {
+            let mut command = Command::new("sh");
+            command
+                .arg(root.join("research/lean/module.sh"))
+                .arg(root)
+                .args(modules);
+            crate::execute(command)
+        }
         ResearchAction::Audit => {
             require_sandbox()?;
             check(root, build_system, false)?;
@@ -616,6 +632,25 @@ fn find_card<'a>(contents: &'a str, topic: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use crate::ext_ops::extract_slice::{compare_translation, validate_llbc};
+
+    #[test]
+    fn test_modules() {
+        use clap::Parser;
+
+        let base = ["baux", "research", "module"];
+        assert!(crate::Cli::try_parse_from(base).is_err());
+        let names = [
+            "BauxResearch.Semantics.Dispatch",
+            "BauxResearch.Semantics.Kernel",
+        ];
+        let cli = crate::Cli::try_parse_from(base.into_iter().chain(names)).unwrap();
+        assert!(matches!(
+            cli.action,
+            Some(crate::Action::Research {
+                command: super::ResearchAction::Module { modules }
+            }) if modules == names
+        ));
+    }
 
     #[test]
     fn incomplete_llbc() {

@@ -392,9 +392,15 @@ fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), 
         println!("o|research [3/6]: building BauxResearch via Lake...");
         ensure_cache(root)?;
         let mut build = Command::new("lake");
-        build
-            .current_dir(root.join("research/lean"))
-            .args(["build", "BauxResearch", "BauxCabi"]);
+        // Share the graph and check the numerical proof even if the native library
+        // exists.
+        build.current_dir(root.join("research/lean")).args([
+            "build",
+            "BauxResearch",
+            "BauxCabi",
+            "+BauxResearch.Semantics.Numerical:olean",
+            "numerical",
+        ]);
         crate::execute(build)?;
         println!("o|research [4/6]: verifying Rust <-> Lean 4 C-ABI parity...");
         verify_cabi(root)?;

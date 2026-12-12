@@ -4,6 +4,8 @@ target/
 /.buck2-tools/
 /bazel-*
 /.cache/
+/docs/site/assets/site_data.js
+/docs/site/assets/site_manifest.json
 /.pytest_cache/
 /.ruff_cache/
 /Cargo.lock

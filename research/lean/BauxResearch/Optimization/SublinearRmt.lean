@@ -704,7 +704,8 @@ theorem rel_noise {r m : ℕ} (hr : 0 < r) (hm : 0 < m)
     linarith
   exact div_lt_div_of_pos_left (by positivity) (by positivity) hDenLt
 
-/-- Multiplicative Orders-of-Magnitude Total-Work Separation:
+/-- Conditional cost model. The dense RMT lowering has a different cost, proved in
+`BauxResearch.Complexity.Budget.squareWork`. No empirical iteration gain is implied.
 When per-step optimizer work drops from Muon's cubic `C_muon = 30 d³` to zero-inversion sublinear
 `C_rmt = c_step k d` AND convergence rate improves by `iterGain ≥ 1` (from curvature anisotropy
 and noise rejection), total optimizer work drops by the exact product

@@ -30,6 +30,7 @@ import BauxResearch.Optimization.MetricPolar
 import BauxResearch.Optimization.AffinePolar
 import BauxResearch.Optimization.HyperFaml
 import BauxResearch.Optimization.SublinearRmt
+import BauxResearch.Complexity.Budget
 import BauxResearch.Bench
 import BauxResearch.Codegen.TensorIr
 import BauxResearch.Semantics.FbtProgram

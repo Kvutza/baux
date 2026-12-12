@@ -26,6 +26,7 @@ import BauxResearch.Optimization.ForwardCredit
 import BauxResearch.Optimization.WakeFlow
 import BauxResearch.Optimization.ForwardLimits
 import BauxResearch.Optimization.BayesOp
+import BauxResearch.Optimization.RidgeGap
 import BauxResearch.Optimization.MetricPolar
 import BauxResearch.Optimization.AffinePolar
 import BauxResearch.Optimization.HyperFaml

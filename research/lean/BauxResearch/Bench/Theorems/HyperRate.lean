@@ -187,14 +187,14 @@ theorem detUpper : UpperBound detSpec detBudget := by
       div_le_div_of_nonneg_left hGap.le (by positivity) (mul_le_mul_of_nonneg_left hKge hDpos.le)
     exact h1.trans h2
   have hTerm2 : p.smooth * D / (Ti : ℝ) ≤ 2 * (p.smooth * D / Tr) := by
-    have hTipR : (0 : ℝ) < (Ti : ℝ) := by linarith
     have hDiv : p.smooth * D / (Ti : ℝ) ≤ p.smooth * D / (Tr / 2) :=
       div_le_div_of_nonneg_left (by positivity) (by positivity) hTiHalf
     have hEq : p.smooth * D / (Tr / 2) = 2 * (p.smooth * D / Tr) := by field_simp
-    linarith
-  have hTerm3 : p.hess * (Ti : ℝ) ^ 2 * D ^ 2 ≤ p.hess * Tr ^ 2 * D ^ 2 := by
-    have hSq : (Ti : ℝ) ^ 2 ≤ Tr ^ 2 := by nlinarith
-    nlinarith [mul_nonneg hHess.le (sq_nonneg D)]
+    exact hDiv.trans_eq hEq
+  have hTerm3 : p.hess * (Ti : ℝ) ^ 2 * D ^ 2 ≤ p.hess * Tr ^ 2 * D ^ 2 :=
+    mul_le_mul_of_nonneg_right
+      (mul_le_mul_of_nonneg_left (pow_le_pow_left₀ (Nat.cast_nonneg Ti) hTiLe 2) hHess.le)
+      (sq_nonneg D)
   have hRate := HyperFaml.det_rate hGap hSm hHess (show 0 < (3 / 4 : ℝ) * p.eps by positivity)
   have hE3eq : ((3 / 4 : ℝ) * p.eps) / 3 = e4 := by dsimp only [e4]; ring
   have hRate' : p.gap / (D * Mr) + p.smooth * D / Tr + p.hess * Tr ^ 2 * D ^ 2 =
@@ -221,7 +221,7 @@ theorem detUpper : UpperBound detSpec detBudget := by
     field_simp [hTrpos.ne']
   have hSumEps : p.gap / (D * Mr) + 2 * (p.smooth * D / Tr) + p.hess * Tr ^ 2 * D ^ 2 = p.eps := by
     dsimp only [e4] at hMid
-    linarith
+    linarith only [hRate', hMid]
   refine ⟨?_, ?_, ?_⟩
   · rw [hOutEq]
     linarith

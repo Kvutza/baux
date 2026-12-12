@@ -179,32 +179,17 @@ private lemma lyap_nonneg {E : Type*} [NormedAddCommGroup E] [InnerProductSpace 
 private lemma lyap_sum {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     {gamma : ℝ} (hGam0 : 0 < gamma) (hGam1 : gamma < 1) (e v : E) :
     ‖e + v‖ ≤ 2 * lyapPhi gamma e v ∧ ‖e‖ ≤ 2 * lyapPhi gamma e v := by
-  have ⟨_, hLo, _⟩ := lyap_sos hGam0 e v
-  have hGamSq : gamma ^ 2 ≤ 1 := by nlinarith
-  have hGamSqPos : 0 < gamma ^ 2 := by positivity
-  have hInvGe1 : (1 : ℝ) ≤ 1 / gamma ^ 2 := (one_le_div hGamSqPos).mpr hGamSq
+  have hLo := (lyap_equiv hGam0 hGam1 e v).1
   have hSumSq : ‖e + v‖ ^ 2 ≤ 2 * ‖e‖ ^ 2 + 2 * ‖v‖ ^ 2 := by
-    have h1 := norm_add_sq_real e v
-    have h2 := norm_sub_sq_real e v
-    nlinarith [sq_nonneg ‖e - v‖]
-  have hFourQ : 3 * ‖e‖ ^ 2 + (12 / gamma ^ 2) * ‖v‖ ^ 2 ≤ 4 * lyapQ gamma e v := by
-    rw [hLo]
-    have h43 : 4 * (3 / gamma ^ 2 * ‖v‖ ^ 2) = 12 / gamma ^ 2 * ‖v‖ ^ 2 := by ring
-    nlinarith [sq_nonneg ‖(1 / 2 : ℝ) • e - (1 / gamma) • v‖]
-  have hV : (2 : ℝ) * ‖v‖ ^ 2 ≤ (12 / gamma ^ 2) * ‖v‖ ^ 2 := by
-    have hC : (2 : ℝ) ≤ 12 / gamma ^ 2 := by
-      rw [le_div_iff₀ hGamSqPos]
-      nlinarith
-    exact mul_le_mul_of_nonneg_right hC (sq_nonneg _)
-  have hQnonneg : 0 ≤ lyapQ gamma e v := lyap_nonneg hGam0 e v
+    linarith only [norm_add_sq_real e v, norm_sub_sq_real e v, sq_nonneg ‖e - v‖]
+  have hPhi : (2 * lyapPhi gamma e v) ^ 2 = 4 * lyapQ gamma e v := by
+    unfold lyapPhi
+    rw [mul_pow, Real.sq_sqrt (lyap_nonneg hGam0 e v)]
+    norm_num
   have hSqSum : ‖e + v‖ ^ 2 ≤ (2 * lyapPhi gamma e v) ^ 2 := by
-    unfold lyapPhi
-    rw [mul_pow, Real.sq_sqrt hQnonneg]
-    nlinarith [sq_nonneg ‖e‖]
+    linarith only [hPhi, hSumSq, hLo, sq_nonneg ‖e‖, sq_nonneg ‖v‖]
   have hSqE : ‖e‖ ^ 2 ≤ (2 * lyapPhi gamma e v) ^ 2 := by
-    unfold lyapPhi
-    rw [mul_pow, Real.sq_sqrt hQnonneg]
-    nlinarith [sq_nonneg ‖e‖, sq_nonneg ‖v‖]
+    linarith only [hPhi, hLo, sq_nonneg ‖e‖, sq_nonneg ‖v‖]
   refine ⟨?_, ?_⟩
   · calc
       ‖e + v‖ = Real.sqrt (‖e + v‖ ^ 2) := (Real.sqrt_sq (norm_nonneg _)).symm
@@ -335,17 +320,17 @@ theorem lyap_contract {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ 
     rw [hQeq, hQ'eq, hNormE', hNormU', hInn']
     dsimp only [m11, m12, m22]
     ring
-  have hm11 : (1 / 2 : ℝ) ≤ m11 := by dsimp only [m11]; linarith
+  have hm11 : (1 / 2 : ℝ) ≤ m11 := by dsimp only [m11]; linarith only [hGam1]
+  have hGap : 0 ≤ 7 / 4 - gamma := by linarith only [hGam1]
   have hm22 : (1 / 2 : ℝ) ≤ m22 := by
     dsimp only [m22]
-    have h3 : 0 ≤ gamma ^ 2 * (7 / 4 - gamma) := mul_nonneg (sq_nonneg gamma) (by linarith)
-    nlinarith
+    linarith only [mul_nonneg (sq_nonneg gamma) hGap]
   have hm12Hi : m12 ≤ 1 / 2 := by
     dsimp only [m12]
-    nlinarith [sq_nonneg (gamma - 7 / 8)]
+    linarith only [sq_nonneg (gamma - 7 / 8)]
   have hm12Lo : -(1 / 2 : ℝ) ≤ m12 := by
     dsimp only [m12]
-    nlinarith [mul_nonneg hGam0.le (show 0 ≤ 7 / 4 - gamma by linarith)]
+    linarith only [mul_nonneg hGam0.le hGap]
   have hCS : |inner ℝ e u| ≤ ‖e‖ * ‖u‖ := abs_real_inner_le_norm e u
   have hCross : -(‖e‖ * ‖u‖) ≤ 2 * m12 * inner ℝ e u := by
     have hAbs : |m12| ≤ 1 / 2 := abs_le.mpr ⟨hm12Lo, hm12Hi⟩
@@ -362,11 +347,11 @@ theorem lyap_contract {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ 
       mul_le_mul_of_nonneg_right hm11 (sq_nonneg _)
     have h2 : (1 / 2 : ℝ) * ‖u‖ ^ 2 ≤ m22 * ‖u‖ ^ 2 :=
       mul_le_mul_of_nonneg_right hm22 (sq_nonneg _)
-    nlinarith [sq_nonneg (‖e‖ - ‖u‖)]
+    linarith only [h1, h2, hCross, sq_nonneg (‖e‖ - ‖u‖)]
   have hNonneg : 0 ≤ (1 - gamma / 8) * lyapQ gamma e v - lyapQ gamma e' v' := by
     rw [hDiff]
     exact mul_nonneg hGam0.le hQuad
-  linarith
+  exact sub_nonneg.mp hNonneg
 
 private lemma phi_step {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     {gamma : ℝ} (hGam0 : 0 < gamma) (hGam1 : gamma < 1) (e v a : E) :

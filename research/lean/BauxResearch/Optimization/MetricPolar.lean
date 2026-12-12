@@ -1123,22 +1123,16 @@ theorem clip_ratio {η σ : ℝ} (hη : 0 < η) (hσ : 0 ≤ σ) :
       ring
     rw [hClipEq]
     have hKey : (4 / 9 : ℝ) * u ^ 2 ≤ (u ^ 2 / s ^ 2) * (s - 1 / 2) := by
-      have hsLe : s ≤ Real.sqrt 2 := by
-        refine Real.sqrt_le_sqrt ?_
-        nlinarith
-      have hSq2 : Real.sqrt 2 ^ 2 = 2 := Real.sq_sqrt (by norm_num)
+      have hsLe : s ≤ 3 / 2 := by
+        nlinarith only [hsSq, hsPos, pow_le_pow_left₀ hu hu1 2]
       have hQuad : 8 * s ^ 2 - 18 * s + 9 ≤ 0 := by
-        have h18 : 25 ^ 2 ≤ (18 * Real.sqrt 2) ^ 2 := by nlinarith [hSq2]
-        have h25 : 25 ≤ 18 * Real.sqrt 2 := by nlinarith [Real.sqrt_nonneg 2]
-        have hFac : 8 * s ^ 2 - 18 * s + 9 = (s - 1) * (8 * s - 10) - 1 := by ring
-        have hEnd : (s - 1) * (8 * s - 10) ≤ (Real.sqrt 2 - 1) * (8 * Real.sqrt 2 - 10) := by
-          have hNonneg : 0 ≤ Real.sqrt 2 - s := by linarith
-          nlinarith [hsPos, hsLe, hSq2, h25]
-        nlinarith [hFac, hEnd, hSq2, h25]
-      have hs2Pos : 0 < s ^ 2 := by nlinarith
+        have hLo : 0 ≤ 4 * s - 3 := by linarith only [hsPos]
+        have hHi : 2 * s - 3 ≤ 0 := by linarith only [hsLe]
+        linarith only [mul_nonpos_of_nonneg_of_nonpos hLo hHi]
+      have hs2Pos : 0 < s ^ 2 := sq_pos_of_pos (zero_lt_one.trans_le hsPos)
       have hFracLe : (4 / 9 : ℝ) ≤ (s - 1 / 2) / s ^ 2 := by
         rw [le_div_iff₀ hs2Pos]
-        linarith
+        linarith only [hQuad]
       have hMul := mul_le_mul_of_nonneg_left hFracLe (sq_nonneg u)
       calc
         (4 / 9 : ℝ) * u ^ 2 = u ^ 2 * (4 / 9 : ℝ) := by ring

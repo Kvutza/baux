@@ -500,11 +500,12 @@ theorem driftUpper : UpperBound driftSpec driftBudget := by
           (1 + p.branch / (p.depth : ℝ)) * vecNorm w := by
         have hStep : p.branch / (3 * (p.depth : ℝ)) + p.branch / (3 * (p.depth : ℝ)) ≤
             p.branch / (p.depth : ℝ) := by
-          have : 0 ≤ p.branch / (3 * (p.depth : ℝ)) := by positivity
+          have hPos : 0 ≤ p.branch / (3 * (p.depth : ℝ)) := by positivity
           have h3 : p.branch / (p.depth : ℝ) = 3 * (p.branch / (3 * (p.depth : ℝ))) := by
             field_simp [hLpos.ne']
-          linarith
-        nlinarith [norm_nonneg w]
+          linarith only [hPos, h3]
+        rw [← add_mul, add_assoc]
+        exact mul_le_mul_of_nonneg_right (add_le_add_right hStep 1) (norm_nonneg w)
       linarith
     have hDiff : ∀ ℓ w, vecNorm ((A ℓ - B ℓ) *ᵥ w) ≤
         (p.branch * epsLay / (p.depth : ℝ)) * vecNorm w := by

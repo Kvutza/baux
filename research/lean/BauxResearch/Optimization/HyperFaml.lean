@@ -763,11 +763,7 @@ theorem cell_major [DecidableEq n] (S G : Matrix m n ℝ) {M M' : Matrix m m ℝ
     have hYA : (Y⁻¹ * A).trace - sA.trace = -Z.trace + (Y⁻¹ * (Z * Z)).trace := by
       have h1 : Y⁻¹ * A - sA = (Y⁻¹ - iA) * A := by rw [Matrix.sub_mul, hiAA]
       have h2 : (Y⁻¹ - iA) * A = -(Y⁻¹ * Z * sA) := by
-        rw [hYinvDiff, Matrix.neg_mul]
-        congr 1
-        calc
-          Y⁻¹ * Z * iA * A = Y⁻¹ * Z * (iA * A) := by rw [Matrix.mul_assoc]
-          _ = Y⁻¹ * Z * sA := by rw [hiAA]
+        rw [hYinvDiff, Matrix.neg_mul, Matrix.mul_assoc (Y⁻¹ * Z) iA A, hiAA]
       have h3 : -(Y⁻¹ * Z * sA) = -(Y⁻¹ * Z * Y) + Y⁻¹ * (Z * Z) := by
         have hsAeq : sA = Y - Z := by simp [Y]
         rw [hsAeq, Matrix.mul_sub, Matrix.mul_assoc (Y⁻¹) Z Z]
@@ -858,7 +854,7 @@ theorem cell_major [DecidableEq n] (S G : Matrix m n ℝ) {M M' : Matrix m m ℝ
   have hβ1 : (1 + β⁻¹) / 2 = (3 + Real.sqrt 5) / 4 := by
     have hprod : β * ((Real.sqrt 5 + 1) / 2) = 1 := by
       simp only [β]
-      nlinarith [Real.sq_sqrt (show (0 : ℝ) ≤ 5 by norm_num)]
+      linarith only [Real.sq_sqrt (show (0 : ℝ) ≤ 5 by norm_num)]
     have hinv : β⁻¹ = (Real.sqrt 5 + 1) / 2 := inv_eq_of_mul_eq_one_right hprod
     rw [hinv]; ring
   have hβ2 : 1 + β / 2 = (3 + Real.sqrt 5) / 4 := by simp only [β]; ring

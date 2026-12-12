@@ -4,6 +4,7 @@ public import Mathlib.LinearAlgebra.Matrix.Trace
 public import BauxResearch.Bench.Setups.NewtonMuon
 import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Tactic
+import BauxResearch.Complexity.Quadratic
 
 /-!
 # Benchmark Theorems: Inexact Online Woodbury Newton–Muon under `0-W^T` Bias
@@ -40,6 +41,7 @@ sealed benchmark setup `nmSpec` (`[DS26]`, `arXiv:2604.01472`; `[TPKO26]`):
 namespace BauxResearch.Bench.NewtonMuon
 
 open BauxResearch.Bench
+open BauxResearch.Complexity.Quadratic (rateBound)
 open Matrix
 open scoped BigOperators
 
@@ -520,10 +522,9 @@ theorem nm_drop (p : NmParams) (hValid : nmSpec.valid p)
     rw [hSubQuad]
     field_simp [hLne]
     ring
-  have hRho0 : 0 ≤ ρ := by
-    simp only [ρ, combErr]
-    nlinarith
-  have hOneSub : 0 ≤ 1 - ρ ^ 2 := by nlinarith
+  have hRho0 : 0 ≤ ρ := add_nonneg (add_nonneg hBias0 hWhit0) (mul_nonneg hBias0 hWhit0)
+  have hOneSub : 0 ≤ 1 - ρ ^ 2 :=
+    sub_nonneg.mpr (pow_lt_one₀ hRho0 hCombLt (by decide : 2 ≠ 0)).le
   have hPl := inst.hPl x
   have hDrop :
       (1 - ρ ^ 2) * (2 * p.plConst * (inst.obj x - inst.optVal)) ≤
@@ -583,13 +584,8 @@ private lemma nm_iter (p : NmParams) (hValid : nmSpec.valid p)
         (o.answer T () (run o () (nmAlg p.pub) T)) hAdmT.1 hAdmT.2
       rcases hValid with ⟨_, hL, _, _, hWhit0, hBias0, hCombLt, hMu, hMuL, _, _⟩
       set ρ := combErr p.whitErr p.bias
-      have hRho0 : 0 ≤ ρ := by
-        simp only [ρ, combErr]
-        nlinarith
-      have hRateNonneg : 0 ≤ 1 - (1 - ρ ^ 2) * p.plConst / p.pub.smooth := by
-        have h1 : (1 - ρ ^ 2) * p.plConst ≤ p.pub.smooth := by nlinarith
-        have h2 : (1 - ρ ^ 2) * p.plConst / p.pub.smooth ≤ 1 := (div_le_one hL).mpr h1
-        linarith
+      have hRateNonneg : 0 ≤ 1 - (1 - ρ ^ 2) * p.plConst / p.pub.smooth :=
+        sub_nonneg.mpr (rateBound hMu hMuL hL)
       calc
         inst.obj (nmStep p.pub.smooth (run o () (nmAlg p.pub) T)
             (o.answer T () (run o () (nmAlg p.pub) T)).precGrad) - inst.optVal
@@ -615,16 +611,11 @@ theorem nmUpper : UpperBound nmSpec nmBudget := by
   rcases hValid with ⟨_, hL, _, _, hWhit0, hBias0, hCombLt, hMu, hMuL, hGap, hTol⟩
   set ρ := combErr p.whitErr p.bias
   set c : ℝ := (1 - ρ ^ 2) * p.plConst / p.pub.smooth
-  have hRho0 : 0 ≤ ρ := by
-    simp only [ρ, combErr]
-    nlinarith
+  have hRho0 : 0 ≤ ρ := add_nonneg (add_nonneg hBias0 hWhit0) (mul_nonneg hBias0 hWhit0)
   have hcPos : 0 < c := by
-    have h1 : 0 < 1 - ρ ^ 2 := by nlinarith
+    have h1 : 0 < 1 - ρ ^ 2 := sub_pos.mpr (pow_lt_one₀ hRho0 hCombLt (by decide))
     exact div_pos (mul_pos h1 hMu) hL
-  have hcLe : c ≤ 1 := by
-    have h1 : (1 - ρ ^ 2) * p.plConst ≤ p.pub.smooth := by nlinarith
-    exact (div_le_one hL).mpr h1
-  have hQnonneg : 0 ≤ 1 - c := by linarith
+  have hQnonneg : 0 ≤ 1 - c := sub_nonneg.mpr (rateBound hMu hMuL hL)
   have hPowNonneg : 0 ≤ (1 - c) ^ (nmBudget p) := pow_nonneg hQnonneg _
   have hExp : (1 - c) ^ (nmBudget p) ≤ Real.exp (-(nmBudget p : ℝ) * c) := by
     calc
@@ -710,6 +701,30 @@ private lemma spike_coords (κ : ℝ) (x : EuclideanSpace ℝ (Fin 2)) :
     ring
   · simp only [spike_grad, spikeOp, hIn, one_smul, PiLp.add_apply, PiLp.smul_apply, smul_eq_mul]
     simp [spike_2]
+
+private lemma coordBound {x η k s R r : ℝ} (hη : 0 ≤ η) (hk : 1 ≤ k)
+    (hs : 0 < s) (hR : 0 < R) (hr : 0 < r) (hx : |x| ≤ r)
+    (hScaled : k * |x| ≤ s) (hCap : s ≤ R * r) :
+    |x - η * (k * x / s)| ≤ max η (r - η / R) := by
+  rw [show x - η * (k * x / s) = (1 - η * k / s) * x by ring, abs_mul]
+  by_cases h : η * k ≤ s
+  · have hPos := sub_nonneg.mpr ((div_le_one hs).mpr h)
+    have hLe : η / (R * r) ≤ η * k / s :=
+      (div_le_div_of_nonneg_left hη hs hCap).trans
+        (div_le_div_of_nonneg_right (le_mul_of_one_le_right hη hk) hs.le)
+    rw [abs_of_nonneg hPos]
+    refine le_trans ?_ (le_max_right _ _)
+    calc
+      _ ≤ (1 - η * k / s) * r := mul_le_mul_of_nonneg_left hx hPos
+      _ ≤ (1 - η / (R * r)) * r := mul_le_mul_of_nonneg_right (sub_le_sub_left hLe 1) hr.le
+      _ = _ := by field_simp
+  · have hNeg := sub_nonpos.mpr ((one_le_div hs).mpr (le_of_not_ge h))
+    rw [abs_of_nonpos hNeg, neg_sub, sub_mul, one_mul]
+    refine le_trans ?_ (le_max_left _ _)
+    calc
+      _ ≤ η * k / s * |x| := sub_le_self _ (abs_nonneg x)
+      _ = η * (k * |x| / s) := by ring
+      _ ≤ η := mul_le_of_le_one_right hη ((div_le_one hs).mpr hScaled)
 
 /-- Explicit `Θ(κ)` separation in the 2D single-spike mode reduction of `[DS26]` Lemma 1 and
 Corollary 1 on `f(x) = ½ ⟨x, S x⟩` (`S = diag(κ, 1)`, `κ ≥ 1`, exact gradient `α = 0`,
@@ -834,88 +849,12 @@ theorem euclid_slow (κ r : ℝ) (hKappa : 1 ≤ κ) (hr : 0 < r) :
           nlinarith [sq_nonneg (κ * a)]
         simpa [s, Real.sqrt_sq_eq_abs] using Real.sqrt_le_sqrt h1
       have hStepA : |muon_a κ η a b| ≤ max η (r - η / Real.sqrt (κ ^ 2 + 1)) := by
-        have hEq : muon_a κ η a b = (1 - η * κ / s) * a := by
-          simp only [muon_a, hZero, ↓reduceIte]
-          ring
-        rw [hEq, abs_mul]
-        by_cases hCase : η * κ ≤ s
-        · have hFacNonneg : 0 ≤ 1 - η * κ / s := by
-            have h1 : η * κ / s ≤ 1 := (div_le_one hsPos).mpr hCase
-            linarith
-          have hFacLe : 1 - η * κ / s ≤ 1 - η / (Real.sqrt (κ ^ 2 + 1) * r) := by
-            have h1 : η / (Real.sqrt (κ ^ 2 + 1) * r) ≤ η / s :=
-              div_le_div_of_nonneg_left hEta hsPos hsLe
-            have h2 : η / s ≤ η * κ / s := by
-              have h3 : η ≤ η * κ := by nlinarith
-              exact div_le_div_of_nonneg_right h3 hsPos.le
-            linarith
-          have hRhsNonneg : 0 ≤ 1 - η / (Real.sqrt (κ ^ 2 + 1) * r) := by
-            have h1 : η ≤ Real.sqrt (κ ^ 2 + 1) * r := by nlinarith
-            have h2 : η / (Real.sqrt (κ ^ 2 + 1) * r) ≤ 1 :=
-              (div_le_one (mul_pos hRpos hr)).mpr h1
-            linarith
-          have hBound : (1 - η * κ / s) * |a| ≤ r - η / Real.sqrt (κ ^ 2 + 1) := by
-            calc
-              (1 - η * κ / s) * |a|
-                ≤ (1 - η / (Real.sqrt (κ ^ 2 + 1) * r)) * |a| :=
-                  mul_le_mul_of_nonneg_right hFacLe (abs_nonneg a)
-              _ ≤ (1 - η / (Real.sqrt (κ ^ 2 + 1) * r)) * r :=
-                  mul_le_mul_of_nonneg_left ha hRhsNonneg
-              _ = r - η / Real.sqrt (κ ^ 2 + 1) := by
-                  field_simp [hRpos.ne', hr.ne']
-          rw [abs_of_nonneg hFacNonneg]
-          exact le_trans hBound (le_max_right _ _)
-        · have hGe : s ≤ η * κ := le_of_not_ge hCase
-          have hFacNonpos : 1 - η * κ / s ≤ 0 := by
-            have h1 : 1 ≤ η * κ / s := (one_le_div hsPos).mpr hGe
-            linarith
-          rw [abs_of_nonpos hFacNonpos]
-          have hBound : -(1 - η * κ / s) * |a| ≤ η := by
-            have h1 : (η * κ / s) * |a| = η * (κ * |a| / s) := by ring
-            have h2 : κ * |a| / s ≤ 1 := (div_le_one hsPos).mpr hKAle
-            have h3 : η * (κ * |a| / s) ≤ η := by nlinarith
-            nlinarith [abs_nonneg a]
-          exact le_trans hBound (le_max_left _ _)
+        simp only [muon_a, hZero, ↓reduceIte]
+        exact coordBound hEta hKappa hsPos hRpos hr ha hKAle hsLe
       have hStepB : |muon_b κ η a b| ≤ max η (r - η / Real.sqrt (κ ^ 2 + 1)) := by
-        have hEq : muon_b κ η a b = (1 - η / s) * b := by
-          simp only [muon_b, hZero, ↓reduceIte]
-          ring
-        rw [hEq, abs_mul]
-        by_cases hCase : η ≤ s
-        · have hFacNonneg : 0 ≤ 1 - η / s := by
-            have h1 : η / s ≤ 1 := (div_le_one hsPos).mpr hCase
-            linarith
-          have hFacLe : 1 - η / s ≤ 1 - η / (Real.sqrt (κ ^ 2 + 1) * r) := by
-            have h1 : η / (Real.sqrt (κ ^ 2 + 1) * r) ≤ η / s :=
-              div_le_div_of_nonneg_left hEta hsPos hsLe
-            linarith
-          have hRhsNonneg : 0 ≤ 1 - η / (Real.sqrt (κ ^ 2 + 1) * r) := by
-            have h1 : η ≤ Real.sqrt (κ ^ 2 + 1) * r := le_trans hCase hsLe
-            have h2 : η / (Real.sqrt (κ ^ 2 + 1) * r) ≤ 1 :=
-              (div_le_one (mul_pos hRpos hr)).mpr h1
-            linarith
-          have hBound : (1 - η / s) * |b| ≤ r - η / Real.sqrt (κ ^ 2 + 1) := by
-            calc
-              (1 - η / s) * |b|
-                ≤ (1 - η / (Real.sqrt (κ ^ 2 + 1) * r)) * |b| :=
-                  mul_le_mul_of_nonneg_right hFacLe (abs_nonneg b)
-              _ ≤ (1 - η / (Real.sqrt (κ ^ 2 + 1) * r)) * r :=
-                  mul_le_mul_of_nonneg_left hb hRhsNonneg
-              _ = r - η / Real.sqrt (κ ^ 2 + 1) := by
-                  field_simp [hRpos.ne', hr.ne']
-          rw [abs_of_nonneg hFacNonneg]
-          exact le_trans hBound (le_max_right _ _)
-        · have hGe : s ≤ η := le_of_not_ge hCase
-          have hFacNonpos : 1 - η / s ≤ 0 := by
-            have h1 : 1 ≤ η / s := (one_le_div hsPos).mpr hGe
-            linarith
-          rw [abs_of_nonpos hFacNonpos]
-          have hBound : -(1 - η / s) * |b| ≤ η := by
-            have h1 : (η / s) * |b| = η * (|b| / s) := by ring
-            have h2 : |b| / s ≤ 1 := (div_le_one hsPos).mpr hBle
-            have h3 : η * (|b| / s) ≤ η := by nlinarith
-            nlinarith [abs_nonneg b]
-          exact le_trans hBound (le_max_left _ _)
+        simp only [muon_b, hZero, ↓reduceIte]
+        simpa only [one_mul] using
+          coordBound hEta (le_refl 1) hsPos hRpos hr hb (by rwa [one_mul]) hsLe
       exact max_le hStepA hStepB
   · intro η
     set R := Real.sqrt (κ ^ 2 + 1)

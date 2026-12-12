@@ -16,6 +16,12 @@ noncomputable section
 
 variable {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
 
+/-- The relative-error descent rate is at most one whenever the PL constant is
+bounded by the smoothness constant. -/
+theorem rateBound {a μ L : ℝ} (hμ : 0 < μ) (hμL : μ ≤ L) (hL : 0 < L) :
+    (1 - a ^ 2) * μ / L ≤ 1 :=
+  (div_le_one hL).mpr ((mul_le_of_le_one_left hμ.le (sub_le_self 1 (sq_nonneg a))).trans hμL)
+
 abbrev Gram := ℝ × ℝ × ℝ
 abbrev Weights := ℝ × ℝ
 

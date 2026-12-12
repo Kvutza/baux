@@ -1,6 +1,7 @@
 import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Tactic
 import BauxResearch.Bench.Setups.BidiagGap
+import BauxResearch.Complexity.Quadratic
 
 /-!
 # Benchmark Theorems: Biased Relative-Error `0-W^T` Pullback & Bi-Diagonal Gap
@@ -24,6 +25,7 @@ Proves the baseline linear-convergence upper bound (`bidiagUpper`) and non-vacuo
 namespace BauxResearch.Bench.BidiagGap
 
 open BauxResearch.Bench
+open BauxResearch.Complexity.Quadratic (rateBound)
 
 noncomputable section
 
@@ -76,7 +78,7 @@ private lemma step_drop (p : BidiagParams) (hValid : bidiagSpec.valid p)
   have hBiasSq : ‖g - grad‖ ^ 2 ≤ p.bias ^ 2 * ‖grad‖ ^ 2 := by
     have h1 : ‖g - grad‖ ^ 2 ≤ (p.bias * ‖grad‖) ^ 2 :=
       pow_le_pow_left₀ (norm_nonneg _) hBias 2
-    linarith [mul_pow p.bias ‖grad‖ 2]
+    rwa [mul_pow] at h1
   have hQuad :
       -(1 / p.pub.smooth) * inner ℝ grad g +
           (p.pub.smooth / 2) * ((1 / p.pub.smooth) ^ 2 * ‖g‖ ^ 2) =
@@ -85,7 +87,8 @@ private lemma step_drop (p : BidiagParams) (hValid : bidiagSpec.valid p)
     rw [hSubSq]
     field_simp [hLne]
     ring
-  have hOneSub : 0 ≤ 1 - p.bias ^ 2 := by nlinarith
+  have hOneSub : 0 ≤ 1 - p.bias ^ 2 :=
+    sub_nonneg.mpr (pow_lt_one₀ hAlpha0 hAlpha1 (by decide : 2 ≠ 0)).le
   have hPl := inst.hPl x
   have hDrop :
       (1 - p.bias ^ 2) * (2 * p.plConst * (inst.obj x - inst.optVal)) ≤
@@ -141,9 +144,7 @@ private lemma iter_drop (p : BidiagParams) (hValid : bidiagSpec.valid p)
         (o.answer T () (run o () (bidiagAlg p.pub) T)) (hAdm T () _)
       rcases hValid with ⟨_, hL, hMu, hMuL, hAlpha0, hAlpha1, _, _⟩
       have hRateNonneg : 0 ≤ 1 - (1 - p.bias ^ 2) * p.plConst / p.pub.smooth := by
-        have h1 : (1 - p.bias ^ 2) * p.plConst ≤ p.pub.smooth := by nlinarith
-        have h2 : (1 - p.bias ^ 2) * p.plConst / p.pub.smooth ≤ 1 := (div_le_one hL).mpr h1
-        linarith
+        exact sub_nonneg.mpr (rateBound hMu hMuL hL)
       calc
         inst.obj (gdStep p.pub.smooth (run o () (bidiagAlg p.pub) T)
             (o.answer T () (run o () (bidiagAlg p.pub) T))) - inst.optVal
@@ -167,12 +168,9 @@ theorem bidiagUpper : UpperBound bidiagSpec bidiagBudget := by
   rcases hValid with ⟨_, hL, hMu, hMuL, hAlpha0, hAlpha1, hGap, hTol⟩
   set c : ℝ := (1 - p.bias ^ 2) * p.plConst / p.pub.smooth
   have hcPos : 0 < c := by
-    have h1 : 0 < 1 - p.bias ^ 2 := by nlinarith
+    have h1 : 0 < 1 - p.bias ^ 2 := sub_pos.mpr (pow_lt_one₀ hAlpha0 hAlpha1 (by decide))
     exact div_pos (mul_pos h1 hMu) hL
-  have hcLe : c ≤ 1 := by
-    have h1 : (1 - p.bias ^ 2) * p.plConst ≤ p.pub.smooth := by nlinarith
-    exact (div_le_one hL).mpr h1
-  have hQnonneg : 0 ≤ 1 - c := by linarith
+  have hQnonneg : 0 ≤ 1 - c := sub_nonneg.mpr (rateBound hMu hMuL hL)
   have hPowNonneg : 0 ≤ (1 - c) ^ (bidiagBudget p) := pow_nonneg hQnonneg _
   have hExp : (1 - c) ^ (bidiagBudget p) ≤ Real.exp (-(bidiagBudget p : ℝ) * c) := by
     calc

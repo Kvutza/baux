@@ -642,9 +642,7 @@ private lemma proj_moments {E : Type*} [NormedAddCommGroup E] [InnerProductSpace
   · have hPt : ∀ ω, ‖v - kappa • P ω s‖ ^ 2 =
         ‖v‖ ^ 2 - 2 * kappa * inner ℝ (P ω s) v + kappa ^ 2 * inner ℝ s (P ω s) := by
       intro ω
-      rw [norm_sub_sq_real, inner_smul_right, real_inner_comm v (P ω s), norm_smul,
-        Real.norm_eq_abs, mul_pow, sq_abs, hNormP ω]
-      ring
+      rw [BauxResearch.Complexity.Quadratic.stepSq, hNormP ω]
     simp_rw [hPt, mul_add, mul_sub, Finset.sum_add_distrib, Finset.sum_sub_distrib,
       ← Finset.sum_mul, hSum, one_mul]
     have hT1 : ∑ ω, p ω * (2 * kappa * inner ℝ (P ω s) v) =
@@ -772,10 +770,8 @@ theorem rand_sharp {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
   · set b : ℝ := kappa * (kappa - gamma) / gamma
     have hForm : sharpQ gamma kappa e v = (kappa ^ 2 - b ^ 2) * ‖e‖ ^ 2 + ‖b • e + v‖ ^ 2 := by
       unfold sharpQ
-      rw [norm_add_sq_real, norm_smul, inner_smul_left, Real.norm_eq_abs, mul_pow, sq_abs]
-      simp only [conj_trivial]
       dsimp only [b]
-      ring
+      quad_norm
     rw [hForm]
     refine ⟨by positivity, fun he ↦ ?_⟩
     have hEpos : 0 < ‖e‖ ^ 2 := sq_pos_of_pos (norm_pos_iff.mpr he)

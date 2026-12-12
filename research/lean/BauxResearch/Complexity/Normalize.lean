@@ -27,6 +27,12 @@ scoped macro "quad_norm" : tactic =>
       real_inner_self_eq_norm_sq, div_eq_mul_inv, mul_inv_rev, ← inv_pow]
     (repeat' apply And.intro) <;> ring1))
 
+/-- Squared error after a step, with the direction first in the inner product. -/
+theorem stepSq (x y : E) (a : ℝ) :
+    ‖x - a • y‖ ^ 2 = ‖x‖ ^ 2 - 2 * a * inner ℝ y x + a ^ 2 * ‖y‖ ^ 2 := by
+  rw [real_inner_comm x y]
+  quad_norm
+
 example (x y : E) (a b : ℝ) :
     ‖a • x + b • y‖ ^ 2 + ‖a • x - b • y‖ ^ 2 =
       2 * (a ^ 2 * ‖x‖ ^ 2 + b ^ 2 * ‖y‖ ^ 2) := by

@@ -2,6 +2,7 @@ module
 
 public import Mathlib.Analysis.InnerProductSpace.Basic
 import Mathlib.Tactic
+import BauxResearch.Complexity.Normalize
 
 /-!
 # Secant Tangent Lower Bounds, Dead-Zone RKHS Kaczmarz, and Needle Separation
@@ -187,23 +188,23 @@ section DeadZoneKaczmarz
 
 variable {H : Type*} [NormedAddCommGroup H] [InnerProductSpace ℝ H]
 
+private theorem residualSq (x φ : H) (s : ℝ) (hφ : φ ≠ 0) :
+    ‖x - (s / ‖φ‖ ^ 2) • φ‖ ^ 2 =
+      ‖x‖ ^ 2 - 2 * (s / ‖φ‖ ^ 2 * ⟪x, φ⟫) + s ^ 2 / ‖φ‖ ^ 2 := by
+  rw [BauxResearch.Complexity.Quadratic.stepSq, real_inner_comm x φ, mul_assoc]
+  have hNorm := pow_ne_zero 2 (norm_ne_zero_iff.mpr hφ)
+  congr 1
+  field_simp [hNorm]
+
 /-- Exact noiseless RKHS Kaczmarz Pythagorean identity: projecting `f_hat` onto the hyperplane
 `⟪g, φ⟫ = ⟪f, φ⟫` reduces `‖f - f_hat‖²` by exactly `e² / ‖φ‖²`. -/
 theorem kacz_exact (f f_hat φ : H) (hφ : φ ≠ 0) :
     let e := ⟪f - f_hat, φ⟫
     ‖f - (f_hat + (e / ‖φ‖ ^ 2) • φ)‖ ^ 2 = ‖f - f_hat‖ ^ 2 - e ^ 2 / ‖φ‖ ^ 2 := by
   intro e
-  have hNorm : ‖φ‖ ^ 2 ≠ 0 := pow_ne_zero 2 (norm_ne_zero_iff.mpr hφ)
-  have hEq : f - (f_hat + (e / ‖φ‖ ^ 2) • φ) = (f - f_hat) - (e / ‖φ‖ ^ 2) • φ := by abel
-  rw [hEq, norm_sub_sq_real, norm_smul, Real.norm_eq_abs, real_inner_smul_right]
-  have hAbs : |e / ‖φ‖ ^ 2| ^ 2 = (e / ‖φ‖ ^ 2) ^ 2 := sq_abs _
-  calc
-    ‖f - f_hat‖ ^ 2 - 2 * (e / ‖φ‖ ^ 2 * e) + (|e / ‖φ‖ ^ 2| * ‖φ‖) ^ 2
-        = ‖f - f_hat‖ ^ 2 - 2 * (e / ‖φ‖ ^ 2 * e) + (e / ‖φ‖ ^ 2) ^ 2 * ‖φ‖ ^ 2 := by
-          rw [mul_pow, hAbs]
-    _ = ‖f - f_hat‖ ^ 2 - e ^ 2 / ‖φ‖ ^ 2 := by
-          field_simp [hNorm]
-          ring
+  rw [sub_add_eq_sub_sub, residualSq _ _ _ hφ]
+  change ‖f - f_hat‖ ^ 2 - 2 * (e / ‖φ‖ ^ 2 * e) + e ^ 2 / ‖φ‖ ^ 2 = _
+  ring
 
 /-- Gate 2 explicit counterexample: under bounded observation noise `|ξ| ≤ η` (`η = 1`),
 the naive noiseless Kaczmarz update strictly INCREASES `‖f - f_hat‖²` (`0 < 1`). -/
@@ -231,12 +232,7 @@ theorem kacz_noisy (f f_hat φ : H) (y eta : ℝ) (hφ : φ ≠ 0)
     ‖f - (f_hat + (s / ‖φ‖ ^ 2) • φ)‖ ^ 2 ≤ ‖f - f_hat‖ ^ 2 - s ^ 2 / ‖φ‖ ^ 2 := by
   intro e s
   have hNormPos : 0 < ‖φ‖ ^ 2 := sq_pos_of_pos (norm_pos_iff.mpr hφ)
-  have hEq : f - (f_hat + (s / ‖φ‖ ^ 2) • φ) = (f - f_hat) - (s / ‖φ‖ ^ 2) • φ := by abel
-  rw [hEq, norm_sub_sq_real, norm_smul, Real.norm_eq_abs, real_inner_smul_right]
-  have hAbs : (|s / ‖φ‖ ^ 2| * ‖φ‖) ^ 2 = s ^ 2 / ‖φ‖ ^ 2 := by
-    rw [mul_pow, sq_abs]
-    field_simp [hNormPos.ne']
-  rw [hAbs]
+  rw [sub_add_eq_sub_sub, residualSq _ _ _ hφ]
   have hN1 := (abs_le.mp hNoise).1
   have hN2 := (abs_le.mp hNoise).2
   have hU : ⟪f - f_hat, φ⟫ = e - (y - ⟪f, φ⟫) := by

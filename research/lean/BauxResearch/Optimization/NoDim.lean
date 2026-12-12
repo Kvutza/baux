@@ -5,6 +5,7 @@ public import Mathlib.LinearAlgebra.Dimension.Finrank
 public import Mathlib.LinearAlgebra.FiniteDimensional.Defs
 public import Mathlib.LinearAlgebra.FiniteDimensional.Lemmas
 import Mathlib.Tactic
+import BauxResearch.Complexity.Normalize
 
 /-!
 # No-Dimensional Kernel Functionals, Affine Barrier, and Decision-Resolution Decoupling
@@ -660,10 +661,7 @@ theorem ogd_step (w w_star g g_tilde : H) (f_w f_star lam eta G eps : ℝ)
         (eta / 2) * G ^ 2 + eps ^ 2 / lam := by
   have hExp : ‖(w - eta • g_tilde) - w_star‖ ^ 2 =
       ‖w - w_star‖ ^ 2 - 2 * eta * ⟪g_tilde, w - w_star⟫ + eta ^ 2 * ‖g_tilde‖ ^ 2 := by
-    have hEq : (w - eta • g_tilde) - w_star = (w - w_star) - eta • g_tilde := by abel
-    rw [hEq, norm_sub_sq_real, norm_smul, Real.norm_eq_abs, abs_of_pos hEta,
-      real_inner_smul_right, real_inner_comm]
-    ring
+    rw [sub_right_comm w, BauxResearch.Complexity.Quadratic.stepSq]
   have hSplit : ⟪g_tilde, w - w_star⟫ = ⟪g, w - w_star⟫ + ⟪g_tilde - g, w - w_star⟫ := by
     rw [inner_sub_left]
     ring

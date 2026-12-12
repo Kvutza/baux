@@ -1,5 +1,5 @@
 import BauxResearch.Foundation
-import BauxResearch.Complexity.Quadratic
+import BauxResearch.Complexity.Normalize
 import BauxResearch.Extraction.Native
 import BauxResearch.Extraction.NativeTest
 import BauxResearch.Extraction.Conversion

@@ -1,5 +1,7 @@
 import BauxResearch.Bench.Setups.KaczVel
-import BauxResearch.Complexity.Quadratic
+import BauxResearch.Complexity.Normalize
+
+open scoped BauxResearch.Complexity.Quadratic
 
 /-!
 # Certified 2nd-Order Velocity-Extrapolated `0-W^T` Kaczmarz Theorems (`KaczVel`)
@@ -130,7 +132,6 @@ def lyapPhi {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     (gamma : ℝ) (e v : E) : ℝ :=
   Real.sqrt (lyapQ gamma e v)
 
-open BauxResearch.Complexity.Quadratic in
 private lemma lyap_sos {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     {gamma : ℝ} (_hGam : 0 < gamma) (e v : E) :
     lyapQ gamma e v =
@@ -141,15 +142,8 @@ private lemma lyap_sos {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ
       lyapQ gamma e v =
         (5 / 4 : ℝ) * ‖e‖ ^ 2 + (5 / gamma ^ 2) * ‖v‖ ^ 2 -
           ‖(1 / 2 : ℝ) • e + (1 / gamma) • v‖ ^ 2 := by
-  have first := scaled e v 1 (-(1 / (2 * gamma)))
-  have lower := scaled e v (1 / 2) (-(1 / gamma))
-  have upper := scaled e v (1 / 2) (1 / gamma)
-  rw [one_smul, neg_smul, ← sub_eq_add_neg] at first
-  rw [neg_smul, ← sub_eq_add_neg] at lower
   unfold lyapQ
-  rw [first, lower, upper]
-  simp only [expand, entries, real_inner_self_eq_norm_sq, div_eq_mul_inv, mul_inv_rev, ← inv_pow]
-  exact ⟨by ring, by ring, by ring⟩
+  quad_norm
 
 /-- Explicit quadratic equivalence `(3 / 4)(‖e‖² + ‖v‖²) ≤ Q_γ(e, v) ≤ (5 / γ²)(‖e‖² + ‖v‖²)`
 for all `γ ∈ (0, 1)`. -/
@@ -316,18 +310,13 @@ theorem lyap_contract {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ 
   have hNormE' : ‖e'‖ ^ 2 =
       (1 - gamma) ^ 2 * ‖e‖ ^ 2 + 2 * (gamma * (1 - gamma) ^ 2) * inner ℝ e u +
         (gamma * (1 - gamma)) ^ 2 * ‖u‖ ^ 2 := by
-    rw [hE', norm_add_sq_real, norm_smul, norm_smul, inner_smul_left, inner_smul_right,
-      Real.norm_of_nonneg (by linarith), Real.norm_of_nonneg (by nlinarith)]
-    simp only [conj_trivial]
-    ring
+    rw [hE']
+    quad_norm
   have hNormU' : ‖u'‖ ^ 2 =
       (gamma / 4) ^ 2 * ‖e‖ ^ 2 - 2 * ((gamma / 4) * (1 - gamma ^ 2 / 4)) * inner ℝ e u +
         (1 - gamma ^ 2 / 4) ^ 2 * ‖u‖ ^ 2 := by
-    rw [hU', norm_add_sq_real, norm_smul, norm_smul, inner_smul_left, inner_smul_right,
-      Real.norm_eq_abs, abs_neg, abs_of_nonneg (by positivity),
-      Real.norm_of_nonneg (by nlinarith)]
-    simp only [conj_trivial]
-    ring
+    rw [hU']
+    quad_norm
   have hInn' : inner ℝ e' u' =
       -((1 - gamma) * (gamma / 4)) * ‖e‖ ^ 2 +
         ((1 - gamma) * (1 - gamma ^ 2 / 4) - gamma * (1 - gamma) * (gamma / 4)) * inner ℝ e u +
@@ -564,17 +553,12 @@ theorem rand_equiv {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
   have hDetPos : 0 < a - b ^ 2 := rand_det hGam0 hGam1 hKap0 hKapMax
   have hQ1 : randQ gamma kappa e v = (a - b ^ 2) * ‖e‖ ^ 2 + ‖b • e + v‖ ^ 2 := by
     unfold randQ
-    rw [norm_add_sq_real, norm_smul, inner_smul_left, Real.norm_eq_abs, mul_pow, sq_abs]
-    simp only [conj_trivial]
     dsimp only [a, b]
-    ring
+    quad_norm
   have hQ2 : a * randQ gamma kappa e v = ‖a • e + b • v‖ ^ 2 + (a - b ^ 2) * ‖v‖ ^ 2 := by
     unfold randQ
-    rw [norm_add_sq_real, norm_smul, norm_smul, inner_smul_left, inner_smul_right,
-      Real.norm_eq_abs, Real.norm_eq_abs, mul_pow, mul_pow, sq_abs, sq_abs]
-    simp only [conj_trivial]
     dsimp only [a, b]
-    ring
+    quad_norm
   have hGeE : (a - b ^ 2) * ‖e‖ ^ 2 ≤ randQ gamma kappa e v := by
     rw [hQ1]
     nlinarith [sq_nonneg ‖b • e + v‖]

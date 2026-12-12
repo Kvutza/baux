@@ -663,17 +663,21 @@ mod tests {
     #[ignore = "requires the built Lean checker in BAUX_TEST_NUMERICAL"]
     fn native_evidence() {
         if std::env::var_os("BAUX_NATIVE_TEST").is_none() {
-            let status = std::process::Command::new(std::env::current_exe().unwrap())
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "numerical::tests::native_evidence",
+                    "artifact::numerical::tests::native_evidence",
                     "--ignored",
                     "--nocapture",
                 ])
                 .env("BAUX_NATIVE_TEST", "1")
-                .status()
+                .output()
                 .unwrap();
-            assert!(status.success());
+            let report = String::from_utf8_lossy(&output.stderr);
+            eprint!("{report}");
+            // The test harness also exits successfully when a stale filter selects zero
+            // tests.
+            assert!(output.status.success() && report.contains("Lean numerical checker:"));
             return;
         }
         assert!(numerical::require().is_err());
@@ -735,10 +739,24 @@ mod tests {
             thread.join().unwrap();
         }
         checks += 8 * 16;
-        let controller =
-            baux::semantics::optimizer::RadiusController::new(0.125, 0.01, 1.0).unwrap();
+        use baux::semantics::optimizer::{
+            AcquisitionRule, NeighborValueEstimator, RadiusController,
+        };
+
+        let controller = RadiusController::new(0.125, 0.01, 1.0).unwrap();
+        // A caller-supplied margin lacks the arithmetic trace required by the checker.
+        assert!(controller.initial_evidence(3.0, 3.0, 0.0).is_err());
+        let rule = AcquisitionRule::Ucb { beta: 0.0 };
+        let selection = NeighborValueEstimator::new(0.0, 0.25, 7)
+            .unwrap()
+            .select_pool(&[vec![1.0]], 0, rule, None)
+            .unwrap();
+        assert!(selection.initializing);
         for improvement in [3.0, -3.0] {
-            let decision = controller.initial_evidence(improvement, 3.0, 0.0).unwrap();
+            let (_, decision) = controller
+                .evaluate_selection(improvement, 0.25, controller.radius(), &selection)
+                .unwrap();
+            assert_eq!(decision.numerical, Outcome::Checked);
             assert_eq!(decision.accepted, improvement > 0.0);
             checks += 1;
         }

@@ -152,24 +152,24 @@ theorem lyap_equiv {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     (3 / 4 : ℝ) * (‖e‖ ^ 2 + ‖v‖ ^ 2) ≤ lyapQ gamma e v ∧
       lyapQ gamma e v ≤ (5 / gamma ^ 2) * (‖e‖ ^ 2 + ‖v‖ ^ 2) := by
   have ⟨_, hLo, hHi⟩ := lyap_sos hGam0 e v
-  have hGamSq : gamma ^ 2 ≤ 1 := by nlinarith
+  have hGamSq : gamma ^ 2 ≤ 1 := by nlinarith only [hGam1, hGam0]
   have hGamSqPos : 0 < gamma ^ 2 := by positivity
   have hInvGe1 : (1 : ℝ) ≤ 1 / gamma ^ 2 := (one_le_div hGamSqPos).mpr hGamSq
   have hLoV : (3 / 4 : ℝ) * ‖v‖ ^ 2 ≤ (3 / gamma ^ 2) * ‖v‖ ^ 2 := by
     have hCoeff : (3 / 4 : ℝ) ≤ 3 / gamma ^ 2 := by
       rw [le_div_iff₀ hGamSqPos]
-      nlinarith
+      linarith only [hGamSq]
     exact mul_le_mul_of_nonneg_right hCoeff (sq_nonneg _)
   have hHiE : (5 / 4 : ℝ) * ‖e‖ ^ 2 ≤ (5 / gamma ^ 2) * ‖e‖ ^ 2 := by
     have hCoeff : (5 / 4 : ℝ) ≤ 5 / gamma ^ 2 := by
       rw [le_div_iff₀ hGamSqPos]
-      nlinarith
+      linarith only [hGamSq]
     exact mul_le_mul_of_nonneg_right hCoeff (sq_nonneg _)
   refine ⟨?_, ?_⟩
   · rw [hLo]
-    nlinarith [sq_nonneg ‖(1 / 2 : ℝ) • e - (1 / gamma) • v‖]
+    linarith only [sq_nonneg ‖(1 / 2 : ℝ) • e - (1 / gamma) • v‖, hLoV]
   · rw [hHi]
-    nlinarith [sq_nonneg ‖(1 / 2 : ℝ) • e + (1 / gamma) • v‖]
+    linarith only [sq_nonneg ‖(1 / 2 : ℝ) • e + (1 / gamma) • v‖, hHiE]
 
 private lemma lyap_nonneg {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     {gamma : ℝ} (hGam0 : 0 < gamma) (e v : E) : 0 ≤ lyapQ gamma e v := by
@@ -232,7 +232,7 @@ private lemma lyap_tri {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ
     rw [hQ1, hQ2, ← Real.sqrt_mul (by positivity)]
     have hLag : (‖x1‖ * ‖x2‖ + (c * ‖v1‖) * (c * ‖v2‖)) ^ 2 ≤
         (‖x1‖ ^ 2 + (c * ‖v1‖) ^ 2) * (‖x2‖ ^ 2 + (c * ‖v2‖) ^ 2) := by
-      nlinarith [sq_nonneg (‖x1‖ * (c * ‖v2‖) - (c * ‖v1‖) * ‖x2‖)]
+      linarith only [sq_nonneg (‖x1‖ * (c * ‖v2‖) - (c * ‖v1‖) * ‖x2‖)]
     calc
       ‖x1‖ * ‖x2‖ + (c * ‖v1‖) * (c * ‖v2‖)
           = Real.sqrt ((‖x1‖ * ‖x2‖ + (c * ‖v1‖) * (c * ‖v2‖)) ^ 2) :=
@@ -251,7 +251,7 @@ private lemma lyap_tri {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ
     have hVsq : (c * ‖v1 + v2‖) ^ 2 ≤ (c * ‖v1‖ + c * ‖v2‖) ^ 2 :=
       pow_le_pow_left₀ (by positivity) hVle 2
     rw [hQ12]
-    nlinarith
+    linarith only [hCS, hPhi1, hPhi2, hXsq, hVsq]
   unfold lyapPhi
   calc
     Real.sqrt (lyapQ gamma (e1 + e2) (v1 + v2))
@@ -367,7 +367,7 @@ private lemma phi_step {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ
       mul_zero, sub_self, zero_add, norm_neg]
     have hEq : (4 / gamma ^ 2) * ‖a‖ ^ 2 = ((2 / gamma) * ‖a‖) ^ 2 := by ring
     rw [hEq, Real.sqrt_sq (by positivity)]
-  have hRateSq : 1 - gamma / 8 ≤ (1 - gamma / 16) ^ 2 := by nlinarith [sq_nonneg gamma]
+  have hRateSq : 1 - gamma / 8 ≤ (1 - gamma / 16) ^ 2 := by linarith only [sq_nonneg gamma]
   have hQnonneg : 0 ≤ lyapQ gamma e v := lyap_nonneg hGam0 e v
   have hContract : lyapPhi gamma e' v' ≤ (1 - gamma / 16) * lyapPhi gamma e v := by
     unfold lyapPhi
@@ -546,17 +546,17 @@ theorem rand_equiv {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     quad_norm
   have hGeE : (a - b ^ 2) * ‖e‖ ^ 2 ≤ randQ gamma kappa e v := by
     rw [hQ1]
-    nlinarith [sq_nonneg ‖b • e + v‖]
+    linarith only [sq_nonneg ‖b • e + v‖]
   have hGeV : ((a - b ^ 2) / a) * ‖v‖ ^ 2 ≤ randQ gamma kappa e v := by
     have hMul : (a - b ^ 2) * ‖v‖ ^ 2 ≤ a * randQ gamma kappa e v := by
       rw [hQ2]
-      nlinarith [sq_nonneg ‖a • e + b • v‖]
+      linarith only [sq_nonneg ‖a • e + b • v‖]
     have hDiv := (div_le_iff₀ haPos).mpr
       (by linarith : (a - b ^ 2) * ‖v‖ ^ 2 ≤ randQ gamma kappa e v * a)
     simpa [div_mul_eq_mul_div] using hDiv
   have hC1 : (a - b ^ 2) / (a + 1) ≤ a - b ^ 2 := by
     rw [div_le_iff₀ (by linarith)]
-    nlinarith
+    nlinarith only [hDetPos]
   have hC2 : (a - b ^ 2) / (a + 1) ≤ (a - b ^ 2) / a :=
     div_le_div_of_nonneg_left hDetPos.le haPos (by linarith)
   have hLo : ((a - b ^ 2) / (2 * (a + 1))) * (‖e‖ ^ 2 + ‖v‖ ^ 2) ≤ randQ gamma kappa e v := by
@@ -576,7 +576,7 @@ theorem rand_equiv {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     simp only [conj_trivial] at hSub
     unfold randQ
     dsimp only [a, b]
-    nlinarith [sq_nonneg ‖e‖, sq_nonneg ‖v‖]
+    nlinarith only [hSub, haPos]
   exact ⟨hLo, hHi⟩
 
 private lemma proj_moments {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
@@ -760,7 +760,7 @@ theorem rand_sharp {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     rw [hForm]
     refine ⟨by positivity, fun he ↦ ?_⟩
     have hEpos : 0 < ‖e‖ ^ 2 := sq_pos_of_pos (norm_pos_iff.mpr he)
-    nlinarith [sq_nonneg ‖b • e + v‖]
+    positivity
   · have ⟨hM1, hM2, hM3⟩ := proj_moments (kappa := kappa) p hSum P hIdem hSym hMean e v
     have hSplit :
         ∑ ω, p ω * sharpQ gamma kappa ((e + v) - P ω (e + v)) (v - kappa • P ω (e + v)) =
@@ -916,7 +916,7 @@ theorem velUpper : UpperBound velSpec velBudget := by
         (p.gamma / 2) * p.initErr + 2 * (p.driftCap / p.gamma) := by
       field_simp [hGam0.ne']
       ring
-    nlinarith
+    nlinarith only [hInit0, hE0, h1, h2, hGam0]
   have hOutEq : run o () (velAlg p) (1 + K) - inst.traj (1 + K) = e K + v K := by
     have hAdd : 1 + K = K + 1 := Nat.add_comm 1 K
     rw [hAdd]
@@ -1053,7 +1053,7 @@ theorem velLower : LowerBound velSpec velFloor := by
         congr 1
         ring
       rw [hDiff, norm_smul, Real.norm_of_nonneg (by positivity), hu, mul_one]
-      nlinarith
+      nlinarith only [hDrift0, hHge1]
     have hTri : ‖instP.traj (velBudget p) - instN.traj (velBudget p)‖ ≤
         ‖xOut - instP.traj (velBudget p)‖ + ‖xOut - instN.traj (velBudget p)‖ := by
       have hEq : instP.traj (velBudget p) - instN.traj (velBudget p) =

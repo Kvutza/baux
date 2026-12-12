@@ -1,5 +1,6 @@
 import BauxResearch.Foundation
 import BauxResearch.Complexity.Normalize
+import BauxResearch.Complexity.Search
 import BauxResearch.Extraction.Native
 import BauxResearch.Extraction.NativeTest
 import BauxResearch.Extraction.Conversion

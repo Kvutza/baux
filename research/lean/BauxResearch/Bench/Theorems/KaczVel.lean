@@ -1,4 +1,5 @@
 import BauxResearch.Bench.Setups.KaczVel
+import BauxResearch.Complexity.Quadratic
 
 /-!
 # Certified 2nd-Order Velocity-Extrapolated `0-W^T` Kaczmarz Theorems (`KaczVel`)
@@ -129,8 +130,9 @@ def lyapPhi {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
     (gamma : ℝ) (e v : E) : ℝ :=
   Real.sqrt (lyapQ gamma e v)
 
+open BauxResearch.Complexity.Quadratic in
 private lemma lyap_sos {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E]
-    {gamma : ℝ} (hGam : 0 < gamma) (e v : E) :
+    {gamma : ℝ} (_hGam : 0 < gamma) (e v : E) :
     lyapQ gamma e v =
         ‖e - (1 / (2 * gamma)) • v‖ ^ 2 + (15 / (4 * gamma ^ 2)) * ‖v‖ ^ 2 ∧
       lyapQ gamma e v =
@@ -139,38 +141,15 @@ private lemma lyap_sos {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ
       lyapQ gamma e v =
         (5 / 4 : ℝ) * ‖e‖ ^ 2 + (5 / gamma ^ 2) * ‖v‖ ^ 2 -
           ‖(1 / 2 : ℝ) • e + (1 / gamma) • v‖ ^ 2 := by
-  have h1 : ‖e - (1 / (2 * gamma)) • v‖ ^ 2 =
-      ‖e‖ ^ 2 - (1 / gamma) * inner ℝ e v + (1 / (4 * gamma ^ 2)) * ‖v‖ ^ 2 := by
-    rw [norm_sub_sq_real, inner_smul_right, norm_smul, Real.norm_of_nonneg (by positivity)]
-    field_simp [hGam.ne']
-    ring
-  have h2 : ‖(1 / 2 : ℝ) • e - (1 / gamma) • v‖ ^ 2 =
-      (1 / 4 : ℝ) * ‖e‖ ^ 2 - (1 / gamma) * inner ℝ e v + (1 / gamma ^ 2) * ‖v‖ ^ 2 := by
-    rw [norm_sub_sq_real, inner_smul_left, inner_smul_right, norm_smul, norm_smul,
-      Real.norm_of_nonneg (by norm_num), Real.norm_of_nonneg (by positivity)]
-    simp only [conj_trivial]
-    field_simp [hGam.ne']
-    ring
-  have h3 : ‖(1 / 2 : ℝ) • e + (1 / gamma) • v‖ ^ 2 =
-      (1 / 4 : ℝ) * ‖e‖ ^ 2 + (1 / gamma) * inner ℝ e v + (1 / gamma ^ 2) * ‖v‖ ^ 2 := by
-    rw [norm_add_sq_real, inner_smul_left, inner_smul_right, norm_smul, norm_smul,
-      Real.norm_of_nonneg (by norm_num), Real.norm_of_nonneg (by positivity)]
-    simp only [conj_trivial]
-    field_simp [hGam.ne']
-    ring
-  refine ⟨?_, ?_, ?_⟩
-  · unfold lyapQ
-    rw [h1]
-    field_simp [hGam.ne']
-    ring
-  · unfold lyapQ
-    rw [h2]
-    field_simp [hGam.ne']
-    ring
-  · unfold lyapQ
-    rw [h3]
-    field_simp [hGam.ne']
-    ring
+  have first := scaled e v 1 (-(1 / (2 * gamma)))
+  have lower := scaled e v (1 / 2) (-(1 / gamma))
+  have upper := scaled e v (1 / 2) (1 / gamma)
+  rw [one_smul, neg_smul, ← sub_eq_add_neg] at first
+  rw [neg_smul, ← sub_eq_add_neg] at lower
+  unfold lyapQ
+  rw [first, lower, upper]
+  simp only [expand, entries, real_inner_self_eq_norm_sq, div_eq_mul_inv, mul_inv_rev, ← inv_pow]
+  exact ⟨by ring, by ring, by ring⟩
 
 /-- Explicit quadratic equivalence `(3 / 4)(‖e‖² + ‖v‖²) ≤ Q_γ(e, v) ≤ (5 / γ²)(‖e‖² + ‖v‖²)`
 for all `γ ∈ (0, 1)`. -/

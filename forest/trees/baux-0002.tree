@@ -92,6 +92,7 @@
   \li{\strong{[MKM+26]} Miasnikov, A., Ruslan, K., Molodtsov, G., Vlashchuk, D., Aletov, V., Bashirov, N., Shestakov, A., Tikhonov, D., Krutikov, M., & Beznosikov, A. (2026). [Monarch–Muon: Structure-Aware Muon for Fast and Memory-Efficient Pretraining](https://arxiv.org/abs/2610.17429). arXiv:2610.17429.}
   \li{\strong{[MM15]} Musco, C., & Musco, C. (2015). [Randomized Block Krylov Methods for Stronger and Faster Approximate Singular Value Decomposition](https://arxiv.org/abs/1504.05477). NeurIPS 28 (arXiv:1504.05477).}
   \li{\strong{[Nec19]} Necoară, I. (2019). [Faster Randomized Block Kaczmarz Algorithms](https://arxiv.org/abs/1902.09946). SIAM J. Matrix Anal. Appl. 40(4):1425–1452 (arXiv:1902.09946).}
+  \li{\strong{[Nip15]} Nipkow, T. (2015). [Amortized Complexity Verified](https://doi.org/10.1007/978-3-319-22102-1_21). ITP 2015, LNCS 9236, 310–324.}
   \li{\strong{[NK17]} Nickel, M., & Kiela, D. (2017). [Poincaré Embeddings for Learning Hierarchical Representations](https://arxiv.org/abs/1705.08039). NeurIPS 30:6338–6347 (arXiv:1705.08039).}
   \li{\strong{[Nok16]} Nøkland, A. (2016). [Direct Feedback Alignment Provides Learning in Deep Neural Networks](https://arxiv.org/abs/1609.01596). NeurIPS 29:1037–1045 (arXiv:1609.01596).}
   \li{\strong{[OAP25]} Ochoa, D. E., Abdelgalil, M., & Poveda, J. I. (2025). [On the Instability of Nesterov's ODE under Non-Conservative Vector Fields](https://arxiv.org/abs/2501.13244). arXiv:2501.13244.}

@@ -1,0 +1,41 @@
+[package]
+name = "baux-resident"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Apple Silicon resident Metal 4 optimizer and GPU search engine for baux"
+readme = false
+
+[lib]
+name = "baux_resident"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+baux.workspace = true
+baux-artifact.workspace = true
+baux-ir.workspace = true
+baux-semantics.workspace = true
+ndarray.workspace = true
+rayon = "1.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+baux-portable.workspace = true
+metal = { version = "0.33.0", optional = true }
+
+[features]
+default = ["disk-bpann"]
+disk-bpann = ["baux/disk-bpann"]
+metal = ["baux/metal", "dep:metal"]
+
+[dev-dependencies]
+rand = "0.8"
+rand_chacha = "0.3"
+tempfile = "3"

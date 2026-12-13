@@ -2,18 +2,18 @@
 
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod auto;
-pub(crate) mod driver;
-pub(crate) mod exact_backend;
+pub mod driver;
+pub mod exact;
 
 #[cfg(any(feature = "usearch", feature = "usearch-native"))]
-mod usearch_backend;
+mod usearch;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 pub(crate) mod cuda_index;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 mod cuda_ops;
 #[cfg(all(target_os = "macos", feature = "metal"))]
-pub(crate) mod metal_index;
+pub mod metal_index;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod metal_plan;
 
@@ -28,14 +28,14 @@ pub(crate) use auto::AutoIndex;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 pub(crate) use driver::{CudaParam, KnnBatch, KnnPosterior};
 pub use driver::{IndexDriver, IndexKind, KnnPlan, KnnProfile, disk_driver};
-pub(crate) use exact_backend::ExactBackend;
+pub(crate) use exact::ExactBackend;
 #[cfg(any(
     all(target_os = "macos", feature = "metal"),
     all(target_os = "linux", target_arch = "x86_64", feature = "cuda"),
     target_arch = "wasm32",
     test
 ))]
-pub(crate) use exact_backend::flatten_f32;
+pub(crate) use exact::flatten_f32;
 
 pub type IndexPlan = KnnPlan;
 pub type IndexProfile = KnnProfile;
@@ -138,7 +138,7 @@ impl KnnIndex {
 }
 
 #[cfg(any(feature = "usearch", feature = "usearch-native"))]
-use usearch_backend::USearchBackend;
+use usearch::USearchBackend;
 
 #[cfg(target_arch = "wasm32")]
 use crate::webgpu::WebGpuIndex;

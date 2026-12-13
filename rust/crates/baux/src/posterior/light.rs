@@ -288,10 +288,10 @@ pub(crate) fn compute_light(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::test_model as create_test_model;
     use crate::index::IndexDriver;
     use crate::model::ENN;
     use crate::posterior::compute_internals;
-    use crate::test_helpers::test_model as create_test_model;
     use ndarray::array;
 
     #[test]
@@ -575,7 +575,7 @@ mod tests {
         assert!((stream.se[[0, 0]] - full.se[[0, 0]]).abs() < 1e-12);
 
         let topk = [(0.09_f64, 0u32), (1.49_f64, 1u32)];
-        let sem = posterior_topk::<{ UncertaintyLaw::BiasVariance }, f64>(
+        let sem = posterior_topk::<{ UncertaintyLaw::BiasVariance.tag() }, f64>(
             &topk,
             &[1.0, 3.0],
             None,

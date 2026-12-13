@@ -175,12 +175,35 @@ def _checkstale(
     return warnings
 
 
+def _benchfiles(bench_dir: Path, setups_dir: Path) -> list[Path]:
+    cores = [bench_dir / core for core in ("Template.lean", "Audit.lean")]
+    return [p for p in cores if p.is_file()] + sorted(setups_dir.glob("*.lean"))
+
+
+def _checkseal(path: Path, rel: str, sealed: dict[str, Any]) -> str | None:
+    exp = sealed.get(rel)
+    if not isinstance(exp, str):
+        return (
+            f"bench_seals.toml missing seal for `{rel}` "
+            "(run `python3 admin/ops/bench_discover.py reseal`)"
+        )
+    act = file_sha256(path)
+    if act != exp:
+        return (
+            f"sealed benchmark setup mutated: `{rel}` "
+            f"(sealed {exp[:12]} vs actual {act[:12]})"
+        )
+    return None
+
+
 def _checkbench(root: Path) -> tuple[list[str], int]:
     """Verify SHA-256 seals on Bench/Template, Audit, and Setups/*.lean."""
     bench_dir = root / "research/lean/BauxResearch/Bench"
     setups_dir = bench_dir / "Setups"
+    if not bench_dir.is_dir():
+        return ["missing research/lean/BauxResearch/Bench"], 0
     if not setups_dir.is_dir():
-        return [], 0
+        return ["missing research/lean/BauxResearch/Bench/Setups"], 0
     seal_path = root / "research/extraction/bench_seals.toml"
     if not seal_path.is_file():
         return ["missing research/extraction/bench_seals.toml for Bench/Setups"], 0
@@ -188,30 +211,13 @@ def _checkbench(root: Path) -> tuple[list[str], int]:
     sealed = doc.get("seals", {})
     if not isinstance(sealed, dict):
         return ["bench_seals.toml: invalid [seals] table"], 0
-    expected_files: list[Path] = []
-    for core in ("Template.lean", "Audit.lean"):
-        p = bench_dir / core
-        if p.is_file():
-            expected_files.append(p)
-    expected_files.extend(sorted(setups_dir.glob("*.lean")))
     errors: list[str] = []
     rel_seen: set[str] = set()
-    for path in expected_files:
+    for path in _benchfiles(bench_dir, setups_dir):
         rel = path.relative_to(root).as_posix()
         rel_seen.add(rel)
-        exp = sealed.get(rel)
-        if not isinstance(exp, str):
-            errors.append(
-                f"bench_seals.toml missing seal for `{rel}` "
-                "(run `python3 admin/ops/bench_discover.py reseal`)"
-            )
-            continue
-        act = file_sha256(path)
-        if act != exp:
-            errors.append(
-                f"sealed benchmark setup mutated: `{rel}` "
-                f"(sealed {exp[:12]} vs actual {act[:12]})"
-            )
+        if err := _checkseal(path, rel, sealed):
+            errors.append(err)
     errors.extend(
         f"bench_seals.toml has stale entry `{rel}`"
         for rel in sorted(set(sealed.keys()) - rel_seen)
@@ -242,7 +248,7 @@ def check_lean(root: Path, *, strict_extraction: bool) -> tuple[int, int]:
         for warn in stale_warnings:
             print(
                 "[warn] extraction binding stale "
-                f"(run `./baux research check` to re-seal): {warn}"
+                f"(run `./baux research site` to re-seal): {warn}"
             )
     if hard_errors:
         joined = "\n  ".join(hard_errors)

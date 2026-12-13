@@ -392,17 +392,27 @@ def format_report(results: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-@click.command(help=__doc__)
-@click.option("--quick", is_flag=True, help="Run fast CI/smoke sizes")
-@click.option("--seed", type=int, default=0, help="Base RNG seed")
-@click.option("--json", "as_json", is_flag=True, help="Emit JSON report")
-def main(quick: bool, seed: int, as_json: bool) -> None:
+def _runcli(**opts: object) -> None:
     """CLI entrypoint for functional CPU evaluations."""
-    res = run_cpu(quick=quick, seed=seed)
-    if as_json:
+    seed_raw = opts["seed"]
+    seed = int(seed_raw) if isinstance(seed_raw, int) else 0
+    res = run_cpu(quick=bool(opts["quick"]), seed=seed)
+    if opts["as_json"]:
         click.echo(json.dumps(res, indent=2))
     else:
         click.echo(format_report(res))
+
+
+main = click.Command(
+    name="main",
+    help=__doc__,
+    params=[
+        click.Option(["--quick"], is_flag=True, help="Run fast CI/smoke sizes"),
+        click.Option(["--seed"], type=int, default=0, help="Base RNG seed"),
+        click.Option(["--json", "as_json"], is_flag=True, help="Emit JSON report"),
+    ],
+    callback=_runcli,
+)
 
 
 __all__ = [

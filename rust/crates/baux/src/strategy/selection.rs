@@ -4,10 +4,10 @@ use ndarray::{Array2, ArrayView2, s};
 
 use crate::acquisition::{ParetoAcquisition, RandomAcquisition, UCBAcquisition};
 use crate::config::AcquisitionConfig;
+use crate::enn_math::argmax_tie;
 use crate::error::ENNError;
 use crate::hash::Prng;
 use crate::optimizer::{BayesOptimizer, TrustRegionState};
-use crate::util::argmax_tie;
 
 fn random_scores(n: usize, mut rng: Prng) -> (Vec<f64>, Prng) {
     let mut scores = Vec::with_capacity(n);

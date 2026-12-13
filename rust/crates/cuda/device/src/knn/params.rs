@@ -65,6 +65,7 @@ pub struct WeightedParams {
     pub aleatoric_scale: f32,
     pub epsilon: f32,
     pub padf: f32,
+    pub scales: u64,
 }
 
 // SAFETY: WeightedParams is repr(C) and contains only DeviceCopy scalars.

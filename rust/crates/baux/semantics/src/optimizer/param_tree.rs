@@ -86,10 +86,7 @@ impl<T> ParamTree<T> {
     }
 }
 
-#[cfg(not(cabi_parity))]
 use crate::semantics::shape as mhc4_shape;
-#[cfg(cabi_parity)]
-use crate::shape as mhc4_shape;
 
 const MHC4_COUNTS: [usize; 17] = [
     (mhc4_shape::MHC4_VOCABULARY * mhc4_shape::MHC4_WIDTH) as usize,

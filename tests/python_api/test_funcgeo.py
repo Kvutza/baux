@@ -59,8 +59,7 @@ def _geospace():
     )
 
 
-def test_bogeometry():
-    sp = _geospace()
+def _geocfgs():
     aff = baux.Affine([0.1], [1.2], [0.5])
     cfg_euc = baux.chain(
         baux.lhd(4),
@@ -77,6 +76,12 @@ def test_bogeometry():
         baux.calibrate(aff),
         baux.ucb(),
     )
+    return cfg_euc, cfg_hyp
+
+
+def test_bogeometry():
+    sp = _geospace()
+    cfg_euc, cfg_hyp = _geocfgs()
     s_euc, s_hyp = baux.init(sp, cfg_euc), baux.init(sp, cfg_hyp)
     s_zero = baux.init(sp, baux.chain(baux.raasp(4), baux.zero()))
     assert isinstance(s_euc.config.surrogate, baux.ENNSurrogate)
@@ -86,20 +91,20 @@ def test_bogeometry():
     assert isinstance(s_conf.config.surrogate, baux.ENNSurrogate)
     assert s_conf.config.surrogate.geometry == "conformal"
 
-    s1_e, b_e = baux.ask(s_euc, 4)
+    s_euc, b_e = baux.ask(s_euc, 4)
     y_warm = -np.sum(b_e.points**2, axis=1)
-    s2_e, mu_e = baux.tell(s1_e, b_e, y_warm)
-    s1_h, _ = baux.ask(s_hyp, 4)
-    _, mu_h = baux.tell(s1_h, b_e.points, y_warm)
+    s_euc, mu_e = baux.tell(s_euc, b_e, y_warm)
+    s_hyp, _ = baux.ask(s_hyp, 4)
+    _, mu_h = baux.tell(s_hyp, b_e.points, y_warm)
     assert not np.allclose(mu_e, mu_h)
-    assert s2_e.lengthscales is not None and s2_e.metric_weights is not None
+    assert s_euc.lengthscales is not None and s_euc.metric_weights is not None
 
-    _, b3_e = baux.ask(s2_e, 2)
+    _, b3_e = baux.ask(s_euc, 2)
     assert b3_e.weights is not None
     assert isinstance(b3_e.params[0], dict)
     assert b3_e.params[0]["opt"] in ("adam", "muon", "sgd")
-    assert isinstance(s2_e.best_params, dict)
-    assert s2_e.best_params["opt"] in ("adam", "muon", "sgd")
+    assert isinstance(s_euc.best_params, dict)
+    assert s_euc.best_params["opt"] in ("adam", "muon", "sgd")
 
 
 def test_bogeoonline():

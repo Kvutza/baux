@@ -20,9 +20,6 @@ pub enum DomainSpace {}
 /// Zero-cost borrowed 2D coordinate matrix tagged with its coordinate space
 /// (`UnitSpace` or `DomainSpace`).
 #[repr(transparent)]
-#[diagnostic::on_type_error(
-    note = "coordinate space mismatch: use `DomainFrame::encode_unit` / `decode_domain` or an `Embedding` to convert between `DomainSpace` and `UnitSpace`"
-)]
 #[derive(Clone, Copy, Debug)]
 pub struct Coords<'a, Space>(ArrayView2<'a, f64>, PhantomData<fn() -> Space>);
 
@@ -56,9 +53,6 @@ impl<'a, Space> CoordPoint<'a, Space> {
 }
 
 /// Owned 2D coordinate matrix statically tagged with its coordinate space.
-#[diagnostic::on_type_error(
-    note = "coordinate space mismatch: use `DomainFrame::encode_unit` / `decode_domain` or an `Embedding` to convert between `DomainSpace` and `UnitSpace`"
-)]
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnedCoords<Space>(Array2<f64>, PhantomData<fn() -> Space>);
 

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) struct Config {
     output: PathBuf,
+    reps: u32,
     model_seed: u64,
     prompt: u32,
     generated: u32,
@@ -53,12 +54,11 @@ fn apply_opt(config: &mut Config, flag: &str, val: &str) -> Result<bool> {
 fn apply_dim(config: &mut Config, flag: &str, val: &str) -> Result<bool> {
     match flag {
         "--output" => config.output = val.into(),
-        "--model-seed" => config.model_seed = val.parse()?,
+        "--reps" => config.reps = val.parse()?,
         "--prompt" => config.prompt = val.parse()?,
         "--generated" => config.generated = val.parse()?,
         "--visits" => config.visits = val.parse()?,
         "--temperature" => config.temperature = val.parse()?,
-        "--seed" => config.seed = val.parse()?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -79,8 +79,8 @@ fn apply_flag(config: &mut Config, flag: &str, val: &str) -> Result<()> {
         "--stage-samples" => config.stage_samples = val.parse()?,
         _ => {
             return Err(io::Error::other(
-                "usage: baux-modal mhc4 --output DIR --model-seed N --prompt N --generated N \
-                 --visits N --temperature F --seed N --acquisition thompson|ucb \
+                "usage: baux-modal mhc4 --output DIR --reps N --prompt N --generated N \
+                 --visits N --temperature F --acquisition thompson|ucb \
                  --acquisition-seed N --evaluation-seed N --validation-seed N --radius F \
                  --radius-min F --radius-max F --arms N --candidates N --beta F --rounds N \
                  --stage-samples N [--validation-interval N] [--window-tokens N --reference-seed \
@@ -103,6 +103,7 @@ fn validate_config(config: &Config) -> Result<()> {
         && config.radius_min <= config.radius
         && config.radius <= config.radius_max;
     if config.prompt == 0
+        || config.reps == 0
         || config.prompt % 64 != 0
         || config.generated == 0
         || !valid_window
@@ -128,12 +129,13 @@ fn validate_config(config: &Config) -> Result<()> {
 pub(super) fn parse<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result<Config> {
     let mut config = Config {
         output: "results/cuda/mhc4-t4".into(),
-        model_seed: 0,
+        reps: 1,
+        model_seed: baux::tune_seed("mhc4", "model", 0, 0),
         prompt: 524_288,
         generated: 1_048_576,
         visits: 2,
         temperature: 1.0,
-        seed: 17,
+        seed: baux::tune_seed("mhc4", "seed", 0, 0),
         acquisition: "thompson".into(),
         acquisition_seed: None,
         evaluation_seed: None,
@@ -225,11 +227,28 @@ fn command(config: &Config) -> String {
     )
 }
 
+/// Point `config` at replicate `rep`: its seeds derive from the index and its
+/// results land in `root/rep-NNNNN`.
+fn at_rep(config: &mut Config, root: &Path, rep: u32) {
+    config.seed = baux::tune_seed("mhc4", "seed", rep, 0);
+    config.model_seed = baux::tune_seed("mhc4", "model", rep, 0);
+    config.output = root.join(format!("rep-{rep:05}"));
+}
+
 pub(super) async fn run(
     client: &mut ModalClient,
     app: &modal_rs::App,
-    config: Config,
+    mut config: Config,
 ) -> Result<()> {
+    let root = config.output.clone();
+    for rep in 0..config.reps {
+        at_rep(&mut config, &root, rep);
+        one_rep(client, app, &config).await?;
+    }
+    Ok(())
+}
+
+async fn one_rep(client: &mut ModalClient, app: &modal_rs::App, config: &Config) -> Result<()> {
     let root = std::env::current_dir()?;
     let digest = baux::experimental::perf_digest(&root, baux::experimental::Backend::CudaOxide)?;
     let dataset = std::env::var_os("BAUX_CUDA_DATASET")
@@ -260,7 +279,7 @@ pub(super) async fn run(
         let status = stream_exec(
             &sandbox,
             client,
-            SandboxExecOptions::new(vec!["bash", "-lc", &command(&config)]).with_timeout(3_500),
+            SandboxExecOptions::new(vec!["bash", "-lc", &command(config)]).with_timeout(3_500),
         )
         .await?;
         if !status.is_success() {
@@ -481,5 +500,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn test_rep() {
+        let args = |n: &str| ["--reps", n].map(std::ffi::OsString::from);
+        assert_eq!(parse(std::iter::empty()).unwrap().reps, 1);
+        assert_eq!(parse(args("3").into_iter()).unwrap().reps, 3);
+        assert!(parse(args("0").into_iter()).is_err());
+
+        let root = Path::new("out");
+        let mut a = parse(std::iter::empty()).unwrap();
+        let mut b = parse(std::iter::empty()).unwrap();
+        at_rep(&mut a, root, 0);
+        at_rep(&mut b, root, 1);
+        let seeds = (b.seed, b.model_seed);
+        at_rep(&mut b, root, 1);
+        assert_eq!(seeds, (b.seed, b.model_seed));
+        assert_ne!(a.seed, b.seed);
+        assert_ne!(a.model_seed, b.model_seed);
+        assert_ne!(b.seed, b.model_seed);
+        assert_eq!(a.output, Path::new("out/rep-00000"));
+        assert_eq!(b.output, Path::new("out/rep-00001"));
     }
 }

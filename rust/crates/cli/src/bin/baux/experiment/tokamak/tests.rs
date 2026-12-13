@@ -538,7 +538,7 @@ fn drive_typed<B: OptBackend>(
     cfg: &Config,
     backend: B,
     seed: u64,
-) -> (&'static str, Vec<baux::StepTrace>, f64, [u8; 32]) {
+) -> (&'static str, Vec<baux_engine::StepTrace>, f64, [u8; 32]) {
     let key = AffineKey::new(seed);
     let (warmup, key) = typed_warmup(cfg, backend, key).expect("typed warmup");
     let dev = warmup.device_name();
@@ -553,7 +553,7 @@ fn drive_typed<B: OptBackend>(
     assert!(ready.shares_storage(&forked));
     let fork_digest = forked.digest();
 
-    let (ready_end, key, traces) = baux::scan_step(ready, key, 3, 2, |_, x| {
+    let (ready_end, key, traces) = baux_engine::scan_step(ready, key, 3, 2, |_, x| {
         let sl = x.as_slice_memory_order().expect("contiguous batch");
         let scs = eval_batch(&mut None, sl, x.nrows()).expect("eval active");
         Ok(Array2::from_shape_fn((scs.len(), 1), |(i, _)| scs[i]))
@@ -603,7 +603,7 @@ success-tolerance = 2
 failure-tolerance = 3
 "#;
     let mut cfg: Config = baux::artifact::toml::from_str(toml_str).expect("parse tokagym unified");
-    let (dev_c, tr_c, best_c, dig_c) = drive_typed(&cfg, baux::CpuBackend, 404);
+    let (dev_c, tr_c, best_c, dig_c) = drive_typed(&cfg, baux_engine::CpuBackend, 404);
     let (dev_a, _tr_a, best_a, dig_a) = drive_typed(&cfg, AnyBackend::Cpu, 404);
     assert_eq!(dev_c, "cpu");
     assert_eq!(dev_a, "cpu");
@@ -619,7 +619,7 @@ failure-tolerance = 3
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        let (dev_m, tr_m, best_m, dig_m) = drive_typed(&cfg, baux::MetalBackend, 404);
+        let (dev_m, tr_m, best_m, dig_m) = drive_typed(&cfg, baux_engine::MetalBackend, 404);
         let (dev_am, tr_am, best_am, dig_am) = drive_typed(&cfg, AnyBackend::Metal, 404);
         assert_eq!(dev_m, "metal");
         assert_eq!(dev_am, "metal");

@@ -14,9 +14,6 @@ pub use roofline::{
     LaunchShape, OpDtype, OpWorkload, model_ns, occ_blocks, rank_launches, roofline_eff,
     roofline_ns, wave_count, wave_factor,
 };
-#[path = "autotune/implpool.rs"]
-pub mod implpool;
-pub use implpool::{ImplEntry, ImplPool};
 
 /// Hardware execution target profile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

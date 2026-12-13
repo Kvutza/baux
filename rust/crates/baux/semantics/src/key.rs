@@ -21,7 +21,7 @@ impl Key {
     /// Construct a fresh key from OS entropy.
     #[inline]
     pub fn entropy() -> Self {
-        Self::new(super::random::auto_seed())
+        Self::from_pair(super::random::auto_seed(), super::random::auto_seed())
     }
 
     /// Construct a deterministic content-addressed key by folding arbitrary
@@ -117,16 +117,8 @@ impl Key {
 
 /// Affine PRNG key enforcing single-use move semantics at compile time.
 #[must_use = "an AffineKey is an affine PRNG token; consume it via split, step, fold, or prng"]
-#[diagnostic::on_move(
-    message = "`AffineKey` was already consumed and cannot be reused across transitions",
-    label = "call `.split()` or `.step()` to derive independent child keys before moving `AffineKey`",
-    note = "reusing an unsplit PRNG key introduces statistical correlation across steps or branches"
-)]
 #[derive(Debug, PartialEq, Eq, Hash, Default)]
 pub struct AffineKey(Key);
-
-impl !Copy for AffineKey {}
-impl !Clone for AffineKey {}
 
 impl AffineKey {
     /// Construct an affine key from a 64-bit seed.

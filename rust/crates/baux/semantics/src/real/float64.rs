@@ -1,8 +1,6 @@
-use core::cmp::Ordering;
-use core::simd::f64x4;
-use core::simd::num::SimdFloat;
-
 use super::Real;
+use super::simd4::DoubleQuad as f64x4;
+use core::cmp::Ordering;
 
 impl Real for f64 {
     const ZERO: Self = 0.0;

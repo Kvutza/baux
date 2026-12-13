@@ -39,11 +39,18 @@ def _rust_toolchain_impl(ctx):
     sysroot_override = ctx.attrs.sysroot_override
     sysroot = ctx.attrs.sysroot[DefaultInfo].default_outputs[0] if ctx.attrs.sysroot != None else None
     profile = ctx.attrs.profile
-    flags = ["-Zthreads=4", "-Copt-level=1", "-Cdebug-assertions=on", "-Coverflow-checks=on", "-Ccodegen-units=8"]
+    flags = [
+        "-Zthreads=4",
+        "-Copt-level=0",
+        "-Cembed-bitcode=no",
+        "-Cdebug-assertions=on",
+        "-Coverflow-checks=on",
+        "-Ccodegen-units=256",
+    ]
     if profile == "release":
         flags = ["-Zthreads=4", "-Copt-level=3", "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=8"]
     elif profile == "tool":
-        flags = ["-Zthreads=4", "-Copt-level=0", "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=8"]
+        flags = ["-Zthreads=4", "-Copt-level=0", "-Cembed-bitcode=no", "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=8"]
     elif profile != "dev":
         fail("unknown Rust profile: " + profile)
     if sysroot_override != "":

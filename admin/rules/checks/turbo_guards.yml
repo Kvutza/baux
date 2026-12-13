@@ -2,8 +2,8 @@ id: no-metal-tid0
 language: Cpp
 severity: error
 files:
-  - rust/crates/baux/src/resident_search.metal
-  - rust/crates/baux/src/resident_objectives.metal
+  - rust/crates/baux/resident/src/resident_search.metal
+  - rust/crates/baux/resident/src/resident_objectives.metal
 message: Do not serialize Metal candidate/objective kernels to thread 0 (`if (tid != 0) return;`); keep full parallel threadgroup execution.
 rule:
   any:
@@ -21,8 +21,8 @@ id: no-metal-cap4
 language: Cpp
 severity: error
 files:
-  - rust/crates/baux/src/resident_search.metal
-  - rust/crates/baux/src/resident_objectives.metal
+  - rust/crates/baux/resident/src/resident_search.metal
+  - rust/crates/baux/resident/src/resident_objectives.metal
 message: Do not reintroduce hardcoded 4-candidate Metal limits (`PROCEDURAL_COUNT`, `axis_candidates[4]`, `priorities[4]`).
 rule:
   any:

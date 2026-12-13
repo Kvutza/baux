@@ -319,33 +319,30 @@ fn apply_geometry(enn: &mut crate::optimizer_config::ENNSurrogateConfig, overrid
     }
 }
 
+fn set_family(surrogate: &mut SurrogateConfig, family: SurrogateFamily) {
+    match family {
+        SurrogateFamily::Enn if !matches!(surrogate, SurrogateConfig::ENN(_)) => {
+            *surrogate =
+                SurrogateConfig::ENN(crate::optimizer_config::ENNSurrogateConfig::default());
+        }
+        SurrogateFamily::Krig if !matches!(surrogate, SurrogateConfig::Krig(_)) => {
+            *surrogate = SurrogateConfig::Krig(crate::semantics::optimizer::KrigConfig::default());
+        }
+        SurrogateFamily::SignedCoreset
+            if !matches!(surrogate, SurrogateConfig::SignedCoreset(_)) =>
+        {
+            *surrogate = SurrogateConfig::SignedCoreset(
+                crate::semantics::optimizer::SignedCoresetConfig::default(),
+            );
+        }
+        SurrogateFamily::None => *surrogate = SurrogateConfig::None,
+        _ => {}
+    }
+}
+
 fn apply_surrogate(config: &mut OptimizerConfig, overrides: &RunConfig) {
     if let Some(family) = overrides.surrogate_family {
-        match family {
-            SurrogateFamily::Enn => {
-                if !matches!(config.surrogate, SurrogateConfig::ENN(_)) {
-                    config.surrogate = SurrogateConfig::ENN(
-                        crate::optimizer_config::ENNSurrogateConfig::default(),
-                    );
-                }
-            }
-            SurrogateFamily::Krig => {
-                if !matches!(config.surrogate, SurrogateConfig::Krig(_)) {
-                    config.surrogate =
-                        SurrogateConfig::Krig(crate::semantics::optimizer::KrigConfig::default());
-                }
-            }
-            SurrogateFamily::SignedCoreset => {
-                if !matches!(config.surrogate, SurrogateConfig::SignedCoreset(_)) {
-                    config.surrogate = SurrogateConfig::SignedCoreset(
-                        crate::semantics::optimizer::SignedCoresetConfig::default(),
-                    );
-                }
-            }
-            SurrogateFamily::None => {
-                config.surrogate = SurrogateConfig::None;
-            }
-        }
+        set_family(&mut config.surrogate, family);
     }
     match &mut config.surrogate {
         SurrogateConfig::ENN(enn) => {

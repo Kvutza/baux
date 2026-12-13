@@ -13,3 +13,5 @@ workspace = true
 clap.workspace = true
 deser.workspace = true
 baux-artifact.workspace = true
+rayon = "1.10"
+redb = "=2.6.4"

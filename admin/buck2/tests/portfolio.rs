@@ -35,11 +35,8 @@ fn retired_completion() {
 
 #[test]
 fn resident_completion() {
-    use baux::{
-        TRLengthConfig,
-        resident_metal::{ParamBlock, RegionalSearch, SearchState},
-        trials::RoundConfig,
-    };
+    use baux::{TRLengthConfig, trials::RoundConfig};
+    use baux_resident::{ParamBlock, RegionalSearch, SearchState};
     let state = |value| {
         SearchState::new(
             &[0x3e80; 17],

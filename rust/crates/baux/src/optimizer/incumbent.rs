@@ -7,11 +7,11 @@ use ndarray::{Array1, Array2};
 use super::obs_access::PosteriorStore;
 use super::tr_state::TrustRegionState;
 use crate::config::{OptimizerConfig, SurrogateConfig};
+use crate::enn_math::argmax_tie;
 use crate::error::ENNError;
 use crate::hash::Prng;
 use crate::incumbent_tracker::{IncumbentTracker, enn_k, tracker_surrogate};
 use crate::sense::{ObjectiveSense, Sense};
-use crate::util::argmax_tie;
 
 /// Active incumbent snapshot bundling index, unit coordinates, and scalarized
 /// objective.

@@ -6,7 +6,7 @@ use mtl::{ComputePipelineState, MTLSize};
 use ndarray::{Array2, ArrayView2};
 
 use super::driver::{KnnPlan, KnnProfile};
-use super::exact_backend::{check_rows, flatten_f32, pad_k};
+use super::exact::{check_rows, flatten_f32, pad_k};
 use super::metal_plan::Plan;
 use crate::apple_gpu::Runtime;
 use crate::error::IndexError;
@@ -21,7 +21,7 @@ use self::scratch::*;
 type SearchOutput = (Array2<f64>, Array2<i64>);
 
 #[derive(Clone)]
-pub(crate) struct MetalIndex {
+pub struct MetalIndex {
     runtime: Arc<Runtime>,
     distance: Vec<ComputePipelineState>,
     distance_choice: usize,
@@ -57,11 +57,11 @@ impl MetalIndex {
         Ok(self)
     }
 
-    pub(crate) fn new(num_dim: usize, train: &ArrayView2<f64>) -> Result<Self, IndexError> {
+    pub fn new(num_dim: usize, train: &ArrayView2<f64>) -> Result<Self, IndexError> {
         Self::new_plan(num_dim, train, KnnPlan::Measured)
     }
 
-    pub(crate) fn new_plan(
+    pub fn new_plan(
         num_dim: usize,
         train: &ArrayView2<f64>,
         request: KnnPlan,

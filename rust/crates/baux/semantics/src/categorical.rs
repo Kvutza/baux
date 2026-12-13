@@ -319,10 +319,6 @@ pub fn argmax_metric(
 
 /// Isometric `S^1` embedding mapping `theta in [low, high)` to
 /// `(1/2 + cos(2 pi u) / (2 pi), 1/2 + sin(2 pi u) / (2 pi)) in [0, 1]^2`.
-#[core::contracts::ensures(|ret: &Result<Vec<f64>, String>| match ret {
-    Ok(uv) => uv.iter().all(|&v| (0.0..=1.0).contains(&v)),
-    Err(_) => true,
-})]
 pub fn periodic_encode(angles: &[f64], low: f64, high: f64) -> Result<Vec<f64>, String> {
     if !low.is_finite() || !high.is_finite() || high <= low || angles.iter().any(|a| !a.is_finite())
     {

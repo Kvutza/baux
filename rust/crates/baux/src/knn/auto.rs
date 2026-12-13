@@ -3,9 +3,9 @@ use std::sync::{Arc, RwLock};
 
 use ndarray::{Array2, ArrayView2};
 
-use super::exact_backend::ExactBackend;
+use super::exact::ExactBackend;
 use super::metal_index::MetalIndex;
-use crate::autotune::{AutotuneKey, BenchConfig, compare_abba};
+use crate::artifact::autotune::{AutotuneKey, BenchConfig, compare_abba};
 use crate::error::IndexError;
 use crate::semantics::autotune::{HardwareProfile, OpFamily, ShapeContext};
 

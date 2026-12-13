@@ -31,16 +31,16 @@
     },
     {
       "name": "Cargo.toml",
-      "size_bytes": 2528,
+      "size_bytes": 3293,
       "digest": {
-        "blake3": "f7205c2507f5b20228383e566624427ebddb757bff648b0e673b5a848a0ac41f"
+        "blake3": "53ad7164e5158d850d3686fad2ee96876990fad5ec87ae1fcc1f5de28fd159d9"
       }
     },
     {
       "name": "research/extraction/artifact_manifest.toml",
       "size_bytes": 2020,
       "digest": {
-        "blake3": "e494cdbff9d1f13e3dc4f9e854f84bc810b9eeb6893c87ce80bdada224a8ad21"
+        "blake3": "08ee0fbed1500d6dc2b39ee9117acdf6af0fe543dae204e715db447a4bc61c3e"
       }
     },
     {

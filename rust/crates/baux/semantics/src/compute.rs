@@ -4,7 +4,6 @@
 //! <https://openxla.org/stablehlo/spec>. This module owns the call contract;
 //! it does not infer a signature by parsing arbitrary MLIR text.
 
-#[cfg(test)]
 extern crate alloc;
 
 use alloc::format;

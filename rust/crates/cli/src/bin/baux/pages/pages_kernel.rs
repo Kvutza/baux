@@ -6,7 +6,21 @@ use std::sync::{Mutex, OnceLock};
 
 use baux::artifact::json::{self, Map, Value, json};
 
+const KERNEL_FIG: &str = include_str!("kernel_fig.py");
+const KERNEL_STATE: &str = include_str!("kernel_state.py");
 const KERNEL_WORKER: &str = include_str!("kernel.py");
+
+fn kernel_script() -> String {
+    let fig = json::to_string(&Value::from(KERNEL_FIG)).unwrap_or_else(|_| "\"\"".to_string());
+    let state = json::to_string(&Value::from(KERNEL_STATE)).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        "import sys as _s, types as _t\n\
+         for _n, _c in (('kernel_fig', {fig}), ('kernel_state', {state})):\n\
+         \x20   _m = _t.ModuleType(_n); _s.modules[_n] = _m; exec(compile(_c, _n + '.py', 'exec'), _m.__dict__)\n\
+         del _s, _t, _n, _c, _m\n\
+         {KERNEL_WORKER}"
+    )
+}
 
 #[cfg(unix)]
 const SIGINT_NUM: i32 = 2;
@@ -85,7 +99,8 @@ fn native_python(root: &Path) -> (PathBuf, String, Vec<PathBuf>) {
 fn spawn_kernel(root: &Path) -> Result<NativeKernelProc, String> {
     let (exe, python_label, py_paths) = native_python(root);
     let mut cmd = Command::new(&exe);
-    cmd.args(["-u", "-c", KERNEL_WORKER])
+    let script = kernel_script();
+    cmd.args(["-u", "-c", &script])
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

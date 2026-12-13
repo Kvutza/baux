@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from .. import functional as func
+import baux
+
 from .._trust import TurboTrustRegion
 from ..config.optimizer import OptimizerConfig
 from ..enn.surrogate_config import ENNSurrogate
-from ..state import OptimizerState, freeze, thaw
 from . import local_cache as cache
 from .models import _StudyBase
 from .recipe import Arm, TaskSpec
@@ -99,40 +99,40 @@ def _resumestate(
     seed: int,
     device: str,
     cached: tuple[cache.SeedMeta, bytes | None] | None,
-) -> tuple[OptimizerState, cache.SeedMeta]:
+) -> tuple[baux.OptimizerState, cache.SeedMeta]:
     dev = "cpu" if device == "auto" else device
-    st = func.init(pt.bounds, _effectivecfg(arm), seed=seed, device=dev)
+    st = baux.init(pt.bounds, _effectivecfg(arm), seed=seed, device=dev)
     can_resume = (
         cached is not None
         and cached[1] is not None
         and len(cached[0].losses) > 0
-        and isinstance(st, OptimizerState)
+        and isinstance(st, baux.OptimizerState)
     )
     if can_resume:
         assert cached is not None and cached[1] is not None
         prev = cached[0]
-        return thaw(st, cached[1]), cache.SeedMeta(
+        return baux.thaw(st, cached[1]), cache.SeedMeta(
             prev.seed, prev.init_loss, prev.accepts, prev.elapsed_s, list(prev.losses)
         )
     return st, cache.SeedMeta(seed, 0.0, 0, 0.0, [])
 
 
-def _tryfreeze(st: OptimizerState) -> bytes | None:
+def _tryfreeze(st: baux.OptimizerState) -> bytes | None:
     try:
-        return freeze(st)
+        return baux.freeze(st)
     except (RuntimeError, ValueError, TypeError):
         return None
 
 
 def _runsteps(
-    pt: PythonTask, st: OptimizerState, meta: cache.SeedMeta, target: int
-) -> tuple[OptimizerState, cache.SeedMeta]:
+    pt: PythonTask, st: baux.OptimizerState, meta: cache.SeedMeta, target: int
+) -> tuple[baux.OptimizerState, cache.SeedMeta]:
     losses = meta.losses
     best_loss = losses[-1] if losses else float("inf")
     init_loss, accepts = meta.init_loss, meta.accepts
     t0 = time.perf_counter()
     for _ in range(len(losses), target):
-        st, batch = func.ask(st, num_arms=pt.num_arms)
+        st, batch = baux.ask(st, num_arms=pt.num_arms)
         raw = _evalraw(pt, batch.points)
         y_opt = raw if pt.maximize else -raw
         step_loss = float(np.min(-y_opt))
@@ -141,7 +141,7 @@ def _runsteps(
         if step_loss < best_loss:
             best_loss = step_loss
             accepts += 1
-        st, _ = func.tell(st, batch, y_opt, return_mu=False)
+        st, _ = baux.tell(st, batch, y_opt, return_mu=False)
         losses.append(best_loss)
     elapsed = meta.elapsed_s + (time.perf_counter() - t0)
     return st, cache.SeedMeta(meta.seed, init_loss, accepts, elapsed, losses)

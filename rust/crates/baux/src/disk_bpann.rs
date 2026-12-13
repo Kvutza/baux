@@ -1,7 +1,7 @@
-pub mod enn_backend;
+pub mod enn;
 mod inspection;
 
-pub use enn_backend::DiskBpannEnnBackend;
+pub use enn::DiskBpannEnnBackend;
 pub type DiskStore = DiskBpannEnnBackend;
 
 pub(crate) use crate::backend::TrainRows;

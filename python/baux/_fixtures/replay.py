@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
-from baux.config import OptimizerConfig
+from baux.config.optimizer import OptimizerConfig
 
 from .capture import (
     RNG_SEMANTICS,

@@ -10,7 +10,7 @@ baux.task
   }
   \p{Closed, validated constructors for Python callables, physics simulators, pretraining, and hardware co-optimization.}
   \p{Use \code{task.fn(name, fn, bounds, *, maximize=True, num_arms=1)} for in-process Python objectives, \code{task.tokagym()}, \code{task.torax()}, \code{task.oceananigans(...)}, and \code{task.fuse(...)} for cached multi-fidelity studies, and \code{task.pretrain(...)}, \code{task.hardcaml(...)}, or \code{task.ocaml(...)} for dedicated native workloads.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L231)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L238)}
 }
 
 \<section>[id]{baux.arm}[class]{api-entry}[data-symbol]{baux.arm}[data-kind]{function}[data-module]{baux.experiment.catalog}{
@@ -36,7 +36,7 @@ baux.arm(
     \<dt>{Returns}
     \<dd>{An immutable \code{Arm} value ready for [\code{study}](api-experiments.html#baux.study).}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L234)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L241)}
 }
 
 \<section>[id]{baux.study}[class]{api-entry}[data-symbol]{baux.study}[data-kind]{function}[data-module]{baux.experiment.catalog}{
@@ -65,7 +65,7 @@ baux.study(
     \<dt>{Returns}
     \<dd>{An immutable \code{StudySpec} supporting \code{.diff()}, \code{.filter(...)}, \code{.freeze()}, and [\code{run}](api-experiments.html#baux.run).}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L310)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L317)}
 }
 
 \<section>[id]{baux.run}[class]{api-entry}[data-symbol]{baux.run}[data-kind]{function}[data-module]{baux.experiment.launch}{
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print(f"baux.run verified: horizon={res.reports[0].horizon}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L108)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L111)}
 }
 
 \<section>[id]{baux.history}[class]{api-entry}[data-symbol]{baux.history}[data-kind]{function}[data-module]{baux.experiment.launch}{
@@ -150,7 +150,7 @@ baux.history(
     \<dt>{Returns}
     \<dd>{Parsed catalogue dictionary when \code{as_json=True}, otherwise \code{None}.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L157)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L155)}
 }
 
 \<section>[id]{baux.ablate}[class]{api-entry}[data-symbol]{baux.ablate}[data-kind]{function}[data-module]{baux.experiment.catalog}{
@@ -163,7 +163,7 @@ baux.ablate(
 ) -> tuple[Arm, ...]
   }
   \p{Construct ceteris-paribus single-factor ablations over a shared baseline recipe.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L252)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L259)}
 }
 
 \<section>[id]{baux.grid}[class]{api-entry}[data-symbol]{baux.grid}[data-kind]{function}[data-module]{baux.experiment.catalog}{
@@ -177,7 +177,7 @@ baux.grid(
 ) -> tuple[Arm, ...]
   }
   \p{Construct a full-factorial Cartesian grid of study arms with factor metadata.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L280)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L287)}
 }
 
 \<section>[id]{baux.Recipe}[class]{api-entry}[data-symbol]{baux.Recipe}[data-kind]{class}[data-module]{baux.experiment.recipe}{

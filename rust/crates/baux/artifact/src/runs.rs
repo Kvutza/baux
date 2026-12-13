@@ -549,6 +549,7 @@ const OPTIMIZER_PATHS: &[&str] = &[
     "rust/crates/ennx/src/posterior",
     "rust/crates/baux/src/resident_metal",
     "rust/crates/baux/src/resident_search.metal",
+    "rust/crates/baux/resident/src",
     "rust/crates/baux/src/fbt_generation",
     "rust/crates/baux/src/fbt_moe",
     "rust/crates/baux/src/muon",

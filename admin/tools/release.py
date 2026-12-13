@@ -22,9 +22,14 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import click
 
-from .release_provenance import git, verify_versions, verify_wheels
+from .release_provenance import (
+    PLATFORM_TAGS,
+    git,
+    verify_versions,
+    verify_wheels,
+)
 
-RELEASE_PLATFORMS = ("macosx_11_0_arm64", "manylinux_2_28_x86_64")
+RELEASE_PLATFORMS = PLATFORM_TAGS
 
 
 def revision(root: Path) -> str:
@@ -395,9 +400,7 @@ def _runrelease(root: Path, *, publish_mode: bool) -> None:
             print(f"Verified release bundle: {bundle}", flush=True)
 
 
-@click.command()
-@click.option("--publish", is_flag=True)
-def main(publish: bool) -> None:
+def _runmain(publish: bool) -> None:
     root = Path.cwd()
     try:
         _runrelease(root, publish_mode=publish)
@@ -411,6 +414,13 @@ def main(publish: bool) -> None:
     ) as error:
         click.echo(f"baux release: {error}", err=True)
         raise SystemExit(1) from None
+
+
+main: click.Command = click.Command(
+    name="main",
+    callback=_runmain,
+    params=[click.Option(["--publish"], is_flag=True)],
+)
 
 
 if __name__ == "__main__":

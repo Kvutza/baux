@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import partial
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -20,7 +20,9 @@ from .surrogate import ENNSurrogate, ExternalSurrogate, GaussianProcess
 if TYPE_CHECKING:
     from .baux_rust import BayesOptimizer as RustOptimizer
     from .baux_rust import Key as RustKey
-    from .experimental.train import State as FbtState
+
+    class FbtState(Protocol):
+        def digest(self) -> str: ...
 
 
 def _callprovider(provider: Callable[[], object], slot: int, gen: int) -> object:

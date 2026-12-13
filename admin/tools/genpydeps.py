@@ -92,23 +92,30 @@ def wheelfor(pkg: dict, abi: str, plat: str) -> dict | None:
     return best
 
 
-def render(root: Path) -> str:
-    pkgs = packages(root)
+PLAT_MAP = {plat: constraint for plat, constraint, _, _ in PLATS}
+
+
+def _pickwheels(
+    pkgs: list[dict],
+) -> tuple[dict[str, dict[tuple[str, str], dict]], list[str]]:
     chosen: dict[str, dict[tuple[str, str], dict]] = {}
-    skipped = []
+    skipped: list[str] = []
     for pkg in pkgs:
-        name = label(pkg["name"])
-        percombo = {}
-        for abi in ABIS:
-            for plat, _constraint, _osname, _cpu in PLATS:
-                wheel = wheelfor(pkg, abi, plat)
-                if wheel is not None:
-                    percombo[(abi, plat)] = wheel
+        percombo = {
+            (abi, plat): wheel
+            for abi in ABIS
+            for plat, _c, _o, _cpu in PLATS
+            if (wheel := wheelfor(pkg, abi, plat)) is not None
+        }
         if percombo:
-            chosen[name] = percombo
+            chosen[label(pkg["name"])] = percombo
         else:
             skipped.append(pkg["name"])
-    lines = [
+    return chosen, skipped
+
+
+def _header(pkgs: list[dict], chosen: dict, skipped: list[str]) -> list[str]:
+    return [
         "# AUTO-GENERATED from uv.lock by admin/tools/genpydeps.py.",
         "# Do not hand-edit; regenerate with:",
         "#   uv run --with click==8.5.0 python admin/tools/genpydeps.py",
@@ -117,128 +124,164 @@ def render(root: Path) -> str:
         f"# Skipped: {', '.join(sorted(skipped))}",
         "",
     ]
+
+
+def _wheelnames(
+    name: str, percombo: dict[tuple[str, str], dict]
+) -> tuple[bool, dict[tuple[str, str], str]]:
+    single = len({wheel["url"] for wheel in percombo.values()}) == 1
+    if single:
+        return True, {combo: f"{name}-wheel" for combo in percombo}
+    return False, {
+        (abi, plat): f"{name}-wheel-py{abi.replace('.', '')}-{plat}"
+        for abi, plat in sorted(percombo)
+    }
+
+
+def _emitwheels(
+    percombo: dict[tuple[str, str], dict], names: dict[tuple[str, str], str]
+) -> list[str]:
+    lines: list[str] = []
+    emitted: set[str] = set()
+    for combo, wheel in sorted(percombo.items()):
+        wname = names[combo]
+        if wname in emitted:
+            continue
+        emitted.add(wname)
+        filename = wheel["url"].rsplit("/", 1)[-1]
+        sha = wheel["hash"].removeprefix("sha256:")
+        lines.extend(
+            [
+                "remote_file(",
+                f'    name = "{wname}",',
+                f'    url = "{wheel["url"]}",',
+                f'    sha256 = "{sha}",',
+                f'    out = "{filename}",',
+                ")",
+                "",
+            ]
+        )
+    return lines
+
+
+def _emitselect(
+    percombo: dict[tuple[str, str], dict], names: dict[tuple[str, str], str]
+) -> list[str]:
+    lines = ["    binary_src = select({"]
+    for abi in ABIS:
+        combos = {plat: names[(a, plat)] for a, plat in percombo if a == abi}
+        if not combos:
+            continue
+        lines.append(f'        "//:py{abi.replace(".", "")}": select({{')
+        lines.extend(
+            f'            "{PLAT_MAP[plat]}": ":{combos[plat]}",'
+            for plat in PLAT_MAP
+            if plat in combos
+        )
+        first = next(iter(combos.values()))
+        lines.extend([f'            "DEFAULT": ":{first}",', "        }),"])
+    firstany = names[next(iter(sorted(percombo)))]
+    lines.extend([f'        "DEFAULT": ":{firstany}",', "    }),"])
+    return lines
+
+
+def _emitlib(
+    name: str,
+    pkg: dict,
+    chosen: dict[str, dict[tuple[str, str], dict]],
+    single: bool,
+    names: dict[tuple[str, str], str],
+) -> list[str]:
+    deps = sorted(
+        {
+            f"//admin/buck2/pythondeps:{depname}"
+            for dep in pkg.get("dependencies", [])
+            if (depname := label(dep["name"])) in chosen and depname != name
+        }
+    )
+    lines = [
+        "prebuilt_python_library(",
+        f'    name = "{name}",',
+        '    visibility = ["PUBLIC"],',
+    ]
+    if single:
+        lines.append(f'    binary_src = ":{name}-wheel",')
+    else:
+        lines.extend(_emitselect(chosen[name], names))
+    if deps:
+        lines.append("    deps = [")
+        lines.extend(f'        "{dep}",' for dep in deps)
+        lines.append("    ],")
+    lines.extend([")", ""])
+    return lines
+
+
+def _unzipcmd(bundle: str, abi: str, wname: str) -> str:
+    # zipfile -e drops Unix modes; restore from external_attr so
+    # shipped executables (e.g. iree-compile) stay executable.
+    return (
+        f"$(location {bundle})/bin/python{abi} -c "
+        "'import zipfile,os,sys;"
+        "z=zipfile.ZipFile(sys.argv[1]);d=sys.argv[2];"
+        "[(z.extract(i,d),os.chmod(os.path.join(d,i.filename),"
+        "(i.external_attr>>16)&511)) "
+        "for i in z.infolist() if not i.filename.endswith(chr(47))]' "
+        f"$(location :{wname}) $OUT/lib/python{abi}/site-packages"
+    )
+
+
+def _emittestenv(
+    abi: str,
+    plat: str,
+    constraint: str,
+    chosen: dict[str, dict[tuple[str, str], dict]],
+    wheelname: dict[tuple[str, str, str], str],
+) -> list[str]:
+    members = [name for name in sorted(chosen) if (abi, plat) in chosen[name]]
+    if not members:
+        return []
+    short = abi.replace(".", "")
+    bundle = f"toolchains//:py{short}-{plat}"
+    wnames = [wheelname[(name, abi, plat)] for name in members]
+    unzips = " && ".join(_unzipcmd(bundle, abi, wname) for wname in wnames)
+    return [
+        "genrule(",
+        f'    name = "testenv-py{short}-{plat}",',
+        "    srcs = [",
+        f'        "{bundle}",',
+        *(f'        ":{wname}",' for wname in wnames),
+        "    ],",
+        '    out = "testenv",',
+        f'    cmd = "mkdir -p $OUT && cp -R $(location {bundle})/. $OUT/ && {unzips}",',
+        f'    target_compatible_with = ["{constraint}"],',
+        '    visibility = ["PUBLIC"],',
+        ")",
+        "",
+    ]
+
+
+def render(root: Path) -> str:
+    pkgs = packages(root)
+    by_name = {label(pkg["name"]): pkg for pkg in pkgs}
+    chosen, skipped = _pickwheels(pkgs)
+    lines = _header(pkgs, chosen, skipped)
     wheelname: dict[tuple[str, str, str], str] = {}
     for name in sorted(chosen):
-        percombo = chosen[name]
-        uniq = {}
-        for (abi, plat), wheel in sorted(percombo.items()):
-            uniq.setdefault(wheel["url"], []).append((abi, plat))
-        if len(uniq) == 1:
-            wheel = next(iter(percombo.values()))
-            wheelname[(name, "", "")] = name + "-wheel"
-        else:
-            for (abi, plat), _wheel in sorted(percombo.items()):
-                key = (name, abi, plat)
-                wheelname[key] = f"{name}-wheel-py{abi.replace('.', '')}-{plat}"
-        emitted = set()
-        for (abi, plat), wheel in sorted(percombo.items()):
-            wname = (
-                wheelname[(name, abi, plat)]
-                if len(uniq) > 1
-                else wheelname[(name, "", "")]
-            )
-            if wname in emitted:
-                continue
-            emitted.add(wname)
-            filename = wheel["url"].rsplit("/", 1)[-1]
-            lines.append("remote_file(")
-            lines.append(f'    name = "{wname}",')
-            lines.append(f'    url = "{wheel["url"]}",')
-            lines.append(f'    sha256 = "{wheel["hash"].removeprefix("sha256:")}",')
-            lines.append(f'    out = "{filename}",')
-            lines.append(")")
-            lines.append("")
-        pkg = next(p for p in pkgs if label(p["name"]) == name)
-        deps = []
-        for dep in pkg.get("dependencies", []):
-            depname = label(dep["name"])
-            if depname in chosen and depname != name:
-                deps.append(f"//admin/buck2/pythondeps:{depname}")
-        lines.append("prebuilt_python_library(")
-        lines.append(f'    name = "{name}",')
-        lines.append('    visibility = ["PUBLIC"],')
-        if len(uniq) == 1:
-            lines.append(f'    binary_src = ":{name}-wheel",')
-        else:
-            lines.append("    binary_src = select({")
-            for abi in ABIS:
-                combos = {
-                    plat: wheelname[(name, abi, plat)]
-                    for (a, plat) in percombo
-                    if a == abi
-                }
-                if not combos:
-                    continue
-                lines.append(f'        "//:py{abi.replace(".", "")}": select({{')
-                for plat, _constraint, _o, _c in PLATS:
-                    if plat in combos:
-                        constraint = next(c for p, c, _o2, _c2 in PLATS if p == plat)
-                        lines.append(f'            "{constraint}": ":{combos[plat]}",')
-                first = next(iter(combos.values()))
-                lines.append(f'            "DEFAULT": ":{first}",')
-                lines.append("        }),")
-            fk = next(iter(sorted(percombo)))
-            firstany = wheelname.get((name, fk[0], fk[1])) or wheelname[(name, "", "")]
-            lines.append(f'        "DEFAULT": ":{firstany}",')
-            lines.append("    }),")
-        if deps:
-            lines.append("    deps = [")
-            lines.extend(f'        "{dep}",' for dep in sorted(set(deps)))
-            lines.append("    ],")
-        lines.append(")")
-        lines.append("")
-    lines.append("# Hermetic test environments: pinned CPython bundle from")
-    lines.append("# //admin/toolchains plus emitted wheels unpacked into")
-    lines.append("# site-packages. Consumed via test_python() in python.bzl.")
+        single, names = _wheelnames(name, chosen[name])
+        for (abi, plat), wname in names.items():
+            wheelname[(name, abi, plat)] = wname
+        lines.extend(_emitwheels(chosen[name], names))
+        lines.extend(_emitlib(name, by_name[name], chosen, single, names))
+    lines.extend(
+        [
+            "# Hermetic test environments: pinned CPython bundle from",
+            "# //admin/toolchains plus emitted wheels unpacked into",
+            "# site-packages. Consumed via test_python() in python.bzl.",
+        ]
+    )
     for abi in ABIS:
-        short = abi.replace(".", "")
         for plat, constraint, _osname, _cpu in PLATS:
-            bundle = f"toolchains//:py{short}-{plat}"
-            members = []
-            for name in sorted(chosen):
-                wheel = chosen[name].get((abi, plat))
-                if wheel is not None:
-                    members.append((name, wheel))
-            if not members:
-                continue
-            lines.append("genrule(")
-            lines.append(f'    name = "testenv-py{short}-{plat}",')
-            lines.append("    srcs = [")
-            lines.append(f'        "{bundle}",')
-            for name, _wheel in members:
-                wname = wheelname.get((name, abi, plat)) or wheelname[(name, "", "")]
-                lines.append(f'        ":{wname}",')
-            lines.append("    ],")
-            lines.append('    out = "testenv",')
-            parts = []
-            for membername, _mwheel in members:
-                wname = (
-                    wheelname.get((membername, abi, plat))
-                    or wheelname[(membername, "", "")]
-                )
-                # zipfile -e drops Unix modes; restore from external_attr so
-                # shipped executables (e.g. iree-compile) stay executable.
-                parts.append(
-                    f"$(location {bundle})/bin/python{abi} -c "
-                    "'import zipfile,os,sys;"
-                    "z=zipfile.ZipFile(sys.argv[1]);d=sys.argv[2];"
-                    "[(z.extract(i,d),os.chmod(os.path.join(d,i.filename),"
-                    "(i.external_attr>>16)&511)) "
-                    "for i in z.infolist() if not i.filename.endswith(chr(47))]' "
-                    f"$(location :{wname}) $OUT/lib/python{abi}/site-packages"
-                )
-            unzips = " && ".join(parts)
-            lines.append(
-                '    cmd = "mkdir -p $OUT && cp -R $(location '
-                + bundle
-                + ")/. $OUT/ && "
-                + unzips
-                + '",'
-            )
-            lines.append(f'    target_compatible_with = ["{constraint}"],')
-            lines.append('    visibility = ["PUBLIC"],')
-            lines.append(")")
-            lines.append("")
+            lines.extend(_emittestenv(abi, plat, constraint, chosen, wheelname))
     return "\n".join(lines)
 
 
@@ -247,13 +290,6 @@ def buildcli():
     # (lockparity freshness gate runs inside verify_seals.py).
     import click
 
-    @click.command()
-    @click.option("--root", type=click.Path(file_okay=False), default=".")
-    @click.option(
-        "--output",
-        type=click.Path(dir_okay=False),
-        default="admin/buck2/pythondeps/BUCK",
-    )
     def main(root: str, output: str) -> None:
         rootpath = Path(root)
         out = Path(output)
@@ -262,7 +298,18 @@ def buildcli():
         resolved.write_text(render(rootpath), encoding="utf-8")
         click.echo(f"genpydeps: wrote {resolved}")
 
-    return main
+    return click.Command(
+        name="main",
+        callback=main,
+        params=[
+            click.Option(["--root"], type=click.Path(file_okay=False), default="."),
+            click.Option(
+                ["--output"],
+                type=click.Path(dir_okay=False),
+                default="admin/buck2/pythondeps/BUCK",
+            ),
+        ],
+    )
 
 
 if __name__ == "__main__":

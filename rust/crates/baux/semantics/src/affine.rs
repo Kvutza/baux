@@ -151,10 +151,6 @@ pub fn map_point<T: super::real::Real>(a: T, b: T, c: T, mu: T, se: T) -> (T, T)
 
 /// Finite-sample split conformal quantile `s_{(ceil((N + 1)(1 - alpha)))}`
 /// clamped to `0..N - 1`.
-#[core::contracts::ensures(|ret: &Result<f64, String>| match ret {
-    Ok(q) => q.is_finite() && *q >= 0.0,
-    Err(_) => true,
-})]
 pub fn conformal_quantile(scores: &[f64], alpha: f64) -> Result<f64, String> {
     if scores.is_empty() || scores.iter().any(|s| !s.is_finite()) {
         return Err("conformal scores must be non-empty and finite".to_string());

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from baux.config import ENNSurrogate
 from baux.enn.enn_params import ENNParams
-from enn_helpers import enn_rows
+from enn_fixtures import enn_rows
 
 
 def _model() -> baux.ENNState:

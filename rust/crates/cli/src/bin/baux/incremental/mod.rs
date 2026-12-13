@@ -10,6 +10,7 @@ use baux::artifact::study::CompiledStudy;
 pub mod broker;
 pub mod digest;
 pub mod engine;
+pub mod fiber;
 pub mod observer;
 pub mod plot_web;
 #[cfg(test)]

@@ -273,7 +273,10 @@ def decode_result(
     payload: Mapping[str, object], frozen: dict[str, object]
 ) -> RunResult:
     """Decode a `baux-runner exec --json-out` payload into a `RunResult`."""
-    kind = str(payload.get("kind", "unknown"))
+    raw_kind = payload.get("kind")
+    if not isinstance(raw_kind, str) or not raw_kind:
+        raise ValueError("baux-runner exec result is missing a `kind` field")
+    kind = raw_kind
     if kind == "plan":
         return _decodeplan(payload, frozen)
     if kind == "study":

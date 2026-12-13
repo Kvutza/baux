@@ -3,13 +3,8 @@
 #![allow(clippy::too_many_arguments)]
 use crate::py_metal::{PyMetalParamBlock, PyMetalWeights};
 use baux::semantics::optimizer::portfolio::Allocation;
-use baux::{
-    TRLengthConfig,
-    experimental::{
-        MetalParamBlock, MetalSearchState, RegionalProposal, RegionalSearch, RoundConfig,
-    },
-    optimizer::multi_tr::SharingPolicy,
-};
+use baux::{TRLengthConfig, experimental::RoundConfig, optimizer::multi_tr::SharingPolicy};
+use baux_resident::{MetalParamBlock, MetalSearchState, RegionalProposal, RegionalSearch};
 use numpy::{PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::{exceptions::PyValueError, prelude::*};
 

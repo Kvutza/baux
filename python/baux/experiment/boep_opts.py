@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal, TypedDict
+from dataclasses import MISSING, dataclass, fields
+from typing import Any, Literal, TypedDict, cast
 
 import numpy as np
 
@@ -11,7 +11,10 @@ BoepArch = Literal["dense", "mhc4"]
 BoepSchedule = Literal["wsd", "cosine", "wsqd"]
 BoepMode = Literal[
     "polar",
+    "strip-polar",
+    "poly-polar",
     "rmt-polar",
+    "rel-faml",
     "newton-polar",
     "kron-polar",
     "mnd-polar",
@@ -19,8 +22,9 @@ BoepMode = Literal[
     "kron-diag",
     "polya",
 ]
-BoepPull = Literal["expect", "kacz"]
+BoepPull = Literal["expect", "kacz", "nat"]
 BoepDtype = Literal["f32", "bf16", "f16"]
+BoepRecipe = Literal["separate", "fuse", "sink", "auto"]
 
 
 class BoepKw(TypedDict, total=False):
@@ -38,16 +42,112 @@ class BoepKw(TypedDict, total=False):
     dtype: BoepDtype
     skip_batches: int
     kron_rank: int
+    strip_width: int
     polar_steps: int
     tied_cap: float
     ada_ns: bool
     kacz_iters: int
     kacz_vel: float
     metric_gs: bool
+    secant: float
     shortlist_k: int
     keep_checkpoints: int
     skip_checks: bool
     schedule_path: str
+    recipe: BoepRecipe
+    history_path: str
+
+
+_CHOICES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("arch", ("dense", "mhc4")),
+    ("schedule", ("wsd", "cosine", "wsqd")),
+    (
+        "mode",
+        (
+            "polar",
+            "strip-polar",
+            "poly-polar",
+            "rmt-polar",
+            "rel-faml",
+            "newton-polar",
+            "kron-polar",
+            "mnd-polar",
+            "mnd-diag",
+            "kron-diag",
+            "polya",
+        ),
+    ),
+    ("pull", ("expect", "kacz", "nat")),
+    ("dtype", ("f32", "bf16", "f16")),
+    ("recipe", ("separate", "fuse", "sink", "auto")),
+)
+_NONNEG_INTS = ("skip_batches", "kacz_iters", "shortlist_k", "keep_checkpoints")
+_INTBOUNDS = (("kron_rank", 1, 32), ("strip_width", 4, 32), ("polar_steps", 1, 5))
+
+
+def _checkfloats(opts: BoepOpts) -> None:
+    for label, val in (
+        ("lr", opts.lr),
+        ("lr_embed", opts.lr_embed),
+        ("ridge", opts.ridge),
+    ):
+        if not np.isfinite(val) or val <= 0.0:
+            raise ValueError(f"boep {label} must be finite and positive, got {val}")
+    for label, val in (
+        ("decay", opts.decay),
+        ("tied_cap", opts.tied_cap),
+        ("kacz_vel", opts.kacz_vel),
+        ("secant", opts.secant),
+    ):
+        if not np.isfinite(val) or val < 0.0:
+            raise ValueError(f"boep {label} must be finite and >= 0, got {val}")
+    if not np.isfinite(opts.momentum) or not (0.0 <= opts.momentum < 1.0):
+        raise ValueError(f"boep momentum must be in [0, 1), got {opts.momentum}")
+
+
+def _checkchoices(opts: BoepOpts) -> None:
+    for label, allowed in _CHOICES:
+        val = getattr(opts, label)
+        if val not in allowed:
+            raise ValueError(f"unsupported boep {label} {val!r}")
+
+
+def _checkints(opts: BoepOpts) -> None:
+    for label in _NONNEG_INTS:
+        if getattr(opts, label) < 0:
+            raise ValueError(f"boep {label} must be >= 0")
+    for label, lo, hi in _INTBOUNDS:
+        if not (lo <= getattr(opts, label) <= hi):
+            raise ValueError(f"boep {label} must be in {lo}..={hi}")
+
+
+def _defaults(cls: type) -> dict[str, Any]:
+    return {
+        f.name: f.default for f in fields(cast("Any", cls)) if f.default is not MISSING
+    }
+
+
+def parse_boep(opts: BoepKw) -> BoepOpts:
+    """Build a validated `BoepOpts` from keyword arguments."""
+    defaults = _defaults(BoepOpts)
+    unknown = sorted(set(opts) - set(defaults))
+    if unknown:
+        raise ValueError(f"unknown boep option(s): {', '.join(unknown)}")
+    values: dict[str, Any] = {**defaults, **opts}
+    coerced: dict[str, Any] = {}
+    for name, default in defaults.items():
+        val = values[name]
+        if isinstance(default, bool):
+            coerced[name] = bool(val)
+        elif isinstance(default, int):
+            coerced[name] = int(val)
+        elif isinstance(default, float):
+            coerced[name] = float(val)
+        elif isinstance(default, str):
+            coerced[name] = str(val)
+        else:
+            coerced[name] = val
+    return BoepOpts(**coerced)
 
 
 @dataclass(frozen=True)
@@ -66,68 +166,25 @@ class BoepOpts:
     dtype: BoepDtype = "bf16"
     skip_batches: int = 2
     kron_rank: int = 8
+    strip_width: int = 16
     polar_steps: int = 5
     tied_cap: float = 0.0
     ada_ns: bool = False
     kacz_iters: int = 0
     kacz_vel: float = 0.0
     metric_gs: bool = False
+    secant: float = 0.0
     shortlist_k: int = 8
     keep_checkpoints: int = 0
     skip_checks: bool = False
     schedule_path: str = ""
+    recipe: BoepRecipe = "fuse"
+    history_path: str = ""
 
     def __post_init__(self) -> None:
-        for label, val in (
-            ("lr", self.lr),
-            ("lr_embed", self.lr_embed),
-            ("ridge", self.ridge),
-        ):
-            if not np.isfinite(val) or val <= 0.0:
-                raise ValueError(f"boep {label} must be finite and positive, got {val}")
-        for label, val in (
-            ("decay", self.decay),
-            ("tied_cap", self.tied_cap),
-            ("kacz_vel", self.kacz_vel),
-        ):
-            if not np.isfinite(val) or val < 0.0:
-                raise ValueError(f"boep {label} must be finite and >= 0, got {val}")
-        if not np.isfinite(self.momentum) or not (0.0 <= self.momentum < 1.0):
-            raise ValueError(f"boep momentum must be in [0, 1), got {self.momentum}")
-        for label, val, allowed in (
-            ("arch", self.arch, ("dense", "mhc4")),
-            ("schedule", self.schedule, ("wsd", "cosine", "wsqd")),
-            (
-                "mode",
-                self.mode,
-                (
-                    "polar",
-                    "rmt-polar",
-                    "newton-polar",
-                    "kron-polar",
-                    "mnd-polar",
-                    "mnd-diag",
-                    "kron-diag",
-                    "polya",
-                ),
-            ),
-            ("pull", self.pull, ("expect", "kacz")),
-            ("dtype", self.dtype, ("f32", "bf16", "f16")),
-        ):
-            if val not in allowed:
-                raise ValueError(f"unsupported boep {label} {val!r}")
-        if self.skip_batches < 0:
-            raise ValueError("boep skip_batches must be >= 0")
-        if not (1 <= self.kron_rank <= 32):
-            raise ValueError("boep kron_rank must be in 1..=32")
-        if not (1 <= self.polar_steps <= 5):
-            raise ValueError("boep polar_steps must be in 1..=5")
-        if self.kacz_iters < 0:
-            raise ValueError("boep kacz_iters must be >= 0")
-        if self.shortlist_k <= 0:
-            raise ValueError("boep shortlist_k must be >= 1")
-        if self.keep_checkpoints < 0:
-            raise ValueError("boep keep_checkpoints must be >= 0")
+        _checkfloats(self)
+        _checkchoices(self)
+        _checkints(self)
 
 
 __all__ = [
@@ -137,5 +194,7 @@ __all__ = [
     "BoepMode",
     "BoepOpts",
     "BoepPull",
+    "BoepRecipe",
     "BoepSchedule",
+    "parse_boep",
 ]

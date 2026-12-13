@@ -19,52 +19,25 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+#[path = "bayes_op/boep_model.rs"]
+pub mod boep_model;
 #[path = "bayes_op/cell.rs"]
 mod cell;
 #[path = "bayes_op/charts.rs"]
 pub mod charts;
-#[cfg(all(
-    not(feature = "cuda-host"),
-    not(feature = "cuda-device"),
-    not(target_arch = "nvptx64")
-))]
-#[path = "bayes_op/coord.rs"]
-pub mod coord;
 #[path = "bayes_op/credit.rs"]
 mod credit;
-#[path = "bayes_op/exec.rs"]
-pub mod exec;
-#[path = "bayes_op/lower.rs"]
-pub mod lower;
-#[path = "bayes_op/model.rs"]
-pub mod model;
+pub use boep_model as model;
 #[path = "bayes_op/protocol.rs"]
 pub mod protocol;
 
-pub use cell::{cell_gate2d, cell_slope1d};
-pub use charts::ChartSpec;
-#[cfg(all(
-    not(feature = "cuda-host"),
-    not(feature = "cuda-device"),
-    not(target_arch = "nvptx64")
-))]
-pub use coord::{BoepCoord, COORD_DIM, CoordBounds, POOL_SIZE};
-pub use credit::{TreeRot, chunk_credit};
-pub use exec::{
-    DUAL_DENSE, DUAL_RIDGE, DUAL_ROUTED, DUAL_STEPS, KaczBlockScratchRefs, LinearExec,
-    SpdScratchRefs, SpikeScratchRefs, SpikeStateRefs, StepGuard, kacz_blocks, kacz_dual,
-    kacz_kalman, spd_step, spd_warm, spike_apply, spike_right, spike_warm,
-};
-pub use lower::{
-    AttnTables, EvalPlan, HeadSlots, LinSlots, Lowered, Metrics, NormSlots, OptMode, ProxCfg,
-    ProxPlan, ProxShape, ProxSlots, PullMode, StepPlan, StepShape, StepSlots, TensorEntry,
-    TrainCfg, TrainPlan, TrainSlots, WeightStats, canonical_train, lower_boep, lower_eval,
-    lower_graph, lower_model, lower_muon, lower_prox, lower_train,
-};
-pub use model::{
+pub use boep_model::{
     BlockOp, GraphSpec, HeadKind, LinearSpec, MemoryBudget, ModelConfig, PisaTree, RmsSpec,
     YarnConfig,
 };
+pub use cell::{cell_gate2d, cell_slope1d};
+pub use charts::ChartSpec;
+pub use credit::{TreeRot, chunk_credit};
 pub use protocol::{
     BoepConfig, ChainedSpec, LrSchedule, RunReport, StageTimings, TokenCsr, Transport,
     schedule_eta, step_eta, to_bpb,

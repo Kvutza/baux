@@ -13,10 +13,15 @@ workspace = true
 [dependencies]
 clap.workspace = true
 deser.workspace = true
+libloading.workspace = true
 miniz_oxide.workspace = true
 baux.workspace = true
+baux-engine.workspace = true
 baux-tokamak.workspace = true
 baux-tooling.workspace = true
 ndarray.workspace = true
 rand.workspace = true
 sha2.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+baux-resident = { workspace = true, features = ["metal"] }

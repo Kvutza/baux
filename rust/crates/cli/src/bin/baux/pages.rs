@@ -145,13 +145,19 @@ pub fn run(root: &Path, command: PagesAction) -> Result<(), String> {
             skip_pip_audit,
         } => {
             let resolved_bundle = bundle_dir.as_deref().map(|p| resolve_bundle(root, p));
+            let net = if offline {
+                pages_repl::NetMode::Offline
+            } else if graceful_offline {
+                pages_repl::NetMode::GracefulOffline
+            } else {
+                pages_repl::NetMode::Online
+            };
             pages_repl::security_audit(
                 root,
                 &pages_repl::AuditConfig {
                     bundle_dir: resolved_bundle,
                     strict: !no_strict,
-                    offline,
-                    graceful_offline,
+                    net,
                     ignore_vulns,
                     skip_zizmor,
                     skip_semgrep,

@@ -3,7 +3,7 @@ load("//admin:targets.bzl", "RUST_EDITION", "SEMANTICS_CRATES", "SEMANTICS_TEST_
 
 cuda_simt = read_config("baux", "cuda_simt", "0") == "1"
 
-_SRCS = ["lib.rs"] + glob([
+_SRCS = glob([
     "src/**/*.cuh",
     "src/**/*.metal",
     "src/**/*.rs",
@@ -41,7 +41,7 @@ app_rust_library(
     name = "semantics",
     srcs = _SRCS,
     crate = "baux_semantics",
-    crate_root = "lib.rs",
+    crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
         "//:linux-x86_64": ["cuda"] if cuda_simt else [],
@@ -62,7 +62,7 @@ app_rust_test(
     name = "semantics-unit",
     srcs = _SRCS,
     crate = "baux_semantics",
-    crate_root = "lib.rs",
+    crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["PUBLIC"],
     deps = _TEST_DEPS,

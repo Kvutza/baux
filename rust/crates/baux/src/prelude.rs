@@ -21,6 +21,7 @@ pub use crate::config::{
 pub use crate::device::{Device, DeviceMemory};
 pub use crate::device_posterior::{Posterior, PosteriorDraw};
 pub use crate::draw::{Candidates, ConditionalDraw, DrawInternals, NeighborData};
+pub use crate::enn_math::{argmax_tie, pareto2d_max, sobol_indices, standardize_y};
 pub use crate::error::{ENNError, EPS_VAR};
 pub use crate::file_config::{IndexConfig, TreeConfig, index_config};
 pub use crate::fit::{row_loglik, subsample_loglik, subsample_model};
@@ -32,16 +33,12 @@ pub use crate::hypervolume::{hypervolume_max, hypervolume2d_max};
 pub use crate::index::{Index, IndexDriver, IndexKind};
 pub use crate::model::{ENN, ModelOptions};
 pub use crate::optimizer::{BayesOptimizer, Telemetry};
-pub use crate::optimizer_factory::{
-    coreset_optimizer, create_lhd, create_optimizer, enn_optimizer, krig_optimizer,
-};
 pub use crate::params::{ENNNormal, ENNParams, ParamsError, PosteriorFlags};
-pub use crate::pipeline::{
-    AcqStage, Active, InitStage, ModelStage, PerturbStage, Pipeline, ProposalTicket,
-    TypedOptimizer, TypedSurrogate, Unfitted, Warmup,
-};
 pub use crate::posterior::{
     Pool, TopK, WeightedPosteriorData, compute_internals, conditional_internals,
+};
+pub use crate::presets::{
+    coreset_optimizer, create_lhd, create_optimizer, enn_optimizer, krig_optimizer,
 };
 pub use crate::scratch::AlignedBuffer;
 pub use crate::semantics::affine::Affine;
@@ -62,4 +59,3 @@ pub use crate::traits::PosteriorComputation;
 pub use crate::trust_region::{
     NoTrustRegion, TRLengthConfig, TrustRegionConfig, TrustRegionError, TurboTrustRegion,
 };
-pub use crate::util::{argmax_tie, pareto2d_max, sobol_indices, standardize_y};

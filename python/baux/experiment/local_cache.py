@@ -80,8 +80,15 @@ def _hashclosure(h: _Hasher, closure: tuple[types.CellType, ...]) -> None:
             continue
         if isinstance(val, np.ndarray):
             h.update(np.ascontiguousarray(val).tobytes())
-        elif not callable(val):
-            h.update(repr(val).encode("utf-8"))
+        elif callable(val) and isinstance(
+            getattr(val, "__code__", None), types.CodeType
+        ):
+            h.update(b"callable\0")
+            _hashcode(h, val.__code__, val)
+        else:
+            h.update(
+                f"callable:{type(val).__module__}.{type(val).__qualname__}".encode()
+            )
         h.update(b"\0")
 
 
@@ -89,9 +96,12 @@ def _hashcode(h: _Hasher, code: types.CodeType, target: object) -> None:
     h.update(code.co_code)
     h.update(b"\0")
     for const in code.co_consts:
-        if not hasattr(const, "co_code"):
+        if isinstance(const, types.CodeType):
+            h.update(b"code\0")
+            _hashcode(h, const, None)
+        else:
             h.update(repr(const).encode("utf-8"))
-            h.update(b"\0")
+        h.update(b"\0")
     h.update(repr(code.co_names).encode("utf-8"))
     closure = getattr(target, "__closure__", None)
     if isinstance(closure, tuple):

@@ -6,10 +6,13 @@ from collections.abc import Mapping, Sequence
 
 import numpy as np
 
+from ._bostep import ask_bo as ask
+from ._bostep import init_bo as init
+from ._bostep import tell_bo as tell
+from ._submit import cancel, complete, import_observations
 from .bo import AskId
 from .config.optimizer import OptimizerConfig
 from .config.presets import turbo_enn
-from .functional import ask, cancel, complete, import_observations, init, tell
 from .region import RegionalSearchPolicy
 from .state import OptimizerState
 

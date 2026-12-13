@@ -6,11 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-publish = false
+keywords.workspace = true
+categories.workspace = true
+description = "Disk-backed and in-memory nearest-neighbor index for baux"
+readme = false
 
 [lib]
 name = "baux_neighbor_index"
-path = "lib.rs"
+path = "src/lib.rs"
 
 [lints]
 workspace = true

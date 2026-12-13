@@ -342,7 +342,7 @@ pub fn metal_abi() -> String {
 /// Prepend `<metal_stdlib>` and [`metal_abi`] to a Metal kernel source body.
 #[cfg(not(target_os = "cuda"))]
 pub fn metal_source(body: &str) -> String {
-    let mut source = String::from(include_str!("ir/prelude.metal"));
+    let mut source = include_str!("prelude.metal").to_string();
     source.push_str(&metal_abi());
     source.push_str(body);
     source

@@ -485,10 +485,7 @@ mod tests {
     #[test]
     fn bound_launch() {
         let runtime = crate::apple_gpu::Runtime::shared().unwrap();
-        let source = "#include <metal_stdlib>\nusing namespace metal;\nkernel void first(device \
-                      uint *out [[buffer(0)]], constant uint &x [[buffer(1)]]) { out[0] = x + 1u; \
-                      }\nkernel void second(device uint *out [[buffer(0)]], constant uint &x \
-                      [[buffer(1)]]) { out[0] = x + 2u; }";
+        let source = include_str!("bound.metal");
         let first = runtime.precise(source, "bound", "first").unwrap();
         let second = runtime.precise(source, "bound", "second").unwrap();
         let a = runtime.buffer::<u32>(1);
@@ -560,8 +557,7 @@ mod tests {
             Err(error) if error.contains("no default Metal device found") => return,
             Err(error) => panic!("{error}"),
         };
-        let src = "#include <metal_stdlib>\nusing namespace metal;\nkernel void k(device const \
-                   uint *a [[buffer(0)]], device uint *b [[buffer(1)]]) { b[0] = a[0]; }";
+        let src = include_str!("alias.metal");
         let pipe = runtime.precise(src, "alias", "k").unwrap();
         let buf = runtime.buffer::<u32>(8);
         let cmd = runtime.queue.new_command_buffer();

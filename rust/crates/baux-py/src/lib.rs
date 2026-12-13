@@ -21,9 +21,10 @@ pub mod py_hypervolume;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod py_metal;
 pub mod py_model;
-#[cfg(target_os = "macos")]
-mod py_native;
+pub mod py_ops;
 pub mod py_optimizer;
+#[cfg(target_os = "macos")]
+mod py_portable;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod py_portfolio;
 pub mod py_posterior;
@@ -31,11 +32,10 @@ mod py_program;
 pub mod py_regions;
 #[cfg(target_os = "macos")]
 mod py_tvm;
-pub mod py_util;
 
-mod pymodule_wrappers;
+mod py_modules;
 
-pub use pymodule_wrappers::{
+pub use py_modules::{
     pymodule_cuda, pymodule_experimental, pymodule_fbt, pymodule_fit, pymodule_hash,
     pymodule_hypervolume, pymodule_model, pymodule_optimizer, pymodule_util,
 };
@@ -47,16 +47,16 @@ pub(crate) fn baux_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<py_program::PyProgram>()?;
     #[cfg(target_os = "macos")]
     {
-        m.add_class::<py_native::PyNativeSession>()?;
-        m.add_class::<py_native::PyNativeBuffer>()?;
-        m.add_class::<py_native::PyNativePending>()?;
+        m.add_class::<py_portable::PyNativeSession>()?;
+        m.add_class::<py_portable::PyNativeBuffer>()?;
+        m.add_class::<py_portable::PyNativePending>()?;
         m.add_class::<py_tvm::PyTvmSession>()?;
         m.add_class::<py_tvm::PyTvmBuffer>()?;
         m.add_class::<py_tvm::PyTvmPending>()?;
     }
     #[cfg(all(target_os = "macos", feature = "metal"))]
     m.add_class::<py_fbt::PyResidentModel>()?;
-    m.add_function(wrap_pyfunction!(py_util::capabilities, m)?)?;
+    m.add_function(wrap_pyfunction!(py_ops::capabilities, m)?)?;
     m.add_function(wrap_pyfunction!(py_hash::verify_lock, m)?)?;
     m.add_function(wrap_pyfunction!(py_hash::py_blake3hex, m)?)?;
     m.add_function(wrap_pyfunction!(py_hash::py_blake3file, m)?)?;

@@ -386,6 +386,7 @@ impl CudaIndex {
             aleatoric_scale: spec.aleatoric_scale,
             epsilon: spec.epsilon,
             padf: 0.0,
+            scales: scratch.posterior.scales.cu_deviceptr(),
         };
         let blocks = params
             .queries
@@ -404,7 +405,6 @@ impl CudaIndex {
                 &scratch.knn.indices_a,
                 &scratch.posterior.outcomes,
                 &scratch.posterior.variances,
-                &scratch.posterior.scales,
                 &mut scratch.posterior.weights,
                 &mut scratch.posterior.l2,
                 &mut scratch.posterior.means,
@@ -422,7 +422,6 @@ impl CudaIndex {
                 &scratch.knn.indices_b,
                 &scratch.posterior.outcomes,
                 &scratch.posterior.variances,
-                &scratch.posterior.scales,
                 &mut scratch.posterior.weights,
                 &mut scratch.posterior.l2,
                 &mut scratch.posterior.means,

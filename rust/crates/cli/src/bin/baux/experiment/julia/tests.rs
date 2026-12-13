@@ -4,7 +4,8 @@ use crate::experiment::julia::metal::{lhd_batch, objective_policy, res_enn};
 use crate::experiment::julia::metal_step::{MetalFiber, MetalJobSpec, typed_warmup, unit_domain};
 use crate::experiment::julia::mode::resolve_mode;
 use baux::config::OptimizerSpec;
-use baux::{AffineKey, AnyBackend, DomainFrame, OptBackend, UnifiedEngine};
+use baux::{AffineKey, DomainFrame};
+use baux_engine::{AnyBackend, OptBackend, UnifiedEngine};
 use ndarray::Array2;
 use std::fs;
 use std::path::PathBuf;
@@ -513,7 +514,7 @@ fn quad_score(row: &[u16], shift: f64) -> f64 {
 #[test]
 fn metal_parity() {
     use baux::artifact::inc::EvalOutcome;
-    use baux::resident_metal::engine::make_enn;
+    use baux_resident::resident_metal::engine::make_enn;
 
     let rich_toml = r#"
 version = 4
@@ -951,7 +952,7 @@ fn drive_julia<B: OptBackend>(
     let (ready, key) = warmup
         .activate_ready(&x0.view(), &y0.view(), key)
         .expect("activate ready");
-    let (ready_end, key, traces) = baux::scan_step(ready, key, 3, 2, |_, x| {
+    let (ready_end, key, traces) = baux_engine::scan_step(ready, key, 3, 2, |_, x| {
         Ok(Array2::from_shape_fn((x.nrows(), n_obj), |(i, m)| {
             let shift = if m == 0 { 0.4 } else { -0.4 };
             -(0..12).map(|j| (x[[i, j]] - shift).powi(2)).sum::<f64>()
@@ -1009,7 +1010,7 @@ success-tolerance = 2
 failure-tolerance = 3
 "#;
     let cfg: Config = baux::artifact::toml::from_str(morbo_toml).expect("parse unified morbo");
-    let (d_cpu, n_cpu, b_cpu, dig_cpu) = drive_julia(&cfg, 2, baux::CpuBackend, 909);
+    let (d_cpu, n_cpu, b_cpu, dig_cpu) = drive_julia(&cfg, 2, baux_engine::CpuBackend, 909);
     let (d_any, n_any, b_any, dig_any) = drive_julia(&cfg, 2, AnyBackend::Cpu, 909);
     assert_eq!(d_cpu, "cpu");
     assert_eq!(d_any, "cpu");
@@ -1021,7 +1022,7 @@ failure-tolerance = 3
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        let (d_met, n_met, b_met, dig_met) = drive_julia(&cfg, 2, baux::MetalBackend, 909);
+        let (d_met, n_met, b_met, dig_met) = drive_julia(&cfg, 2, baux_engine::MetalBackend, 909);
         let (d_am, n_am, b_am, dig_am) = drive_julia(&cfg, 2, AnyBackend::Metal, 909);
         assert_eq!(d_met, "metal");
         assert_eq!(d_am, "metal");

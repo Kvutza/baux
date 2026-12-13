@@ -39,7 +39,7 @@ mod candidate;
 pub mod program;
 use candidate::*;
 
-#[path = "bayes_op.rs"]
+#[path = "fbt_boep.rs"]
 pub mod bayes_op;
 #[path = "enn_pull.rs"]
 pub mod enn_pull;
@@ -108,7 +108,7 @@ mod mhc_grad;
 #[path = "mhc/train_grad.rs"]
 mod train_grad;
 
-#[path = "train.rs"]
+#[path = "fbt_train.rs"]
 mod train;
 
 #[path = "generation/alignment.rs"]

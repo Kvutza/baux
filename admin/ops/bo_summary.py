@@ -17,21 +17,31 @@ class Config:
     scaling: str | None = None
 
 
+_FLAGS = {
+    "--geometry": "geometry",
+    "--selection": "selection",
+    "--same-pool": "same_pool",
+    "--distance-scaling": "distance_scaling",
+}
+
+
+def _require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ValueError(message)
+
+
 def parse_args(argv: list[str]) -> Config:
     opts: dict[str, str] = {}
     idx = 0
     while idx < len(argv):
         arg = argv[idx]
-        if arg in (
-            "--geometry",
-            "--selection",
-            "--same-pool",
-            "--distance-scaling",
-        ) and idx + 1 < len(argv):
-            opts[arg.lstrip("-").replace("-", "_")] = argv[idx + 1]
-            idx += 2
-            continue
-        idx += 1
+        key = _FLAGS.get(arg)
+        if key is None:
+            raise SystemExit(f"bo_summary: unknown argument {arg}")
+        if idx + 1 >= len(argv):
+            raise SystemExit(f"bo_summary: {arg} requires a value")
+        opts[key] = argv[idx + 1]
+        idx += 2
     return Config(
         geometry=opts.get("geometry"),
         selection=opts.get("selection"),
@@ -54,13 +64,15 @@ def geometry(path: str) -> list[dict]:
         for dimension in [4096, 65536, 1_048_576]
         for noise in ["independent_gaussian", "independent_rademacher"]
     }
-    assert set(groups) == expected, "incomplete geometry experiment"
+    _require(set(groups) == expected, "incomplete geometry experiment")
     result = []
     for (dimensions, noise), rows in sorted(groups.items()):
-        assert len(rows) == 45
-        assert {(r["seed"], r["round"]) for r in rows} == {
-            (seed, step) for seed in [123, 1009, 2027] for step in range(10, 25)
-        }
+        _require(len(rows) == 45, f"incomplete geometry rows for {dimensions}/{noise}")
+        _require(
+            {(r["seed"], r["round"]) for r in rows}
+            == {(seed, step) for seed in [123, 1009, 2027] for step in range(10, 25)},
+            "unexpected geometry seeds/rounds",
+        )
         result.append(
             {
                 "dimensions": dimensions,
@@ -88,7 +100,10 @@ def geometry(path: str) -> list[dict]:
 
 def selection(path: str) -> dict:
     data = records(path)
-    assert data[-1]["kind"] == "completed", "incomplete selection experiment"
+    _require(
+        bool(data) and data[-1]["kind"] == "completed",
+        "incomplete selection experiment",
+    )
     protocol = data[0]
     results: list[dict[str, Any]] = []
     for seed in protocol["proposal_seeds"]:
@@ -105,10 +120,14 @@ def selection(path: str) -> dict:
             ]
             for policy in ["enn", "random"]
         }
-        assert all(len(rows) == protocol["rounds"] for rows in rounds.values())
-        assert (
+        _require(
+            all(len(rows) == protocol["rounds"] for rows in rounds.values()),
+            "incomplete selection rounds",
+        )
+        _require(
             heldout["enn", "initial"]["sequence_nlls"]
-            == heldout["random", "initial"]["sequence_nlls"]
+            == heldout["random", "initial"]["sequence_nlls"],
+            "initial sequence mismatch between policies",
         )
         validate_initialization(seed, rounds)
         initial = heldout["enn", "initial"]["mean_nll"]
@@ -158,14 +177,17 @@ def validate_initialization(seed: int, rounds: dict) -> None:
         if not (left["initializing"] or right["initializing"]):
             continue
         for key in keys:
-            assert left[key] == right[key], (seed, key, left, right)
+            _require(left[key] == right[key], f"initialization mismatch {(seed, key)}")
 
 
 def distance_scaling(path: str) -> dict:
     rows = records(path)
-    assert len(rows) == 3, "incomplete distance-scaling experiment"
-    assert {row["seed"] for row in rows} == {123, 1009, 2027}
-    assert all(row["kind"] == "distance_scaling_same_pool" for row in rows)
+    _require(len(rows) == 3, "incomplete distance-scaling experiment")
+    _require({row["seed"] for row in rows} == {123, 1009, 2027}, "unexpected seeds")
+    _require(
+        all(row["kind"] == "distance_scaling_same_pool" for row in rows),
+        "unexpected distance-scaling kind",
+    )
     deltas = [row["self_tuning_minus_global_nll"] for row in rows]
     return {
         "pairs": [
@@ -189,8 +211,8 @@ def distance_scaling(path: str) -> dict:
 
 
 def extract_pool(rows: list[dict]) -> list[dict]:
-    assert len(rows) == 3
-    assert {r["seed"] for r in rows} == {123, 1009, 2027}
+    _require(len(rows) == 3, "incomplete pool experiment")
+    _require({r["seed"] for r in rows} == {123, 1009, 2027}, "unexpected pool seeds")
     return [
         {
             "seed": r["seed"],

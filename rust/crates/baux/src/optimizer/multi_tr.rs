@@ -13,7 +13,7 @@ use crate::optimizer_config::AcquisitionConfig;
 use crate::trust_region::{TRLengthConfig, TrustRegionError};
 mod policy;
 mod selection;
-pub(crate) mod spec;
+pub mod spec;
 mod wire;
 pub use policy::{
     AllocationPolicy, RegionController, RestartCenterPolicy, RestartCenterSelection,
@@ -171,7 +171,7 @@ pub struct MultiTrustRegionState {
     pub active_mask: Vec<bool>,
     pub(super) ledger: RegionalLedger,
 
-    pub(crate) config: MultiTrustRegionConfig,
+    pub config: MultiTrustRegionConfig,
 }
 
 impl MultiTrustRegionState {

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import configparser
+import re
 import subprocess
 import tomllib
 import zipfile
+from collections.abc import Callable
 from email.parser import Parser
 from pathlib import Path
 
@@ -14,7 +16,6 @@ import click
 PYTHON_ABIS = ("cp312", "cp313", "cp314", "cp315")
 PLATFORM_TAGS = (
     "macosx_11_0_arm64",
-    "manylinux_2_28_aarch64",
     "manylinux_2_28_x86_64",
 )
 
@@ -35,18 +36,83 @@ def resolve_release(root: Path, tag: str) -> str:
     return commit
 
 
+def version_errors(version: str, read: Callable[[str], str]) -> list[str]:
+    """Return every release-version carrier that disagrees with `version`."""
+    errors: list[str] = []
+
+    def text(rel: str) -> str | None:
+        try:
+            return read(rel)
+        except (OSError, subprocess.CalledProcessError) as error:
+            errors.append(f"{rel}: unavailable ({error})")
+            return None
+
+    def toml_field(rel: str, keys: tuple[str, ...]) -> None:
+        raw = text(rel)
+        if raw is None:
+            return
+        try:
+            value: object = tomllib.loads(raw)
+        except (tomllib.TOMLDecodeError, ValueError) as error:
+            errors.append(f"{rel}: invalid TOML ({error})")
+            return
+        for key in keys:
+            if not isinstance(value, dict) or key not in value:
+                errors.append(f"{rel}: missing {'.'.join(keys)}")
+                return
+            value = value[key]
+        if value != version:
+            errors.append(f"{rel}: version {value!r} != {version!r}")
+
+    toml_field("Cargo.toml", ("workspace", "package", "version"))
+    toml_field("pyproject.toml", ("project", "version"))
+    for manifest in (
+        "rust/crates/cuda/Cargo.toml",
+        "rust/crates/cuda/device/Cargo.toml",
+    ):
+        toml_field(manifest, ("package", "version"))
+    raw = text(".buckconfig")
+    if raw is not None:
+        buck = configparser.ConfigParser()
+        try:
+            buck.read_string(raw)
+            found = buck["baux"]["release_version"]
+        except (configparser.Error, KeyError) as error:
+            errors.append(f".buckconfig: missing release_version ({error})")
+        else:
+            if found != version:
+                errors.append(f".buckconfig: version {found!r} != {version!r}")
+    patterns = (
+        (
+            "BUCK",
+            r'read_config\("baux", "release_version", "([^"]+)"\)',
+        ),
+        (
+            "admin/buck2/cuda/defs.bzl",
+            r'read_config\("baux", "release_version", "([^"]+)"\)',
+        ),
+        ("admin/targets.bzl", r'"version":\s*"([^"]+)"'),
+        (
+            "rust/crates/cuda/BUCK",
+            r'"CARGO_PKG_VERSION",\s*"([^"]+)"',
+        ),
+        ("python/baux/__init__.py", r'return "(\d+\.\d+\.\d+)"'),
+    )
+    for rel, pattern in patterns:
+        raw = text(rel)
+        if raw is None:
+            continue
+        found = set(re.findall(pattern, raw))
+        if found != {version}:
+            errors.append(f"{rel}: versions {sorted(found)} != {version!r}")
+    return errors
+
+
 def verify_versions(root: Path, commit: str, version: str) -> None:
-    workspace = tomllib.loads(git(root, "show", f"{commit}:Cargo.toml"))
-    versions = {workspace["workspace"]["package"]["version"]}
-    for path in ("rust/crates/cuda/Cargo.toml", "rust/crates/cuda/device/Cargo.toml"):
-        package = tomllib.loads(git(root, "show", f"{commit}:{path}"))
-        versions.add(package["package"]["version"])
-    buck = configparser.ConfigParser()
-    buck.read_string(git(root, "show", f"{commit}:.buckconfig"))
-    versions.add(buck["baux"]["release_version"])
-    if versions != {version}:
+    errors = version_errors(version, lambda rel: git(root, "show", f"{commit}:{rel}"))
+    if errors:
         raise ValueError(
-            f"release {version} disagrees with package versions: {sorted(versions)}"
+            f"release {version} disagrees with package versions: {'; '.join(errors)}"
         )
 
 

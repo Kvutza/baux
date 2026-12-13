@@ -12,7 +12,7 @@ use super::{
     RestartCenterSelection, RestartMemoryPolicy, SharingPolicy,
 };
 
-pub(crate) fn map_sharing(sharing: ObservationSharing) -> SharingPolicy {
+pub fn map_sharing(sharing: ObservationSharing) -> SharingPolicy {
     match sharing {
         ObservationSharing::BoxContain => SharingPolicy::BoxContain,
         ObservationSharing::EllipsoidBall => SharingPolicy::EllipsoidBall,

@@ -1,0 +1,37 @@
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
+load("//admin:targets.bzl", "RUST_EDITION")
+
+_SRCS = glob([
+    "src/**/*.rs",
+])
+
+_DEPS = [
+    "//rust/crates/baux/ir:ir",
+    "//rust/crates/baux/semantics:semantics",
+]
+
+filegroup(
+    name = "source",
+    srcs = _SRCS + ["Cargo.toml"],
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "bayesop",
+    srcs = _SRCS,
+    crate = "baux_bayesop",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    visibility = ["PUBLIC"],
+    deps = _DEPS,
+)
+
+app_rust_test(
+    name = "bayesop-unit",
+    srcs = _SRCS,
+    crate = "baux_bayesop",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    visibility = ["PUBLIC"],
+    deps = _DEPS,
+)

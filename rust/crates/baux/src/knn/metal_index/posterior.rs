@@ -3,10 +3,10 @@
 //! `bo_momse`, `bo_draw`).
 use super::*;
 extern crate metal as mtl;
-use baux::semantics::ir::bo::{bo_draw, bo_moml2, bo_momse, bo_momw, bo_momy};
-use baux::semantics::ir::metal::{arg_words, emit_metal, emit_program, launch};
-use baux::semantics::ir::{KernelSpec, Program};
 use baux::semantics::random::normal_metric;
+use baux_ir::bo::{bo_draw, bo_moml2, bo_momse, bo_momw, bo_momy};
+use baux_ir::metal::{arg_words, emit_metal, emit_program, launch};
+use baux_ir::{KernelSpec, Program};
 use mtl::foreign_types::{ForeignType, ForeignTypeRef};
 use mtl::{
     Buffer, BufferRef, ComputeCommandEncoderRef, ComputePipelineState, MTLCommandBufferStatus,
@@ -94,11 +94,134 @@ fn validate_posterior(
     Ok((input_k, count, neighbors, weight_count, bytes))
 }
 
+struct MomentWork {
+    y: Buffer,
+    var: Buffer,
+    scale: Buffer,
+    qrow: Buffer,
+    mrow: Buffer,
+    wsum: Buffer,
+    w2sum: Buffer,
+    nsum: Buffer,
+}
+
+impl MomentWork {
+    fn alloc(
+        rt: &crate::apple_gpu::Runtime,
+        count: usize,
+        metrics: usize,
+        outcomes: &[f32],
+        variances: Option<&[f32]>,
+        scales: &[f32],
+    ) -> Self {
+        let qrow_v: Vec<u32> = (0..count).map(|r| (r / metrics) as u32).collect();
+        let mrow_v: Vec<u32> = (0..count).map(|r| (r % metrics) as u32).collect();
+        Self {
+            y: rt.buffer_with(outcomes),
+            var: rt.buffer_with(variances.unwrap_or(&[0.0])),
+            scale: rt.buffer_with(scales),
+            qrow: rt.buffer_with(&qrow_v),
+            mrow: rt.buffer_with(&mrow_v),
+            wsum: rt.buffer::<f32>(count),
+            w2sum: rt.buffer::<f32>(count),
+            nsum: rt.buffer::<f32>(count),
+        }
+    }
+}
+
+fn encode_moments(
+    rt: &crate::apple_gpu::Runtime,
+    encoder: &metal::ComputeCommandEncoderRef,
+    scratch: &Scratch,
+    work: &MomentWork,
+    output: &MetalPosterior,
+    nobs: u32,
+) -> Result<(), String> {
+    let shape = output.shape;
+    let count = shape.queries * shape.metrics;
+    let (sw, sy, sl2, sse) = (bo_momw(), bo_momy(), bo_moml2(), bo_momse());
+    let msl = emit_program(&Program {
+        name: "bo_moments",
+        kernels: vec![sw.clone(), sy.clone(), sl2.clone(), sse.clone()],
+    })?;
+    let pw = rt.precise(&msl, "ENN momw", sw.name)?;
+    let py = rt.precise(&msl, "ENN momy", sy.name)?;
+    let pl2 = rt.precise(&msl, "ENN moml2", sl2.name)?;
+    let pse = rt.precise(&msl, "ENN momse", sse.name)?;
+    let env = [
+        ("qm", count),
+        ("q", shape.queries),
+        ("k", shape.k),
+        ("ink", shape.input_k),
+        ("nobs", nobs),
+        ("met", shape.metrics),
+    ];
+    let (skip_f, hasvar_f, noise_f) = (shape.skip as f32, shape.has_var as f32, shape.noise as f32);
+    dispatch_spec(
+        encoder,
+        &pw,
+        &sw,
+        &env,
+        &[skip_f, hasvar_f, shape.epistemic, shape.aleatoric],
+        &[
+            &scratch.result_distances,
+            &scratch.result_indices,
+            &work.var,
+            &work.scale,
+            &work.qrow,
+            &work.mrow,
+            &work.wsum,
+            &output.weights,
+        ],
+    )?;
+    dispatch_spec(
+        encoder,
+        &py,
+        &sy,
+        &env,
+        &[skip_f],
+        &[
+            &scratch.result_indices,
+            &work.y,
+            &output.weights,
+            &work.qrow,
+            &work.mrow,
+            &output.means,
+        ],
+    )?;
+    dispatch_spec(
+        encoder,
+        &pl2,
+        &sl2,
+        &[("qm", count), ("k", shape.k)],
+        &[],
+        &[&output.weights, &work.w2sum, &output.l2],
+    )?;
+    dispatch_spec(
+        encoder,
+        &pse,
+        &sse,
+        &env,
+        &[skip_f, hasvar_f, noise_f, shape.aleatoric],
+        &[
+            &scratch.result_indices,
+            &work.var,
+            &work.scale,
+            &output.weights,
+            &work.qrow,
+            &work.mrow,
+            &work.wsum,
+            &work.nsum,
+            &output.errors,
+        ],
+    )
+}
+
 impl MetalIndex {
     /// # Safety
     /// pointer is a live MTLBuffer with queries*dims contiguous FP32 values at
     /// byte_offset, synchronized by the producer before calling this method.
-    pub(crate) unsafe fn device_posterior(
+    pub unsafe fn device_posterior(
         &self,
         pointer: u64,
         byte_offset: usize,
@@ -123,7 +246,6 @@ impl MetalIndex {
             k,
             skip,
         )?;
-        let metrics = scales.len();
         // SAFETY: DLPack supplies the retained Objective-C MTLBuffer, not a CPU
         // data pointer. It remains alive through command completion below.
         let source = unsafe { BufferRef::from_ptr(pointer as *mut _) };
@@ -146,7 +268,7 @@ impl MetalIndex {
         );
         let shape = Shape {
             queries: to_u32(queries, "queries").map_err(|e| e.to_string())?,
-            metrics: to_u32(metrics, "metrics").map_err(|e| e.to_string())?,
+            metrics: to_u32(scales.len(), "metrics").map_err(|e| e.to_string())?,
             input_k: input_k as u32,
             k: k as u32,
             skip: skip as u32,
@@ -165,102 +287,27 @@ impl MetalIndex {
             l2: self.runtime.buffer::<f32>(count),
             shape,
         };
-        let y = self.runtime.buffer_with(outcomes);
-        let var = self.runtime.buffer_with(variances.unwrap_or(&[0.0]));
-        let scale = self.runtime.buffer_with(scales);
-        let qrow_v: Vec<u32> = (0..count).map(|r| (r / metrics) as u32).collect();
-        let mrow_v: Vec<u32> = (0..count).map(|r| (r % metrics) as u32).collect();
-        let qrow = self.runtime.buffer_with(&qrow_v);
-        let mrow = self.runtime.buffer_with(&mrow_v);
-        let wsum = self.runtime.buffer::<f32>(count);
-        let w2sum = self.runtime.buffer::<f32>(count);
-        let nsum = self.runtime.buffer::<f32>(count);
-
-        let (sw, sy, sl2, sse) = (bo_momw(), bo_momy(), bo_moml2(), bo_momse());
-        let msl = emit_program(&Program {
-            name: "bo_moments",
-            kernels: vec![sw.clone(), sy.clone(), sl2.clone(), sse.clone()],
-        })?;
-        let pw = self.runtime.precise(&msl, "ENN momw", sw.name)?;
-        let py = self.runtime.precise(&msl, "ENN momy", sy.name)?;
-        let pl2 = self.runtime.precise(&msl, "ENN moml2", sl2.name)?;
-        let pse = self.runtime.precise(&msl, "ENN momse", sse.name)?;
-
-        let env = [
-            ("qm", count as u32),
-            ("q", shape.queries),
-            ("k", shape.k),
-            ("ink", shape.input_k),
-            ("nobs", self.len() as u32),
-            ("met", shape.metrics),
-        ];
-        let skip_f = shape.skip as f32;
-        let hasvar_f = shape.has_var as f32;
-        let noise_f = shape.noise as f32;
-
+        let work = MomentWork::alloc(
+            &self.runtime,
+            count,
+            scales.len(),
+            outcomes,
+            variances,
+            scales,
+        );
         let command = self.runtime.queue.new_command_buffer();
         let blit = command.new_blit_command_encoder();
         blit.copy_from_buffer(source, byte_offset as u64, &scratch.query, 0, bytes as u64);
         blit.end_encoding();
         self.encode_tree(&scratch, Plan::Wide, command, queries, input_k)?;
         let encoder = command.new_compute_command_encoder();
-        dispatch_spec(
+        encode_moments(
+            &self.runtime,
             encoder,
-            &pw,
-            &sw,
-            &env,
-            &[skip_f, hasvar_f, epistemic, aleatoric],
-            &[
-                &scratch.result_distances,
-                &scratch.result_indices,
-                &var,
-                &scale,
-                &qrow,
-                &mrow,
-                &wsum,
-                &output.weights,
-            ],
-        )?;
-        dispatch_spec(
-            encoder,
-            &py,
-            &sy,
-            &env,
-            &[skip_f],
-            &[
-                &scratch.result_indices,
-                &y,
-                &output.weights,
-                &qrow,
-                &mrow,
-                &output.means,
-            ],
-        )?;
-        dispatch_spec(
-            encoder,
-            &pl2,
-            &sl2,
-            &[("qm", count as u32), ("k", shape.k)],
-            &[],
-            &[&output.weights, &w2sum, &output.l2],
-        )?;
-        dispatch_spec(
-            encoder,
-            &pse,
-            &sse,
-            &env,
-            &[skip_f, hasvar_f, noise_f, aleatoric],
-            &[
-                &scratch.result_indices,
-                &var,
-                &scale,
-                &output.weights,
-                &qrow,
-                &mrow,
-                &wsum,
-                &nsum,
-                &output.errors,
-            ],
+            &scratch,
+            &work,
+            &output,
+            self.len() as u32,
         )?;
         encoder.end_encoding();
         completed(command)?;

@@ -53,7 +53,7 @@ baux.RegionalSearchPolicy(
   }
   \p{Configure region sharing, allocation and restart behavior.}
   \p{\code{count}, \code{success_tolerance} and \code{failure_tolerance} must be positive. \code{length} supplies normalized trust-region bounds.}
-  \p{\code{sharing}: \code{"box_contain"}, \code{"ellipsoid_ball"}, \code{"nearest_center"} or \code{"origin_only"}. This constructor defaults to \code{"box_contain"}; the \code{regions()} helper defaults to \code{"ellipsoid_ball"}.}
+  \p{\code{sharing}: \code{"box_contain"}, \code{"ellipsoid_ball"}, \code{"nearest_center"} or \code{"origin_only"}. Both this constructor and the \code{regions()} helper default to \code{"box_contain"}.}
   \p{\code{allocation}: \code{"incumbent_ucb1"}, \code{"least_trials"} or \code{"joint_acquisition"}. \code{controller}: \code{"turbo"} or \code{"fixed_radius"}.}
   \p{\code{restart_memory}: \code{"fresh"} or \code{"retain_relevant"}. \code{restart_center}: a \code{RestartCenterPolicy} from \code{baux.region} or \code{baux.config}.}
   \p{\code{acquisitions}: empty to inherit the optimizer's rule, or a tuple with one acquisition configuration (or \code{None} to inherit) per region. Supported records are \code{UCBAcquisitionConfig}, \code{DrawAcquisitionConfig}, \code{ParetoAcquisitionConfig} and \code{RandomAcquisitionConfig} from \code{baux.config}.}

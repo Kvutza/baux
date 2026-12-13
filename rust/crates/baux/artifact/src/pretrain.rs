@@ -115,9 +115,11 @@ pub struct PretrainDataset {
 /// tokens. Candidate parameters never alter either sequence.
 ///
 /// # Alignment and Invariants
-/// - **Patch alignment**: Sequence tokens and corpus origins are aligned to
-///   64-token FBT patch boundaries (since `stride` divides or equals `CONTEXT =
-///   4096 = 64 * 64`, and offsets are multiples of `stride`).
+/// - **Patch alignment**: For patch-aligned `sequence_tokens` (multiples of
+///   64), corpus origins are aligned to 64-token FBT patch boundaries: `stride`
+///   equals `sequence_tokens.next_multiple_of(64)` when `sequence_tokens >
+///   CONTEXT` and at least two disjoint windows fit, or
+///   `sequence_tokens.min(CONTEXT as usize)` otherwise.
 /// - **1-shifted target invariant**: `tokens.len() == labels.len() ==
 ///   loss_mask.len()`, where `labels[i] == source[offset + i + 1]` and
 ///   `tokens[i] == source[offset + i]`.
@@ -337,9 +339,16 @@ impl PretrainDataset {
     }
 
     /// Select a contiguous, non-wrapping corpus sequence and construct its
-    /// shifted next-token targets. Origins remain aligned to the corpus'
-    /// immutable 4096-token records (and 64-token FBT patch boundaries),
-    /// but no runtime packing or repetition is performed.
+    /// shifted next-token targets without runtime packing or repetition.
+    ///
+    /// When `sequence_tokens > CONTEXT` and the corpus fits at least two
+    /// disjoint 64-token-aligned windows (`len >= stride + sequence_tokens + 1`
+    /// where `stride = sequence_tokens.next_multiple_of(64)`), origins step by
+    /// `stride` so rounds `0..origins` partition the corpus into
+    /// non-overlapping windows aligned to 64-token FBT patch boundaries
+    /// (and to `CONTEXT` records whenever `sequence_tokens` is a multiple
+    /// of `CONTEXT`). Smaller corpora and `sequence_tokens <= CONTEXT` fall
+    /// back to `stride = sequence_tokens.min(CONTEXT as usize)`.
     pub fn causal_batch(
         &self,
         sequence_tokens: usize,
@@ -360,7 +369,14 @@ impl PretrainDataset {
                 self.tokens.len()
             ));
         }
-        let stride = sequence_tokens.min(CONTEXT as usize);
+        let aligned = sequence_tokens.next_multiple_of(64);
+        let stride = if sequence_tokens > CONTEXT as usize
+            && self.tokens.len() >= aligned.saturating_add(required)
+        {
+            aligned
+        } else {
+            sequence_tokens.min(CONTEXT as usize)
+        };
         let origins = ((self.tokens.len() - required) / stride + 1) as u64;
         let offset = permute_index(origins, seed, round) * stride;
         let source = &self.tokens[offset..offset + required];
@@ -507,7 +523,7 @@ pub fn corpus_dir(preset: &str) -> Result<std::path::PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::index::{Span, SpanIndex};
-    use super::{CONTEXT, HEADER_BYTES, MAGIC, PretrainDataset, VOCAB};
+    use super::{CONTEXT, HEADER_BYTES, MAGIC, PretrainDataset, TokenStore, VOCAB};
 
     fn document(sequences: u32) -> Vec<u8> {
         let elements = sequences as usize * CONTEXT as usize;
@@ -581,6 +597,92 @@ mod tests {
         std::fs::write(&path, document(2)).unwrap();
         let data = PretrainDataset::load(&path).unwrap();
         assert!(data.causal_batch(data.tokens() + 1, 0, 0).is_err());
+    }
+
+    #[test]
+    fn test_disjoint() {
+        let directory = tempfile::tempdir().unwrap();
+        let seq = 16_384;
+
+        // 131_072 = 32 * 4096 tokens: rounds 0..7 yield 7 disjoint 16_384-token
+        // windows.
+        let train_path = directory.path().join("train.bin");
+        std::fs::write(&train_path, document(32)).unwrap();
+        let train = PretrainDataset::load_raw(&train_path).unwrap();
+        assert_eq!(train.tokens(), 131_072);
+        let mut train_offsets = (0..7)
+            .map(|round| {
+                let batch = train.causal_batch(seq, 17, round).unwrap();
+                assert_eq!(batch.tokens.len(), seq);
+                assert_eq!(batch.labels.len(), seq);
+                assert_eq!(batch.offset % 64, 0);
+                assert!(batch.offset + seq + 1 <= train.tokens());
+                assert_eq!(&batch.tokens[1..], &batch.labels[..seq - 1]);
+                assert_eq!(batch.labels[seq - 1], train.tokens[batch.offset + seq]);
+                batch.offset
+            })
+            .collect::<Vec<_>>();
+        train_offsets.sort_unstable();
+        for pair in train_offsets.windows(2) {
+            assert!(pair[0] + seq <= pair[1]);
+        }
+        assert_eq!(
+            train_offsets,
+            (0..7).map(|index| index * seq).collect::<Vec<_>>()
+        );
+
+        // 73_728 = 18 * 4096 tokens: four validation windows are completely disjoint.
+        let val_path = directory.path().join("val.bin");
+        std::fs::write(&val_path, document(18)).unwrap();
+        let val = PretrainDataset::load_raw(&val_path).unwrap();
+        assert_eq!(val.tokens(), 73_728);
+        let mut val_offsets = (0..4)
+            .map(|round| {
+                let batch = val.causal_batch(seq, 0x5641_4c5f_5345_4544, round).unwrap();
+                assert_eq!(batch.tokens.len(), seq);
+                assert_eq!(batch.offset % 64, 0);
+                assert!(batch.offset + seq + 1 <= val.tokens());
+                batch.offset
+            })
+            .collect::<Vec<_>>();
+        val_offsets.sort_unstable();
+        for pair in val_offsets.windows(2) {
+            assert!(pair[0] + seq <= pair[1]);
+        }
+        assert_eq!(val_offsets, vec![0, 16_384, 32_768, 49_152]);
+
+        // Small corpus (< 2 * seq + 1): falls back cleanly to CONTEXT stride.
+        let small = PretrainDataset {
+            vocabulary: VOCAB,
+            sequences: 5,
+            tokens: TokenStore::Owned((0..20_480).map(|i| (i as u32) % VOCAB).collect()),
+            index: None,
+        };
+        for round in 0..3 {
+            let batch = small.causal_batch(seq, 17, round).unwrap();
+            assert_eq!(batch.tokens.len(), seq);
+            assert_eq!(batch.labels.len(), seq);
+            assert_eq!(batch.offset, 0);
+            assert_eq!(&batch.tokens[1..], &batch.labels[..seq - 1]);
+            assert_eq!(batch.labels[seq - 1], small.tokens[seq]);
+        }
+
+        // Non-64-multiple sequence_tokens > CONTEXT preserves 64-token alignment and
+        // disjointness.
+        let unaligned_seq = 5000;
+        let mut unaligned_offsets = (0..25)
+            .map(|round| {
+                let batch = train.causal_batch(unaligned_seq, 23, round).unwrap();
+                assert_eq!(batch.tokens.len(), unaligned_seq);
+                assert_eq!(batch.offset % 64, 0);
+                assert!(batch.offset + unaligned_seq + 1 <= train.tokens());
+                batch.offset
+            })
+            .collect::<Vec<_>>();
+        unaligned_offsets.sort_unstable();
+        for pair in unaligned_offsets.windows(2) {
+            assert!(pair[0] + unaligned_seq <= pair[1]);
+        }
     }
 
     #[test]

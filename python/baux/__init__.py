@@ -4,16 +4,8 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from ._lazy import module_attr
-
-if TYPE_CHECKING:
-    from . import benchmarks as benchmarks
-    from . import config as config
-    from . import experiment as experiment
-    from . import region as region
-    from . import surrogate as surrogate
 
 
 def _extendextension() -> None:
@@ -138,7 +130,7 @@ def __getattr__(name: str) -> object:
         try:
             return version("baux")
         except PackageNotFoundError:
-            return "0.0.7"
+            return "0.0.8"
     if name in ("benchmarks", "config", "experiment", "region", "surrogate"):
         import importlib
 

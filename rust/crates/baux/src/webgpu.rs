@@ -10,7 +10,7 @@ use ndarray::{Array2, ArrayView2};
 
 use crate::Device;
 use crate::error::IndexError;
-use crate::knn::exact_backend::{check_rows, flatten_f32, pad_k, unpack_search};
+use crate::knn::exact::{check_rows, flatten_f32, pad_k, unpack_search};
 
 mod dense;
 mod layer;

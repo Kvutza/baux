@@ -28,7 +28,7 @@ except OSError:
     pass
 
 import baux
-from baux.surrogate import NeighborIndex
+from baux.index import NeighborIndex
 from ops.stress_disk import (
     DURATION_S_FMT,
     PROPOSAL_SCALE_NS,
@@ -82,13 +82,10 @@ def enn_config(
     num_init: int = TURBO_ENN_NUM_INIT,
 ):
     """Build turbo_enn config matching compare's single-metric Ackley path."""
-    from baux.config import (
-        AcquisitionKind,
-        ENNSurrogate,
-        SurrogateFit,
-        TurboTrustRegion,
-        turbo_enn,
-    )
+    from baux.config.acquisition import AcquisitionKind
+    from baux.config.presets import turbo_enn
+    from baux.region import TurboTrustRegion
+    from baux.surrogate import ENNSurrogate, SurrogateFit
 
     if num_init < 1:
         raise ValueError("num_init must be >= 1")
@@ -146,7 +143,7 @@ def _initturborun(
     options: dict[str, Any],
 ) -> tuple[Any, Any, np.ndarray, int]:
     import baux
-    from baux.benchmarks import Ackley
+    from baux.benchmarks.ackley_class import Ackley
 
     seed_chunk = options.get("seed_chunk")
     if seed_chunk is None:
@@ -389,7 +386,7 @@ def run_stress3(
     if seed_chunk < 1:
         raise ValueError("seed_chunk must be >= 1")
     grid = proposal_ns(max_n)
-    from baux.benchmarks import Ackley
+    from baux.benchmarks.ackley_class import Ackley
 
     objective = options.get("objective")
     ackley = (
@@ -398,7 +395,7 @@ def run_stress3(
         else objective
     )
     bounds = np.array([ackley.bounds] * num_dim, dtype=float)
-    factory = options.get("optimizer_factory")
+    factory = options.get("presets")
     for n in grid:
         opt = _makepropopt(index_driver, bounds, work_dir, n, seed, factory)
         opt = enn_n(

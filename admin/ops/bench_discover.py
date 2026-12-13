@@ -226,11 +226,19 @@ def auditcmd() -> None:
     audit()
 
 
-@cli.command(name="prompt")
-@click.argument("setup")
 def promptcmd(setup: str) -> None:
     """Emit Researcher/Reviewer prompt for SETUP."""
     emit_prompt(setup)
+
+
+cli.add_command(
+    click.Command(
+        name="prompt",
+        callback=promptcmd,
+        help=promptcmd.__doc__,
+        params=[click.Argument(["setup"])],
+    )
+)
 
 
 def main(argv: list[str] | None = None) -> int:

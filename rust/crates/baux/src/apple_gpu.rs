@@ -11,8 +11,12 @@ use metal::objc::{
 use metal::{Buffer, CommandQueue, ComputePipelineState, Device, Function, FunctionRef, Library};
 
 mod archive;
+pub mod audit;
+mod direct;
 mod encode;
 pub use archive::*;
+pub use audit::{compile_audited, compile_safe, metal_caps};
+pub use direct::compile_direct;
 pub use encode::*;
 
 static RUNTIME: OnceLock<Result<Arc<Runtime>, String>> = OnceLock::new();
@@ -703,73 +707,7 @@ impl Runtime {
             None
         }
     }
-
-    pub fn race<F>(
-        &self,
-        family: &str,
-        shape: &[usize],
-        candidates: usize,
-        rounds: usize,
-        mut evaluate: F,
-    ) -> Result<usize, String>
-    where
-        F: FnMut(usize) -> Result<Option<std::time::Duration>, String>,
-    {
-        let mut hasher = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&format!("{family}:{shape:?}"), &mut hasher);
-        let key = std::hash::Hasher::finish(&hasher);
-        if let Some(choice) = self
-            .schedules
-            .lock()
-            .map_err(|_| "Apple GPU schedule cache poisoned")?
-            .get(&key)
-        {
-            return Ok(*choice);
-        }
-        if candidates == 0 || rounds == 0 {
-            return Err("Apple GPU race must have candidates and rounds".to_string());
-        }
-        let mut times = vec![Vec::with_capacity(rounds); candidates];
-        let mut valid = vec![true; candidates];
-        for round in 0..rounds {
-            for offset in 0..candidates {
-                let candidate = (round + offset) % candidates;
-                if !valid[candidate] {
-                    continue;
-                }
-                if let Some(elapsed) = evaluate(candidate)? {
-                    times[candidate].push(elapsed);
-                } else {
-                    valid[candidate] = false;
-                    times[candidate].clear();
-                }
-            }
-        }
-        let mut best = None;
-        for (candidate, elapsed) in times.iter_mut().enumerate() {
-            if !valid[candidate] || elapsed.is_empty() {
-                continue;
-            }
-            elapsed.sort_unstable();
-            let median = elapsed[elapsed.len() / 2];
-            if best.is_none_or(|(_, current)| median < current) {
-                best = Some((candidate, median));
-            }
-        }
-        let choice = best
-            .map(|(candidate, _)| candidate)
-            .ok_or_else(|| format!("no valid Apple GPU race for {family} {shape:?}"))?;
-        self.schedules
-            .lock()
-            .map_err(|_| "Apple GPU schedule cache poisoned")?
-            .insert(key, choice);
-        Ok(choice)
-    }
 }
-
-#[cfg(test)]
-#[path = "ir_metal.rs"]
-mod ir_metal;
 
 #[cfg(test)]
 mod tests {
@@ -813,9 +751,7 @@ mod tests {
 
         let runtime = Runtime::new().unwrap();
         let directory = tempfile::tempdir().unwrap();
-        let source = "#include <metal_stdlib>\nusing namespace metal;\nconstant bool enabled \
-                      [[function_constant(0)]];\nkernel void capture_probe(device uint *x \
-                      [[buffer(0)]]) { x[0] = enabled ? 7u : 11u; }";
+        let source = include_str!("capture.metal");
         runtime
             .compile_at(
                 source,

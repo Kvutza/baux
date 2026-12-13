@@ -28,7 +28,7 @@ image = (
     )
     .run_commands(
         "curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable",
-        "/root/.cargo/bin/rustup toolchain install nightly-2026-09-17 "
+        "/root/.cargo/bin/rustup toolchain install nightly-2026-08-28 "
         "--component rustc-dev --component llvm-tools --component rust-src",
     )
     .env(
@@ -47,10 +47,18 @@ app = modal.App(APP_NAME)
 vol = modal.Volume.from_name(VOL_NAME, create_if_missing=True)
 
 CRATE_SPECS = [
-    ("bpann", "rust/crates/bpann", "bpann.llbc"),
-    ("ennbo", "rust/crates/ennbo", "ennbo.llbc"),
-    ("enn_py", "rust/crates/enn-py", "enn-py.llbc"),
+    ("bpann", ("rust/crates/bpann", "crates/enn-core"), "bpann.llbc"),
+    ("ennbo", ("rust/crates/ennbo", "crates/enn-optimize"), "ennbo.llbc"),
+    ("enn_py", ("rust/crates/enn-py", "crates/enn-py"), "enn-py.llbc"),
 ]
+
+
+def _cratedir(work: Path, krate: str, candidates: tuple[str, ...]) -> Path:
+    for rel in candidates:
+        path = work / rel
+        if path.is_dir():
+            return path
+    raise RuntimeError(f"missing upstream crate {krate}: tried {', '.join(candidates)}")
 
 
 def _run(
@@ -148,7 +156,7 @@ def ensure_tree(url: str, rev: str, tree: str, harness_bytes: bytes) -> Path:
     )
     if tar_proc.returncode != 0:
         raise RuntimeError("tar extraction failed")
-    ennbo = work / "rust/crates/ennbo"
+    ennbo = _cratedir(work, "ennbo", CRATE_SPECS[1][1])
     (ennbo / "src/baux_extract.rs").write_bytes(harness_bytes)
     lib_rs = ennbo / "src/lib.rs"
     lib_rs.write_bytes(lib_rs.read_bytes() + b"\npub mod baux_extract;\n")
@@ -179,7 +187,8 @@ def lower_branch(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     results: dict[str, bytes] = {}
-    for krate, rel_dir, fname in CRATE_SPECS:
+    for krate, candidates, fname in CRATE_SPECS:
+        crate_dir = _cratedir(work, krate, candidates)
         dest = out_dir / fname
         env = dict(os.environ)
         env.pop("RUSTUP_TOOLCHAIN", None)
@@ -195,7 +204,7 @@ def lower_branch(
         if krate == "ennbo":
             cmd.extend(["--opaque", "crate::exact"])
         cmd.extend(["--dest-file", str(dest), "--", "--locked", "--lib"])
-        _run(cmd, cwd=work / rel_dir, env=env)
+        _run(cmd, cwd=crate_dir, env=env)
         results[fname] = dest.read_bytes()
 
     vol.commit()

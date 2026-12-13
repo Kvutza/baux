@@ -437,13 +437,12 @@ def _rebuild(
         )
     if isinstance(template, (list, tuple)):
         items = [
-            _rebuild(item, values, leaf_types, (*path, i))
-            for i, item in enumerate(template)
+            _rebuild(v, values, leaf_types, (*path, i)) for i, v in enumerate(template)
         ]
-        result: object = tuple(items) if isinstance(template, tuple) else items
+        out: object = tuple(items) if isinstance(template, tuple) else items
     else:
-        result = values[path]
-    return result
+        out = values[path]
+    return out
 
 
 def mlp_forward(

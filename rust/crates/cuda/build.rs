@@ -29,7 +29,7 @@ fn main() {
     let nvcc = env::var_os("NVCC")
         .map(PathBuf::from)
         .unwrap_or_else(|| cuda.join("bin/nvcc"));
-    let arch = env::var("BAUX_FLAME_CUDA_ARCH").unwrap_or_else(|_| "sm_75".into());
+    let arch = env::var("BAUX_FLAME_CUDA_ARCH").unwrap_or_else(|_| "sm_80".into());
     assert!(
         matches!(arch.as_str(), "sm_75" | "sm_80" | "sm_90a"),
         "BAUX_FLAME_CUDA_ARCH must be sm_75, sm_80, or sm_90a"

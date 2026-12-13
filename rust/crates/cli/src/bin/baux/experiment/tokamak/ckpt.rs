@@ -4,7 +4,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use baux::UnifiedEngine;
+use baux_engine::UnifiedEngine;
 use deser::{Deserialize, Serialize};
 use ndarray::Array2;
 

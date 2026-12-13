@@ -105,18 +105,24 @@ pub fn cut_pays(savings: f64, fixed_cost: f64) -> bool {
     savings.is_finite() && fixed_cost.is_finite() && savings > fixed_cost
 }
 
-/// Simulate an event graph under CTA admission contracts and shared memory
-/// bandwidth `bw` (`arXiv:2610.35336`, Algorithm 1).
-pub fn sim_events(nodes: &[EventNode], launches: &[LaunchSpec], total_cta: u32, bw: f64) -> SimOut {
+struct SimState {
+    rem: Vec<f64>,
+    finish: Vec<f64>,
+    done: Vec<bool>,
+    running: Vec<bool>,
+    indeg: Vec<usize>,
+    succ: Vec<Vec<usize>>,
+    ready: Vec<usize>,
+    admitted: Vec<bool>,
+    active_tasks: Vec<u32>,
+    free_cta: u32,
+    done_cnt: usize,
+    time: f64,
+}
+
+fn init_sim(nodes: &[EventNode], launches: &[LaunchSpec], total_cta: u32) -> SimState {
     let n = nodes.len();
-    if n == 0 {
-        return SimOut::Done(Vec::new());
-    }
-    let mut rem: Vec<f64> = nodes.iter().map(|v| v.time.max(0.0)).collect();
-    let mut finish = vec![0.0f64; n];
-    let mut done = vec![false; n];
-    let mut running = vec![false; n];
-    let mut indeg: Vec<usize> = nodes.iter().map(|v| v.deps.len()).collect();
+    let indeg: Vec<usize> = nodes.iter().map(|v| v.deps.len()).collect();
     let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, node) in nodes.iter().enumerate() {
         for &d in &node.deps {
@@ -125,99 +131,140 @@ pub fn sim_events(nodes: &[EventNode], launches: &[LaunchSpec], total_cta: u32, 
             }
         }
     }
-    let mut ready: Vec<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();
-    let mut admitted = vec![false; launches.len()];
-    let mut active_tasks = vec![0u32; launches.len()];
-    let mut free_cta = total_cta;
-    let mut done_cnt = 0usize;
-    let mut time = 0.0f64;
+    let ready: Vec<usize> = (0..n).filter(|&i| indeg[i] == 0).collect();
+    SimState {
+        rem: nodes.iter().map(|v| v.time.max(0.0)).collect(),
+        finish: vec![0.0f64; n],
+        done: vec![false; n],
+        running: vec![false; n],
+        indeg,
+        succ,
+        ready,
+        admitted: vec![false; launches.len()],
+        active_tasks: vec![0u32; launches.len()],
+        free_cta: total_cta,
+        done_cnt: 0,
+        time: 0.0,
+    }
+}
 
-    while done_cnt < n {
-        let mut still_ready = Vec::new();
-        for v in ready.drain(..) {
-            if let Some(lid) = nodes[v].launch {
-                if !admitted[lid] && free_cta >= launches[lid].cta {
-                    admitted[lid] = true;
-                    free_cta -= launches[lid].cta;
-                }
-                if admitted[lid] && active_tasks[lid] < launches[lid].max_tasks {
-                    running[v] = true;
-                    active_tasks[lid] += 1;
-                } else {
-                    still_ready.push(v);
-                }
+fn admit_ready(nodes: &[EventNode], launches: &[LaunchSpec], st: &mut SimState) {
+    let mut still_ready = Vec::new();
+    for v in st.ready.drain(..) {
+        if let Some(lid) = nodes[v].launch {
+            if !st.admitted[lid] && st.free_cta >= launches[lid].cta {
+                st.admitted[lid] = true;
+                st.free_cta -= launches[lid].cta;
+            }
+            if st.admitted[lid] && st.active_tasks[lid] < launches[lid].max_tasks {
+                st.running[v] = true;
+                st.active_tasks[lid] += 1;
             } else {
-                running[v] = true;
+                still_ready.push(v);
             }
-        }
-        ready = still_ready;
-
-        let mut q_tot = 0.0f64;
-        let mut any_run = false;
-        for v in 0..n {
-            if running[v] {
-                any_run = true;
-                q_tot += nodes[v].demand.max(0.0);
-            }
-        }
-        if !any_run {
-            return SimOut::Deadlock;
-        }
-
-        let mut rates = vec![1.0f64; n];
-        let mut dt = f64::INFINITY;
-        for v in 0..n {
-            if !running[v] {
-                continue;
-            }
-            let r = if nodes[v].demand <= 0.0 || q_tot <= 0.0 {
-                1.0
-            } else {
-                (bw / q_tot).min(1.0)
-            };
-            rates[v] = r;
-            let step_t = if r > 0.0 { rem[v] / r } else { f64::INFINITY };
-            if step_t < dt {
-                dt = step_t;
-            }
-        }
-        if !dt.is_finite() {
-            return SimOut::Deadlock;
-        }
-        time += dt;
-
-        let eps = 1e-12 * (1.0 + time.abs());
-        for v in 0..n {
-            if !running[v] {
-                continue;
-            }
-            rem[v] = (rem[v] - rates[v] * dt).max(0.0);
-            if rem[v] <= eps {
-                rem[v] = 0.0;
-                running[v] = false;
-                done[v] = true;
-                finish[v] = time;
-                done_cnt += 1;
-                if let Some(lid) = nodes[v].launch {
-                    active_tasks[lid] = active_tasks[lid].saturating_sub(1);
-                }
-                for (lid, spec) in launches.iter().enumerate() {
-                    if admitted[lid] && spec.release == v {
-                        admitted[lid] = false;
-                        free_cta += spec.cta;
-                    }
-                }
-                for &w in &succ[v] {
-                    indeg[w] -= 1;
-                    if indeg[w] == 0 {
-                        ready.push(w);
-                    }
-                }
-            }
+        } else {
+            st.running[v] = true;
         }
     }
+    st.ready = still_ready;
+}
 
-    SimOut::Done(finish)
+fn step_rates(nodes: &[EventNode], bw: f64, st: &SimState) -> Option<(Vec<f64>, f64)> {
+    let n = nodes.len();
+    let mut q_tot = 0.0f64;
+    let mut any_run = false;
+    for v in 0..n {
+        if st.running[v] {
+            any_run = true;
+            q_tot += nodes[v].demand.max(0.0);
+        }
+    }
+    if !any_run {
+        return None;
+    }
+    let mut rates = vec![1.0f64; n];
+    let mut dt = f64::INFINITY;
+    for v in 0..n {
+        if !st.running[v] {
+            continue;
+        }
+        let r = if nodes[v].demand <= 0.0 || q_tot <= 0.0 {
+            1.0
+        } else {
+            (bw / q_tot).min(1.0)
+        };
+        rates[v] = r;
+        let step_t = if r > 0.0 {
+            st.rem[v] / r
+        } else {
+            f64::INFINITY
+        };
+        if step_t < dt {
+            dt = step_t;
+        }
+    }
+    dt.is_finite().then_some((rates, dt))
+}
+
+fn finish_node(v: usize, nodes: &[EventNode], launches: &[LaunchSpec], st: &mut SimState) {
+    st.rem[v] = 0.0;
+    st.running[v] = false;
+    st.done[v] = true;
+    st.finish[v] = st.time;
+    st.done_cnt += 1;
+    if let Some(lid) = nodes[v].launch {
+        st.active_tasks[lid] = st.active_tasks[lid].saturating_sub(1);
+    }
+    for (lid, spec) in launches.iter().enumerate() {
+        if st.admitted[lid] && spec.release == v {
+            st.admitted[lid] = false;
+            st.free_cta += spec.cta;
+        }
+    }
+    for &w in &st.succ[v] {
+        st.indeg[w] -= 1;
+        if st.indeg[w] == 0 {
+            st.ready.push(w);
+        }
+    }
+}
+
+fn advance_sim(
+    nodes: &[EventNode],
+    launches: &[LaunchSpec],
+    rates: &[f64],
+    dt: f64,
+    st: &mut SimState,
+) {
+    st.time += dt;
+    let eps = 1e-12 * (1.0 + st.time.abs());
+    for v in 0..nodes.len() {
+        if !st.running[v] {
+            continue;
+        }
+        st.rem[v] = (st.rem[v] - rates[v] * dt).max(0.0);
+        if st.rem[v] <= eps {
+            finish_node(v, nodes, launches, st);
+        }
+    }
+}
+
+/// Simulate an event graph under CTA admission contracts and shared memory
+/// bandwidth `bw` (`arXiv:2610.35336`, Algorithm 1).
+pub fn sim_events(nodes: &[EventNode], launches: &[LaunchSpec], total_cta: u32, bw: f64) -> SimOut {
+    let n = nodes.len();
+    if n == 0 {
+        return SimOut::Done(Vec::new());
+    }
+    let mut st = init_sim(nodes, launches, total_cta);
+    while st.done_cnt < n {
+        admit_ready(nodes, launches, &mut st);
+        let Some((rates, dt)) = step_rates(nodes, bw, &st) else {
+            return SimOut::Deadlock;
+        };
+        advance_sim(nodes, launches, &rates, dt, &mut st);
+    }
+    SimOut::Done(st.finish)
 }
 
 /// Asynchronous producer-consumer reference state (`Tawa`, arXiv:2510.14719).

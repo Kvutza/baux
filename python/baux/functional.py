@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys as _sys
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Literal, cast, overload
+from typing import TYPE_CHECKING, Literal, TypedDict, Unpack, cast, overload
 
 import numpy as np
 from numpy.random import Generator
@@ -12,16 +12,13 @@ from numpy.typing import ArrayLike
 
 if TYPE_CHECKING:
     from .baux_rust import Key as RustKey
-    from .experimental.train import (
-        Batch,
-        Metrics,
-        Model,
-        ScaleInput,
-        SeedInput,
-    )
-    from .experimental.train import Optimizer as FbtOptimizer
-    from .experimental.train import State as FbtState
+    from .train.model import Model
+    from .train.ops import Batch, ScaleInput, SeedInput
+    from .train.optim import Optimizer as FbtOptimizer
+    from .train.state import Metrics
+    from .train.state import State as FbtState
 
+from . import _bostep as _bo
 from . import _portfolio as _port
 from . import _scan, _seed
 from . import _submit as _sub
@@ -30,8 +27,7 @@ from . import state as _state
 from ._lazy import module_attr
 from ._portfolio import PortfolioSpec, PortfolioState
 from ._seed import DeviceLike, SeedLike, _readonly
-from .bo import AskBatch, AskId
-from .config.encode import supports
+from .bo import AskBatch
 from .config.optimizer import OptimizerConfig
 from .state import OptimizerState
 from .transforms import Transform
@@ -81,7 +77,7 @@ def _initfbt(
     seq_len: int | None,
     steps: int,
 ) -> FbtState:
-    from .experimental import train as _train
+    from . import train as _train
 
     if raw_cfg is not None and not isinstance(raw_cfg, _train.Optimizer):
         raise TypeError(f"expected experimental.Optimizer, got {type(raw_cfg)!r}")
@@ -142,14 +138,16 @@ def init(
     low: object = -1.0,
     high: object = 1.0,
     device: DeviceLike | None = None,
-    seq_len: int | None = None,
-    steps: int = 128,
+    **kw: Unpack[_FbtKw],
 ) -> OptimizerState | PortfolioState | FbtState:
     """Initialize an `OptimizerState`, `PortfolioState`, or `experimental.State`."""
+    seq_len, steps = kw.pop("seq_len", None), kw.pop("steps", 128)
+    if kw:
+        raise TypeError(f"unexpected keyword argument(s): {', '.join(sorted(kw))}")
     if config is not None and pipe is not None:
         raise ValueError("pass either `config` or `pipe`, not both")
     raw_cfg = pipe if config is None else config
-    from .experimental import train as _train
+    from . import train as _train
 
     if isinstance(domain, (_train.Transformer, _train.Mhc, _train.Fbt)):
         return _initfbt(
@@ -182,12 +180,15 @@ def init(
         if raw_cfg is None
         else (raw_cfg() if isinstance(raw_cfg, Transform) else raw_cfg)
     )
-    if not supports(cfg):
-        raise ValueError(f"unsupported optimizer config: {cfg!r}")
-    spec, bounds = _state._parsedomain(domain, low, high)
-    cfg = _state._applytied(cfg, spec)
-    base_seed = _seed._resolveseed(seed, key, _state._seedbytes(spec, bounds, cfg))
-    return _state._buildstate(bounds, cfg, base_seed, _seed._normdev(bo_dev), spec)
+    return _bo.init_bo(
+        domain,
+        cfg,
+        key=key,
+        seed=seed,
+        low=low,
+        high=high,
+        device=bo_dev,
+    )
 
 
 @overload
@@ -211,28 +212,7 @@ def ask(
     """Pure transition `(state, num_arms) -> (next_state, batch)`."""
     if isinstance(state, PortfolioState):
         return _port.portfolio_ask(ask, state, num_arms)
-    arms = int(num_arms)
-    if arms <= 0:
-        raise ValueError(f"num_arms must be > 0, got {arms}")
-    step_seed = _seed._foldseed(state.seed, state.epoch + 1)
-    before = set(state._opt.pending_ids() or ())
-    next_opt, raw = state._opt.ask(arms, seed=step_seed)
-    points = _readonly(raw)
-    after = next_opt.pending_ids() or ()
-    new_raw = tuple(int(i) for i in after if i not in before)
-    if len(new_raw) == points.shape[0]:
-        logical_ids = new_raw
-    else:
-        base_id = (state.epoch + 1) << 32
-        logical_ids = tuple(base_id + i for i in range(points.shape[0]))
-    next_state = _state._snapshot(state, next_opt)
-    batch = AskBatch(
-        ids=tuple(AskId(i) for i in logical_ids),
-        points=points,
-        spec=state.spec,
-        weights=next_state.metric_weights,
-    )
-    return next_state, batch
+    return _bo.ask_bo(state, num_arms)
 
 
 @overload
@@ -284,7 +264,7 @@ def tell(
             y_var=y_var,
             return_mu=return_mu,
         )
-    return _sub._submitpure(state, x, y, y_var, mode="tell", return_mu=return_mu)
+    return _bo.tell_bo(state, x, y, y_var=y_var, return_mu=return_mu)
 
 
 def posterior_mu(state: OptimizerState | PortfolioState, x: object) -> np.ndarray:
@@ -351,7 +331,7 @@ def step(
     lr_scale: float | None = None,
 ) -> tuple[OptimizerState | PortfolioState, np.ndarray] | tuple[FbtState, Metrics]:
     """Execute one pure BO `(ask -> objective -> tell)` or neural training step."""
-    from .experimental import train as _train
+    from . import train as _train
 
     if isinstance(state, _train.State):
         if labels is None:
@@ -426,7 +406,7 @@ def scan(
     | tuple[OptimizerState | PortfolioState, RustKey, list[dict[str, object]]]
 ):
     """Fold BO rounds `(state, key, steps, eval_fn)` or neural `(state, batches)`."""
-    from .experimental import train as _train
+    from . import train as _train
 
     if isinstance(state, _train.State):
         batch_src = key if batches is None else batches
@@ -480,3 +460,8 @@ __all__ = [
     "tell",
     "thaw",
 ]
+
+
+class _FbtKw(TypedDict, total=False):
+    seq_len: int | None
+    steps: int

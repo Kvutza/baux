@@ -43,47 +43,49 @@ def _validateenv(python_abi: str, artifacts: tuple[Path, ...]) -> str:
     return suffix
 
 
+def _markerextra(req: str, extra: str) -> str:
+    base, sep, marker = req.partition(";")
+    if not sep:
+        return f'{req}; extra == "{extra}"'
+    return f'{base.strip()}; ({marker.strip()}) and extra == "{extra}"'
+
+
+_ARCHES = ("sm_75", "sm_80", "sm_90a")
+
+
+def _cudatag(arch: str) -> str:
+    if arch not in _ARCHES:
+        raise ValueError(f"unsupported CUDA arch {arch!r}; expected one of {_ARCHES}")
+    return "cuda" + arch.removeprefix("sm_")
+
+
 def _writedistinfo(
-    stage: Path, root: Path, version: str, python_requires: str, tag: str
+    stage: Path,
+    root: Path,
+    version: str,
+    python_requires: str,
+    tag: str,
+    arch: str,
 ) -> None:
+    import tomllib
+
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]
+    lines = [
+        "Metadata-Version: 2.3",
+        "Name: baux",
+        f"Version: {version}",
+        f"Summary: Epistemic Nearest Neighbors with CUDA-Oxide {arch} support",
+        f"Requires-Python: {python_requires}",
+    ]
+    lines.extend(f"Requires-Dist: {dep}" for dep in project.get("dependencies", ()))
+    for extra, deps in project.get("optional-dependencies", {}).items():
+        lines.append(f"Provides-Extra: {extra}")
+        lines.extend(f"Requires-Dist: {_markerextra(dep, extra)}" for dep in deps)
+    lines.append("")
     dist = stage / f"baux-{version}.dist-info"
-    _write(
-        dist / "METADATA",
-        "\n".join(
-            [
-                "Metadata-Version: 2.3",
-                "Name: baux",
-                f"Version: {version}",
-                "Summary: Epistemic Nearest Neighbors with CUDA-Oxide sm_75 support",
-                f"Requires-Python: {python_requires}",
-                "Requires-Dist: numpy>=2.1",
-                "Requires-Dist: click==8.5.0",
-                "Provides-Extra: ax",
-                'Requires-Dist: ax-platform>=1.3.1,<1.4; extra == "ax"',
-                "Provides-Extra: botorch",
-                'Requires-Dist: botorch>=0.18.1,<0.19; extra == "botorch"',
-                "Provides-Extra: optuna",
-                'Requires-Dist: optuna>=5.0,<5.1; extra == "optuna"',
-                "Provides-Extra: gp",
-                'Requires-Dist: torch>=2.2; extra == "gp"',
-                'Requires-Dist: gpytorch>=1.11; extra == "gp"',
-                'Requires-Dist: scipy>=1.11; extra == "gp"',
-                "Provides-Extra: integrations",
-                'Requires-Dist: ax-platform>=1.3.1,<1.4; extra == "integrations"',
-                'Requires-Dist: botorch>=0.18.1,<0.19; extra == "integrations"',
-                'Requires-Dist: optuna>=5.0,<5.1; extra == "integrations"',
-                'Requires-Dist: scipy>=1.11; extra == "integrations"',
-                "Provides-Extra: compiler",
-                'Requires-Dist: jax==0.12.0.1; extra == "compiler"',
-                'Requires-Dist: jaxlib==0.12.0.1; extra == "compiler"',
-                'Requires-Dist: iree-base-compiler==3.13.0; extra == "compiler"',
-                'Requires-Dist: iree-base-runtime==3.13.1; extra == "compiler"',
-                'Requires-Dist: apache-tvm==0.27.0.post1; extra == "compiler"',
-                'Requires-Dist: apache-tvm-ffi==0.1.15.post2; extra == "compiler"',
-                "",
-            ]
-        ),
-    )
+    _write(dist / "METADATA", "\n".join(lines))
     _write(
         dist / "WHEEL",
         "\n".join(
@@ -140,12 +142,16 @@ def build_wheel(
     version: str = "",
     python_abi: str = "",
     python_requires: str = "",
+    cuda_arch: str = "sm_80",
 ) -> Path:
     if extra:
-        digest, output, version, python_abi, python_requires = extra  # type: ignore[assignment]
+        if len(extra) == 5:
+            digest, output, version, python_abi, python_requires = extra  # type: ignore[assignment]
+        else:
+            digest, output, version, python_abi, python_requires, cuda_arch = extra  # type: ignore[assignment]
     assert digest is not None and output is not None
     suffix = _validateenv(python_abi, (extension, runner, corpus, cuda, digest))
-    full_version = version + "+cuda75"
+    full_version = version + "+" + _cudatag(cuda_arch)
     tag = f"{python_abi}-{python_abi}-manylinux_2_28_x86_64"
     output.mkdir(parents=True, exist_ok=True)
     wheel = output / f"baux-{full_version}-{tag}.whl"
@@ -164,7 +170,7 @@ def build_wheel(
             shutil.copy2(source, binary_dir / source.name)
         shutil.copytree(root / "data" / "recipes", package / "data" / "recipes")
         shutil.copy2(digest, package / "source.sha256")
-        _writedistinfo(stage, root, full_version, python_requires, tag)
+        _writedistinfo(stage, root, full_version, python_requires, tag, cuda_arch)
         _archivestage(stage, full_version, wheel)
     return wheel
 
@@ -182,6 +188,7 @@ def main(**kwargs: object) -> None:
             version=str(kwargs["version"]),
             python_abi=str(kwargs["python_abi"]),
             python_requires=str(kwargs["python_requires"]),
+            cuda_arch=str(kwargs["cuda_arch"]),
         )
     except (FileNotFoundError, RuntimeError, ValueError) as error:
         raise click.ClickException(str(error)) from error
@@ -189,6 +196,12 @@ def main(**kwargs: object) -> None:
 
 
 for _decorator in (
+    click.option(
+        "--cuda-arch",
+        type=click.Choice(_ARCHES),
+        default="sm_80",
+        show_default=True,
+    ),
     click.option("--python-requires", required=True),
     click.option("--python-abi", required=True),
     click.option("--version", required=True),

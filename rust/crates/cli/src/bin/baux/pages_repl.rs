@@ -4,7 +4,7 @@
 mod repl_audit;
 mod repl_zip;
 
-pub use repl_audit::{AuditConfig, security_audit};
+pub use repl_audit::{AuditConfig, NetMode, security_audit};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

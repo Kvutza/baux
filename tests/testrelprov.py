@@ -33,6 +33,16 @@ def repository(tmp_path):
         package.mkdir(parents=True, exist_ok=True)
         (package / "Cargo.toml").write_text('[package]\nversion = "1.2.3"\n')
     (tmp_path / ".buckconfig").write_text("[baux]\nrelease_version = 1.2.3\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n')
+    (tmp_path / "python/baux").mkdir(parents=True)
+    (tmp_path / "python/baux/__init__.py").write_text('return "1.2.3"\n')
+    (tmp_path / "admin/buck2/cuda").mkdir(parents=True)
+    (tmp_path / "admin/buck2/cuda/defs.bzl").write_text(
+        'read_config("baux", "release_version", "1.2.3")\n'
+    )
+    (tmp_path / "admin/targets.bzl").write_text('"version": "1.2.3",\n')
+    (tmp_path / "BUCK").write_text('read_config("baux", "release_version", "1.2.3")\n')
+    (tmp_path / "rust/crates/cuda/BUCK").write_text('"CARGO_PKG_VERSION", "1.2.3"\n')
     git(tmp_path, "add", ".")
     git(tmp_path, "commit", "-m", "release source")
     git(tmp_path, "tag", "v1.2.3")
@@ -114,8 +124,9 @@ def test_007(tmp_path):
         for abi in PYTHON_ABIS:
             write_wheel(tmp_path, "1.2.3", abi, platform_tag)
     verify_wheels(tmp_path, "1.2.3")
-    (tmp_path / "baux-1.2.3-cp314-cp314-manylinux_2_28_aarch64.whl").unlink()
-    with pytest.raises(ValueError, match="manylinux_2_28_aarch64"):
+    dropped = PLATFORM_TAGS[0]
+    (tmp_path / f"baux-1.2.3-cp314-cp314-{dropped}.whl").unlink()
+    with pytest.raises(ValueError, match=dropped):
         verify_wheels(tmp_path, "1.2.3")
 
 

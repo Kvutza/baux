@@ -1,0 +1,23 @@
+[package]
+name = "baux-bayesop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "BO-EP SSA lowering and backend-agnostic linear-algebra execution for baux"
+readme = false
+
+[lib]
+name = "baux_bayesop"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+baux-ir.workspace = true
+baux-semantics.workspace = true

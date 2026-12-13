@@ -1,6 +1,6 @@
-use super::super::py_util;
+use super::super::py_ops;
 use super::PyMetalSearchState;
-use baux::experimental::{MetalParamBlock, MetalProposals};
+use baux_resident::{MetalParamBlock, MetalProposals};
 use metal::Buffer;
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
@@ -8,7 +8,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 pub(super) fn err(message: String) -> PyErr {
-    let _ = py_util::format_profile::<baux::experimental::MetalProfileInfo>;
+    let _ = py_ops::format_profile::<baux_resident::MetalProfileInfo>;
     PyValueError::new_err(message)
 }
 
@@ -25,14 +25,14 @@ impl PyMetalWeights {
     fn new(bits: PyReadonlyArray1<'_, u16>) -> PyResult<Self> {
         let values = bits.as_slice()?;
         Ok(Self {
-            buffer: baux::experimental::metal_upload(values).map_err(err)?,
+            buffer: baux_resident::metal_upload(values).map_err(err)?,
             len: values.len(),
         })
     }
 
     #[staticmethod]
     pub(crate) fn device_info(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-        let device = baux::experimental::metal_memory_info().map_err(err)?;
+        let device = baux_resident::metal_memory_info().map_err(err)?;
         if !device.has_unified_memory {
             return Err(PyValueError::new_err(
                 "Metal search requires unified memory",

@@ -15,7 +15,7 @@ from ..index import INDEX_NAMES, NeighborIndex, Storage
 from .draw_internals import DrawInternals
 from .enn_normal import ENNNormal
 from .enn_params import ENNParams
-from .neighbor_data import NeighborData
+from .neighbors import NeighborData
 from .posterior_flags import PosteriorFlags
 
 if TYPE_CHECKING:

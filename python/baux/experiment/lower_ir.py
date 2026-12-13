@@ -15,6 +15,7 @@ from ..config.candidates import CandidateSampler, RAASPDriver
 from ..config.optimizer import OptimizerConfig
 from ..region import RegionalSearchPolicy, TurboTrustRegion
 from ..surrogate import ENNSurrogate, NoSurrogate
+from .boep_opts import BoepOpts
 from .facets import ManifoldOpts, MorboOpts, SurrogateOpts, norm_alloc, norm_sharing
 from .recipe import Recipe
 from .tasks import FuseTask, OceanTask
@@ -250,6 +251,34 @@ def _acqfields(recipe: Recipe, cfg: OptimizerConfig) -> dict[str, object]:
     return out
 
 
+def _boepextra(opts: BoepOpts, out: dict[str, object]) -> None:
+    if opts.tied_cap > 0.0:
+        out["tied-cap"] = float(opts.tied_cap)
+    if opts.ada_ns:
+        out["ada-ns"] = True
+    if opts.kacz_iters:
+        out["kacz-iters"] = int(opts.kacz_iters)
+    if opts.kacz_vel > 0.0:
+        out["kacz-vel"] = float(opts.kacz_vel)
+    if opts.metric_gs:
+        out["metric-gs"] = True
+
+
+def _boepmeta(opts: BoepOpts, out: dict[str, object]) -> None:
+    if opts.arch == "mhc4":
+        out["shortlist-k"] = int(opts.shortlist_k)
+    if opts.keep_checkpoints > 0:
+        out["keep-checkpoints"] = int(opts.keep_checkpoints)
+    if opts.skip_checks:
+        out["skip-checks"] = True
+    if opts.schedule_path:
+        out["schedule-manifest"] = opts.schedule_path
+    if opts.recipe != "fuse":
+        out["recipe"] = opts.recipe
+    if opts.history_path:
+        out["history-path"] = opts.history_path
+
+
 def _boepir(recipe: Recipe) -> dict[str, object]:
     opts = recipe.boep
     out: dict[str, object] = {"algorithm": "boep"}
@@ -269,27 +298,12 @@ def _boepir(recipe: Recipe) -> dict[str, object]:
             "schedule": opts.schedule,
             "skip-batches": int(opts.skip_batches),
             "kron-rank": int(opts.kron_rank),
+            "strip-width": int(opts.strip_width),
             "polar-steps": int(opts.polar_steps),
         }
     )
-    if opts.tied_cap > 0.0:
-        out["tied-cap"] = float(opts.tied_cap)
-    if opts.ada_ns:
-        out["ada-ns"] = True
-    if opts.kacz_iters:
-        out["kacz-iters"] = int(opts.kacz_iters)
-    if opts.kacz_vel > 0.0:
-        out["kacz-vel"] = float(opts.kacz_vel)
-    if opts.metric_gs:
-        out["metric-gs"] = True
-    if opts.arch == "mhc4":
-        out["shortlist-k"] = int(opts.shortlist_k)
-    if opts.keep_checkpoints > 0:
-        out["keep-checkpoints"] = int(opts.keep_checkpoints)
-    if opts.skip_checks:
-        out["skip-checks"] = True
-    if opts.schedule_path:
-        out["schedule-manifest"] = opts.schedule_path
+    _boepextra(opts, out)
+    _boepmeta(opts, out)
     return out
 
 

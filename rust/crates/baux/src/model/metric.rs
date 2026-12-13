@@ -249,7 +249,7 @@ impl ENN {
         let mut s = vec![0.0; d];
         for col in 0..m {
             let y_col = y.column(col);
-            let sb = crate::util::sobol_indices(&x.view(), &y_col);
+            let sb = crate::enn_math::sobol_indices(&x.view(), &y_col);
             for j in 0..d {
                 s[j] += sb[j] / m as f64;
             }

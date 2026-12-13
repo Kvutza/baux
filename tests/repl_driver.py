@@ -131,7 +131,7 @@ def _shutdownproc(proc: subprocess.Popen[str]) -> None:
 
 
 class PyodideSession:
-    """Persistent Node v26 + Pyodide v0.27.5 runner backed by compiled baux assets."""
+    """Persistent Node 22 or Node v26.15.1+ + Pyodide v0.27.5 runner backed by compiled baux assets."""
 
     def __init__(
         self,

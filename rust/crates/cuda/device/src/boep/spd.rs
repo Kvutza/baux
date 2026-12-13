@@ -9,6 +9,102 @@
 use baux::semantics::abi::BeliefArg;
 use cuda_device::{DisjointSlice, SharedArray, thread, warp};
 
+#[inline(always)]
+unsafe fn read_sum8(sm: *const f32) -> f32 {
+    let mut tot = 0.0f32;
+    let mut k = 0usize;
+    while k < 8 {
+        tot += sm.add(k).read();
+        k += 1;
+    }
+    tot
+}
+
+#[inline(always)]
+unsafe fn read_max8(sm: *const f32) -> f32 {
+    let mut best = 0.0f32;
+    let mut k = 0usize;
+    while k < 8 {
+        best = best.max(sm.add(k).read());
+        k += 1;
+    }
+    best
+}
+
+#[inline(always)]
+unsafe fn warp_tri(vals: [f32; 3], sm: [*mut f32; 3], tid: u32) {
+    let (wa, wq, we) = (
+        warp::reduce_sum_f32(vals[0]),
+        warp::reduce_sum_f32(vals[1]),
+        warp::reduce_sum_f32(vals[2]),
+    );
+    if (tid & 31) == 0 {
+        let w = (tid >> 5) as usize;
+        sm[0].add(w).write(wa);
+        sm[1].add(w).write(wq);
+        sm[2].add(w).write(we);
+    }
+    thread::sync_threads();
+}
+
+#[inline(always)]
+unsafe fn warp_quad(vals: [f32; 4], sm: [*mut f32; 4], tid: u32) {
+    let (wt, wi, wq, we) = (
+        warp::reduce_sum_f32(vals[0]),
+        warp::reduce_max_f32(vals[1]),
+        warp::reduce_sum_f32(vals[2]),
+        warp::reduce_sum_f32(vals[3]),
+    );
+    if (tid & 31) == 0 {
+        let w = (tid >> 5) as usize;
+        sm[0].add(w).write(wt);
+        sm[1].add(w).write(wi);
+        sm[2].add(w).write(wq);
+        sm[3].add(w).write(we);
+    }
+    thread::sync_threads();
+}
+
+#[inline(always)]
+fn write_stats(
+    mats: &mut DisjointSlice<f32>,
+    dst: usize,
+    tots: [f32; 4],
+    dim: u32,
+    arg: BeliefArg,
+) {
+    let [tot_tr, tot_inf, tot_sq, tot_err] = tots;
+    let df = dim.max(1) as f32;
+    let out = if arg.aux == 0 {
+        let mean_d = tot_tr / df;
+        let tau = (arg.ridge * mean_d).max(1.0e-9);
+        let u_inf_s = tot_inf + tau;
+        let u_frob_s = (tot_sq + 2.0 * tau * tot_tr + df * tau * tau)
+            .max(0.0)
+            .sqrt();
+        let u_max = u_inf_s.min(u_frob_s).max(1.0e-12);
+        [tau, u_max, u_max.sqrt().recip(), mean_d]
+    } else if arg.aux == 2 {
+        // Exact `[FTU23]` tail-floor bound (`LogCov.ftu_floor_bound`).
+        let inv_lam = arg.ridge.max(1.0e-12).recip();
+        let u_inv = tot_inf.min(tot_sq.max(0.0).sqrt()).max(1.0e-12);
+        let tau_inv = inv_lam.min(u_inv);
+        [tau_inv, u_inv, tau_inv.max(1.0e-12).recip(), tot_tr / df]
+    } else {
+        let u_frob = tot_sq.max(0.0).sqrt();
+        let err_frob = tot_err.max(0.0).sqrt();
+        let u_bound = tot_inf.min(u_frob.min(1.0 + err_frob));
+        let eta = 0.5 / u_bound.max(1.0);
+        [u_bound, eta, err_frob / df.sqrt(), err_frob]
+    };
+    unsafe {
+        *mats.get_unchecked_mut(dst) = out[0];
+        *mats.get_unchecked_mut(dst + 1) = out[1];
+        *mats.get_unchecked_mut(dst + 2) = out[2];
+        *mats.get_unchecked_mut(dst + 3) = out[3];
+    }
+}
+
 /// Per-row symmetric statistics for `[batch, d, d]` matrix:
 /// `row_stats[b, i, 0..4] = (max(diag_i, 0), sum_j |a_ij|, sum_j a_ij^2, sum_j
 /// (a_ij - delta_ij)^2)`. Launch: `batch * d` blocks of 256 threads.
@@ -42,34 +138,15 @@ pub(crate) fn run_spd_rows(mat: &[f32], stats: &mut DisjointSlice<f32>, arg: Bel
         }
         col += 256;
     }
-    let (wa, wq, we) = (
-        warp::reduce_sum_f32(abs_s),
-        warp::reduce_sum_f32(sq_s),
-        warp::reduce_sum_f32(err_s),
-    );
-    let sa = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SM_ABS) };
-    let sq = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SM_SQ) };
-    let se = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SM_ERR) };
-    if (tid & 31) == 0 {
-        let w = (tid >> 5) as usize;
-        unsafe {
-            sa.add(w).write(wa);
-            sq.add(w).write(wq);
-            se.add(w).write(we);
-        }
-    }
-    thread::sync_threads();
+    let sm = unsafe {
+        [
+            SharedArray::as_raw_mut_ptr(&raw mut SM_ABS),
+            SharedArray::as_raw_mut_ptr(&raw mut SM_SQ),
+            SharedArray::as_raw_mut_ptr(&raw mut SM_ERR),
+        ]
+    };
+    unsafe { warp_tri([abs_s, sq_s, err_s], sm, tid) };
     if tid == 0 {
-        let (mut ta, mut tq, mut te) = (0.0f32, 0.0f32, 0.0f32);
-        let mut k = 0usize;
-        while k < 8 {
-            unsafe {
-                ta += sa.add(k).read();
-                tq += sq.add(k).read();
-                te += se.add(k).read();
-            }
-            k += 1;
-        }
         let diag = unsafe {
             *mat.get_unchecked((base + u64::from(row) * d_u64 + u64::from(row)) as usize)
         }
@@ -77,9 +154,9 @@ pub(crate) fn run_spd_rows(mat: &[f32], stats: &mut DisjointSlice<f32>, arg: Bel
         let dst = ((u64::from(batch) * d_u64 + u64::from(row)) * 4) as usize;
         unsafe {
             *stats.get_unchecked_mut(dst) = diag;
-            *stats.get_unchecked_mut(dst + 1) = ta;
-            *stats.get_unchecked_mut(dst + 2) = tq;
-            *stats.get_unchecked_mut(dst + 3) = te;
+            *stats.get_unchecked_mut(dst + 1) = read_sum8(sm[0]);
+            *stats.get_unchecked_mut(dst + 2) = read_sum8(sm[1]);
+            *stats.get_unchecked_mut(dst + 3) = read_sum8(sm[2]);
         }
     }
 }
@@ -113,78 +190,76 @@ pub(crate) fn run_spd_reduce(rows: &[f32], mats: &mut DisjointSlice<f32>, arg: B
         }
         row += 256;
     }
-    let (wt, wi, wq, we) = (
-        warp::reduce_sum_f32(tr),
-        warp::reduce_max_f32(u_inf),
-        warp::reduce_sum_f32(sq),
-        warp::reduce_sum_f32(err),
-    );
-    let st = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SM_TR) };
-    let si = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SM_INF) };
-    let sqp = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SM_SQ) };
-    let se = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SM_ERR) };
-    if (tid & 31) == 0 {
-        let w = (tid >> 5) as usize;
-        unsafe {
-            st.add(w).write(wt);
-            si.add(w).write(wi);
-            sqp.add(w).write(wq);
-            se.add(w).write(we);
-        }
-    }
-    thread::sync_threads();
+    let sm = unsafe {
+        [
+            SharedArray::as_raw_mut_ptr(&raw mut SM_TR),
+            SharedArray::as_raw_mut_ptr(&raw mut SM_INF),
+            SharedArray::as_raw_mut_ptr(&raw mut SM_SQ),
+            SharedArray::as_raw_mut_ptr(&raw mut SM_ERR),
+        ]
+    };
+    unsafe { warp_quad([tr, u_inf, sq, err], sm, tid) };
     if tid == 0 {
-        let (mut tot_tr, mut tot_inf, mut tot_sq, mut tot_err) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        let mut k = 0usize;
-        while k < 8 {
-            unsafe {
-                tot_tr += st.add(k).read();
-                tot_inf = tot_inf.max(si.add(k).read());
-                tot_sq += sqp.add(k).read();
-                tot_err += se.add(k).read();
-            }
-            k += 1;
+        let tots = unsafe {
+            [
+                read_sum8(sm[0]),
+                read_max8(sm[1]),
+                read_sum8(sm[2]),
+                read_sum8(sm[3]),
+            ]
+        };
+        write_stats(mats, (batch as usize) * 4, tots, dim, arg);
+    }
+}
+
+#[inline(always)]
+fn apply_tail(
+    src: &[f32],
+    mats: &[f32],
+    dst: &mut DisjointSlice<f32>,
+    q_buf: &mut DisjointSlice<f32>,
+    idx: u64,
+    arg: BeliefArg,
+) {
+    // `[FTU23]` tail-floored apply: `dst = tau_inv * src - q_buf` over
+    // `[dim, batch]`.
+    let total = u64::from(arg.m_dim) * u64::from(arg.batch);
+    if idx >= total {
+        return;
+    }
+    let tau_inv = unsafe { *mats.get_unchecked(0) };
+    let xv = unsafe { *src.get_unchecked(idx as usize) };
+    let sub = unsafe { *q_buf.get_unchecked_mut(idx as usize) };
+    unsafe { *dst.get_unchecked_mut(idx as usize) = tau_inv.mul_add(xv, -sub) };
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn write_cell(
+    sym: f32,
+    diag: bool,
+    mats: &[f32],
+    dst: &mut DisjointSlice<f32>,
+    q_buf: &mut DisjointSlice<f32>,
+    st: usize,
+    idx: usize,
+    arg: BeliefArg,
+) {
+    if arg.aux == 0 {
+        let tau = unsafe { *mats.get_unchecked(st) };
+        unsafe { *dst.get_unchecked_mut(idx) = sym + if diag { tau } else { 0.0 } };
+        if arg.accum == 0 {
+            let rsqrt_u = unsafe { *mats.get_unchecked(st + 2) };
+            unsafe { *q_buf.get_unchecked_mut(idx) = if diag { rsqrt_u } else { 0.0 } };
         }
-        let df = dim.max(1) as f32;
-        let dst = (batch as usize) * 4;
-        if arg.aux == 0 {
-            let mean_d = tot_tr / df;
-            let tau = (arg.ridge * mean_d).max(1.0e-9);
-            let u_inf_s = tot_inf + tau;
-            let u_frob_s = (tot_sq + 2.0 * tau * tot_tr + df * tau * tau)
-                .max(0.0)
-                .sqrt();
-            let u_max = u_inf_s.min(u_frob_s).max(1.0e-12);
-            unsafe {
-                *mats.get_unchecked_mut(dst) = tau;
-                *mats.get_unchecked_mut(dst + 1) = u_max;
-                *mats.get_unchecked_mut(dst + 2) = u_max.sqrt().recip();
-                *mats.get_unchecked_mut(dst + 3) = mean_d;
-            }
-        } else if arg.aux == 2 {
-            // Exact `[FTU23]` tail-floor bound (`LogCov.ftu_floor_bound`).
-            let inv_lam = arg.ridge.max(1.0e-12).recip();
-            let u_inv = tot_inf.min(tot_sq.max(0.0).sqrt()).max(1.0e-12);
-            let tau_inv = inv_lam.min(u_inv);
-            unsafe {
-                *mats.get_unchecked_mut(dst) = tau_inv;
-                *mats.get_unchecked_mut(dst + 1) = u_inv;
-                *mats.get_unchecked_mut(dst + 2) = tau_inv.max(1.0e-12).recip();
-                *mats.get_unchecked_mut(dst + 3) = tot_tr / df;
-            }
-        } else {
-            let u_frob = tot_sq.max(0.0).sqrt();
-            let err_frob = tot_err.max(0.0).sqrt();
-            let u_bound = tot_inf.min(u_frob.min(1.0 + err_frob));
-            let eta = 0.5 / u_bound.max(1.0);
-            let rms_err = err_frob / df.sqrt();
-            unsafe {
-                *mats.get_unchecked_mut(dst) = u_bound;
-                *mats.get_unchecked_mut(dst + 1) = eta;
-                *mats.get_unchecked_mut(dst + 2) = rms_err;
-                *mats.get_unchecked_mut(dst + 3) = err_frob;
-            }
-        }
+    } else if arg.aux == 3 {
+        // `[FTU23]` tail-floored core: `dst = tau_inv * I - sym(src)`.
+        let tau_inv = unsafe { *mats.get_unchecked(st) };
+        unsafe { *dst.get_unchecked_mut(idx) = if diag { tau_inv } else { 0.0 } - sym };
+    } else {
+        let eta = unsafe { *mats.get_unchecked(st + 1) };
+        let eye = if diag { 1.0 } else { 0.0 };
+        unsafe { *dst.get_unchecked_mut(idx) = eye - eta * (sym - eye) };
     }
 }
 
@@ -202,25 +277,14 @@ pub(crate) fn run_spd_apply(
     q_buf: &mut DisjointSlice<f32>,
     arg: BeliefArg,
 ) {
-    let dim = arg.m_dim;
-    let d_u64 = u64::from(dim);
     let idx = u64::from(thread::blockIdx_x() * 256 + thread::threadIdx_x());
     if arg.aux == 4 {
-        // `[FTU23]` tail-floored apply: `dst = tau_inv * src - q_buf` over
-        // `[dim, batch]`.
-        let total = d_u64 * u64::from(arg.batch);
-        if idx >= total {
-            return;
-        }
-        let tau_inv = unsafe { *mats.get_unchecked(0) };
-        let xv = unsafe { *src.get_unchecked(idx as usize) };
-        let sub = unsafe { *q_buf.get_unchecked_mut(idx as usize) };
-        unsafe { *dst.get_unchecked_mut(idx as usize) = tau_inv.mul_add(xv, -sub) };
+        apply_tail(src, mats, dst, q_buf, idx, arg);
         return;
     }
+    let d_u64 = u64::from(arg.m_dim);
     let dd = d_u64 * d_u64;
-    let total = dd * u64::from(arg.batch);
-    if idx >= total {
+    if idx >= dd * u64::from(arg.batch) {
         return;
     }
     let batch = idx / dd;
@@ -233,26 +297,16 @@ pub(crate) fn run_spd_apply(
             *src.get_unchecked((base + row * d_u64 + col) as usize)
                 + *src.get_unchecked((base + col * d_u64 + row) as usize)
         };
-    let st = (batch as usize) * 4;
-    let diag = row == col;
-    if arg.aux == 0 {
-        let tau = unsafe { *mats.get_unchecked(st) };
-        unsafe { *dst.get_unchecked_mut(idx as usize) = sym + if diag { tau } else { 0.0 } };
-        if arg.accum == 0 {
-            let rsqrt_u = unsafe { *mats.get_unchecked(st + 2) };
-            unsafe { *q_buf.get_unchecked_mut(idx as usize) = if diag { rsqrt_u } else { 0.0 } };
-        }
-    } else if arg.aux == 3 {
-        // `[FTU23]` tail-floored core: `dst = tau_inv * I - sym(src)`.
-        let tau_inv = unsafe { *mats.get_unchecked(st) };
-        unsafe {
-            *dst.get_unchecked_mut(idx as usize) = if diag { tau_inv } else { 0.0 } - sym;
-        }
-    } else {
-        let eta = unsafe { *mats.get_unchecked(st + 1) };
-        let eye = if diag { 1.0 } else { 0.0 };
-        unsafe { *dst.get_unchecked_mut(idx as usize) = eye - eta * (sym - eye) };
-    }
+    write_cell(
+        sym,
+        row == col,
+        mats,
+        dst,
+        q_buf,
+        (batch as usize) * 4,
+        idx as usize,
+        arg,
+    );
 }
 
 /// Elementwise affine combine `dst = scale * x + beta * y` (`aux == 0`) or

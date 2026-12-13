@@ -1079,13 +1079,13 @@ def emitHlo (kern : Kernel) : String :=
 
 /-! ### 6. Runtime-Shaped Zero-Alloc `#![no_std]` Rust Slice Emitter -/
 
-def rustRef (kern : Kernel) (id : Nat) : String :=
+def rustRef (kern : Kernel) (pack : Bool) (id : Nat) : String :=
   match kern.nodes[id]? with
   | some (.arg idx _) =>
       match kern.inputs[idx]? with
-      | some (nm, _) => nm
+      | some (nm, _) => if pack then s!"inp.{nm}" else nm
       | none => s!"arg{idx}"
-  | _ => s!"v{id}"
+  | _ => s!"v[{id}]"
 
 def rustUn (op : UnOp) (arg : String) : String :=
   match op with
@@ -1108,127 +1108,67 @@ def rustBin (op : BinOp) (lhs rhs : String) : String :=
   | .max => s!"if {lhs} > {rhs} \{ {lhs} } else \{ {rhs} }"
   | .min => s!"if {lhs} < {rhs} \{ {lhs} } else \{ {rhs} }"
 
-def rustNode (kern : Kernel) (pos : Nat) : Node → List String
+def rustRed (op : RedOp) : String :=
+  match op with
+  | .sum => "RedOp::Sum"
+  | .max => "RedOp::Max"
+  | .min => "RedOp::Min"
+
+def rustNode (kern : Kernel) (pack : Bool) (pos : Nat) : Node → List String
   | .arg _ _ => []
   | .lit num den sh =>
-      let len := sh.rustLen
-      [s!"    let v{pos} = split_buf(&mut rem, {len});",
-       s!"    for slot in v{pos}.iter_mut() \{ *slot = {fmtRat num den}_f32; }"]
+      [s!"    v[{pos}] = fill_buf(&mut scratch, {sh.rustLen}, {fmtRat num den}_f32);"]
   | .dimVal d sh =>
-      let len := sh.rustLen
-      [s!"    let v{pos} = split_buf(&mut rem, {len});",
-       s!"    for slot in v{pos}.iter_mut() \{ *slot = <f32 as Real>::from_idx({d.rust}); }"]
+      [s!"    v[{pos}] = fill_buf(&mut scratch, {sh.rustLen}, <f32 as Real>::from_idx({d.rust}));"]
   | .isDiag m n =>
-      let ms := m.rust
-      let ns := n.rust
-      [s!"    let v{pos} = split_buf(&mut rem, ({ms} * {ns}));",
-       s!"    for r in 0..{ms} \{ for c in 0..{ns} \{ v{pos}[r * {ns} + c] = if r == c \{ 1.0_f32 } else \{ 0.0_f32 }; } }"]
+      [s!"    v[{pos}] = diag_buf(&mut scratch, {m.rust}, {n.rust});"]
   | .un op x sh =>
-      let rx := rustRef kern x
-      let len := sh.rustLen
-      [s!"    let v{pos} = split_buf(&mut rem, {len});",
-       s!"    for i in 0..{len} \{ v{pos}[i] = {rustUn op s!"{rx}[i]"}; }"]
+      let rx := rustRef kern pack x
+      [s!"    v[{pos}] = un_buf(&mut scratch, {rx}, {sh.rustLen}, |x| {rustUn op "x"});"]
   | .bin op x y sh =>
-      let rx := rustRef kern x
-      let ry := rustRef kern y
-      let len := sh.rustLen
-      [s!"    let v{pos} = split_buf(&mut rem, {len});",
-       s!"    for i in 0..{len} \{ v{pos}[i] = {rustBin op s!"{rx}[i]" s!"{ry}[i]"}; }"]
+      let rx := rustRef kern pack x
+      let ry := rustRef kern pack y
+      [s!"    v[{pos}] = bin_buf(&mut scratch, {rx}, {ry}, {sh.rustLen}, |a, b| {rustBin op "a" "b"});"]
   | .select c t f sh =>
-      let rc := rustRef kern c
-      let rt := rustRef kern t
-      let rf := rustRef kern f
-      let len := sh.rustLen
-      [s!"    let v{pos} = split_buf(&mut rem, {len});",
-       s!"    for i in 0..{len} \{ v{pos}[i] = if {rc}[i] > 0.0_f32 \{ {rt}[i] } else \{ {rf}[i] }; }"]
+      let rc := rustRef kern pack c
+      let rt := rustRef kern pack t
+      let rf := rustRef kern pack f
+      [s!"    v[{pos}] = sel_buf(&mut scratch, {rc}, {rt}, {rf}, {sh.rustLen});"]
   | .bcastRow x m n =>
-      let rx := rustRef kern x
-      let ms := m.rust
-      let ns := n.rust
-      [s!"    let v{pos} = split_buf(&mut rem, ({ms} * {ns}));",
-       s!"    for r in 0..{ms} \{ for c in 0..{ns} \{ v{pos}[r * {ns} + c] = {rx}[r]; } }"]
+      [s!"    v[{pos}] = bcast_row(&mut scratch, {rustRef kern pack x}, {m.rust}, {n.rust});"]
   | .bcastCol x m n =>
-      let rx := rustRef kern x
-      let ms := m.rust
-      let ns := n.rust
-      [s!"    let v{pos} = split_buf(&mut rem, ({ms} * {ns}));",
-       s!"    for r in 0..{ms} \{ for c in 0..{ns} \{ v{pos}[r * {ns} + c] = {rx}[c]; } }"]
+      [s!"    v[{pos}] = bcast_col(&mut scratch, {rustRef kern pack x}, {m.rust}, {n.rust});"]
   | .bcastScl x sh =>
-      let rx := rustRef kern x
-      let len := sh.rustLen
-      [s!"    let v{pos} = split_buf(&mut rem, {len});",
-       s!"    for slot in v{pos}.iter_mut() \{ *slot = {rx}[0]; }"]
+      [s!"    v[{pos}] = fill_buf(&mut scratch, {sh.rustLen}, {rustRef kern pack x}[0]);"]
   | .matmul x y m k n =>
-      let rx := rustRef kern x
-      let ry := rustRef kern y
-      let ms := m.rust
-      let ks := k.rust
-      let ns := n.rust
-      [s!"    let v{pos} = split_buf(&mut rem, ({ms} * {ns}));",
-       s!"    for r in 0..{ms} \{",
-       s!"        for c in 0..{ns} \{",
-       s!"            let mut acc = 0.0_f32;",
-       s!"            for j in 0..{ks} \{ acc += {rx}[r * {ks} + j] * {ry}[j * {ns} + c]; }",
-       s!"            v{pos}[r * {ns} + c] = acc;",
-       s!"        }",
-       s!"    }"]
+      [s!"    v[{pos}] = mm_nn(&mut scratch, {rustRef kern pack x}, {rustRef kern pack y}, {m.rust}, {k.rust}, {n.rust});"]
   | .matmulT x y m n k =>
-      let rx := rustRef kern x
-      let ry := rustRef kern y
-      let ms := m.rust
-      let ns := n.rust
-      let ks := k.rust
-      [s!"    let v{pos} = split_buf(&mut rem, ({ms} * {ns}));",
-       s!"    for r in 0..{ms} \{",
-       s!"        for c in 0..{ns} \{",
-       s!"            let mut acc = 0.0_f32;",
-       s!"            for j in 0..{ks} \{ acc += {rx}[r * {ks} + j] * {ry}[c * {ks} + j]; }",
-       s!"            v{pos}[r * {ns} + c] = acc;",
-       s!"        }",
-       s!"    }"]
+      [s!"    v[{pos}] = mm_nt(&mut scratch, {rustRef kern pack x}, {rustRef kern pack y}, {m.rust}, {n.rust}, {k.rust});"]
   | .matmulTN x y m n k =>
-      let rx := rustRef kern x
-      let ry := rustRef kern y
-      let ms := m.rust
-      let ns := n.rust
-      let ks := k.rust
-      [s!"    let v{pos} = split_buf(&mut rem, ({ms} * {ns}));",
-       s!"    for r in 0..{ms} \{",
-       s!"        for c in 0..{ns} \{",
-       s!"            let mut acc = 0.0_f32;",
-       s!"            for j in 0..{ks} \{ acc += {rx}[j * {ms} + r] * {ry}[j * {ns} + c]; }",
-       s!"            v{pos}[r * {ns} + c] = acc;",
-       s!"        }",
-       s!"    }"]
+      [s!"    v[{pos}] = mm_tn(&mut scratch, {rustRef kern pack x}, {rustRef kern pack y}, {m.rust}, {n.rust}, {k.rust});"]
   | .redRow op x m n =>
-      let rx := rustRef kern x
-      let ms := m.rust
-      let ns := n.rust
-      let loopLine := match op with
-        | .sum =>
-            s!"        let mut acc = 0.0_f32; for c in 0..{ns} \{ acc += {rx}[r * {ns} + c]; }"
-        | .max =>
-            s!"        let mut acc = {rx}[r * {ns}];\n" ++
-            s!"        for c in 1..{ns} \{ let v = {rx}[r * {ns} + c]; if v > acc \{ acc = v; } }"
-        | .min =>
-            s!"        let mut acc = {rx}[r * {ns}];\n" ++
-            s!"        for c in 1..{ns} \{ let v = {rx}[r * {ns} + c]; if v < acc \{ acc = v; } }"
-      [s!"    let v{pos} = split_buf(&mut rem, {ms});",
-       s!"    for r in 0..{ms} \{",
-       loopLine,
-       s!"        v{pos}[r] = acc;",
-       s!"    }"]
+      [s!"    v[{pos}] = red_row(&mut scratch, {rustRef kern pack x}, {m.rust}, {n.rust}, {rustRed op});"]
+
+def capFirst (s : String) : String :=
+  match s.toList with
+  | [] => ""
+  | c :: cs => String.ofList (c.toUpper :: cs)
 
 def emitRust (kern : Kernel) : String :=
   let upName := kern.name.toUpper
+  let pack := kern.dims.length + kern.inputs.length + kern.outputs.length + 1 > 12
+  let structName := s!"{capFirst kern.name}In"
   let dimParams := kern.dims.map fun (nm, _) ↦ s!"{nm}: usize"
   let dimArgs := String.intercalate ", " (kern.dims.map fun (nm, _) ↦ nm)
-  let inParams := kern.inputs.map fun (nm, _) ↦ s!"{nm}: &[f32]"
+  let inParams :=
+    if pack then [s!"inp: &{structName}<'_>"]
+    else kern.inputs.map fun (nm, _) ↦ s!"{nm}: &[f32]"
   let outParams := kern.outputs.map fun (nm, _) ↦ s!"{nm}: &mut [f32]"
   let allParams := String.intercalate ", "
-    (dimParams ++ inParams ++ outParams ++ ["scratch: &mut [f32]"])
+    (dimParams ++ inParams ++ outParams ++ ["mut scratch: &mut [f32]"])
   let inChecks := kern.inputs.map fun (nm, sh) ↦
-    s!"{nm}.len() >= {sh.rustLen}"
+    let pfx := if pack then s!"inp.{nm}" else nm
+    s!"{pfx}.len() >= {sh.rustLen}"
   let outChecks := kern.outputs.map fun (nm, id) ↦
     let sz := ((kern.nodes[id]?).map Node.shape).map Shape.rustLen |>.getD "1"
     s!"{nm}.len() >= {sz}"
@@ -1236,11 +1176,17 @@ def emitRust (kern : Kernel) : String :=
   let allCheck := s!"    assert!({String.intercalate " && " (inChecks ++ outChecks ++ [scratchCheck])});"
   let body := (List.range kern.nodes.length).flatMap fun pos ↦
     match kern.nodes[pos]? with
-    | some nd => rustNode kern pos nd
+    | some nd => rustNode kern pack pos nd
     | none => []
   let copies := kern.outputs.map fun (nm, id) ↦
     let sz := ((kern.nodes[id]?).map Node.shape).map Shape.rustLen |>.getD "1"
-    s!"    {nm}[..{sz}].copy_from_slice(&{rustRef kern id}[..{sz}]);"
+    s!"    {nm}[..{sz}].copy_from_slice(&{rustRef kern pack id}[..{sz}]);"
+  let structDecl :=
+    if pack then
+      [s!"pub struct {structName}<'a> \{"] ++
+      (kern.inputs.map fun (nm, _) ↦ s!"    pub {nm}: &'a [f32],") ++
+      ["}", ""]
+    else []
   let lines :=
     [s!"pub const {upName}_SCRATCH: usize = {kern.scratchLen};",
      s!"pub const {upName}_HLO: &str = r#\"{emitHlo kern}\"#;",
@@ -1249,11 +1195,12 @@ def emitRust (kern : Kernel) : String :=
      s!"pub fn {kern.name}_scratch({String.intercalate ", " dimParams}) -> usize \{",
      s!"    {kern.scratchExpr}",
      "}",
-     "",
-     s!"#[allow(unused_variables)]",
+     ""] ++
+    structDecl ++
+    [s!"#[allow(unused_variables)]",
      s!"pub fn {kern.name}({allParams}) \{",
      allCheck,
-     "    let mut rem = scratch;"] ++
+     s!"    let mut v: [&[f32]; {kern.nodes.length}] = [&[]; {kern.nodes.length}];"] ++
     body ++ copies ++ ["}"]
   String.intercalate "\n" lines
 

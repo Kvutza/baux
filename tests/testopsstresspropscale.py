@@ -240,7 +240,7 @@ def test_008(tmp_path):
             num_probes=1,
             warmup=0,
             seed_chunk=PROPOSAL_SCALE_SEED_CHUNK,
-            optimizer_factory=factory,
+            presets=factory,
             objective=_ZeroObjective(),
         )
     )

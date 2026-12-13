@@ -338,7 +338,7 @@ impl ParetoAcquisition {
         let k = num_arms.min(n);
         if mu.iter().all(|v| v.is_finite()) && sigma.iter().all(|v| v.is_finite()) {
             let empty = ArrayView2::from_shape((0, 0), &[]).expect("0x0 view is valid");
-            return Ok(crate::util::pareto_arms(&empty, mu, sigma, k, seed));
+            return Ok(crate::enn_math::pareto_arms(&empty, mu, sigma, k, seed));
         }
         let pair =
             ndarray::Array2::from_shape_fn((n, 2), |(i, c)| if c == 0 { mu[i] } else { sigma[i] });

@@ -28,20 +28,12 @@ except OSError:
 import baux
 import click
 import numpy as np
+import ops.stress_disk as _disk
+import ops.stress_draw as _draw
+import ops.stress_sample as _sample
+import ops.stress_turbo as _turbo
 from baux import ENNState
 from baux.surrogate import NeighborIndex
-from ops import (
-    stress_disk as _disk,
-)
-from ops import (
-    stress_draw as _draw,
-)
-from ops import (
-    stress_sample as _sample,
-)
-from ops import (
-    stress_turbo as _turbo,
-)
 from ops.stress_disk import EnnAddStressConfig
 
 globals().update(

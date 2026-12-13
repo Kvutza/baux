@@ -39,7 +39,7 @@ pub(crate) fn round_seed(seed: u64, round: usize) -> u64 {
 pub fn lhd_batch(seed: u64, count: usize, num_dim: usize) -> Vec<Vec<u16>> {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        baux::resident_metal::engine::lhd_rows(seed, count, num_dim)
+        baux_resident::resident_metal::engine::lhd_rows(seed, count, num_dim)
     }
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     {
@@ -80,8 +80,14 @@ pub fn res_enn(
             .candidate_generation()
             .map_or(1, |cg| cg.arms.max(1));
         let single = matches!(cfg.optimizer, OptimizerSpec::SingleStateBo { .. });
-        return baux::resident_metal::engine::make_enn(cfg_opt, dim.max(1), arms, single, seed)
-            .map_err(|e| e.to_string());
+        return baux_resident::resident_metal::engine::make_enn(
+            cfg_opt,
+            dim.max(1),
+            arms,
+            single,
+            seed,
+        )
+        .map_err(|e| e.to_string());
     }
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     {

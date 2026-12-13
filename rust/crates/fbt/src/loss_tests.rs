@@ -108,7 +108,7 @@ fn reference_loss(row: usize) -> f64 {
 fn vocabulary_loss() -> Result<(), String> {
     autoreleasepool(|| {
         let runtime = Runtime::shared()?;
-        let (_, loss_stats) = baux::autotune::compile_audited(
+        let (_, loss_stats) = baux::apple_gpu::compile_audited(
             &runtime,
             include_str!("loss_tensorops.metal"),
             &[],
@@ -117,7 +117,7 @@ fn vocabulary_loss() -> Result<(), String> {
             baux::apple_gpu::PipeSpec::default(),
         )
         .map_err(|e| format!("{e:?}"))?;
-        let (_, prop_stats) = baux::autotune::compile_audited(
+        let (_, prop_stats) = baux::apple_gpu::compile_audited(
             &runtime,
             include_str!("loss_tensorops.metal"),
             &[],

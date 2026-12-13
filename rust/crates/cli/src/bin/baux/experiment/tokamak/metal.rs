@@ -32,7 +32,7 @@ pub(super) fn check_metal(spec: &OptimizerSpec) -> Result<(), String> {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         return Err("resident-metal backend requires macOS Apple Silicon".into());
     }
-    baux::UnifiedEngine::check_metal(spec).map_err(|e| e.to_string())
+    baux_engine::UnifiedEngine::check_metal(spec).map_err(|e| e.to_string())
 }
 
 pub(super) fn low_span(domain: &DomainFrame) -> (Vec<f64>, Vec<f64>) {

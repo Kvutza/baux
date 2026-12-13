@@ -13,11 +13,6 @@ use crate::optimizer::{BayesOptimizer, EvaluationId, TrustRegionState};
 /// compile time that each issued ticket is resolved at most once via
 /// [`BayesOptimizer::tell_ticket`] or [`BayesOptimizer::cancel_ticket`].
 #[must_use = "an issued ProposalTicket must be consumed by tell_ticket or cancel_ticket"]
-#[diagnostic::on_move(
-    message = "`ProposalTicket` was already resolved or cancelled",
-    label = "each `ProposalTicket` is an affine token and may be consumed at most once",
-    note = "issue a fresh ticket via `ask_ticket`, `ask_pure`, or `ask_step` for the next round"
-)]
 #[derive(Debug)]
 pub struct ProposalTicket {
     x: OwnedCoords<DomainSpace>,
@@ -25,12 +20,9 @@ pub struct ProposalTicket {
     origin_digest: Option<[u8; 32]>,
 }
 
-impl !Clone for ProposalTicket {}
-impl !Copy for ProposalTicket {}
-
 impl ProposalTicket {
     #[inline(always)]
-    pub(crate) fn new_ticket(
+    pub fn new_ticket(
         x: Array2<f64>,
         ids: Option<Vec<EvaluationId>>,
         origin_digest: Option<[u8; 32]>,
@@ -43,7 +35,7 @@ impl ProposalTicket {
     }
 
     #[inline(always)]
-    pub(crate) fn into_parts(
+    pub fn into_parts(
         self,
     ) -> (
         OwnedCoords<DomainSpace>,

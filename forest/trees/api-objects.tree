@@ -62,7 +62,7 @@ class baux.Portfolio
   }
   \p{Apple Metal multi-region portfolio search coordinator.}
   \p{Coordinates multiple trust regions across diverse search spaces with resident allocation strategies and cross-region sharing. Call \code{portfolio.ask(...)} to obtain \code{(next_portfolio, trials)} as \code{RegionTrial} tickets, and \code{portfolio.tell(trials, y)} to return \code{(next_portfolio, imported)}.}
-  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_portfolio.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_portfolio.rs#L22)}
+  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_portfolio.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_portfolio.rs#L17)}
 }
 
 \<section>[id]{baux.RegionTrial}[class]{api-entry}[data-symbol]{baux.RegionTrial}[data-kind]{class}{
@@ -72,7 +72,7 @@ class baux.RegionTrial
   }
   \p{Apple Metal multi-region proposal ticket.}
   \p{Encapsulates candidate evaluation proposals returned from a \code{Portfolio}. Exposes \code{ticket.region}, \code{ticket.generation}, and \code{ticket.weights()} for evaluating points across regions.}
-  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_portfolio.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_portfolio.rs#L290)}
+  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_portfolio.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_portfolio.rs#L285)}
 }
 
 \<section>[id]{baux.Tensor}[class]{api-entry}[data-symbol]{baux.Tensor}[data-kind]{class}{

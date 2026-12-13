@@ -17,10 +17,8 @@ use baux::artifact::json::{Value, json};
 use baux::artifact::runs;
 use baux::config::OptimizerSpec;
 use baux::optimizer::DomainFrame;
-use baux::{
-    AffineKey, AnyBackend, Maximize, OptBackend, OptimizerConfig, TypedOptimizer, UnifiedEngine,
-    Warmup,
-};
+use baux::{AffineKey, Maximize, OptimizerConfig};
+use baux_engine::{AnyBackend, OptBackend, TypedOptimizer, UnifiedEngine, Warmup};
 use deser::{Deserialize, Serialize};
 use ndarray::Array2;
 

@@ -8,22 +8,61 @@ use super::config::parse_dict;
 use super::regional;
 use super::{PyBayesOptimizer, wrap_opt};
 
-fn parse_backend(device: Option<&Bound<'_, PyAny>>) -> PyResult<baux::AnyBackend> {
+fn parse_backend(device: Option<&Bound<'_, PyAny>>) -> PyResult<baux_engine::AnyBackend> {
     let Some(obj) = device else {
-        return Ok(baux::AnyBackend::Cpu);
+        return Ok(baux_engine::AnyBackend::Cpu);
     };
     if obj.is_none() {
-        return Ok(baux::AnyBackend::Cpu);
+        return Ok(baux_engine::AnyBackend::Cpu);
     }
     if let Ok(dev) = obj.extract::<PyRef<'_, crate::py_device::PyDevice>>() {
-        return baux::AnyBackend::parse(dev.kind).map_err(|e| PyValueError::new_err(e.to_string()));
+        return baux_engine::AnyBackend::parse(dev.kind)
+            .map_err(|e| PyValueError::new_err(e.to_string()));
     }
     if let Ok(name) = obj.extract::<&str>() {
         let trimmed = name.trim();
         let raw = if trimmed.is_empty() { "auto" } else { trimmed };
-        return baux::AnyBackend::parse(raw).map_err(|e| PyValueError::new_err(e.to_string()));
+        return baux_engine::AnyBackend::parse(raw)
+            .map_err(|e| PyValueError::new_err(e.to_string()));
     }
     Err(PyTypeError::new_err("device must be a str or Device"))
+}
+
+fn positive_k(k: i32) -> PyResult<i32> {
+    if k <= 0 {
+        return Err(PyValueError::new_err(format!(
+            "k (number of neighbors) must be > 0, got {k}"
+        )));
+    }
+    Ok(k)
+}
+
+fn enn_config(k: i32) -> PyResult<baux::OptimizerConfig> {
+    let k = positive_k(k)?;
+    let mut cfg = baux::turbo_enn();
+    if let baux::SurrogateConfig::ENN(enn) = &mut cfg.surrogate {
+        enn.k = k;
+    }
+    Ok(cfg)
+}
+
+fn krig_config(k: i32) -> PyResult<baux::OptimizerConfig> {
+    let k = positive_k(k)?;
+    let mut cfg = baux::turbo_krig();
+    if let baux::SurrogateConfig::Krig(krig) = &mut cfg.surrogate {
+        krig.k = k as usize;
+    }
+    Ok(cfg)
+}
+
+fn apply_runtime(
+    config: baux::OptimizerConfig,
+    runtime: Option<&baux::config::RunConfig>,
+) -> baux::OptimizerConfig {
+    match runtime {
+        Some(settings) => settings.apply_to(config),
+        None => config,
+    }
 }
 
 fn noncpu_spec(
@@ -35,53 +74,23 @@ fn noncpu_spec(
     runtime: Option<&baux::config::RunConfig>,
     rng: baux::Prng,
 ) -> PyResult<(baux::OptimizerConfig, baux::Strategy, baux::Prng)> {
-    let (mut config, strategy, rng) = match kind {
-        "enn" => {
-            if k <= 0 {
-                return Err(PyValueError::new_err(format!(
-                    "k (number of neighbors) must be > 0, got {k}"
-                )));
-            }
-            let mut cfg = baux::turbo_enn();
-            if let baux::SurrogateConfig::ENN(enn) = &mut cfg.surrogate {
-                enn.k = k;
-            }
-            (
-                cfg,
-                baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init),
-                rng,
-            )
-        }
+    let (config, strategy, rng) = match kind {
+        "enn" => (
+            enn_config(k)?,
+            baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init),
+            rng,
+        ),
         "enn_multi_tr" => {
-            if k <= 0 {
-                return Err(PyValueError::new_err(format!(
-                    "k (number of neighbors) must be > 0, got {k}"
-                )));
-            }
-            let mut cfg = baux::turbo_enn();
-            if let baux::SurrogateConfig::ENN(enn) = &mut cfg.surrogate {
-                enn.k = k;
-            }
+            let cfg = enn_config(k)?;
             let (strat, rng) = baux::Strategy::experimental(num_dim, num_regions, num_init, rng)
                 .map_err(|e| PyValueError::new_err(e.to_string()))?;
             (cfg, strat, rng)
         }
-        "krig" | "kriging" | "lagp" => {
-            if k <= 0 {
-                return Err(PyValueError::new_err(format!(
-                    "k (number of neighbors) must be > 0, got {k}"
-                )));
-            }
-            let mut cfg = baux::turbo_krig();
-            if let baux::SurrogateConfig::Krig(krig) = &mut cfg.surrogate {
-                krig.k = k as usize;
-            }
-            (
-                cfg,
-                baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init),
-                rng,
-            )
-        }
+        "krig" | "kriging" | "lagp" => (
+            krig_config(k)?,
+            baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init),
+            rng,
+        ),
         "signed-coreset" | "signed_coreset" | "coreset" => (
             baux::turbo_coreset(),
             baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init),
@@ -104,10 +113,99 @@ fn noncpu_spec(
             )));
         }
     };
-    if let Some(settings) = runtime {
-        config = settings.apply_to(config);
-    }
-    Ok((config, strategy, rng))
+    Ok((apply_runtime(config, runtime), strategy, rng))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_noncpu(
+    bounds: ndarray::Array2<f64>,
+    kind: &str,
+    k: i32,
+    num_init: usize,
+    num_regions: usize,
+    seed: u64,
+    cfg: Option<&Bound<'_, pyo3::types::PyDict>>,
+    runtime: Option<&baux::config::RunConfig>,
+    backend: baux_engine::AnyBackend,
+    rng: baux::Prng,
+) -> PyResult<PyClassInitializer<PyBayesOptimizer>> {
+    let num_dim = bounds.nrows();
+    let has_sharing = cfg.is_some_and(|dict| dict.contains("region_sharing").unwrap_or(false));
+    let (config, strategy, rng) = if has_sharing {
+        regional::config_strategy(
+            num_dim,
+            kind,
+            k,
+            num_init,
+            num_regions,
+            runtime,
+            cfg.unwrap(),
+            rng,
+        )?
+    } else {
+        noncpu_spec(num_dim, kind, k, num_init, num_regions, runtime, rng)?
+    };
+    let engine = baux_engine::UnifiedEngine::new_strategy(
+        bounds,
+        config,
+        strategy,
+        backend,
+        baux::Key::new(seed),
+    )
+    .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let (_, owned_rng) = rng.fork();
+    Ok(wrap_opt(engine, owned_rng))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_cpu(
+    bounds: ndarray::Array2<f64>,
+    kind: &str,
+    k: i32,
+    num_init: usize,
+    num_regions: usize,
+    runtime: Option<&baux::config::RunConfig>,
+    gp: Option<Py<PyAny>>,
+    fit_steps: usize,
+    rng: baux::Prng,
+) -> PyResult<(baux::BayesOptimizer, baux::Prng)> {
+    use baux::presets::{create_configured, enn_configured, lhd_configured, region_configured};
+
+    let num_dim = bounds.nrows();
+    let result = match kind {
+        "enn" => enn_configured(bounds, k, num_init, rng, runtime),
+        "enn_multi_tr" => region_configured(bounds, k, num_init, num_regions, rng, runtime),
+        "krig" | "kriging" | "lagp" => {
+            let config = apply_runtime(krig_config(k)?, runtime);
+            let strategy = baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init);
+            baux::BayesOptimizer::new_strategy(bounds, config, strategy, rng)
+        }
+        "signed-coreset" | "signed_coreset" | "coreset" => {
+            let config = apply_runtime(baux::turbo_coreset(), runtime);
+            let strategy = baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init);
+            baux::BayesOptimizer::new_strategy(bounds, config, strategy, rng)
+        }
+        "zero" => create_configured(bounds, num_init, rng, runtime),
+        "lhd" => lhd_configured(bounds, num_init, rng, runtime),
+        "gp" => {
+            let provider = gp.ok_or_else(|| {
+                PyValueError::new_err("kind='gp' requires a Python surrogate provider")
+            })?;
+            let config = apply_runtime(baux::turbo_zero(), runtime);
+            let strategy = baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init);
+            let external = Box::new(crate::adapter::PythonSurrogateAdapter::new(
+                provider, num_dim, fit_steps,
+            ));
+            baux::BayesOptimizer::new_surrogate(bounds, config, strategy, external, rng)
+        }
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "unknown optimizer kind {kind:?}; expected 'enn', 'enn_multi_tr', 'krig', \
+                 'signed-coreset', 'zero', 'lhd', or 'gp'"
+            )));
+        }
+    };
+    result.map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -122,64 +220,36 @@ fn build_optimizer(
     gp: Option<Py<PyAny>>,
     gp_factory: Option<Py<PyAny>>,
     fit_steps: usize,
-    backend: baux::AnyBackend,
+    backend: baux_engine::AnyBackend,
 ) -> PyResult<PyClassInitializer<PyBayesOptimizer>> {
-    use baux::optimizer_factory::{
-        create_configured, enn_configured, lhd_configured, region_configured,
-    };
-
-    let num_dim = bounds.nrows();
-    if gp_factory.is_some()
-        && (kind != "gp"
-            || !cfg.is_some_and(|dict| dict.contains("region_sharing").unwrap_or(false)))
-    {
+    let has_sharing = cfg.is_some_and(|dict| dict.contains("region_sharing").unwrap_or(false));
+    if gp_factory.is_some() && (kind != "gp" || !has_sharing) {
         return Err(PyValueError::new_err(
             "gp_factory requires kind='gp' and regional sharing configuration",
         ));
     }
     let runtime = cfg.map(parse_dict).transpose()?;
     let rng = baux::prng(seed);
-    let has_sharing = cfg.is_some_and(|dict| dict.contains("region_sharing").unwrap_or(false));
 
-    if backend != baux::AnyBackend::Cpu {
+    if backend != baux_engine::AnyBackend::Cpu {
         if kind == "gp" || gp.is_some() || gp_factory.is_some() {
             return Err(PyValueError::new_err(format!(
                 "Python GP and custom surrogate callbacks require device='cpu', got {:?}",
                 backend.name()
             )));
         }
-        let (config, strategy, rng) = if has_sharing {
-            regional::config_strategy(
-                num_dim,
-                kind,
-                k,
-                num_init,
-                num_regions,
-                runtime.as_ref(),
-                cfg.unwrap(),
-                rng,
-            )?
-        } else {
-            noncpu_spec(
-                num_dim,
-                kind,
-                k,
-                num_init,
-                num_regions,
-                runtime.as_ref(),
-                rng,
-            )?
-        };
-        let engine = baux::UnifiedEngine::new_strategy(
+        return build_noncpu(
             bounds,
-            config,
-            strategy,
+            kind,
+            k,
+            num_init,
+            num_regions,
+            seed,
+            cfg,
+            runtime.as_ref(),
             backend,
-            baux::Key::new(seed),
-        )
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let (_, owned_rng) = rng.fork();
-        return Ok(wrap_opt(engine, owned_rng));
+            rng,
+        );
     }
 
     let (optimizer, rng) = if has_sharing {
@@ -197,64 +267,22 @@ fn build_optimizer(
             rng,
         )?
     } else {
-        match kind {
-            "enn" => enn_configured(bounds, k, num_init, rng, runtime.as_ref()),
-            "enn_multi_tr" => {
-                region_configured(bounds, k, num_init, num_regions, rng, runtime.as_ref())
-            }
-            "krig" | "kriging" | "lagp" => {
-                if k <= 0 {
-                    return Err(PyValueError::new_err(format!(
-                        "k (number of neighbors) must be > 0, got {k}"
-                    )));
-                }
-                let mut config = baux::turbo_krig();
-                if let baux::SurrogateConfig::Krig(krig) = &mut config.surrogate {
-                    krig.k = k as usize;
-                }
-                if let Some(settings) = runtime.as_ref() {
-                    config = settings.apply_to(config);
-                }
-                let strategy = baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init);
-                baux::BayesOptimizer::new_strategy(bounds, config, strategy, rng)
-            }
-            "signed-coreset" | "signed_coreset" | "coreset" => {
-                let mut config = baux::turbo_coreset();
-                if let Some(settings) = runtime.as_ref() {
-                    config = settings.apply_to(config);
-                }
-                let strategy = baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init);
-                baux::BayesOptimizer::new_strategy(bounds, config, strategy, rng)
-            }
-            "zero" => create_configured(bounds, num_init, rng, runtime.as_ref()),
-            "lhd" => lhd_configured(bounds, num_init, rng, runtime.as_ref()),
-            "gp" => {
-                let provider = gp.ok_or_else(|| {
-                    PyValueError::new_err("kind='gp' requires a Python surrogate provider")
-                })?;
-                let mut config = baux::turbo_zero();
-                if let Some(settings) = runtime.as_ref() {
-                    config = settings.apply_to(config);
-                }
-                let strategy = baux::Strategy::hybrid(baux::InitStrategy::LHD, num_init);
-                let external = Box::new(crate::adapter::PythonSurrogateAdapter::new(
-                    provider, num_dim, fit_steps,
-                ));
-                baux::BayesOptimizer::new_surrogate(bounds, config, strategy, external, rng)
-            }
-            _ => {
-                return Err(PyValueError::new_err(format!(
-                    "unknown optimizer kind {kind:?}; expected 'enn', 'enn_multi_tr', 'krig', \
-                     'signed-coreset', 'zero', 'lhd', or 'gp'"
-                )));
-            }
-        }
-        .map_err(|e| PyValueError::new_err(e.to_string()))?
+        build_cpu(
+            bounds,
+            kind,
+            k,
+            num_init,
+            num_regions,
+            runtime.as_ref(),
+            gp,
+            fit_steps,
+            rng,
+        )?
     };
     let (_, owned_rng) = rng.fork();
 
     Ok(wrap_opt(
-        baux::UnifiedEngine::from_cpu(optimizer),
+        baux_engine::UnifiedEngine::from_cpu(optimizer),
         owned_rng,
     ))
 }

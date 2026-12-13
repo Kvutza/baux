@@ -731,8 +731,7 @@ auto-tune = true
 
     let bounds = ndarray::array![[-1.0, 1.0], [-1.0, 1.0]];
     let rng = crate::Prng::from_seed(77);
-    let (opt, rng) =
-        crate::optimizer_factory::spec_optimizer(bounds, &restored.optimizer, 4, rng).unwrap();
+    let (opt, rng) = crate::presets::spec_optimizer(bounds, &restored.optimizer, 4, rng).unwrap();
     let (opt, x0, rng) = opt.ask_natural(2, rng).unwrap();
     let (opt, rng) = opt
         .tell_natural(&x0.view(), &ndarray::array![[0.5], [1.2]].view(), None, rng)
@@ -809,8 +808,7 @@ coreset-size = 12
     .unwrap();
     let bounds = ndarray::array![[-2.0, 2.0], [-2.0, 2.0]];
     let rng = crate::Prng::from_seed(88);
-    let (opt, rng) =
-        crate::optimizer_factory::spec_optimizer(bounds, &spec.optimizer, 4, rng).unwrap();
+    let (opt, rng) = crate::presets::spec_optimizer(bounds, &spec.optimizer, 4, rng).unwrap();
     let (opt, x0, rng) = opt.ask_natural(2, rng).unwrap();
     let (opt, rng) = opt
         .tell_natural(&x0.view(), &ndarray::array![[0.3], [0.9]].view(), None, rng)

@@ -421,8 +421,8 @@ fn validate_params(paramss: &[ENNParams]) -> Result<(), ENNError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::test_model as create_test_model;
     use crate::index::IndexDriver;
-    use crate::test_helpers::test_model as create_test_model;
     use ndarray::array;
 
     #[test]

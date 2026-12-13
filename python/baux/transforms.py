@@ -7,13 +7,15 @@ from dataclasses import dataclass, replace
 from functools import partial, reduce
 from typing import Literal, Unpack
 
-from .config import acquisition as _acq
+import baux.config.acquisition as _acq
+
 from .config.candidates import CandidateSampler, RAASPDriver
 from .config.initialization import HybridInit, InitConfig, LHDOnlyInit
 from .config.optimizer import ENN_OPT_KEYS, EnnOpts, OptimizerConfig
 from .experimental.region_types import SharingPolicy
 from .region import (
     AllocationPolicy,
+    MorboTrustRegion,
     NoTrustRegion,
     RegionalSearchPolicy,
     SharingName,
@@ -388,7 +390,7 @@ def random_acq() -> Transform:
 
 def _applybounds(cfg: OptimizerConfig, *, bounds: TrustRegionBounds) -> OptimizerConfig:
     tr = cfg.trust_region
-    if isinstance(tr, RegionalSearchPolicy):
+    if isinstance(tr, (RegionalSearchPolicy, MorboTrustRegion, TurboTrustRegion)):
         return replace(cfg, trust_region=replace(tr, length=bounds))
     return replace(cfg, trust_region=TurboTrustRegion(length=bounds))
 
@@ -427,7 +429,9 @@ def _applyregions(
         if length is not None
         else (
             tr.length
-            if isinstance(tr, (TurboTrustRegion, RegionalSearchPolicy))
+            if isinstance(
+                tr, (TurboTrustRegion, RegionalSearchPolicy, MorboTrustRegion)
+            )
             else TrustRegionBounds()
         )
     )
@@ -445,7 +449,7 @@ def _applyregions(
 def regions(
     count: int = 4,
     *,
-    sharing: SharingPolicy | SharingName | str = "ellipsoid_ball",
+    sharing: SharingPolicy | SharingName | str = "box_contain",
     allocation: AllocationPolicy | str = "incumbent_ucb1",
     success_tolerance: int = 3,
     failure_tolerance: int = 5,

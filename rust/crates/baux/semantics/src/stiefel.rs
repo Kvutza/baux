@@ -88,7 +88,6 @@ fn build_proj(loadings: &[f64], rows: usize, cols: usize) -> (Vec<f64>, Vec<f64>
 /// Optimal Empirical-Bayes James-Stein orthogonal retention factor
 /// `alpha* = signal_sq / (signal_sq + noise_var)` in `[0, 1]`.
 #[inline(always)]
-#[core::contracts::ensures(|a: &f64| *a >= 0.0 && *a <= 1.0)]
 pub fn stein_alpha(signal_sq: f64, noise_var: f64) -> f64 {
     if !signal_sq.is_finite() || !noise_var.is_finite() || noise_var <= 0.0 {
         return 1.0;

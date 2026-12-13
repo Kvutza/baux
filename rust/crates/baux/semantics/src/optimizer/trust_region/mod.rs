@@ -4,7 +4,6 @@
 pub mod controller;
 pub mod plan;
 pub mod pool;
-#[cfg(not(cabi_parity))]
 mod state;
 
 pub use baux::semantics::neighbor::MAX_HISTORY;

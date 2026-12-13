@@ -4,7 +4,7 @@ import baux
 import numpy as np
 import pytest
 from baux.enn.enn_params import ENNParams, PosteriorFlags
-from enn_helpers import enn_model, enn_rows
+from enn_fixtures import enn_model, enn_rows
 
 
 def _params(

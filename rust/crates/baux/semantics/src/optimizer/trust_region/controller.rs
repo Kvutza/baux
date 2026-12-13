@@ -4,7 +4,6 @@ const SIGN_MASK: u64 = 0x8000_0000_0000_0000;
 const EXP_MASK: u64 = 0x7ff0_0000_0000_0000;
 const FRAC_MASK: u64 = 0x000f_ffff_ffff_ffff;
 
-#[cfg(not(cabi_parity))]
 pub type RadiusController = TrustRegionController;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,17 +83,14 @@ pub struct StepDecision {
     pub agreement_ratio: Option<f64>,
 }
 
-#[cfg(not(cabi_parity))]
 pub use super::state::{NoTrustState, TurboState, turbo_adapt, turbo_tolerance};
 
 /// Pure TuRBO trust-region adaptation with numerical validation.
-#[cfg(not(cabi_parity))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrustRegionController {
     turbo: TurboState,
 }
 
-#[cfg(not(cabi_parity))]
 pub(super) fn validate_improvements(observed: f64, predicted: f64) -> Result<(), String> {
     if !observed.is_finite() || !predicted.is_finite() {
         return Err("trial-step improvements must be finite".into());
@@ -102,7 +98,6 @@ pub(super) fn validate_improvements(observed: f64, predicted: f64) -> Result<(),
     Ok(())
 }
 
-#[cfg(not(cabi_parity))]
 impl TrustRegionController {
     pub fn new(initial: f32, minimum: f32, maximum: f32) -> Result<Self, String> {
         Self::with_turbo(initial, minimum, maximum, 4)
@@ -232,7 +227,6 @@ impl TrustRegionController {
     }
 }
 
-#[cfg(not(cabi_parity))]
 fn eval_warmup(
     ctrl: &RadiusController,
     value: f32,

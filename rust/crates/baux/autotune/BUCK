@@ -1,0 +1,75 @@
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
+load("//admin:targets.bzl", "AUTOTUNE_CRATES", "AUTOTUNE_TEST_CRATES", "RUST_EDITION")
+
+_SRCS = glob(["src/**/*.rs"])
+
+_LOCAL_DEPS = [
+    "//rust/crates/baux:baux",
+    "//rust/crates/baux/artifact:artifact",
+    "//rust/crates/baux/bayesop:bayesop",
+    "//rust/crates/baux/engine:engine",
+    "//rust/crates/baux/ir:ir",
+    "//rust/crates/baux/neighbor-index:neighbor-index",
+    "//rust/crates/baux/semantics:semantics",
+]
+
+_DEPS = _LOCAL_DEPS + ["//rust:" + crate for crate in AUTOTUNE_CRATES]
+_TEST_DEPS = _LOCAL_DEPS + ["//rust:" + crate for crate in AUTOTUNE_TEST_CRATES]
+
+filegroup(
+    name = "source",
+    srcs = _SRCS + ["Cargo.toml"],
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "autotune",
+    srcs = _SRCS,
+    crate = "baux_autotune",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    features = select({
+        "//:macos-arm64": ["metal"],
+        "DEFAULT": [],
+    }),
+    visibility = ["PUBLIC"],
+    deps = _DEPS + select({
+        "//:macos-arm64": ["//rust:metal"],
+        "DEFAULT": [],
+    }),
+)
+
+app_rust_test(
+    name = "autotune-unit",
+    srcs = _SRCS,
+    crate = "baux_autotune",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    visibility = ["PUBLIC"],
+    deps = _TEST_DEPS + select({
+        "//:macos-arm64": [
+            "//rust/crates/baux:usearch-bridge",
+            "//admin/buck2/native:openmp-macos",
+        ],
+        "DEFAULT": [
+            "//rust/crates/baux:usearch-bridge",
+        ],
+    }),
+)
+
+app_rust_test(
+    name = "autotune-metal",
+    srcs = _SRCS,
+    crate = "baux_autotune",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    labels = ["gpu"],
+    features = ["metal"],
+    visibility = ["PUBLIC"],
+    deps = _TEST_DEPS + [
+        "//rust/crates/baux:usearch-bridge",
+        "//admin/buck2/native:openmp-macos",
+        "//rust:metal",
+    ],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)

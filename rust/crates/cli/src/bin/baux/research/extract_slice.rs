@@ -62,16 +62,27 @@ fn file_sha(path: &Path) -> Result<String, String> {
     Ok(baux::artifact::blake3::sha256_hex(&bytes))
 }
 
-pub(super) fn tree_digest(root: &Path) -> Result<String, String> {
+pub(crate) fn tree_digest(root: &Path) -> Result<String, String> {
     let mut files = Vec::new();
     collect_files(root, root, &mut files)?;
-    files.sort();
+    let mut keyed: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .map(|relative| {
+            let posix = relative
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            (posix, relative)
+        })
+        .collect();
+    keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
     let mut framed = Vec::new();
-    for relative in files {
-        let name = relative.to_string_lossy().as_bytes().to_vec();
+    for (posix, relative) in keyed {
+        let name = posix.as_bytes();
         let bytes = fs::read(root.join(&relative)).map_err(|error| error.to_string())?;
         framed.extend_from_slice(&(name.len() as u64).to_le_bytes());
-        framed.extend_from_slice(&name);
+        framed.extend_from_slice(name);
         framed.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         framed.extend_from_slice(&bytes);
     }
@@ -112,17 +123,13 @@ pub(super) fn semantics_slice(root: &Path, cache: &Path) -> Result<PathBuf, Stri
     copy_slice(&root.join("rust/crates/baux/semantics/src"), &destination)?;
     let lib_path = destination.join("src/lib.rs");
     let original = fs::read_to_string(&lib_path).map_err(|error| error.to_string())?;
-    fs::write(
-        &lib_path,
-        format!(
-            "#![allow(incomplete_features, internal_features)]\n\
-             #![feature(min_adt_const_params, adt_const_params, contracts, diagnostic_on_move, negative_impls, portable_simd)]\n\
-             {original}\n\
-             extern crate self as baux;\n\
-             pub use crate as semantics;\n"
-        ),
-    )
-    .map_err(|error| error.to_string())?;
+    if !original.contains("min_adt_const_params") {
+        fs::write(
+            &lib_path,
+            format!("#![feature(min_adt_const_params)]\n{original}"),
+        )
+        .map_err(|error| error.to_string())?;
+    }
     let _ = fs::copy(root.join("Cargo.lock"), destination.join("Cargo.lock"));
     fs::write(
         destination.join("Cargo.toml"),

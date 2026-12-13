@@ -56,7 +56,7 @@ default_edition = 2024
 remap_src_paths = yes
 
 [baux]
-release_version = 0.0.7
+release_version = 0.0.8
 
 [alias]
     all = root//admin/buck2/tests:all

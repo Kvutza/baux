@@ -137,7 +137,63 @@ pub fn verify_fresh(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+const TREE_BINDINGS: [(&str, &str); 3] = [
+    ("local_baux_src_tree_sha256", "rust/crates/baux/src"),
+    (
+        "local_semantics_src_tree_sha256",
+        "rust/crates/baux/semantics/src",
+    ),
+    (
+        "local_neighbor_index_src_tree_sha256",
+        "rust/crates/baux/neighbor-index/src",
+    ),
+];
+
+fn replace_binding(text: &str, key: &str, value: &str) -> Result<String, String> {
+    let prefix = format!("{key} = \"");
+    let mut found = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if line.starts_with(&prefix) {
+            let ending = if line.ends_with("\r\n") {
+                "\r\n"
+            } else if line.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            out.push_str(&format!("{key} = \"{value}\"{ending}"));
+            found = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    if !found {
+        return Err(format!(
+            "missing `{key}` in research/extraction/artifact_manifest.toml"
+        ));
+    }
+    Ok(out)
+}
+
+fn reseal_manifest(root: &Path) -> Result<(), String> {
+    let path = root.join("research/extraction/artifact_manifest.toml");
+    let original =
+        fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let mut updated = original.clone();
+    for (key, rel_dir) in TREE_BINDINGS {
+        let digest = crate::ext_ops::extract_slice::tree_digest(&root.join(rel_dir))?;
+        updated = replace_binding(&updated, key, &digest)?;
+    }
+    if updated != original {
+        fs::write(&path, updated.as_bytes())
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 pub fn build_site(root: &Path) -> Result<(), String> {
+    reseal_manifest(root)?;
     baux::artifact::attestation::verify_notices(root)?;
     let stmt = baux::artifact::attestation::build_statement(root)?;
     let stmt_str = format!(

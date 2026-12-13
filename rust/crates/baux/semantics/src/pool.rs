@@ -5,10 +5,10 @@
 //! Zero `Vec`, zero `&mut RngCore`, and zero `&mut SobolEngine`: every
 //! coordinate `(c, j)` is a pure function of `(Key, RoundPlan, c, j)`.
 
+use super::half::{decode_half, encode_half};
 use super::key::Key;
 use super::random::splitmix64;
 use super::real::Real;
-use super::target::{decode_half, encode_half};
 
 #[path = "pool/sobol.rs"]
 mod sobol;

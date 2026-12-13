@@ -49,6 +49,44 @@ abbrev Support (rows : ℕ) := Fin rows → Finset (Fin rows)
 def Causal {rows : ℕ} (support : Support rows) : Prop :=
   ∀ row index, index ∈ support row → index.val ≤ row.val
 
+/-- Block-diffusion canvas support (single-forward decode): rows before
+`start` are committed tokens and stay causal; canvas rows at or after
+`start` see only the committed prefix plus themselves — never another
+canvas row. This is the support-level denotation of the IR's
+`AttnMask::Canvas` (committed-prefix length `canvas0 = start`). -/
+def Canvas {rows : ℕ} (start : ℕ) (support : Support rows) : Prop :=
+  ∀ row index, index ∈ support row →
+    (row.val < start → index.val ≤ row.val) ∧
+    (start ≤ row.val → index.val < start ∨ index.val = row.val)
+
+/-- The canonical canvas support: the largest support satisfying `Canvas`. -/
+def canvasSupport {rows : ℕ} (start : ℕ) : Support rows :=
+  fun row => Finset.univ.filter fun index =>
+    if row.val < start then index.val ≤ row.val
+    else index.val < start ∨ index.val = row.val
+
+theorem canvas_supp {rows : ℕ} (start : ℕ) :
+    Canvas (rows := rows) start (canvasSupport (rows := rows) start) := by
+  intro row index h
+  simp only [canvasSupport, Finset.mem_filter, Finset.mem_univ, true_and] at h
+  constructor
+  · intro hr
+    rw [ite_eq_left hr] at h
+    exact h
+  · intro hr
+    rw [ite_eq_right (not_lt.mpr hr)] at h
+    exact h
+
+/-- Anti-leak: a canvas row's selected keys are committed positions or
+the row itself, so no canvas row can condition on a neighbouring one. -/
+theorem canvas_noleak {rows : ℕ} {start : ℕ} {support : Support rows}
+    (h : Canvas start support) (row index : Fin rows)
+    (hr : start ≤ row.val) (hi : index ∈ support row) (hne : index ≠ row) :
+    index.val < start := by
+  rcases (h row index hi).2 hr with hlt | heq
+  · exact hlt
+  · exact absurd (Fin.ext heq) hne
+
 def score {rows heads keyWidth : ℕ} (scale : ℝ)
     (state : Features rows heads keyWidth) (row : Fin rows) (head : Fin heads)
     (index : Fin rows) : ℝ := scale * dot (state.query row head) (state.key index)

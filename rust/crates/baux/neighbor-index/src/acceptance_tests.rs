@@ -31,14 +31,14 @@ fn synthetic_f32(n: usize, d: usize, seed: u64) -> Vec<Vec<f32>> {
 
 #[test]
 fn dim_limit() {
-    let err = backend::open_dim(MAX_DIM + 1).unwrap_err();
+    let err = store::open_dim(MAX_DIM + 1).unwrap_err();
     assert!(err.to_string().contains("MAX_DIM") || err.to_string().contains(&MAX_DIM.to_string()));
 }
 
 #[test]
 fn stride_limit() {
     let huge_dim = MAX_STRIDE / 8 + 1;
-    let err = backend::open_stride(huge_dim).unwrap_err();
+    let err = store::open_stride(huge_dim).unwrap_err();
     assert!(
         err.to_string().contains("record_stride")
             || err.to_string().contains(&MAX_STRIDE.to_string())

@@ -13,12 +13,18 @@ const NET_MARKERS: [&str; 6] = [
     "SSLError",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NetMode {
+    Online,
+    GracefulOffline,
+    Offline,
+}
+
 #[derive(Clone)]
 pub struct AuditConfig {
     pub bundle_dir: Option<PathBuf>,
     pub strict: bool,
-    pub offline: bool,
-    pub graceful_offline: bool,
+    pub net: NetMode,
     pub ignore_vulns: Vec<String>,
     pub skip_zizmor: bool,
     pub skip_semgrep: bool,
@@ -267,7 +273,7 @@ fn export_lock(root: &Path, tmp_req: &Path, tmp_req_str: &str) -> Result<(), Gat
     }
 }
 
-fn pipaudit_result(res: Result<(i32, String), String>, graceful_offline: bool) -> GateResult {
+fn pipaudit_result(res: Result<(i32, String), String>, net: NetMode) -> GateResult {
     match res {
         Ok((0, out)) => {
             if !out.is_empty() {
@@ -283,7 +289,7 @@ fn pipaudit_result(res: Result<(i32, String), String>, graceful_offline: bool) -
             if !out.is_empty() {
                 println!("{out}");
             }
-            if graceful_offline && NET_MARKERS.iter().any(|m| out.contains(m)) {
+            if net == NetMode::GracefulOffline && NET_MARKERS.iter().any(|m| out.contains(m)) {
                 GateResult {
                     name: "pip-audit",
                     status: "SKIP",
@@ -314,7 +320,7 @@ fn gate_pipaudit(root: &Path, cfg: &AuditConfig) -> GateResult {
             detail: "Skipped via --skip-pip-audit".into(),
         };
     }
-    if cfg.offline {
+    if cfg.net == NetMode::Offline {
         return GateResult {
             name: "pip-audit",
             status: "SKIP",
@@ -348,7 +354,7 @@ fn gate_pipaudit(root: &Path, cfg: &AuditConfig) -> GateResult {
 
     let res = capture_cmd(root, "uvx", &args, &[]);
     let _ = fs::remove_file(&tmp_req);
-    pipaudit_result(res, cfg.graceful_offline)
+    pipaudit_result(res, cfg.net)
 }
 
 fn gate_bundle(bundle_dir: Option<&Path>) -> GateResult {

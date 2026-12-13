@@ -208,17 +208,17 @@ class Test_001:
 
 
 class TestEnnUtilContract:
-    """API contract tests for enn_util functions."""
+    """API contract tests for enn_math functions."""
 
     def test_standardizeyexists(self):
         """standardize_y function exists."""
-        from baux.enn.enn_util import standardize_y
+        from baux.enn.enn_math import standardize_y
 
         assert callable(standardize_y)
 
     def test_014(self):
         """standardize_y returns (center, scale) tuple."""
-        from baux.enn.enn_util import standardize_y
+        from baux.enn.enn_math import standardize_y
 
         y = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
         center, scale = standardize_y(y)
@@ -228,13 +228,13 @@ class TestEnnUtilContract:
 
     def test_015(self):
         """sobol_indices function exists."""
-        from baux.enn.enn_util import sobol_indices
+        from baux.enn.enn_math import sobol_indices
 
         assert callable(sobol_indices)
 
     def test_016(self):
         """sobol_indices has signature (x, y) -> array."""
-        from baux.enn.enn_util import sobol_indices
+        from baux.enn.enn_math import sobol_indices
 
         sig = inspect.signature(sobol_indices)
         params = list(sig.parameters.keys())
@@ -242,12 +242,12 @@ class TestEnnUtilContract:
 
     def test_017(self):
         """pareto2d_max function exists."""
-        from baux.enn.enn_util import pareto2d_max
+        from baux.enn.enn_math import pareto2d_max
 
         assert callable(pareto2d_max)
 
     def test_018(self):
         """pareto_arms function exists."""
-        from baux.enn.enn_util import pareto_arms
+        from baux.enn.enn_math import pareto_arms
 
         assert callable(pareto_arms)

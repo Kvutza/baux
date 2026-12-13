@@ -82,7 +82,7 @@ record! {
 
 /// Preamble compiled with the consuming Metal kernel, including layout checks.
 pub fn metal_source(body: &str) -> String {
-    let mut source = String::from("#include <metal_stdlib>\nusing namespace metal;\n");
+    let mut source = include_str!("prelude.metal").to_string();
     source.push_str(&EncodeShape::metal_decl());
     source.push_str(&WaveShape::metal_decl());
     source.push_str(&ShardStats::metal_decl());

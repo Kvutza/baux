@@ -1,5 +1,5 @@
 //! Full FBT/PISA model entry point over the shared resident tensor runtime.
-use crate::py_native::PyNativePending;
+use crate::py_portable::PyNativePending;
 use baux_fbt::moe::program::{Backend, Resident};
 use numpy::PyReadonlyArray1;
 use pyo3::{exceptions::PyValueError, prelude::*};

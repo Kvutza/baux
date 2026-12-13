@@ -1,7 +1,7 @@
 load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
 load("//admin:targets.bzl", "ARTIFACT_CRATES", "ARTIFACT_TEST_CRATES", "RUST_EDITION")
 
-_SRCS = ["lib.rs"] + glob([
+_SRCS = glob([
     "src/**/*.html",
     "src/**/*.js",
     "src/**/*.rs",
@@ -22,7 +22,7 @@ app_rust_library(
     name = "artifact",
     srcs = _SRCS,
     crate = "baux_artifact",
-    crate_root = "lib.rs",
+    crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
         "//:wasm32-emscripten": [],
@@ -39,7 +39,7 @@ app_rust_test(
     name = "artifact-unit",
     srcs = _SRCS,
     crate = "baux_artifact",
-    crate_root = "lib.rs",
+    crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = ["host-db"],
     visibility = ["PUBLIC"],

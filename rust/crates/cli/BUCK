@@ -9,13 +9,18 @@ filegroup(
 )
 
 _RUNNER_DEPS = [
+    "//rust/crates/baux/engine:engine",
     "//rust/crates/tokamak:tokamak",
     "//rust:deser",
+    "//rust:libloading",
     "//rust:ndarray",
     "//rust:rand",
     "//rust:sha2",
 ] + select({
-    "//:macos-arm64": ["//admin/buck2/native:openmp-macos"],
+    "//:macos-arm64": [
+        "//rust/crates/baux/resident:resident",
+        "//admin/buck2/native:openmp-macos",
+    ],
     "DEFAULT": [],
 })
 

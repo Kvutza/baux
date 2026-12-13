@@ -71,10 +71,14 @@ fn push_metric<T: Real>(
     topk: TopK<T, MAX_HISTORY>,
 ) -> TopK<T, MAX_HISTORY> {
     let d = match MetricKind::from_metric(metric) {
-        MetricKind::Euclidean => eval_metric::<{ MetricKind::Euclidean }, T>(raw_d, s_q, s_j),
-        MetricKind::Conformal => eval_metric::<{ MetricKind::Conformal }, T>(raw_d, s_q, s_j),
-        MetricKind::Hyperbolic => eval_metric::<{ MetricKind::Hyperbolic }, T>(raw_d, s_q, s_j),
-        MetricKind::Wasserstein => eval_metric::<{ MetricKind::Wasserstein }, T>(raw_d, s_q, s_j),
+        MetricKind::Euclidean => eval_metric::<{ MetricKind::Euclidean.tag() }, T>(raw_d, s_q, s_j),
+        MetricKind::Conformal => eval_metric::<{ MetricKind::Conformal.tag() }, T>(raw_d, s_q, s_j),
+        MetricKind::Hyperbolic => {
+            eval_metric::<{ MetricKind::Hyperbolic.tag() }, T>(raw_d, s_q, s_j)
+        }
+        MetricKind::Wasserstein => {
+            eval_metric::<{ MetricKind::Wasserstein.tag() }, T>(raw_d, s_q, s_j)
+        }
     };
     topk.push(d, idx)
 }
@@ -133,7 +137,7 @@ pub fn loo_slice<T: Real>(
         }
         let post = match law {
             UncertaintyLaw::InversePrecision => {
-                posterior_topk::<{ UncertaintyLaw::InversePrecision }, T>(
+                posterior_topk::<{ UncertaintyLaw::InversePrecision.tag() }, T>(
                     topk.as_slice(),
                     outcomes,
                     vars,
@@ -143,16 +147,18 @@ pub fn loo_slice<T: Real>(
                     false,
                 )
             }
-            UncertaintyLaw::BiasVariance => posterior_topk::<{ UncertaintyLaw::BiasVariance }, T>(
-                topk.as_slice(),
-                outcomes,
-                vars,
-                epistemic,
-                aleatoric,
-                y_scale,
-                false,
-            ),
-            UncertaintyLaw::Geometric => posterior_topk::<{ UncertaintyLaw::Geometric }, T>(
+            UncertaintyLaw::BiasVariance => {
+                posterior_topk::<{ UncertaintyLaw::BiasVariance.tag() }, T>(
+                    topk.as_slice(),
+                    outcomes,
+                    vars,
+                    epistemic,
+                    aleatoric,
+                    y_scale,
+                    false,
+                )
+            }
+            UncertaintyLaw::Geometric => posterior_topk::<{ UncertaintyLaw::Geometric.tag() }, T>(
                 topk.as_slice(),
                 outcomes,
                 vars,
@@ -275,7 +281,7 @@ fn characteristic_distance(est: &NeighborValueEstimator) -> f64 {
             est.distances[row][col]
         });
     }
-    let mut rows = [[0.0; MAX_HISTORY]; MAX_HISTORY];
+    let mut rows = vec![[0.0; MAX_HISTORY]; n];
     for (row, dst) in rows.iter_mut().enumerate().take(n) {
         *dst = metric_row(
             est,

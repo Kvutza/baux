@@ -8,7 +8,7 @@ from typing import TypedDict, Unpack
 
 from ..config.optimizer import OptimizerConfig
 from ..transforms import Transform, chain
-from .boep_opts import BoepKw, BoepOpts
+from .boep_opts import BoepKw, BoepOpts, parse_boep
 from .facets import ManifoldOpts, MorboOpts, RestartOpts, SurrogateOpts
 from .tasks import OceanTask, PythonTask, TaskPayload, TokamakTask
 
@@ -155,33 +155,7 @@ def ppo() -> Recipe:
 def boep(**opts: Unpack[BoepKw]) -> Recipe:
     """Select unified-IR optimizer options for pretraining."""
     check_keys("boep", dict(opts), _BOEP_KEYS)
-    return Recipe(
-        algorithm="boep",
-        boep=BoepOpts(
-            arch=opts.get("arch", "mhc4"),
-            lr=float(opts.get("lr", 0.0025)),
-            lr_embed=float(opts.get("lr_embed", 0.008)),
-            ridge=float(opts.get("ridge", 0.05)),
-            decay=float(opts.get("decay", 0.01)),
-            momentum=float(opts.get("momentum", 0.9)),
-            schedule=opts.get("schedule", "wsd"),
-            mode=opts.get("mode", "newton-polar"),
-            pull=opts.get("pull", "expect"),
-            dtype=opts.get("dtype", "bf16"),
-            skip_batches=int(opts.get("skip_batches", 2)),
-            kron_rank=int(opts.get("kron_rank", 8)),
-            polar_steps=int(opts.get("polar_steps", 5)),
-            tied_cap=float(opts.get("tied_cap", 0.0)),
-            ada_ns=bool(opts.get("ada_ns", False)),
-            kacz_iters=int(opts.get("kacz_iters", 0)),
-            kacz_vel=float(opts.get("kacz_vel", 0.0)),
-            metric_gs=bool(opts.get("metric_gs", False)),
-            shortlist_k=int(opts.get("shortlist_k", 8)),
-            keep_checkpoints=int(opts.get("keep_checkpoints", 0)),
-            skip_checks=bool(opts.get("skip_checks", False)),
-            schedule_path=str(opts.get("schedule_path", "")),
-        ),
-    )
+    return Recipe(algorithm="boep", boep=parse_boep(opts))
 
 
 def surrogate_opts(

@@ -224,7 +224,7 @@ impl DistanceScore<'_> {
             let topk = &self.neighbors[row][..used];
             for (metric, outcomes) in self.y_cols.iter().enumerate() {
                 let vars = self.yvar_cols.as_ref().map(|cols| cols[metric].as_slice());
-                let post = posterior_topk::<{ UncertaintyLaw::InversePrecision }, f64>(
+                let post = posterior_topk::<{ UncertaintyLaw::InversePrecision.tag() }, f64>(
                     topk,
                     outcomes,
                     vars,

@@ -24,18 +24,50 @@ CORPORA_SPEC: dict[str, tuple[str, float]] = {
     "fineweb-slowrun-100m-v1": ("d12b11ba98d8ae0bdb20", 4.459247),
     "slowrun_gpt2": ("slowrun_gpt2_100m", 4.30),
     "slowrun-gpt2-100m-v1": ("slowrun_gpt2_100m", 4.30),
+    "slowrun_gpt2_1b": ("slowrun_gpt2_1b", 4.30),
+    "slowrun-gpt2-1b-v1": ("slowrun_gpt2_1b", 4.30),
     "code": ("e5affc7074473b693c70", 2.975771),
     "swe": ("898276905a68b27bd748", 2.829672),
 }
 
 
+def gpu_sm(gpu: str) -> int:
+    """Map a Modal GPU name to its CUDA compute capability as `sm` major*10+minor."""
+    for prefix, sm in (("B200", 100), ("H100", 90), ("H200", 90), ("A100", 80)):
+        if gpu.startswith(prefix):
+            return sm
+    if gpu == "L4" or gpu.startswith("L4:"):
+        return 89
+    raise ValueError(f"unknown GPU for sm mapping: {gpu}")
+
+
+_SKIP_PARTS = frozenset(
+    {
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".venv",
+        ".cache",
+        ".git",
+        ".jj",
+        ".lake",
+        "buck-out",
+        "target",
+    }
+)
+
+
 def _hashfiles(root: Path, base: str, h_src: Any, h_cuda: Any) -> None:
-    for path in sorted((root / base).rglob("*")):
-        if not path.is_file() or (
-            path.suffix not in (".rs", ".toml", ".py", ".bzl") and path.name != "BUCK"
-        ):
+    top = root / base
+    paths = [top] if top.is_file() else sorted(top.rglob("*"))
+    for path in paths:
+        relative = path.relative_to(root)
+        if not path.is_file() or any(part in _SKIP_PARTS for part in relative.parts):
             continue
-        rel = str(path.relative_to(root)).encode()
+        if path.suffix == ".pyc":
+            continue
+        rel = str(relative).encode()
         data = path.read_bytes()
         h_src.update(rel + b"\0" + data)
         if base in ("rust/crates/baux/semantics", "rust/crates/cuda"):
@@ -58,10 +90,28 @@ def source_hashes(root: Path) -> tuple[str, str]:
         h_src.update(rel.encode() + b"\0" + data)
         h_cuda.update(rel.encode() + b"\0" + data)
     for base in (
+        "Cargo.toml",
+        "Cargo.lock",
+        "uv.lock",
+        "admin/targets.bzl",
+        "admin/buck2/cuda/defs.bzl",
+        "admin/buck2/python.bzl",
+        "admin/ops/boep_build.py",
+        "admin/ops/boep_gpu.py",
+        "admin/ops/cuda_cmds.py",
+        "admin/ops/cuda_digest.py",
+        "admin/ops/cuda_env.py",
+        "admin/ops/cuda_wheel.py",
+        "admin/ops/modal_boep.py",
+        "admin/ops/modal_build.py",
+        "admin/ops/modal_spec.py",
         "rust/crates/baux/semantics",
         "rust/crates/baux",
+        "rust/crates/baux/artifact",
+        "rust/crates/baux/neighbor-index",
         "rust/crates/baux-py",
         "rust/crates/cuda",
+        "rust/crates/fbt",
         "python/baux",
     ):
         _hashfiles(root, base, h_src, h_cuda)
@@ -86,6 +136,7 @@ def parse_extra(raw: str) -> dict[str, Any]:
                 "momentum",
                 "tied_cap",
                 "kacz_vel",
+                "secant",
             )
             else v.lower() in ("1", "true", "yes")
             if k
@@ -122,7 +173,10 @@ def resolve_cfg(
     if gpu not in SUPPORTED_GPUS or corpus not in CORPORA_SPEC:
         raise ValueError(f"Unsupported gpu={gpu!r} or corpus={corpus!r}")
     corpus_key, default_bpt = CORPORA_SPEC[corpus]
-    if not cfg.get("bpt") and corpus_key != "slowrun_gpt2_100m":
+    if not cfg.get("bpt") and corpus_key not in (
+        "slowrun_gpt2_100m",
+        "slowrun_gpt2_1b",
+    ):
         cfg["bpt"] = default_bpt
     if cfg["action"] == "calibrate" and not cfg.get("stop_round"):
         cfg["stop_round"] = 32
@@ -175,7 +229,9 @@ def summarize_runs(records: list[dict[str, Any]]) -> dict[str, Any]:
     bpbs = sorted(float(r["final_bpb"]) for r in records)
     fours = sorted(float(r["final_four"]) for r in records)
     gains = sorted(float(r["ctx_gain"]) for r in records)
-    ms_list = sorted(float(r["avg_ms"]) for r in records)
+    ms_list = sorted(
+        float(r.get("avg_ms", r.get("avg_step_wall_ms", 0.0))) for r in records
+    )
     iqr = (
         (lambda xs: xs[-1] - xs[0])
         if len(vals) < 4

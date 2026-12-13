@@ -41,41 +41,51 @@ namespace BauxResearch.Generated.Optimizer
     Visibility: public -/
 @[global_simps, irreducible] def abi.METRIC_WASSERSTEIN : Std.U32 := 3#u32
 
-/-- [baux_semantics::arena::{baux_semantics::arena::BlockLayout}::f32]:
-    Source: 'src/arena.rs', lines 335:4-341:5
+/-- [baux_semantics::arena::plan::{baux_semantics::arena::plan::ArenaPlan}::total_peak]:
+    Source: 'src/arena/plan.rs', lines 229:4-233:5
     Visibility: public -/
-def arena.BlockLayout.f32 : Result arena.BlockLayout := do
+def arena.plan.ArenaPlan.total_peak
+  (self : arena.plan.ArenaPlan) : Result Std.U64 := do
+  let i ← lift (core.num.U64.saturating_add self.compute_peak self.copy_peak)
+  ok (core.num.U64.saturating_add i self.collective_peak)
+
+/-- [baux_semantics::arena::view::{baux_semantics::arena::view::BlockLayout}::f32]:
+    Source: 'src/arena/view.rs', lines 315:4-321:5
+    Visibility: public -/
+def arena.view.BlockLayout.f32 : Result arena.view.BlockLayout := do
   ok { elem_bits := 32#u8, group_size := 0#u16, scale_bytes := 0#u8 }
 
-/-- [baux_semantics::arena::{baux_semantics::arena::BlockLayout}::f16]:
-    Source: 'src/arena.rs', lines 344:4-350:5
+/-- [baux_semantics::arena::view::{baux_semantics::arena::view::BlockLayout}::f16]:
+    Source: 'src/arena/view.rs', lines 324:4-330:5
     Visibility: public -/
-def arena.BlockLayout.f16 : Result arena.BlockLayout := do
+def arena.view.BlockLayout.f16 : Result arena.view.BlockLayout := do
   ok { elem_bits := 16#u8, group_size := 0#u16, scale_bytes := 0#u8 }
 
-/-- [baux_semantics::arena::{baux_semantics::arena::BlockLayout}::fp8]:
-    Source: 'src/arena.rs', lines 353:4-359:5
+/-- [baux_semantics::arena::view::{baux_semantics::arena::view::BlockLayout}::fp8]:
+    Source: 'src/arena/view.rs', lines 333:4-339:5
     Visibility: public -/
-def arena.BlockLayout.fp8 : Result arena.BlockLayout := do
+def arena.view.BlockLayout.fp8 : Result arena.view.BlockLayout := do
   ok { elem_bits := 8#u8, group_size := 0#u16, scale_bytes := 0#u8 }
 
-/-- [baux_semantics::arena::{baux_semantics::arena::BlockLayout}::mx_fp4]:
-    Source: 'src/arena.rs', lines 363:4-369:5
+/-- [baux_semantics::arena::view::{baux_semantics::arena::view::BlockLayout}::mx_fp4]:
+    Source: 'src/arena/view.rs', lines 343:4-349:5
     Visibility: public -/
-def arena.BlockLayout.mx_fp4 : Result arena.BlockLayout := do
+def arena.view.BlockLayout.mx_fp4 : Result arena.view.BlockLayout := do
   ok { elem_bits := 4#u8, group_size := 32#u16, scale_bytes := 1#u8 }
 
-/-- [baux_semantics::arena::{baux_semantics::arena::BlockLayout}::nv_fp4]:
-    Source: 'src/arena.rs', lines 373:4-379:5
+/-- [baux_semantics::arena::view::{baux_semantics::arena::view::BlockLayout}::nv_fp4]:
+    Source: 'src/arena/view.rs', lines 353:4-359:5
     Visibility: public -/
-def arena.BlockLayout.nv_fp4 : Result arena.BlockLayout := do
+def arena.view.BlockLayout.nv_fp4 : Result arena.view.BlockLayout := do
   ok { elem_bits := 4#u8, group_size := 16#u16, scale_bytes := 1#u8 }
 
-/-- [baux_semantics::arena::{baux_semantics::arena::BlockLayout}::scale_bytes]:
-    Source: 'src/arena.rs', lines 392:4-398:5
+/-- [baux_semantics::arena::view::{baux_semantics::arena::view::BlockLayout}::scale_bytes]:
+    Source: 'src/arena/view.rs', lines 372:4-378:5
     Visibility: public -/
-def arena.BlockLayout.impl.scale_bytes
-  (self : arena.BlockLayout) (numel : Std.U64) : Result (Option Std.U64) := do
+def arena.view.BlockLayout.impl.scale_bytes
+  (self : arena.view.BlockLayout) (numel : Std.U64) :
+  Result (Option Std.U64)
+  := do
   if self.group_size = 0#u16
   then ok (some 0#u64)
   else
@@ -83,13 +93,6 @@ def arena.BlockLayout.impl.scale_bytes
     let groups ← core.num.U64.div_ceil numel i
     let i1 ← lift (core.convert.num.FromU64U8.from self.scale_bytes)
     ok (U64.checked_mul groups i1)
-
-/-- [baux_semantics::arena::{baux_semantics::arena::ArenaPlan}::total_peak]:
-    Source: 'src/arena.rs', lines 909:4-913:5
-    Visibility: public -/
-def arena.ArenaPlan.total_peak (self : arena.ArenaPlan) : Result Std.U64 := do
-  let i ← lift (core.num.U64.saturating_add self.compute_peak self.copy_peak)
-  ok (core.num.U64.saturating_add i self.collective_peak)
 
 /-- [baux_semantics::autotune::roofline::{baux_semantics::autotune::roofline::OpDtype}::elem_bytes]:
     Source: 'src/autotune/roofline.rs', lines 17:4-22:5
@@ -261,7 +264,7 @@ def autotune.roofline.wave_count
        else core.num.U32.div_ceil ctas slots
 
 /-- [baux_semantics::autotune::{baux_semantics::autotune::HardwareCaps}::cuda_device]:
-    Source: 'src/autotune.rs', lines 70:4-91:5
+    Source: 'src/autotune.rs', lines 67:4-88:5
     Visibility: public -/
 def autotune.HardwareCaps.cuda_device
   (sms : Std.U32) (smem_bytes : Std.U32) (regs_per_sm : Std.U32)
@@ -284,7 +287,7 @@ def autotune.HardwareCaps.cuda_device
     }
 
 /-- [baux_semantics::autotune::{baux_semantics::autotune::HardwareProfile}::tag]:
-    Source: 'src/autotune.rs', lines 95:4-104:5
+    Source: 'src/autotune.rs', lines 92:4-101:5
     Visibility: public -/
 def autotune.HardwareProfile.tag
   (self : autotune.HardwareProfile) : Result Str := do
@@ -297,7 +300,7 @@ def autotune.HardwareProfile.tag
   | autotune.HardwareProfile.CudaSm100a => ok (toStr "cuda-sm100a")
 
 /-- [baux_semantics::autotune::{baux_semantics::autotune::HardwareProfile}::is_cpu]:
-    Source: 'src/autotune.rs', lines 177:4-179:5
+    Source: 'src/autotune.rs', lines 174:4-176:5
     Visibility: public -/
 def autotune.HardwareProfile.is_cpu
   (self : autotune.HardwareProfile) : Result Bool := do
@@ -310,7 +313,7 @@ def autotune.HardwareProfile.is_cpu
   | autotune.HardwareProfile.CudaSm100a => ok false
 
 /-- [baux_semantics::autotune::{baux_semantics::autotune::HardwareProfile}::is_cuda]:
-    Source: 'src/autotune.rs', lines 181:4-183:5
+    Source: 'src/autotune.rs', lines 178:4-180:5
     Visibility: public -/
 def autotune.HardwareProfile.is_cuda
   (self : autotune.HardwareProfile) : Result Bool := do
@@ -323,7 +326,7 @@ def autotune.HardwareProfile.is_cuda
   | autotune.HardwareProfile.CudaSm100a => ok true
 
 /-- [baux_semantics::autotune::{baux_semantics::autotune::OpFamily}::tag]:
-    Source: 'src/autotune.rs', lines 199:4-209:5
+    Source: 'src/autotune.rs', lines 196:4-206:5
     Visibility: public -/
 def autotune.OpFamily.tag (self : autotune.OpFamily) : Result Str := do
   match self with
@@ -336,7 +339,7 @@ def autotune.OpFamily.tag (self : autotune.OpFamily) : Result Str := do
   | autotune.OpFamily.Scan => ok (toStr "scan")
 
 /-- [baux_semantics::autotune::log_bucket]:
-    Source: 'src/autotune.rs', lines 223:0-229:1
+    Source: 'src/autotune.rs', lines 220:0-226:1
     Visibility: public -/
 def autotune.log_bucket (v : Std.U64) : Result Std.U8 := do
   if v = 0#u64
@@ -347,7 +350,7 @@ def autotune.log_bucket (v : Std.U64) : Result Std.U8 := do
     ok (UScalar.cast .U8 i1)
 
 /-- [baux_semantics::autotune::{baux_semantics::autotune::ShapeContext}::bucket_key]:
-    Source: 'src/autotune.rs', lines 236:4-243:5
+    Source: 'src/autotune.rs', lines 233:4-240:5
     Visibility: public -/
 def autotune.ShapeContext.bucket_key
   (self : autotune.ShapeContext) : Result (Array Std.U8 4#usize) := do
@@ -358,7 +361,7 @@ def autotune.ShapeContext.bucket_key
   ok (Array.make 4#usize [ i, i1, i2, i3 ])
 
 /-- [baux_semantics::autotune::gemm_smem]:
-    Source: 'src/autotune.rs', lines 317:0-320:1
+    Source: 'src/autotune.rs', lines 314:0-317:1
     Visibility: public -/
 def autotune.gemm_smem
   (tile : autotune.GemmTile) (elem_bytes : Std.U32) : Result Std.U64 := do
@@ -375,7 +378,7 @@ def autotune.gemm_smem
   i7 * i8
 
 /-- [baux_semantics::autotune::{baux_semantics::autotune::NeighborRoute}::tag]:
-    Source: 'src/autotune.rs', lines 403:4-415:5
+    Source: 'src/autotune.rs', lines 400:4-412:5
     Visibility: public -/
 def autotune.NeighborRoute.tag
   (self : autotune.NeighborRoute) : Result Str := do
@@ -391,7 +394,7 @@ def autotune.NeighborRoute.tag
   | autotune.NeighborRoute.CudaKnn => ok (toStr "cuda-knn")
 
 /-- [baux_semantics::autotune::neighbor_valid]:
-    Source: 'src/autotune.rs', lines 482:0-490:1
+    Source: 'src/autotune.rs', lines 479:0-487:1
     Visibility: public -/
 def autotune.neighbor_valid (spec : autotune.NeighborSpec) : Result Bool := do
   if spec.batch_tile > 0#u32
@@ -414,14 +417,14 @@ def autotune.neighbor_valid (spec : autotune.NeighborSpec) : Result Bool := do
   else ok false
 
 /-- [baux_semantics::compute::{baux_semantics::compute::Program}::inputs]:
-    Source: 'src/compute.rs', lines 99:4-101:5
+    Source: 'src/compute.rs', lines 98:4-100:5
     Visibility: public -/
 def compute.Program.impl.inputs
   (self : compute.Program) : Result (Slice compute.Tensor) := do
   ok (alloc.vec.Vec.deref self.inputs)
 
 /-- [baux_semantics::compute::{baux_semantics::compute::Program}::outputs]:
-    Source: 'src/compute.rs', lines 102:4-104:5
+    Source: 'src/compute.rs', lines 101:4-103:5
     Visibility: public -/
 def compute.Program.impl.outputs
   (self : compute.Program) : Result (Slice compute.Tensor) := do
@@ -495,13 +498,13 @@ def context.Layout.work_bytes (self : context.Layout) : Result Std.U64 := do
   i * i6
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefState}::init]:
-    Source: 'src/cut.rs', lines 231:4-236:5
+    Source: 'src/cut.rs', lines 278:4-283:5
     Visibility: public -/
 def cut.ArefState.init : Result cut.ArefState := do
   ok { full := false, empty := true }
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefState}::mutex]:
-    Source: 'src/cut.rs', lines 238:4-240:5
+    Source: 'src/cut.rs', lines 285:4-287:5
     Visibility: public -/
 def cut.ArefState.mutex (self : cut.ArefState) : Result Bool := do
   let b ← if self.full
@@ -510,7 +513,7 @@ def cut.ArefState.mutex (self : cut.ArefState) : Result Bool := do
   ok (¬ b)
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefState}::put]:
-    Source: 'src/cut.rs', lines 242:4-251:5
+    Source: 'src/cut.rs', lines 289:4-298:5
     Visibility: public -/
 def cut.ArefState.put
   (self : cut.ArefState) : Result (Option cut.ArefState) := do
@@ -519,7 +522,7 @@ def cut.ArefState.put
   else ok none
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefState}::get]:
-    Source: 'src/cut.rs', lines 253:4-262:5
+    Source: 'src/cut.rs', lines 300:4-309:5
     Visibility: public -/
 def cut.ArefState.get
   (self : cut.ArefState) : Result (Option cut.ArefState) := do
@@ -528,7 +531,7 @@ def cut.ArefState.get
   else ok none
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefState}::consumed]:
-    Source: 'src/cut.rs', lines 264:4-273:5
+    Source: 'src/cut.rs', lines 311:4-320:5
     Visibility: public -/
 def cut.ArefState.consumed
   (self : cut.ArefState) : Result (Option cut.ArefState) := do
@@ -540,13 +543,13 @@ def cut.ArefState.consumed
     else ok (some { full := false, empty := true })
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefRing}::depth]:
-    Source: 'src/cut.rs', lines 293:4-295:5
+    Source: 'src/cut.rs', lines 340:4-342:5
     Visibility: public -/
 def cut.ArefRing.depth (self : cut.ArefRing) : Result Std.Usize := do
   ok (alloc.vec.Vec.len self.slots)
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefRing}::slot]:
-    Source: 'src/cut.rs', lines 297:4-299:5
+    Source: 'src/cut.rs', lines 344:4-346:5
     Visibility: public -/
 def cut.ArefRing.slot
   (self : cut.ArefRing) (epoch : Std.Usize) : Result Std.Usize := do
@@ -554,7 +557,7 @@ def cut.ArefRing.slot
   epoch % i
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefRing}::put]:
-    Source: 'src/cut.rs', lines 301:4-308:5
+    Source: 'src/cut.rs', lines 348:4-355:5
     Visibility: public -/
 def cut.ArefRing.put
   (self : cut.ArefRing) (epoch : Std.Usize) :
@@ -582,7 +585,7 @@ def cut.ArefRing.put
     ok (r1, self)
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefRing}::get]:
-    Source: 'src/cut.rs', lines 310:4-317:5
+    Source: 'src/cut.rs', lines 357:4-364:5
     Visibility: public -/
 def cut.ArefRing.get
   (self : cut.ArefRing) (epoch : Std.Usize) :
@@ -610,7 +613,7 @@ def cut.ArefRing.get
     ok (r1, self)
 
 /-- [baux_semantics::cut::{baux_semantics::cut::ArefRing}::consumed]:
-    Source: 'src/cut.rs', lines 319:4-326:5
+    Source: 'src/cut.rs', lines 366:4-373:5
     Visibility: public -/
 def cut.ArefRing.consumed
   (self : cut.ArefRing) (epoch : Std.Usize) :
@@ -668,28 +671,6 @@ def dispatch.tile_len
     then ok (some dispatch.TILE_ELEMENTS)
     else ok (some remaining)
 
-/-- [baux_semantics::dispatch::tiles]: loop body 0:
-    Source: 'src/dispatch.rs', lines 42:4-51:1
-    Visibility: public -/
-@[rust_loop_body]
-def dispatch.tiles_loop.body
-  (leaf : Std.U32) (ordinal : Std.U32)
-  (tiles : alloc.vec.Vec (Std.U32 × Std.U32)) :
-  Result (ControlFlow (Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32))) (Option
-    (alloc.vec.Vec (Std.U32 × Std.U32))))
-  := do
-  let o ← dispatch.tile_start leaf ordinal
-  match o with
-  | none => ok (done (some tiles))
-  | some start =>
-    let o1 ← dispatch.tile_len leaf start
-    match o1 with
-    | none => ok (done none)
-    | some length =>
-      let tiles1 ← alloc.vec.Vec.push tiles (start, length)
-      let ordinal1 ← ordinal + 1#u32
-      ok (cont (ordinal1, tiles1))
-
 /-- [baux_semantics::dispatch::tiles]: loop 0:
     Source: 'src/dispatch.rs', lines 42:4-51:1
     Visibility: public -/
@@ -699,9 +680,18 @@ def dispatch.tiles_loop
   (tiles : alloc.vec.Vec (Std.U32 × Std.U32)) :
   Result (Option (alloc.vec.Vec (Std.U32 × Std.U32)))
   := do
-  loop
-    (fun (ordinal1, tiles1) => dispatch.tiles_loop.body leaf ordinal1 tiles1)
-    (ordinal, tiles)
+  let o ← dispatch.tile_start leaf ordinal
+  match o with
+  | none => ok (some tiles)
+  | some start =>
+    let o1 ← dispatch.tile_len leaf start
+    match o1 with
+    | none => ok none
+    | some length =>
+      let tiles1 ← alloc.vec.Vec.push tiles (start, length)
+      let ordinal1 ← ordinal + 1#u32
+      dispatch.tiles_loop ordinal1 leaf tiles1
+partial_fixpoint
 
 /-- [baux_semantics::dispatch::tiles]:
     Source: 'src/dispatch.rs', lines 39:0-51:1
@@ -1267,25 +1257,6 @@ def hazard.conflict
       else ok false
   else ok false
 
-/-- [baux_semantics::hazard::against]: loop body 0:
-    Source: 'src/hazard.rs', lines 24:4-31:1 -/
-@[rust_loop_body]
-def hazard.against_loop.body
-  (active : Slice hazard.Access) (pending : hazard.Access) (prior : Std.Usize)
-  :
-  Result (ControlFlow Std.Usize Bool)
-  := do
-  let i := Slice.len active
-  if prior < i
-  then
-    let a ← Slice.index_usize active prior
-    let b ← hazard.conflict a pending
-    if b
-    then ok (done true)
-    else let prior1 ← prior + 1#usize
-         ok (cont prior1)
-  else ok (done false)
-
 /-- [baux_semantics::hazard::against]: loop 0:
     Source: 'src/hazard.rs', lines 24:4-31:1 -/
 @[rust_loop]
@@ -1294,9 +1265,18 @@ def hazard.against_loop
   :
   Result Bool
   := do
-  loop
-    (fun prior1 => hazard.against_loop.body active pending prior1)
-    prior
+  let i := Slice.len active
+  if prior < i
+  then
+    let a ← Slice.index_usize active prior
+    let b ← hazard.conflict a pending
+    if b
+    then ok true
+    else
+      let prior1 ← prior + 1#usize
+      hazard.against_loop active pending prior1
+  else ok false
+partial_fixpoint
 
 /-- [baux_semantics::hazard::against]:
     Source: 'src/hazard.rs', lines 22:0-31:1 -/
@@ -1304,26 +1284,6 @@ def hazard.against_loop
 def hazard.against
   (active : Slice hazard.Access) (pending : hazard.Access) : Result Bool := do
   hazard.against_loop active pending 0#usize
-
-/-- [baux_semantics::hazard::flush]: loop body 0:
-    Source: 'src/hazard.rs', lines 38:4-45:1
-    Visibility: public -/
-@[rust_loop_body]
-def hazard.flush_loop.body
-  (active : Slice hazard.Access) (pending : Slice hazard.Access)
-  (next : Std.Usize) :
-  Result (ControlFlow Std.Usize Bool)
-  := do
-  let i := Slice.len pending
-  if next < i
-  then
-    let a ← Slice.index_usize pending next
-    let b ← hazard.against active a
-    if b
-    then ok (done true)
-    else let next1 ← next + 1#usize
-         ok (cont next1)
-  else ok (done false)
 
 /-- [baux_semantics::hazard::flush]: loop 0:
     Source: 'src/hazard.rs', lines 38:4-45:1
@@ -1334,9 +1294,17 @@ def hazard.flush_loop
   (next : Std.Usize) :
   Result Bool
   := do
-  loop
-    (fun next1 => hazard.flush_loop.body active pending next1)
-    next
+  let i := Slice.len pending
+  if next < i
+  then
+    let a ← Slice.index_usize pending next
+    let b ← hazard.against active a
+    if b
+    then ok true
+    else let next1 ← next + 1#usize
+         hazard.flush_loop active pending next1
+  else ok false
+partial_fixpoint
 
 /-- [baux_semantics::hazard::flush]:
     Source: 'src/hazard.rs', lines 36:0-45:1
@@ -1368,338 +1336,8 @@ def hazard.capacity
       else let i1 ← 32#u32 - writes
            ok (add_writes > i1)
 
-/-- [baux_semantics::ir::layout::planar_snake]:
-    Source: 'src/ir/layout.rs', lines 46:0-90:1
-    Visibility: public -/
-def ir.layout.planar_snake
-  (lin : Std.U32) (m_iters : Std.U32) (n_iters : Std.U32) (minor_m : Bool)
-  (width : Std.U32) :
-  Result (Std.U32 × Std.U32)
-  := do
-  if m_iters = 0#u32
-  then ok (0#u32, 0#u32)
-  else
-    if n_iters = 0#u32
-    then ok (0#u32, 0#u32)
-    else
-      let (major_n, minor_n) ←
-        if minor_m
-        then ok (n_iters, m_iters)
-        else ok (m_iters, n_iters)
-      let w ←
-        if width = 0#u32
-        then ok 1#u32
-        else if width > major_n
-             then ok major_n
-             else ok width
-      let panel ← w * minor_n
-      let pid ← lin / panel
-      let i ← pid * panel
-      let rem ← lin - i
-      let base ← pid * w
-      let i1 ← base + w
-      let pw ← if i1 <= major_n
-                 then ok w
-                 else major_n - base
-      let minor_raw ← rem / pw
-      let i2 ← minor_raw * pw
-      let major_off ← rem - i2
-      let i3 ← lift (pid &&& 1#u32)
-      let minor_idx ←
-        if i3 = 1#u32
-        then do
-             let i4 ← minor_n - 1#u32
-             i4 - minor_raw
-        else ok minor_raw
-      let major_idx ← base + major_off
-      if minor_m
-      then ok (minor_idx, major_idx)
-      else ok (major_idx, minor_idx)
-
-/-- [baux_semantics::ir::layout::{baux_semantics::ir::layout::Swizzle}::bytes]:
-    Source: 'src/ir/layout.rs', lines 178:4-185:5
-    Visibility: public -/
-def ir.layout.Swizzle.bytes (self : ir.layout.Swizzle) : Result Std.U32 := do
-  match self with
-  | ir.layout.Swizzle.None => ok 0#u32
-  | ir.layout.Swizzle.B32 => ok 32#u32
-  | ir.layout.Swizzle.B64 => ok 64#u32
-  | ir.layout.Swizzle.B128 => ok 128#u32
-
-/-- [baux_semantics::ir::tile::{baux_semantics::ir::tile::TileTarget}::blackwell]:
-    Source: 'src/ir/tile.rs', lines 54:4-59:5
-    Visibility: public -/
-def ir.tile.TileTarget.blackwell
-  (collective : Bool) : Result ir.tile.TileTarget := do
-  let i ← 227#u32 * 1024#u32
-  ok (ir.tile.TileTarget.BlackwellSm100 i collective)
-
-/-- [baux_semantics::ir::tile::{baux_semantics::ir::tile::TileTarget}::hopper]:
-    Source: 'src/ir/tile.rs', lines 48:4-52:5
-    Visibility: public -/
-def ir.tile.TileTarget.hopper : Result ir.tile.TileTarget := do
-  let i ← 227#u32 * 1024#u32
-  ok (ir.tile.TileTarget.HopperSm90 i)
-
-/-- [baux_semantics::ir::tile::{baux_semantics::ir::tile::TileTarget}::metal_apple]:
-    Source: 'src/ir/tile.rs', lines 41:4-46:5
-    Visibility: public -/
-def ir.tile.TileTarget.metal_apple : Result ir.tile.TileTarget := do
-  let i ← 32#u32 * 1024#u32
-  ok (ir.tile.TileTarget.Metal4 4#u32 i)
-
-/-- [baux_semantics::ir::schedule::tile_target]:
-    Source: 'src/ir/schedule.rs', lines 74:0-82:1
-    Visibility: public -/
-def ir.schedule.tile_target
-  (hw : autotune.HardwareProfile) : Result ir.tile.TileTarget := do
-  match hw with
-  | autotune.HardwareProfile.CpuNeon => ir.tile.TileTarget.metal_apple
-  | autotune.HardwareProfile.CpuAvx512 => ir.tile.TileTarget.metal_apple
-  | autotune.HardwareProfile.Metal4 => ir.tile.TileTarget.metal_apple
-  | autotune.HardwareProfile.CudaSm80 => ir.tile.TileTarget.hopper
-  | autotune.HardwareProfile.CudaSm90a => ir.tile.TileTarget.hopper
-  | autotune.HardwareProfile.CudaSm100a => ir.tile.TileTarget.blackwell true
-
-/-- [baux_semantics::ir::tile::{baux_semantics::ir::tile::TileTarget}::sram_limit]:
-    Source: 'src/ir/tile.rs', lines 61:4-67:5
-    Visibility: public -/
-def ir.tile.TileTarget.sram_limit
-  (self : ir.tile.TileTarget) : Result Std.U32 := do
-  match self with
-  | ir.tile.TileTarget.Metal4 _ sram_bytes => ok sram_bytes
-  | ir.tile.TileTarget.HopperSm90 sram_bytes => ok sram_bytes
-  | ir.tile.TileTarget.BlackwellSm100 sram_bytes _ => ok sram_bytes
-
-/-- [baux_semantics::ir::tile::{baux_semantics::ir::tile::TileTarget}::direct_mma]:
-    Source: 'src/ir/tile.rs', lines 100:4-102:5
-    Visibility: public -/
-def ir.tile.TileTarget.direct_mma
-  (self : ir.tile.TileTarget) : Result Bool := do
-  match self with
-  | ir.tile.TileTarget.Metal4 _ _ => ok true
-  | ir.tile.TileTarget.HopperSm90 _ => ok false
-  | ir.tile.TileTarget.BlackwellSm100 _ _ => ok false
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::DType}::bits]:
-    Source: 'src/ir/uop.rs', lines 32:4-39:5
-    Visibility: public -/
-def ir.uop.DType.bits (self : ir.uop.DType) : Result Std.U32 := do
-  match self with
-  | ir.uop.DType.F32 => ok 32#u32
-  | ir.uop.DType.F16 => ok 16#u32
-  | ir.uop.DType.Bf16 => ok 16#u32
-  | ir.uop.DType.Fp8E4M3 => ok 8#u32
-  | ir.uop.DType.Fp8E5M2 => ok 8#u32
-  | ir.uop.DType.Fp4E2M1 => ok 4#u32
-  | ir.uop.DType.U32 => ok 32#u32
-  | ir.uop.DType.I32 => ok 32#u32
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::DType}::bytes]:
-    Source: 'src/ir/uop.rs', lines 41:4-47:5
-    Visibility: public -/
-def ir.uop.DType.bytes (self : ir.uop.DType) : Result Std.U32 := do
-  match self with
-  | ir.uop.DType.F32 => ok 4#u32
-  | ir.uop.DType.F16 => ok 2#u32
-  | ir.uop.DType.Bf16 => ok 2#u32
-  | ir.uop.DType.Fp8E4M3 => ok 1#u32
-  | ir.uop.DType.Fp8E5M2 => ok 1#u32
-  | ir.uop.DType.Fp4E2M1 => ok 1#u32
-  | ir.uop.DType.U32 => ok 4#u32
-  | ir.uop.DType.I32 => ok 4#u32
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::DType}::metal]:
-    Source: 'src/ir/uop.rs', lines 49:4-58:5
-    Visibility: public -/
-def ir.uop.DType.metal (self : ir.uop.DType) : Result Str := do
-  match self with
-  | ir.uop.DType.F32 => ok (toStr "float")
-  | ir.uop.DType.F16 => ok (toStr "half")
-  | ir.uop.DType.Bf16 => ok (toStr "bfloat")
-  | ir.uop.DType.Fp8E4M3 => ok (toStr "uchar")
-  | ir.uop.DType.Fp8E5M2 => ok (toStr "uchar")
-  | ir.uop.DType.Fp4E2M1 => ok (toStr "uchar")
-  | ir.uop.DType.U32 => ok (toStr "uint")
-  | ir.uop.DType.I32 => ok (toStr "int")
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::DType}::cuda]:
-    Source: 'src/ir/uop.rs', lines 60:4-69:5
-    Visibility: public -/
-def ir.uop.DType.cuda (self : ir.uop.DType) : Result Str := do
-  match self with
-  | ir.uop.DType.F32 => ok (toStr "float")
-  | ir.uop.DType.F16 => ok (toStr "__half")
-  | ir.uop.DType.Bf16 => ok (toStr "__nv_bfloat16")
-  | ir.uop.DType.Fp8E4M3 => ok (toStr "unsigned char")
-  | ir.uop.DType.Fp8E5M2 => ok (toStr "unsigned char")
-  | ir.uop.DType.Fp4E2M1 => ok (toStr "unsigned char")
-  | ir.uop.DType.U32 => ok (toStr "unsigned int")
-  | ir.uop.DType.I32 => ok (toStr "int")
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::DType}::hlo]:
-    Source: 'src/ir/uop.rs', lines 71:4-82:5
-    Visibility: public -/
-def ir.uop.DType.hlo (self : ir.uop.DType) : Result Str := do
-  match self with
-  | ir.uop.DType.F32 => ok (toStr "f32")
-  | ir.uop.DType.F16 => ok (toStr "f16")
-  | ir.uop.DType.Bf16 => ok (toStr "bf16")
-  | ir.uop.DType.Fp8E4M3 => ok (toStr "f8E4M3FN")
-  | ir.uop.DType.Fp8E5M2 => ok (toStr "f8E5M2")
-  | ir.uop.DType.Fp4E2M1 => ok (toStr "f4E2M1FN")
-  | ir.uop.DType.U32 => ok (toStr "ui32")
-  | ir.uop.DType.I32 => ok (toStr "i32")
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::DType}::rust]:
-    Source: 'src/ir/uop.rs', lines 84:4-92:5
-    Visibility: public -/
-def ir.uop.DType.rust (self : ir.uop.DType) : Result Str := do
-  match self with
-  | ir.uop.DType.F32 => ok (toStr "f32")
-  | ir.uop.DType.F16 => ok (toStr "u16")
-  | ir.uop.DType.Bf16 => ok (toStr "u16")
-  | ir.uop.DType.Fp8E4M3 => ok (toStr "u8")
-  | ir.uop.DType.Fp8E5M2 => ok (toStr "u8")
-  | ir.uop.DType.Fp4E2M1 => ok (toStr "u8")
-  | ir.uop.DType.U32 => ok (toStr "u32")
-  | ir.uop.DType.I32 => ok (toStr "i32")
-
-/-- [baux_semantics::ir::uop::buf]:
-    Source: 'src/ir/uop.rs', lines 273:0-280:1
-    Visibility: public -/
-def ir.uop.buf
-  («name» : Str) (dtype : ir.uop.DType) (shape : ir.uop.Shape)
-  (access : ir.uop.Access) :
-  Result ir.uop.BufParam
-  := do
-  ok { «name», dtype, shape, access }
-
-/-- [baux_semantics::ir::uop::sp]:
-    Source: 'src/ir/uop.rs', lines 283:0-288:1
-    Visibility: public -/
-def ir.uop.sp («name» : Str) : Result ir.uop.ScalarParam := do
-  ok { «name», dtype := ir.uop.DType.F32 }
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::TileSchedule}::metal4_tops]:
-    Source: 'src/ir/uop.rs', lines 405:4-434:5
-    Visibility: public -/
-def ir.uop.TileSchedule.metal4_tops
-  (bm : Std.U32) (bn : Std.U32) (sg : Std.U32) (relax_fp : Bool) :
-  Result ir.uop.TileSchedule
-  := do
-  let i ← sg * 32#u32
-  ok
-    {
-      bm,
-      bn,
-      bk := 0#u32,
-      sg,
-      split_k := 1#u32,
-      threads := i,
-      unroll := 1#u32,
-      vec_width := 4#u32,
-      use_tensorops := true,
-      relax_fp,
-      stage_dtype := ir.uop.DType.F16,
-      smem_pad := 0#u32,
-      swizzle_log := 2#u32,
-      load_latency := 0#u32,
-      group_fuse := 1#u32,
-      stages := 1#u32,
-      epi_m := 0#u32,
-      epi_n := 0#u32,
-      collective := 1#u32,
-      minor_m := false,
-      wg_m := false,
-      dynamic_grid := false,
-      sched_barrier := false,
-      compute_regs := 0#u32,
-      bwd_bm := 32#u32,
-      bwd_bn := 32#u32
-    }
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::TileSchedule}::wide_map]:
-    Source: 'src/ir/uop.rs', lines 438:4-467:5
-    Visibility: public -/
-def ir.uop.TileSchedule.wide_map : Result ir.uop.TileSchedule := do
-  ok
-    {
-      bm := 32#u32,
-      bn := 128#u32,
-      bk := 32#u32,
-      sg := 4#u32,
-      split_k := 1#u32,
-      threads := 256#u32,
-      unroll := 1#u32,
-      vec_width := 4#u32,
-      use_tensorops := false,
-      relax_fp := false,
-      stage_dtype := ir.uop.DType.F32,
-      smem_pad := 4#u32,
-      swizzle_log := 0#u32,
-      load_latency := 0#u32,
-      group_fuse := 1#u32,
-      stages := 1#u32,
-      epi_m := 0#u32,
-      epi_n := 0#u32,
-      collective := 1#u32,
-      minor_m := false,
-      wg_m := false,
-      dynamic_grid := false,
-      sched_barrier := false,
-      compute_regs := 0#u32,
-      bwd_bm := 32#u32,
-      bwd_bn := 32#u32
-    }
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::TileSchedule}::wide_row]:
-    Source: 'src/ir/uop.rs', lines 471:4-476:5
-    Visibility: public -/
-def ir.uop.TileSchedule.wide_row : Result ir.uop.TileSchedule := do
-  let ts ← ir.uop.TileSchedule.wide_map
-  ok { ts with bm := 16#u32 }
-
-/-- [baux_semantics::ir::uop::{baux_semantics::ir::uop::TileSchedule}::vectorized]:
-    Source: 'src/ir/uop.rs', lines 479:4-508:5
-    Visibility: public -/
-def ir.uop.TileSchedule.vectorized
-  (threads : Std.U32) (vec_width : Std.U32) (unroll : Std.U32) :
-  Result ir.uop.TileSchedule
-  := do
-  let i ← threads / 32#u32
-  ok
-    {
-      bm := 32#u32,
-      bn := 64#u32,
-      bk := 32#u32,
-      sg := i,
-      split_k := 1#u32,
-      threads,
-      unroll,
-      vec_width,
-      use_tensorops := false,
-      relax_fp := false,
-      stage_dtype := ir.uop.DType.F32,
-      smem_pad := 4#u32,
-      swizzle_log := 0#u32,
-      load_latency := 0#u32,
-      group_fuse := 1#u32,
-      stages := 1#u32,
-      epi_m := 0#u32,
-      epi_n := 0#u32,
-      collective := 1#u32,
-      minor_m := false,
-      wg_m := false,
-      dynamic_grid := false,
-      sched_barrier := false,
-      compute_regs := 0#u32,
-      bwd_bm := 32#u32,
-      bwd_bn := 32#u32
-    }
-
 /-- [baux_semantics::kernel::{baux_semantics::kernel::Elem}::bytes]:
-    Source: 'src/kernel.rs', lines 32:4-38:5
+    Source: 'src/kernel/mod.rs', lines 32:4-38:5
     Visibility: public -/
 def kernel.Elem.bytes (self : kernel.Elem) : Result Std.U64 := do
   match self with
@@ -1710,14 +1348,14 @@ def kernel.Elem.bytes (self : kernel.Elem) : Result Std.U64 := do
   | kernel.Elem.U32 => ok 4#u64
 
 /-- [baux_semantics::kernel::{baux_semantics::kernel::Scale}::inv]:
-    Source: 'src/kernel.rs', lines 52:4-54:5
+    Source: 'src/kernel/mod.rs', lines 52:4-54:5
     Visibility: public -/
 def kernel.Scale.inv (self : kernel.Scale) : Result kernel.Scale := do
   let i ← -. self
   ok i
 
 /-- [baux_semantics::kernel::{baux_semantics::kernel::Access}::writes]:
-    Source: 'src/kernel.rs', lines 76:4-78:5
+    Source: 'src/kernel/mod.rs', lines 76:4-78:5
     Visibility: public -/
 def kernel.Access.writes (self : kernel.Access) : Result Bool := do
   let b ←
@@ -1877,7 +1515,7 @@ def muon.Shape.tri_tiles
   i1 / 2#u32
 
 /-- [baux_semantics::neighbor::simd::{baux_semantics::neighbor::simd::MetricKind}::from_metric]:
-    Source: 'src/neighbor/simd.rs', lines 22:4-29:5
+    Source: 'src/neighbor/simd.rs', lines 30:4-37:5
     Visibility: public -/
 def neighbor.simd.MetricKind.from_metric
   (m : neighbor.Dissimilarity) : Result neighbor.simd.MetricKind := do
@@ -1890,7 +1528,7 @@ def neighbor.simd.MetricKind.from_metric
     ok neighbor.simd.MetricKind.Wasserstein
 
 /-- [baux_semantics::neighbor::simd::{baux_semantics::neighbor::simd::MetricKind}::code]:
-    Source: 'src/neighbor/simd.rs', lines 33:4-53:5
+    Source: 'src/neighbor/simd.rs', lines 41:4-51:5
     Visibility: public -/
 def neighbor.simd.MetricKind.code
   (self : neighbor.simd.MetricKind) : Result Std.U32 := do
@@ -1901,7 +1539,7 @@ def neighbor.simd.MetricKind.code
   | neighbor.simd.MetricKind.Wasserstein => ok abi.METRIC_WASSERSTEIN
 
 /-- [baux_semantics::neighbor::simd::{baux_semantics::neighbor::simd::MetricKind}::from_code]:
-    Source: 'src/neighbor/simd.rs', lines 57:4-75:5
+    Source: 'src/neighbor/simd.rs', lines 55:4-63:5
     Visibility: public -/
 def neighbor.simd.MetricKind.from_code
   (code : Std.U32) : Result neighbor.simd.MetricKind := do
@@ -1911,18 +1549,26 @@ def neighbor.simd.MetricKind.from_code
   | 3#uscalar => ok neighbor.simd.MetricKind.Wasserstein
   | _ => ok neighbor.simd.MetricKind.Euclidean
 
+/-- [baux_semantics::neighbor::{baux_semantics::neighbor::UncertaintyLaw}::tag]:
+    Source: 'src/neighbor.rs', lines 62:4-68:5
+    Visibility: public -/
+def neighbor.UncertaintyLaw.tag
+  (self : neighbor.UncertaintyLaw) : Result Std.U8 := do
+  match self with
+  | neighbor.UncertaintyLaw.InversePrecision => ok 0#u8
+  | neighbor.UncertaintyLaw.BiasVariance => ok 1#u8
+  | neighbor.UncertaintyLaw.Geometric => ok 2#u8
+
 /-- [baux_semantics::neighbor::{baux_semantics::neighbor::UncertaintyLaw}::code]:
-    Source: 'src/neighbor.rs', lines 68:4-74:5
+    Source: 'src/neighbor.rs', lines 71:4-73:5
     Visibility: public -/
 def neighbor.UncertaintyLaw.code
   (self : neighbor.UncertaintyLaw) : Result Std.U32 := do
-  match self with
-  | neighbor.UncertaintyLaw.InversePrecision => ok 0#u32
-  | neighbor.UncertaintyLaw.BiasVariance => ok 1#u32
-  | neighbor.UncertaintyLaw.Geometric => ok 2#u32
+  let i ← neighbor.UncertaintyLaw.tag self
+  ok (UScalar.cast .U32 i)
 
 /-- [baux_semantics::neighbor::{baux_semantics::neighbor::UncertaintyLaw}::from_code]:
-    Source: 'src/neighbor.rs', lines 77:4-83:5
+    Source: 'src/neighbor.rs', lines 76:4-82:5
     Visibility: public -/
 def neighbor.UncertaintyLaw.from_code
   (code : Std.U32) : Result neighbor.UncertaintyLaw := do
@@ -1932,7 +1578,7 @@ def neighbor.UncertaintyLaw.from_code
   | _ => ok neighbor.UncertaintyLaw.InversePrecision
 
 /-- [baux_semantics::neighbor::{baux_semantics::neighbor::Dissimilarity}::kind]:
-    Source: 'src/neighbor.rs', lines 273:4-275:5
+    Source: 'src/neighbor.rs', lines 268:4-270:5
     Visibility: public -/
 def neighbor.Dissimilarity.kind
   (self : neighbor.Dissimilarity) : Result neighbor.simd.MetricKind := do
@@ -1974,69 +1620,10 @@ def numerical.Outcome.label (self : numerical.Outcome) : Result Str := do
   | numerical.Outcome.Unchecked => ok (toStr "unchecked")
   | numerical.Outcome.Checked => ok (toStr "arithmetic-checked")
 
-/-- [baux_semantics::optimizer::lean_kernels::kacz_scratch]:
-    Source: 'src/optimizer/lean_kernels.rs', lines 36:0-38:1
+/-- [baux_semantics::optimizer::lean_kernels::diaginv::diaginv_scratch]:
+    Source: 'src/optimizer/lean_kernels/diaginv.rs', lines 39:0-60:1
     Visibility: public -/
-def optimizer.lean_kernels.kacz_scratch
-  (n : Std.Usize) : Result Std.Usize := do
-  let i ← n + n
-  let i1 ← i + n
-  let i2 ← i1 + n
-  let i3 ← i2 + n
-  let i4 ← i3 + n
-  let i5 ← i4 + n
-  let i6 ← i5 + n
-  let i7 ← i6 + n
-  let i8 ← i7 + n
-  let i9 ← i8 + n
-  let i10 ← i9 + n
-  i10 + n
-
-/-- [baux_semantics::optimizer::lean_kernels::cone_scratch]:
-    Source: 'src/optimizer/lean_kernels.rs', lines 138:0-140:1
-    Visibility: public -/
-def optimizer.lean_kernels.cone_scratch
-  (q : Std.Usize) (k : Std.Usize) : Result Std.Usize := do
-  let i ← q * k
-  let i1 ← i + i
-  let i2 ← i1 + i
-  let i3 ← i2 + i
-  let i4 ← i3 + i
-  let i5 ← i4 + i
-  let i6 ← i5 + i
-  let i7 ← i6 + q
-  i7 + q
-
-/-- [baux_semantics::optimizer::lean_kernels::kron_scratch]:
-    Source: 'src/optimizer/lean_kernels.rs', lines 240:0-242:1
-    Visibility: public -/
-def optimizer.lean_kernels.kron_scratch
-  (d : Std.Usize) (o : Std.Usize) (t : Std.Usize) : Result Std.Usize := do
-  let i ← d * d
-  let i1 ← i + i
-  let i2 ← i1 + i
-  let i3 ← i2 + i
-  let i4 ← i3 + i
-  let i5 ← i4 + i
-  let i6 ← i5 + i
-  let i7 ← o * d
-  i6 + i7
-
-/-- [baux_semantics::optimizer::lean_kernels::precema_scratch]:
-    Source: 'src/optimizer/lean_kernels.rs', lines 333:0-335:1
-    Visibility: public -/
-def optimizer.lean_kernels.precema_scratch
-  (n : Std.Usize) : Result Std.Usize := do
-  let i ← n + n
-  let i1 ← i + n
-  let i2 ← i1 + n
-  let i3 ← i2 + n
-  i3 + n
-
-/-- [baux_semantics::optimizer::lean_kernels::diaginv_scratch]:
-    Source: 'src/optimizer/lean_kernels.rs', lines 410:0-431:1
-    Visibility: public -/
-def optimizer.lean_kernels.diaginv_scratch
+def optimizer.lean_kernels.diaginv.diaginv_scratch
   (b : Std.Usize) (n : Std.Usize) : Result Std.Usize := do
   let i ← b * n
   let i1 ← i + i
@@ -2059,10 +1646,69 @@ def optimizer.lean_kernels.diaginv_scratch
   let i18 ← i17 + i
   i18 + i
 
-/-- [baux_semantics::optimizer::lean_kernels::polya_scratch]:
-    Source: 'src/optimizer/lean_kernels.rs', lines 580:0-606:1
+/-- [baux_semantics::optimizer::lean_kernels::kacz::kacz_scratch]:
+    Source: 'src/optimizer/lean_kernels/kacz.rs', lines 31:0-33:1
     Visibility: public -/
-def optimizer.lean_kernels.polya_scratch
+def optimizer.lean_kernels.kacz.kacz_scratch
+  (n : Std.Usize) : Result Std.Usize := do
+  let i ← n + n
+  let i1 ← i + n
+  let i2 ← i1 + n
+  let i3 ← i2 + n
+  let i4 ← i3 + n
+  let i5 ← i4 + n
+  let i6 ← i5 + n
+  let i7 ← i6 + n
+  let i8 ← i7 + n
+  let i9 ← i8 + n
+  let i10 ← i9 + n
+  i10 + n
+
+/-- [baux_semantics::optimizer::lean_kernels::kacz::cone_scratch]:
+    Source: 'src/optimizer/lean_kernels/kacz.rs', lines 112:0-114:1
+    Visibility: public -/
+def optimizer.lean_kernels.kacz.cone_scratch
+  (q : Std.Usize) (k : Std.Usize) : Result Std.Usize := do
+  let i ← q * k
+  let i1 ← i + i
+  let i2 ← i1 + i
+  let i3 ← i2 + i
+  let i4 ← i3 + i
+  let i5 ← i4 + i
+  let i6 ← i5 + i
+  let i7 ← i6 + q
+  i7 + q
+
+/-- [baux_semantics::optimizer::lean_kernels::kacz::kron_scratch]:
+    Source: 'src/optimizer/lean_kernels/kacz.rs', lines 171:0-173:1
+    Visibility: public -/
+def optimizer.lean_kernels.kacz.kron_scratch
+  (d : Std.Usize) (o : Std.Usize) (t : Std.Usize) : Result Std.Usize := do
+  let i ← d * d
+  let i1 ← i + i
+  let i2 ← i1 + i
+  let i3 ← i2 + i
+  let i4 ← i3 + i
+  let i5 ← i4 + i
+  let i6 ← i5 + i
+  let i7 ← o * d
+  i6 + i7
+
+/-- [baux_semantics::optimizer::lean_kernels::kacz::precema_scratch]:
+    Source: 'src/optimizer/lean_kernels/kacz.rs', lines 228:0-230:1
+    Visibility: public -/
+def optimizer.lean_kernels.kacz.precema_scratch
+  (n : Std.Usize) : Result Std.Usize := do
+  let i ← n + n
+  let i1 ← i + n
+  let i2 ← i1 + n
+  let i3 ← i2 + n
+  i3 + n
+
+/-- [baux_semantics::optimizer::lean_kernels::polya::polya_scratch]:
+    Source: 'src/optimizer/lean_kernels/polya.rs', lines 43:0-69:1
+    Visibility: public -/
+def optimizer.lean_kernels.polya.polya_scratch
   (m : Std.Usize) (n : Std.Usize) : Result Std.Usize := do
   let i ← m * n
   let i1 ← i + i
@@ -2091,13 +1737,13 @@ def optimizer.lean_kernels.polya_scratch
   i23 + i
 
 /-- [baux_semantics::optimizer::param_tree::routed_count]:
-    Source: 'src/optimizer/param_tree.rs', lines 137:0-139:1
+    Source: 'src/optimizer/param_tree.rs', lines 134:0-136:1
     Visibility: public -/
 def optimizer.param_tree.routed_count : Result Std.U64 := do
   ok 125829120#u64
 
 /-- [baux_semantics::optimizer::param_tree::total_count]:
-    Source: 'src/optimizer/param_tree.rs', lines 143:0-145:1
+    Source: 'src/optimizer/param_tree.rs', lines 140:0-142:1
     Visibility: public -/
 def optimizer.param_tree.total_count : Result Std.U64 := do
   ok 265623320#u64
@@ -2212,7 +1858,7 @@ def optimizer.trust_region.controller.FRAC_MASK : Std.U64 :=
   4503599627370495#u64
 
 /-- [baux_semantics::optimizer::trust_region::controller::nan_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 26:0-28:1 -/
+    Source: 'src/optimizer/trust_region/controller.rs', lines 25:0-27:1 -/
 def optimizer.trust_region.controller.nan_bits
   (bits : Std.U64) : Result Bool := do
   let i ← lift (bits &&& optimizer.trust_region.controller.EXP_MASK)
@@ -2223,7 +1869,7 @@ def optimizer.trust_region.controller.nan_bits
   else ok false
 
 /-- [baux_semantics::optimizer::trust_region::controller::zero_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 30:0-32:1 -/
+    Source: 'src/optimizer/trust_region/controller.rs', lines 29:0-31:1 -/
 def optimizer.trust_region.controller.zero_bits
   (bits : Std.U64) : Result Bool := do
   let i ← lift (~~~ optimizer.trust_region.controller.SIGN_MASK)
@@ -2231,7 +1877,7 @@ def optimizer.trust_region.controller.zero_bits
   ok (i1 = 0#u64)
 
 /-- [baux_semantics::optimizer::trust_region::controller::order_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 34:0-40:1 -/
+    Source: 'src/optimizer/trust_region/controller.rs', lines 33:0-39:1 -/
 def optimizer.trust_region.controller.order_bits
   (bits : Std.U64) : Result Std.U64 := do
   let i ← lift (bits &&& optimizer.trust_region.controller.SIGN_MASK)
@@ -2240,14 +1886,14 @@ def optimizer.trust_region.controller.order_bits
   else ok (~~~ bits)
 
 /-- [baux_semantics::optimizer::trust_region::controller::accept_decision]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 61:0-63:1
+    Source: 'src/optimizer/trust_region/controller.rs', lines 60:0-62:1
     Visibility: public -/
 def optimizer.trust_region.controller.accept_decision
   (clears_margin : Bool) : Result Bool := do
   ok clears_margin
 
 /-- [baux_semantics::optimizer::trust_region::controller::accept_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 48:0-56:1
+    Source: 'src/optimizer/trust_region/controller.rs', lines 47:0-55:1
     Visibility: public -/
 def optimizer.trust_region.controller.accept_bits
   (improvement : Std.U64) (margin : Std.U64) : Result Bool := do
@@ -2275,7 +1921,7 @@ def optimizer.trust_region.controller.accept_bits
         optimizer.trust_region.controller.accept_decision (i > i1)
 
 /-- [baux_semantics::optimizer::trust_region::controller::{baux_semantics::optimizer::trust_region::controller::RadiusAction}::name]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 66:4-72:5
+    Source: 'src/optimizer/trust_region/controller.rs', lines 65:4-71:5
     Visibility: public -/
 def optimizer.trust_region.controller.RadiusAction.name
   (self : optimizer.trust_region.controller.RadiusAction) : Result Str := do
@@ -2604,24 +2250,6 @@ def pool.sobol.gray_code (index : Std.U32) : Result Std.U32 := do
   let i ← index >>> 1#i32
   ok (index ^^^ i)
 
-/-- [baux_semantics::pool::sobol::base_dirs]: loop body 0:
-    Source: 'src/pool/sobol.rs', lines 87:4-90:5
-    Visibility: public -/
-@[rust_loop_body]
-def pool.sobol.base_dirs_loop.body
-  (dirs : Array Std.U32 32#usize) (b : Std.Usize) :
-  Result (ControlFlow ((Array Std.U32 32#usize) × Std.Usize) (Array Std.U32
-    32#usize))
-  := do
-  if b < 32#usize
-  then
-    let i ← 31#usize - b
-    let i1 ← 1#u32 <<< i
-    let a ← Array.update dirs b i1
-    let b1 ← b + 1#usize
-    ok (cont (a, b1))
-  else ok (done dirs)
-
 /-- [baux_semantics::pool::sobol::base_dirs]: loop 0:
     Source: 'src/pool/sobol.rs', lines 87:4-90:5
     Visibility: public -/
@@ -2630,9 +2258,15 @@ def pool.sobol.base_dirs_loop
   (dirs : Array Std.U32 32#usize) (b : Std.Usize) :
   Result (Array Std.U32 32#usize)
   := do
-  loop
-    (fun (dirs1, b1) => pool.sobol.base_dirs_loop.body dirs1 b1)
-    (dirs, b)
+  if b < 32#usize
+  then
+    let i ← 31#usize - b
+    let i1 ← 1#u32 <<< i
+    let a ← Array.update dirs b i1
+    let b1 ← b + 1#usize
+    pool.sobol.base_dirs_loop a b1
+  else ok dirs
+partial_fixpoint
 
 /-- [baux_semantics::pool::sobol::base_dirs]:
     Source: 'src/pool/sobol.rs', lines 84:0-92:1
@@ -2641,15 +2275,14 @@ def pool.sobol.base_dirs : Result (Array Std.U32 32#usize) := do
   let dirs := Array.repeat 32#usize 0#u32
   pool.sobol.base_dirs_loop dirs 0#usize
 
-/-- [baux_semantics::pool::sobol::sobol_dirs]: loop body 0:
+/-- [baux_semantics::pool::sobol::sobol_dirs]: loop 0:
     Source: 'src/pool/sobol.rs', lines 104:4-112:5
     Visibility: public -/
-@[rust_loop_body]
-def pool.sobol.sobol_dirs_loop0.body
+@[rust_loop]
+def pool.sobol.sobol_dirs_loop0
   (m_init : Slice Std.U32) (degree : Std.Usize) (dirs : Array Std.U32 32#usize)
   (i : Std.Usize) :
-  Result (ControlFlow ((Array Std.U32 32#usize) × Std.Usize) ((Array Std.U32
-    32#usize) × Std.Usize))
+  Result ((Array Std.U32 32#usize) × Std.Usize)
   := do
   if i <= degree
   then
@@ -2662,31 +2295,18 @@ def pool.sobol.sobol_dirs_loop0.body
     let i4 ← m <<< i3
     let a ← Array.update dirs i1 i4
     let i5 ← i + 1#usize
-    ok (cont (a, i5))
-  else ok (done (dirs, i))
+    pool.sobol.sobol_dirs_loop0 m_init degree a i5
+  else ok (dirs, i)
+partial_fixpoint
 
-/-- [baux_semantics::pool::sobol::sobol_dirs]: loop 0:
-    Source: 'src/pool/sobol.rs', lines 104:4-112:5
-    Visibility: public -/
-@[rust_loop]
-def pool.sobol.sobol_dirs_loop0
-  (m_init : Slice Std.U32) (degree : Std.Usize) (dirs : Array Std.U32 32#usize)
-  (i : Std.Usize) :
-  Result ((Array Std.U32 32#usize) × Std.Usize)
-  := do
-  loop
-    (fun (dirs1, i1) => pool.sobol.sobol_dirs_loop0.body m_init degree dirs1
-      i1)
-    (dirs, i)
-
-/-- [baux_semantics::pool::sobol::sobol_dirs]: loop body 2:
+/-- [baux_semantics::pool::sobol::sobol_dirs]: loop 2:
     Source: 'src/pool/sobol.rs', lines 116:8-122:9
     Visibility: public -/
-@[rust_loop_body]
-def pool.sobol.sobol_dirs_loop1_loop0.body
+@[rust_loop]
+def pool.sobol.sobol_dirs_loop1_loop0
   (a : Std.U32) (degree : Std.Usize) (dirs : Array Std.U32 32#usize)
   (i : Std.Usize) (next : Std.U32) (k : Std.Usize) :
-  Result (ControlFlow (Std.U32 × Std.Usize) Std.U32)
+  Result Std.U32
   := do
   if k < degree
   then
@@ -2704,32 +2324,18 @@ def pool.sobol.sobol_dirs_loop1_loop0.body
         ok (next ^^^ i6)
       else ok next
     let k1 ← k + 1#usize
-    ok (cont (next1, k1))
-  else ok (done next)
+    pool.sobol.sobol_dirs_loop1_loop0 a degree dirs i next1 k1
+  else ok next
+partial_fixpoint
 
-/-- [baux_semantics::pool::sobol::sobol_dirs]: loop 2:
-    Source: 'src/pool/sobol.rs', lines 116:8-122:9
-    Visibility: public -/
-@[rust_loop]
-def pool.sobol.sobol_dirs_loop1_loop0
-  (a : Std.U32) (degree : Std.Usize) (dirs : Array Std.U32 32#usize)
-  (i : Std.Usize) (next : Std.U32) (k : Std.Usize) :
-  Result Std.U32
-  := do
-  loop
-    (fun (next1, k1) => pool.sobol.sobol_dirs_loop1_loop0.body a degree dirs i
-      next1 k1)
-    (next, k)
-
-/-- [baux_semantics::pool::sobol::sobol_dirs]: loop body 1:
+/-- [baux_semantics::pool::sobol::sobol_dirs]: loop 1:
     Source: 'src/pool/sobol.rs', lines 113:4-125:5
     Visibility: public -/
-@[rust_loop_body]
-def pool.sobol.sobol_dirs_loop1.body
+@[rust_loop]
+def pool.sobol.sobol_dirs_loop1
   (a : Std.U32) (degree : Std.Usize) (dirs : Array Std.U32 32#usize)
   (i : Std.Usize) :
-  Result (ControlFlow ((Array Std.U32 32#usize) × Std.Usize) (Array Std.U32
-    32#usize))
+  Result (Array Std.U32 32#usize)
   := do
   if i <= 32#usize
   then
@@ -2745,21 +2351,9 @@ def pool.sobol.sobol_dirs_loop1.body
     let i7 ← i - 1#usize
     let a1 ← Array.update dirs i7 next1
     let i8 ← i + 1#usize
-    ok (cont (a1, i8))
-  else ok (done dirs)
-
-/-- [baux_semantics::pool::sobol::sobol_dirs]: loop 1:
-    Source: 'src/pool/sobol.rs', lines 113:4-125:5
-    Visibility: public -/
-@[rust_loop]
-def pool.sobol.sobol_dirs_loop1
-  (a : Std.U32) (degree : Std.Usize) (dirs : Array Std.U32 32#usize)
-  (i : Std.Usize) :
-  Result (Array Std.U32 32#usize)
-  := do
-  loop
-    (fun (dirs1, i1) => pool.sobol.sobol_dirs_loop1.body a degree dirs1 i1)
-    (dirs, i)
+    pool.sobol.sobol_dirs_loop1 a degree a1 i8
+  else ok dirs
+partial_fixpoint
 
 /-- [baux_semantics::pool::sobol::sobol_dirs]:
     Source: 'src/pool/sobol.rs', lines 97:0-127:1
@@ -2782,15 +2376,14 @@ def pool.sobol.sobol_dirs
       let (dirs1, i) ← pool.sobol.sobol_dirs_loop0 m_init degree dirs 1#usize
       pool.sobol.sobol_dirs_loop1 a degree dirs1 i
 
-/-- [baux_semantics::pool::sobol::joe_kuo]: loop body 0:
+/-- [baux_semantics::pool::sobol::joe_kuo]: loop 0:
     Source: 'src/pool/sobol.rs', lines 156:4-161:5
     Visibility: public -/
-@[rust_loop_body]
-def pool.sobol.joe_kuo_loop.body
+@[rust_loop]
+def pool.sobol.joe_kuo_loop
   (base_m : Array Std.U16 9#usize) (s : Std.Usize) (salt : Std.U64)
   (m32 : Array Std.U32 9#usize) (k : Std.Usize) :
-  Result (ControlFlow ((Array Std.U32 9#usize) × Std.Usize) (Array Std.U32
-    9#usize))
+  Result (Array Std.U32 9#usize)
   := do
   if k < s
   then
@@ -2809,22 +2402,10 @@ def pool.sobol.joe_kuo_loop.body
       let i8 ← lift (raw ||| 1#u32)
       let i9 ← lift (i8 &&& mask)
       let a ← Array.update m32 k i9
-      ok (cont (a, i))
-    else ok (done m32)
-  else ok (done m32)
-
-/-- [baux_semantics::pool::sobol::joe_kuo]: loop 0:
-    Source: 'src/pool/sobol.rs', lines 156:4-161:5
-    Visibility: public -/
-@[rust_loop]
-def pool.sobol.joe_kuo_loop
-  (base_m : Array Std.U16 9#usize) (s : Std.Usize) (salt : Std.U64)
-  (m32 : Array Std.U32 9#usize) (k : Std.Usize) :
-  Result (Array Std.U32 9#usize)
-  := do
-  loop
-    (fun (m321, k1) => pool.sobol.joe_kuo_loop.body base_m s salt m321 k1)
-    (m32, k)
+      pool.sobol.joe_kuo_loop base_m s salt a i
+    else ok m32
+  else ok m32
+partial_fixpoint
 
 /-- [baux_semantics::pool::sobol::joe_kuo]:
     Source: 'src/pool/sobol.rs', lines 132:0-163:1
@@ -3036,43 +2617,36 @@ def shape.Mhc4Shape.coeffs (self : shape.Mhc4Shape) : Result Std.U64 := do
   i23 + decoder
 
 /-- [baux_semantics::stiefel::{baux_semantics::stiefel::Stiefel}::rows]:
-    Source: 'src/stiefel.rs', lines 408:4-410:5
+    Source: 'src/stiefel.rs', lines 407:4-409:5
     Visibility: public -/
 def stiefel.Stiefel.impl.rows (self : stiefel.Stiefel) : Result Std.Usize := do
   ok self.rows
 
 /-- [baux_semantics::stiefel::{baux_semantics::stiefel::Stiefel}::cols]:
-    Source: 'src/stiefel.rs', lines 413:4-415:5
+    Source: 'src/stiefel.rs', lines 412:4-414:5
     Visibility: public -/
 def stiefel.Stiefel.impl.cols (self : stiefel.Stiefel) : Result Std.Usize := do
   ok self.cols
 
 /-- [baux_semantics::stiefel::{baux_semantics::stiefel::Stiefel}::count]:
-    Source: 'src/stiefel.rs', lines 418:4-420:5
+    Source: 'src/stiefel.rs', lines 417:4-419:5
     Visibility: public -/
 def stiefel.Stiefel.impl.count
   (self : stiefel.Stiefel) : Result Std.Usize := do
   ok self.count
 
 /-- [baux_semantics::stiefel::{baux_semantics::stiefel::Stiefel}::loadings]:
-    Source: 'src/stiefel.rs', lines 423:4-425:5
+    Source: 'src/stiefel.rs', lines 422:4-424:5
     Visibility: public -/
 def stiefel.Stiefel.impl.loadings
   (self : stiefel.Stiefel) : Result (Slice F64) := do
   ok (alloc.vec.Vec.deref self.loadings)
 
 /-- [baux_semantics::stiefel::{baux_semantics::stiefel::Stiefel}::projector]:
-    Source: 'src/stiefel.rs', lines 428:4-430:5
+    Source: 'src/stiefel.rs', lines 427:4-429:5
     Visibility: public -/
 def stiefel.Stiefel.projector
   (self : stiefel.Stiefel) : Result (Slice F64) := do
   ok (alloc.vec.Vec.deref self.proj)
-
-/-- [baux_semantics::target::{baux_semantics::target::PersistentMap}::total_bytes]:
-    Source: 'src/target.rs', lines 58:4-60:5
-    Visibility: public -/
-def target.PersistentMap.total_bytes
-  (self : target.PersistentMap) : Result Std.U64 := do
-  ok self.total
 
 end BauxResearch.Generated.Optimizer

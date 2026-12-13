@@ -1,0 +1,22 @@
+[package]
+name = "baux-ir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Multi-target kernel IR, fusion, scheduling, and synthesis for baux"
+readme = false
+
+[lib]
+name = "baux_ir"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+baux-semantics.workspace = true

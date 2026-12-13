@@ -8,7 +8,7 @@
   \title{Multi-Region & Async Search}
 
   \p{
-    [baux.regions](api-pipelines.html#baux.regions) sets \code{origin_only} or \code{ellipsoid_ball} incumbent sharing across centers. [baux.complete](docs.html#baux.complete), [baux.cancel](docs.html#baux.cancel), and [baux.import_observations](docs.html#baux.import_observations) reconcile worker \code{AskId} tickets cleanly across restarts.
+    [baux.regions](api-pipelines.html#baux.regions) sets \code{box_contain}, \code{origin_only}, or \code{ellipsoid_ball} incumbent sharing across centers. [baux.complete](docs.html#baux.complete), [baux.cancel](docs.html#baux.cancel), and [baux.import_observations](docs.html#baux.import_observations) reconcile worker \code{AskId} tickets cleanly across restarts.
   }
 }
 

@@ -15,8 +15,8 @@ artifact_root=$(CDPATH='' cd -- "$2" && pwd)
 artifact_dir=$(mktemp -d "$artifact_root/run-XXXXXXXX")
 echo "Audit artifacts: $artifact_dir"
 shasum -a 256 "$config" \
-    rust/crates/baux/src/resident_metal.rs \
-    rust/crates/baux/src/resident_search.metal \
+    rust/crates/baux/resident/src/resident_metal.rs \
+    rust/crates/baux/resident/src/resident_search.metal \
     rust/crates/fbt/src/moe.rs \
     rust/crates/fbt/src/ablation.rs > "$artifact_dir/source.sha256"
 for test in history_audit selection_ablation pool_ablation distance_scaling_ablation; do

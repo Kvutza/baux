@@ -5,6 +5,8 @@
 //! `POST /v1/completions`) backed directly by BAUX's resident Metal 4 `mhc4`
 //! `Decoder` and `role_tool_channel_v4` turn framing.
 
+#[path = "serve/complete.rs"]
+mod complete;
 #[path = "serve/http.rs"]
 mod http;
 
@@ -12,6 +14,7 @@ pub use http::{format_chat, parse_turn};
 
 use super::*;
 use baux::artifact::json::{Map, Value, json};
+use complete::{apply_stops, parse_stops};
 use http::{assistant_msg, read_http, unix_now, write_empty, write_json, write_sse};
 use metal::objc::rc::autoreleasepool;
 use std::net::{TcpListener, TcpStream};
@@ -51,80 +54,6 @@ pub struct ChatReply {
     pub completion_tokens: usize,
     pub wall_ms: f64,
     pub gpu_ms: f64,
-}
-
-enum PromptItem {
-    Text(String),
-    Tokens(Vec<u32>),
-}
-
-fn parse_stops(body: &Value) -> Vec<String> {
-    match body.get("stop") {
-        Some(v) if v.as_str().is_some() => {
-            let s = v.as_str().unwrap_or("");
-            if s.is_empty() {
-                Vec::new()
-            } else {
-                vec![s.to_owned()]
-            }
-        }
-        Some(v) => v
-            .as_seq()
-            .map(|seq| {
-                seq.iter()
-                    .filter_map(|x| x.as_str().filter(|s| !s.is_empty()).map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        None => Vec::new(),
-    }
-}
-
-fn apply_stops(text: &str, stops: &[String]) -> (String, bool) {
-    let mut best: Option<usize> = None;
-    for s in stops {
-        if let Some(pos) = text.find(s.as_str()) {
-            best = Some(best.map_or(pos, |cur| cur.min(pos)));
-        }
-    }
-    match best {
-        Some(pos) => (text[..pos].to_owned(), true),
-        None => (text.to_owned(), false),
-    }
-}
-
-fn parse_prompts(body: &Value) -> Result<Vec<PromptItem>, String> {
-    let Some(val) = body.get("prompt") else {
-        return Ok(vec![PromptItem::Text(String::new())]);
-    };
-    if let Some(s) = val.as_str() {
-        return Ok(vec![PromptItem::Text(s.to_owned())]);
-    }
-    let Some(seq) = val.as_seq() else {
-        return Ok(vec![PromptItem::Text(String::new())]);
-    };
-    if seq.is_empty() {
-        return Ok(vec![PromptItem::Text(String::new())]);
-    }
-    if seq.iter().all(|v| v.as_u64().is_some()) {
-        let ids: Vec<u32> = seq.iter().map(|v| v.as_u64().unwrap_or(0) as u32).collect();
-        return Ok(vec![PromptItem::Tokens(ids)]);
-    }
-    let mut out = Vec::with_capacity(seq.len());
-    for item in seq {
-        if let Some(s) = item.as_str() {
-            out.push(PromptItem::Text(s.to_owned()));
-        } else if let Some(inner) = item.as_seq() {
-            let ids: Vec<u32> = inner
-                .iter()
-                .map(|v| v.as_u64().unwrap_or(0) as u32)
-                .collect();
-            out.push(PromptItem::Tokens(ids));
-        } else {
-            return Err("unsupported prompt element in /v1/completions".into());
-        }
-    }
-    Ok(out)
 }
 
 /// Resident Metal 4 `265.6M mhc4` inference server state.
@@ -284,77 +213,6 @@ impl ModelServer {
         self.generate_tokens(&ids, max_tokens, temperature, Some(EOS_ID), seed)
     }
 
-    fn tok_piece(&self, tok: u32) -> Result<String, String> {
-        let bytes = self.tokenizer.decode_bytes(&[tok])?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
-    }
-
-    fn comp_logprobs(
-        &self,
-        tok_ids: &[u32],
-        lps: &[Option<f32>],
-        top_ids: &[Option<u32>],
-        top_lps: &[Option<f32>],
-        want_top: bool,
-    ) -> Result<Value, String> {
-        let mut tokens_v = Vec::with_capacity(tok_ids.len());
-        let mut lp_v = Vec::with_capacity(tok_ids.len());
-        let mut top_v = Vec::with_capacity(tok_ids.len());
-        let mut off_v = Vec::with_capacity(tok_ids.len());
-        let mut char_off = 0u64;
-        for i in 0..tok_ids.len() {
-            let piece = self.tok_piece(tok_ids[i])?;
-            off_v.push(Value::from(char_off));
-            char_off += piece.chars().count() as u64;
-            tokens_v.push(Value::from(piece));
-            lp_v.push(match lps[i] {
-                Some(v) => Value::from(f64::from(v)),
-                None => Value::null(),
-            });
-            if want_top {
-                top_v.push(match (top_ids[i], top_lps[i]) {
-                    (Some(tid), Some(tlp)) => {
-                        let mut m = Map::new();
-                        m.insert(self.tok_piece(tid)?, Value::from(f64::from(tlp)));
-                        Value::from(m)
-                    }
-                    _ => Value::null(),
-                });
-            }
-        }
-        let mut obj = Map::new();
-        obj.insert("tokens", Value::from(tokens_v));
-        obj.insert("token_logprobs", Value::from(lp_v));
-        obj.insert("text_offset", Value::from(off_v));
-        if want_top {
-            obj.insert("top_logprobs", Value::from(top_v));
-        }
-        Ok(Value::from(obj))
-    }
-
-    fn chat_logprobs(
-        &self,
-        tok_ids: &[u32],
-        lps: &[f32],
-        top_ids: &[u32],
-        top_lps: &[f32],
-    ) -> Result<Value, String> {
-        let mut items = Vec::with_capacity(tok_ids.len());
-        for i in 0..tok_ids.len() {
-            let piece = self.tok_piece(tok_ids[i])?;
-            let top_piece = self.tok_piece(top_ids[i])?;
-            items.push(json!({
-                "token": piece,
-                "logprob": f64::from(lps[i]),
-                "top_logprobs": [{
-                    "token": top_piece,
-                    "logprob": f64::from(top_lps[i])
-                }]
-            }));
-        }
-        Ok(json!({ "content": Value::from(items) }))
-    }
-
     /// Scores exact per-token conditional log-probabilities over `tokens`
     /// (`log p(tokens[i] | tokens[0..i])`) using resident Metal 4 weights.
     pub fn score_seq(&self, tokens: &[u32]) -> Result<(Vec<f32>, Vec<u32>, Vec<f32>), String> {
@@ -415,7 +273,10 @@ impl ModelServer {
         } else {
             None
         };
-        let turn = parse_turn(&cut_text, out.hit_stop || hit_user_stop);
+        let turn = parse_turn(
+            &cut_text,
+            out.hit_stop || hit_user_stop == complete::StopHit::Hit,
+        );
         Ok(ChatReply {
             turn,
             logprobs,
@@ -555,209 +416,11 @@ impl ModelServer {
             }),
         )
     }
-
-    fn run_choice(
-        &self,
-        item: &PromptItem,
-        index: usize,
-        max_tokens: u32,
-        temperature: f32,
-        echo: bool,
-        want_lp: bool,
-        stops: &[String],
-        seed: u64,
-    ) -> Result<(Value, usize, usize), String> {
-        let (raw_ids, prompt_text, has_bos) = match item {
-            PromptItem::Text(s) => (self.tokenizer.encode(s)?, s.clone(), false),
-            PromptItem::Tokens(ids) => {
-                let bytes = self.tokenizer.decode_bytes(ids)?;
-                let has_bos = ids.first().copied() == Some(BOS_ID);
-                (
-                    ids.clone(),
-                    String::from_utf8_lossy(&bytes).into_owned(),
-                    has_bos,
-                )
-            }
-        };
-        let mut model_in = Vec::with_capacity(raw_ids.len() + 1);
-        if !has_bos {
-            model_in.push(BOS_ID);
-        }
-        model_in.extend_from_slice(&raw_ids);
-        let max_ctx = CONTEXT as usize + 1;
-        if model_in.len() > max_ctx {
-            let keep = max_ctx - 1;
-            let mut trimmed = Vec::with_capacity(max_ctx);
-            trimmed.push(BOS_ID);
-            trimmed.extend_from_slice(&model_in[model_in.len() - keep..]);
-            model_in = trimmed;
-        }
-        let prepended_bos = !has_bos;
-        let prompt_toks = raw_ids.len();
-
-        if max_tokens == 0 {
-            let lp_val = if want_lp {
-                if model_in.len() < 2 {
-                    Some(self.comp_logprobs(&[], &[], &[], &[], true)?)
-                } else {
-                    let (lps, tids, tlps) = self.score_seq(&model_in)?;
-                    if prepended_bos {
-                        let shown = &model_in[1..];
-                        let opt_lp: Vec<Option<f32>> = lps.into_iter().map(Some).collect();
-                        let opt_tid: Vec<Option<u32>> = tids.into_iter().map(Some).collect();
-                        let opt_tlp: Vec<Option<f32>> = tlps.into_iter().map(Some).collect();
-                        Some(self.comp_logprobs(shown, &opt_lp, &opt_tid, &opt_tlp, true)?)
-                    } else {
-                        let mut opt_lp = Vec::with_capacity(model_in.len());
-                        let mut opt_tid = Vec::with_capacity(model_in.len());
-                        let mut opt_tlp = Vec::with_capacity(model_in.len());
-                        opt_lp.push(None);
-                        opt_tid.push(None);
-                        opt_tlp.push(None);
-                        opt_lp.extend(lps.into_iter().map(Some));
-                        opt_tid.extend(tids.into_iter().map(Some));
-                        opt_tlp.extend(tlps.into_iter().map(Some));
-                        Some(self.comp_logprobs(&model_in, &opt_lp, &opt_tid, &opt_tlp, true)?)
-                    }
-                }
-            } else {
-                None
-            };
-            let mut c = Map::new();
-            c.insert("index", Value::from(index as u64));
-            c.insert(
-                "text",
-                Value::from(if echo { prompt_text } else { String::new() }),
-            );
-            c.insert("finish_reason", Value::from("length"));
-            if let Some(lp) = lp_val {
-                c.insert("logprobs", lp);
-            }
-            return Ok((Value::from(c), prompt_toks, 0));
-        }
-
-        let out = self.generate_tokens(&model_in, max_tokens, temperature, Some(EOS_ID), seed)?;
-        let (gen_text, hit_user_stop) = apply_stops(&out.text, stops);
-        let finish = if out.hit_stop || hit_user_stop {
-            "stop"
-        } else {
-            "length"
-        };
-        let full_text = if echo {
-            format!("{prompt_text}{gen_text}")
-        } else {
-            gen_text
-        };
-        let lp_val = if want_lp {
-            let mut seq = model_in.clone();
-            seq.extend_from_slice(&out.tokens);
-            let keep = seq.len().min(max_ctx);
-            let seq_trim = &seq[seq.len() - keep..];
-            let (lps, tids, tlps) = self.score_seq(seq_trim)?;
-            if echo {
-                let start = if prepended_bos { 1 } else { 0 };
-                let shown = &seq_trim[start..];
-                let mut opt_lp = Vec::with_capacity(shown.len());
-                let mut opt_tid = Vec::with_capacity(shown.len());
-                let mut opt_tlp = Vec::with_capacity(shown.len());
-                if !prepended_bos {
-                    opt_lp.push(None);
-                    opt_tid.push(None);
-                    opt_tlp.push(None);
-                }
-                opt_lp.extend(lps.into_iter().map(Some));
-                opt_tid.extend(tids.into_iter().map(Some));
-                opt_tlp.extend(tlps.into_iter().map(Some));
-                Some(self.comp_logprobs(shown, &opt_lp, &opt_tid, &opt_tlp, true)?)
-            } else {
-                let gen_n = out.tokens.len().min(lps.len());
-                let off = lps.len() - gen_n;
-                let opt_lp: Vec<Option<f32>> = lps[off..].iter().copied().map(Some).collect();
-                let opt_tid: Vec<Option<u32>> = tids[off..].iter().copied().map(Some).collect();
-                let opt_tlp: Vec<Option<f32>> = tlps[off..].iter().copied().map(Some).collect();
-                Some(self.comp_logprobs(&out.tokens[..gen_n], &opt_lp, &opt_tid, &opt_tlp, true)?)
-            }
-        } else {
-            None
-        };
-        let mut c = Map::new();
-        c.insert("index", Value::from(index as u64));
-        c.insert("text", Value::from(full_text));
-        c.insert("finish_reason", Value::from(finish));
-        if let Some(lp) = lp_val {
-            c.insert("logprobs", lp);
-        }
-        Ok((Value::from(c), prompt_toks, out.completion_tokens))
-    }
-
-    fn handle_complete(&self, stream: &mut TcpStream, raw: &str, seed: u64) -> Result<(), String> {
-        let body: Value = match baux::artifact::json::from_str(raw) {
-            Ok(v) => v,
-            Err(e) => {
-                return write_json(
-                    stream,
-                    400,
-                    "Bad Request",
-                    &json!({"error":{"message":format!("invalid JSON: {e}"),"type":"invalid_request_error"}}),
-                );
-            }
-        };
-        let prompts = parse_prompts(&body)?;
-        let max_tokens = body
-            .get("max_tokens")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(256)
-            .min(CONTEXT as u64 - 1) as u32;
-        let temperature = body
-            .get("temperature")
-            .and_then(|v| v.as_f64())
-            .map_or(0.2f32, |v| (v as f32).max(0.0));
-        let echo = body.get("echo").and_then(|v| v.as_bool()).unwrap_or(false);
-        let want_lp = body
-            .get("logprobs")
-            .is_some_and(|v| v.as_u64().is_some_and(|n| n > 0) || v.as_bool().unwrap_or(false));
-        let stops = parse_stops(&body);
-        let req_seed = body.get("seed").and_then(|v| v.as_u64()).unwrap_or(seed);
-        let mut choices = Vec::with_capacity(prompts.len());
-        let mut total_p = 0usize;
-        let mut total_c = 0usize;
-        for (i, item) in prompts.iter().enumerate() {
-            let (c, pt, ct) = self.run_choice(
-                item,
-                i,
-                max_tokens,
-                temperature,
-                echo,
-                want_lp,
-                &stops,
-                req_seed.wrapping_add(i as u64),
-            )?;
-            choices.push(c);
-            total_p += pt;
-            total_c += ct;
-        }
-        write_json(
-            stream,
-            200,
-            "OK",
-            &json!({
-                "id": format!("cmpl-baux-{req_seed:016x}"),
-                "object": "text_completion",
-                "created": unix_now(),
-                "model": self.model_id,
-                "choices": Value::from(choices),
-                "usage": {
-                    "prompt_tokens": total_p,
-                    "completion_tokens": total_c,
-                    "total_tokens": total_p + total_c
-                }
-            }),
-        )
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::complete::parse_prompts;
     use super::*;
     use std::io::{Read, Write};
 

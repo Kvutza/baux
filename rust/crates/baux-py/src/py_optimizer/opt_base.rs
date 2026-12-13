@@ -23,7 +23,7 @@ pub struct PyTelemetry {
 #[pyclass(name = "OptBase", subclass, frozen, from_py_object)]
 #[derive(Clone)]
 pub struct OptBase {
-    pub(crate) inner: baux::UnifiedEngine,
+    pub(crate) inner: baux_engine::UnifiedEngine,
     pub(crate) rng: baux::Prng,
 }
 

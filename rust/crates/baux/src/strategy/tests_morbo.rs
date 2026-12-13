@@ -2,6 +2,7 @@
 
 use super::{CandidateSegment, select_indices, thompson_segments, ucb_segments};
 use crate::config::{AcquisitionConfig, InitStrategy, OptimizerConfig, SurrogateConfig, turbo_enn};
+use crate::enn_math::argmax_tie;
 use crate::error::ENNError;
 use crate::hash::Prng;
 use crate::morbo::{MorboTRSettings, Rescalarize};
@@ -9,7 +10,6 @@ use crate::optimizer::BayesOptimizer;
 use crate::strategy::Strategy;
 use crate::surrogate::{BoxedSurrogate, ENNSurrogateConfig, Surrogate, SurrogatePrediction};
 use crate::trust_region::{TRLengthConfig, TrustRegionConfig};
-use crate::util::argmax_tie;
 use ndarray::{Array1, Array2, Array3, ArrayView2, array};
 
 struct TieSurrogate {

@@ -50,7 +50,7 @@ record! {
 /// Preamble compiled with the consuming H-Net Metal kernel, including layout
 /// checks.
 pub fn metal_source(body: &str) -> String {
-    let mut source = String::from("#include <metal_stdlib>\nusing namespace metal;\n");
+    let mut source = include_str!("prelude.metal").to_string();
     source.push_str(&HNetShape::metal_decl());
     source.push_str(body);
     source

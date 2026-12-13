@@ -35,9 +35,14 @@ app_rust_library(
     visibility = ["PUBLIC"],
     deps = [
         "//rust/crates/baux:baux",
+        "//rust/crates/baux/autotune:autotune",
+        "//rust/crates/baux/bayesop:bayesop",
+        "//rust/crates/baux/engine:engine",
+        "//rust/crates/baux/ir:ir",
     ] + ["//rust:" + crate for crate in BAUX_PY_CRATES] + select({
         "//:macos-arm64": [
             "//rust/crates/baux:usearch-bridge",
+            "//rust/crates/baux/resident:resident",
             "//rust/crates/fbt:fbt",
             "//rust:metal",
         ],

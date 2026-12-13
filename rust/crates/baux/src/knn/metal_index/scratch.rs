@@ -29,10 +29,10 @@ pub(super) struct Shape {
     pub(super) aleatoric: f32,
 }
 
-pub(crate) struct MetalPosterior {
+pub struct MetalPosterior {
     pub(super) runtime: Arc<Runtime>,
-    pub(crate) means: Buffer,
-    pub(crate) errors: Buffer,
+    pub means: Buffer,
+    pub errors: Buffer,
     pub(super) weights: Buffer,
     pub(super) indices: Buffer,
     pub(super) l2: Buffer,

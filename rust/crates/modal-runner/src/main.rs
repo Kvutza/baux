@@ -24,7 +24,7 @@ enum Action {
         prompt: u32,
         visits: u32,
         temperature: f32,
-        seed: u64,
+        reps: u32,
         unroll: u32,
         chunk: u32,
     },
@@ -73,7 +73,7 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
     let mut prompt = 128_u32;
     let mut visits = 2_u32;
     let mut temperature = 0.8_f32;
-    let mut seed = 17_u64;
+    let mut reps = 1_u32;
     let mut unroll = 2_u32;
     let mut chunk = 0_u32;
     while let Some(flag) = args.next() {
@@ -86,19 +86,20 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
             Some("--prompt") => prompt = value.to_string_lossy().parse()?,
             Some("--visits") => visits = value.to_string_lossy().parse()?,
             Some("--temperature") => temperature = value.to_string_lossy().parse()?,
-            Some("--seed") => seed = value.to_string_lossy().parse()?,
+            Some("--reps") => reps = value.to_string_lossy().parse()?,
             Some("--unroll") => unroll = value.to_string_lossy().parse()?,
             Some("--chunk") => chunk = value.to_string_lossy().parse()?,
             _ => {
                 return Err(io::Error::other(
                     "usage: baux-modal generate --output DIR --context N --prompt N --visits N \
-                     --temperature F --seed N --unroll N",
+                     --temperature F --reps N --unroll N",
                 )
                 .into());
             }
         }
     }
-    if context == 0
+    if reps == 0
+        || context == 0
         || prompt == 0
         || prompt >= context
         || visits == 0
@@ -121,7 +122,7 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
         prompt,
         visits,
         temperature,
-        seed,
+        reps,
         unroll,
         chunk,
     })
@@ -428,23 +429,26 @@ async fn run() -> Result<()> {
             prompt,
             visits,
             temperature,
-            seed,
+            reps,
             unroll,
             chunk,
         } => {
-            generation_run(
-                &mut client,
-                &app,
-                &output,
-                context,
-                prompt,
-                visits,
-                temperature,
-                seed,
-                unroll,
-                chunk,
-            )
-            .await
+            for rep in 0..reps {
+                generation_run(
+                    &mut client,
+                    &app,
+                    &output.join(format!("rep-{rep:05}")),
+                    context,
+                    prompt,
+                    visits,
+                    temperature,
+                    baux::tune_seed("generate", "seed", rep, 0),
+                    unroll,
+                    chunk,
+                )
+                .await?;
+            }
+            Ok(())
         }
         Action::Mhc4(config) => mhc4::run(&mut client, &app, *config).await,
         Action::Wheel { output } => wheel_run(&mut client, &app, &output).await,

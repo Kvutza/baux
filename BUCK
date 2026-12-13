@@ -337,7 +337,13 @@ cuda_oxide(
     sources = {
         "baux": "//rust/crates/baux:baux-source",
         "baux_artifact": "//rust/crates/baux/artifact:source",
+        "baux_autotune": "//rust/crates/baux/autotune:source",
+        "baux_bayesop": "//rust/crates/baux/bayesop:source",
+        "baux_engine": "//rust/crates/baux/engine:source",
+        "baux_ir": "//rust/crates/baux/ir:source",
         "baux_neighbor_index": "//rust/crates/baux/neighbor-index:source",
+        "baux_portable": "//rust/crates/baux/portable:source",
+        "baux_resident": "//rust/crates/baux/resident:source",
         "baux_semantics": "//rust/crates/baux/semantics:source",
         "baux_py": "//rust/crates/baux-py:python-source",
         "cli": "//rust/crates/cli:source",
@@ -373,7 +379,7 @@ python_wheel(
         "prelude//cpu/constraints:arm64",
         "prelude//os/constraints:linux",
     ],
-    version = read_config("baux", "release_version", "0.0.7"),
+    version = read_config("baux", "release_version", "0.0.8"),
 )
 
 python_wheel(
@@ -394,7 +400,7 @@ python_wheel(
         "prelude//cpu/constraints:x86_64",
         "prelude//os/constraints:linux",
     ],
-    version = read_config("baux", "release_version", "0.0.7"),
+    version = read_config("baux", "release_version", "0.0.8"),
 )
 
 python_wheel(
@@ -415,7 +421,7 @@ python_wheel(
         "prelude//cpu/constraints:arm64",
         "prelude//os/constraints:macos",
     ],
-    version = read_config("baux", "release_version", "0.0.7"),
+    version = read_config("baux", "release_version", "0.0.8"),
 )
 
 python_wheel(
@@ -452,7 +458,7 @@ python_wheel(
         "prelude//cpu/constraints:arm64",
         "prelude//os/constraints:macos",
     ],
-    version = read_config("baux", "release_version", "0.0.7"),
+    version = read_config("baux", "release_version", "0.0.8"),
 )
 
 configured_alias(
@@ -534,7 +540,7 @@ alias(
             readme = "README.md",
             runtime_libraries = rt_libs,
             target_compatible_with = [cpu_c, os_c],
-            version = read_config("baux", "release_version", "0.0.7"),
+            version = read_config("baux", "release_version", "0.0.8"),
         ),
         configured_alias(
             name = "wheel-" + plat_name + "-" + python_abi_for(v) + "-release",

@@ -45,7 +45,7 @@ theorem conflictMatch (first second : hazard.Access) :
   all_goals split <;> simp_all
   all_goals split <;> simp_all
   all_goals split <;> simp_all
-  all_goals split <;> simp_all
+  split <;> simp_all
 
 theorem indexMatch (values : Slice hazard.Access) (index : Usize)
     (inside : index.val < values.val.length) :
@@ -74,31 +74,16 @@ theorem againstLoop (active : Slice hazard.Access) (pending : hazard.Access) (pr
   · have indexed := indexMatch active prior inside
     rw [List.drop_eq_getElem_cons inside, List.any_cons]
     by_cases hit : Clash active.val[prior.val] pending
-    · have body : hazard.against_loop.body active pending prior =
-          Result.ok (ControlFlow.done true) := by
-        simp [hazard.against_loop.body, UScalar.lt_equiv, inside, indexed, conflictMatch, hit]
-      unfold hazard.against_loop
-      rw [loop]
-      change Aeneas.Std.bind (hazard.against_loop.body active pending prior) _ = _
-      rw [body, bind_ok]
-      simp [hit]
+    · unfold hazard.against_loop
+      simp [UScalar.lt_equiv, inside, indexed, conflictMatch, hit]
     · have maximum := active.length_ineq
       obtain ⟨next, increment, nextValue⟩ := increment prior (by omega)
       have tail := againstLoop active pending next
-      have body : hazard.against_loop.body active pending prior =
-          Result.ok (ControlFlow.cont next) := by
-        simp [hazard.against_loop.body, UScalar.lt_equiv, inside, indexed,
-          conflictMatch, hit, increment]
       unfold hazard.against_loop
-      rw [loop]
-      change Aeneas.Std.bind (hazard.against_loop.body active pending prior) _ = _
-      rw [body, bind_ok]
-      simpa [hazard.against_loop, hit, nextValue] using tail
+      simp [UScalar.lt_equiv, inside, indexed, conflictMatch, hit, increment, tail, nextValue]
   · have outside : active.val.length ≤ prior.val := by omega
     unfold hazard.against_loop
-    rw [loop]
-    simp [hazard.against_loop.body, UScalar.lt_equiv,
-      inside, List.drop_eq_nil_of_le outside]
+    simp [UScalar.lt_equiv, inside, List.drop_eq_nil_of_le outside]
 termination_by active.val.length - prior.val
 decreasing_by omega
 
@@ -117,32 +102,18 @@ theorem flushLoop (active pending : Slice hazard.Access) (next : Usize) :
     rw [List.drop_eq_getElem_cons inside, List.any_cons]
     by_cases hit : active.val.any (fun prior ↦ decide (Clash prior pending.val[next.val])) = true
     · have found : ∃ prior ∈ active.val, Clash prior pending.val[next.val] := by simpa using hit
-      have body : hazard.flush_loop.body active pending next =
-          Result.ok (ControlFlow.done true) := by
-        simp [hazard.flush_loop.body, UScalar.lt_equiv, inside, indexed, againstMatch, found]
       unfold hazard.flush_loop
-      rw [loop]
-      change Aeneas.Std.bind (hazard.flush_loop.body active pending next) _ = _
-      rw [body, bind_ok]
-      simp [hit]
+      simp [UScalar.lt_equiv, inside, indexed, againstMatch, found, hit]
     · have maximum := pending.length_ineq
       obtain ⟨after, increment, afterValue⟩ := increment next (by omega)
       have tail := flushLoop active pending after
       have absent : ¬∃ prior ∈ active.val, Clash prior pending.val[next.val] := by simpa using hit
-      have body : hazard.flush_loop.body active pending next =
-          Result.ok (ControlFlow.cont after) := by
-        simp [hazard.flush_loop.body, UScalar.lt_equiv, inside, indexed,
-          againstMatch, absent, increment]
       unfold hazard.flush_loop
-      rw [loop]
-      change Aeneas.Std.bind (hazard.flush_loop.body active pending next) _ = _
-      rw [body, bind_ok]
-      simpa [hazard.flush_loop, hit, afterValue] using tail
+      simp [UScalar.lt_equiv, inside, indexed, againstMatch, absent, increment, hit, tail,
+        afterValue]
   · have outside : pending.val.length ≤ next.val := by omega
     unfold hazard.flush_loop
-    rw [loop]
-    simp [hazard.flush_loop.body, UScalar.lt_equiv,
-      inside, List.drop_eq_nil_of_le outside]
+    simp [UScalar.lt_equiv, inside, List.drop_eq_nil_of_le outside]
 termination_by pending.val.length - next.val
 decreasing_by omega
 

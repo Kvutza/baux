@@ -4,12 +4,14 @@ from dataclasses import replace
 
 import baux
 import numpy as np
-from baux.config import RegionalSearchPolicy, turbo_zero
+from baux._trials import Loop, Space
+from baux.bo import AskId
+from baux.config.presets import turbo_zero
+from baux.region import RegionalSearchPolicy
+from baux.state import OptimizerState
 
 
 def testtrialretry():
-    from baux._trials import Loop, Space
-
     config = replace(
         turbo_zero(num_init=1),
         trust_region=RegionalSearchPolicy(count=2),
@@ -48,8 +50,6 @@ def testtrialretry():
 
 
 def testoneregionimport():
-    from baux._trials import Loop, Space
-
     config = replace(
         turbo_zero(num_init=1),
         trust_region=RegionalSearchPolicy(count=1),
@@ -77,6 +77,7 @@ def test_completerestart():
     state, batch = baux.ask(state, 2)
     assert len(batch.ids) == 2
     id1, id2 = batch.ids
+    assert isinstance(id1, AskId) and isinstance(id2, AskId)
 
     s1 = baux.complete(state, [id1], np.array([[1.5]]))
     assert s1.pending_ids == (id2.value,)
@@ -88,4 +89,4 @@ def test_completerestart():
     s_ask, _ = baux.ask(s2, 1)
     s_rst, abandoned = baux.restart_region(s_ask, 0, np.array([0.5, 0.5]))
     assert isinstance(abandoned, tuple)
-    assert isinstance(s_rst, baux.OptimizerState)
+    assert isinstance(s_rst, OptimizerState)

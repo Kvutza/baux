@@ -35,7 +35,7 @@ use crate::config::OptimizerConfig;
 use crate::error::ENNError;
 
 /// Fold a 32-byte optimizer digest with host cursor fields into lowercase hex.
-pub(crate) fn fold_digest(digest: &[u8; 32], seed: u64, epoch: u64, identified: bool) -> String {
+pub fn fold_digest(digest: &[u8; 32], seed: u64, epoch: u64, identified: bool) -> String {
     let mut buf = [0u8; 49];
     buf[..32].copy_from_slice(digest);
     buf[32..40].copy_from_slice(&seed.to_le_bytes());
@@ -71,6 +71,12 @@ pub struct BayesOptimizer {
     pub(crate) proposals: ProposalEngine,
     pub(crate) telemetry: Telemetry,
     pub(crate) next_eval_id: u64,
+}
+
+impl BayesOptimizer {
+    pub fn is_disk(&self) -> bool {
+        self.posterior.is_disk()
+    }
 }
 
 impl std::fmt::Debug for BayesOptimizer {

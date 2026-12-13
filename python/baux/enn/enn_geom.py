@@ -22,9 +22,9 @@ type CodomainTarget = ENNState | OptimizerConfig | Transform | OptimizerState
 
 
 def _replayopt(prev: OptimizerState, cfg: OptimizerConfig) -> OptimizerState:
-    from ..functional import import_observations as _opt_import
-    from ..functional import init as _opt_init
-    from ..functional import tell as _opt_tell
+    from .._bostep import init_bo as _opt_init
+    from .._bostep import tell_bo as _opt_tell
+    from .._submit import import_observations as _opt_import
 
     rebuilt = _opt_init(
         prev.spec if prev.spec is not None else prev.bounds,

@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use crate::experiment::julia::config::{Backend, Config, ExecMode, is_ocean, obj_count};
-use baux::AnyBackend;
 use baux::config::OptimizerSpec;
+use baux_engine::AnyBackend;
 
 fn check_manifold(cfg: &Config) -> Result<(), String> {
     let Some(ref mf) = cfg.manifold else {
@@ -55,7 +55,7 @@ pub fn metal_ok(cfg: &Config) -> Result<(), String> {
     }
     check_manifold(cfg)?;
     check_morbo(cfg)?;
-    baux::UnifiedEngine::check_metal(&cfg.optimizer).map_err(|e| e.to_string())
+    baux_engine::UnifiedEngine::check_metal(&cfg.optimizer).map_err(|e| e.to_string())
 }
 
 pub fn mode_backend(mode: ExecMode, out_dir: Option<&Path>, rep: u32) -> AnyBackend {

@@ -18,6 +18,7 @@ class _Submission:
         self.fail_ingestion = False
         self.model = True
         self.pending = []
+        self.ingestion_failure = None
         self._x = []
         self._y = []
 

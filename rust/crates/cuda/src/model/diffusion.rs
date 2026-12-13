@@ -1,10 +1,10 @@
 use super::*;
 use crate::capture::copy_prefix;
 use crate::tile_exec::{TileModule, device_sm, find_tileiras, pick_version, probe_tileiras};
-use baux_opt::semantics::ir::KernelSpec;
-use baux_opt::semantics::ir::bo;
-use baux_opt::semantics::ir::ops as irops;
-use baux_opt::semantics::ir::tileir::TileIrVersion;
+use baux_ir::KernelSpec;
+use baux_ir::bo;
+use baux_ir::ops as irops;
+use baux_ir::tileir::TileIrVersion;
 
 fn tile_ver(ctx: &Arc<CudaContext>) -> CudaResult<TileIrVersion> {
     let (maj, min, sm) = device_sm(ctx)?;

@@ -420,6 +420,7 @@ class _Arena:
         momentum: float = ...,
         decay: float = ...,
         kron_rank: int = ...,
+        strip_width: int = ...,
         polar_steps: int = ...,
         tied_cap: float = ...,
         ada_ns: bool = ...,
@@ -427,6 +428,10 @@ class _Arena:
         kacz_iters: int = ...,
         kacz_vel: float = ...,
         metric_gs: bool = ...,
+        secant: float = ...,
+        recipe: str = ...,
+        history_path: str | None = ...,
+        manifest_path: str | None = ...,
     ) -> _Arena: ...
     @staticmethod
     def mhc(
@@ -442,6 +447,7 @@ class _Arena:
         context: int = ...,
         shortlist_k: int = ...,
         seed: int = ...,
+        key: Key | None = ...,
         mode: str = ...,
         pull: str = ...,
         device: str = ...,
@@ -453,6 +459,16 @@ class _Arena:
         dtype: str = ...,
         polar_steps: int = ...,
         kron_rank: int = ...,
+        strip_width: int = ...,
+        tied_cap: float = ...,
+        ada_ns: bool = ...,
+        kacz_vel: float = ...,
+        metric_gs: bool = ...,
+        secant: float = ...,
+        recipe: str = ...,
+        history_path: str | None = ...,
+        chunk_rows: int | None = ...,
+        manifest_path: str | None = ...,
     ) -> _Arena: ...
     def step(
         self,
@@ -462,6 +478,25 @@ class _Arena:
         lr_embed: float,
         eta: float = ...,
     ) -> tuple[_Arena, tuple[float, float, int, float, int]]: ...
+    def profile(
+        self,
+        tokens: NDArray[np.uint32],
+        labels: NDArray[np.uint32],
+        lr: float,
+        lr_embed: float,
+        eta: float = ...,
+    ) -> tuple[
+        _Arena,
+        tuple[float, float, int, float, int],
+        tuple[
+            str,
+            float,
+            float,
+            int,
+            int,
+            list[tuple[str, int, int, float, float, int, int, int, int, int]],
+        ],
+    ]: ...
     def submit(
         self,
         tokens: NDArray[np.uint32],
@@ -479,12 +514,11 @@ class _Arena:
     def stats(self) -> tuple[bool, int, int, list[tuple[str, float]]]: ...
     def save_bytes(self) -> bytes: ...
     def load_bytes(self, bytes: bytes) -> _Arena: ...
-    def save_manager(self, root: str, keep: int = ...) -> None: ...
-    def load_manager(
-        self, root: str, step: int | None = ...
-    ) -> tuple[_Arena, int]: ...
+    def save_store(self, root: str, keep: int = ...) -> None: ...
+    def load_store(self, root: str, step: int | None = ...) -> tuple[_Arena, int]: ...
     def digest(self) -> str: ...
     def layout(self) -> list[tuple[str, int, list[int]]]: ...
+    def plan_info(self) -> tuple[str, int, int, int, int, bool]: ...
     @property
     def param_count(self) -> int: ...
     @property
@@ -523,9 +557,12 @@ class _FbtModule:
         momentum: float = ...,
         schedule: str = ...,
         seed: int | None = ...,
+        key: Key | None = ...,
         save_path: str | None = ...,
         load_path: str | None = ...,
         manifest_path: str | None = ...,
+        history_path: str | None = ...,
+        recipe: str = ...,
         skip_preflight: bool = ...,
         device: str = ...,
         mode: str = ...,
@@ -533,12 +570,14 @@ class _FbtModule:
         pull: str = ...,
         skip_batches: int = ...,
         kron_rank: int = ...,
+        strip_width: int = ...,
         polar_steps: int = ...,
         tied_cap: float = ...,
         ada_ns: bool = ...,
         kacz_iters: int = ...,
         kacz_vel: float = ...,
         metric_gs: bool = ...,
+        secant: float = ...,
         layers: int | None = ...,
         width: int | None = ...,
         q_heads: int | None = ...,
@@ -549,6 +588,7 @@ class _FbtModule:
         top_k: int | None = ...,
         shortlist_k: int = ...,
         keep_checkpoints: int = ...,
+        chunk_rows: int | None = ...,
     ) -> dict[str, float]: ...
     def checkpoint_steps(self, root: str) -> list[int]: ...
     def rollback(self, root: str, step: int) -> list[int]: ...

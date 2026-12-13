@@ -645,7 +645,7 @@ mod tests {
 
     #[test]
     fn helpers_preserve() {
-        use crate::knn::exact_backend::{flatten_f32, pad_k, unpack_search};
+        use crate::knn::exact::{flatten_f32, pad_k, unpack_search};
         let rows = array![[1.0, 2.0], [3.0, 4.0]];
         let f32v = flatten_f32(&rows.view());
         assert_eq!(f32v.len(), 4);

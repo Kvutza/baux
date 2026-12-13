@@ -13,7 +13,7 @@ import pytest
 from baux._rust import ENN as _RustENN
 from baux.enn.enn_params import ENNParams, PosteriorFlags
 from baux.enn.enn_state import ENNState
-from enn_helpers import bind_obs
+from enn_fixtures import bind_obs
 
 bind_obs(_RustENN)
 

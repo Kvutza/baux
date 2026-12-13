@@ -323,41 +323,55 @@ fn verify_cache(dest: &Path, identity: &str, label: &str, skip_dir: &str) -> Res
 
 fn source_hashes(path: &Path, skip_dir: &str) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
-    walk_hashes(path, path, skip_dir, &mut out)?;
+    let mut stack = Vec::new();
+    walk_hashes(path, Path::new(""), skip_dir, &mut stack, &mut out)?;
     Ok(out)
 }
 
 fn walk_hashes(
-    root: &Path,
     dir: &Path,
+    rel: &Path,
     skip_dir: &str,
+    stack: &mut Vec<PathBuf>,
     out: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
+    let cur = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    if stack.contains(&cur) {
+        return Ok(());
+    }
+    stack.push(cur);
     for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
-        let file_type = entry.file_type().map_err(|e| e.to_string())?;
-        if file_type.is_symlink() {
-            continue;
-        }
         let path = entry.path();
-        let rel = path.strip_prefix(root).map_err(|e| e.to_string())?;
-        if rel.components().any(|c| c.as_os_str() == skip_dir) {
+        let child_rel = rel.join(entry.file_name());
+        if child_rel.components().any(|c| c.as_os_str() == skip_dir) {
             continue;
         }
-        let rel_str = rel.to_string_lossy().to_string();
+        let rel_str = child_rel.to_string_lossy().to_string();
         if matches!(
             rel_str.as_str(),
             "patch.sha256" | "sources.json" | "build.json"
         ) {
             continue;
         }
-        if file_type.is_dir() {
-            walk_hashes(root, &path, skip_dir, out)?;
+        let file_type = entry.file_type().map_err(|e| e.to_string())?;
+        if file_type.is_symlink() {
+            let target = fs::canonicalize(&path).map_err(|e| e.to_string())?;
+            let meta = fs::metadata(&target).map_err(|e| e.to_string())?;
+            if meta.is_dir() {
+                walk_hashes(&target, &child_rel, skip_dir, stack, out)?;
+            } else if meta.is_file() {
+                let bytes = fs::read(&target).map_err(|e| e.to_string())?;
+                out.insert(rel_str, digest(&bytes));
+            }
+        } else if file_type.is_dir() {
+            walk_hashes(&path, &child_rel, skip_dir, stack, out)?;
         } else if file_type.is_file() {
             let bytes = fs::read(&path).map_err(|e| e.to_string())?;
             out.insert(rel_str, digest(&bytes));
         }
     }
+    stack.pop();
     Ok(())
 }
 
@@ -508,4 +522,57 @@ fn file_digest(path: &Path) -> Result<Option<String>, String> {
     }
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     Ok(Some(digest(&bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let base =
+            std::env::temp_dir().join(format!("baux-extract-{tag}-{}-{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::create_dir_all(&base);
+        base
+    }
+
+    #[test]
+    fn test_symlink() {
+        let root = tmp_dir("symlink");
+        let ext = root.join("external");
+        fs::create_dir_all(ext.join("sub")).unwrap();
+        fs::write(ext.join("sub/secret.txt"), b"payload").unwrap();
+        fs::write(root.join("plain.txt"), b"local").unwrap();
+        symlink(&ext, &root.join("linked")).expect("symlink creation should succeed");
+
+        let hashes = source_hashes(&root, "missing").unwrap();
+        assert!(
+            hashes.contains_key("plain.txt"),
+            "plain file must be hashed"
+        );
+        assert!(
+            hashes.contains_key("linked/sub/secret.txt"),
+            "symlink target subtree must be hashed: {hashes:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_selfref() {
+        let root = tmp_dir("cycle");
+        fs::create_dir_all(root.join("a")).unwrap();
+        fs::write(root.join("a/x.txt"), b"x").unwrap();
+        // a -> root: a self-referential symlink must terminate.
+        symlink(&root, &root.join("a/loop")).expect("symlink creation should succeed");
+        let hashes = source_hashes(&root, "missing").unwrap();
+        assert!(
+            hashes.contains_key("a/x.txt"),
+            "base content must be hashed"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }

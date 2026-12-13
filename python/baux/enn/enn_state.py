@@ -500,16 +500,5 @@ def persist_index(state: ENNState) -> ENNState:
     return replace(state, _rust=state._rust.persist_index())
 
 
-__all__ = [
-    "Affine",
-    "ENNState",
-    "EnnInitKw",
-    "Stiefel",
-    "append",
-    "enn_init",
-    "ensure_sync",
-    "fit",
-    "persist_index",
-    "posterior",
-    "sample",
-]
+_EXPORTS = ("Affine", "ENNState", "EnnInitKw", "Stiefel", "append", "enn_init")
+__all__ = [*_EXPORTS, "ensure_sync", "fit", "persist_index", "posterior", "sample"]

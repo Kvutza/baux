@@ -23,13 +23,7 @@
 
 /// Resident observation capacity, shared by host state and device scratch.
 pub const MAX_HISTORY: usize = 128;
-#[cfg(cabi_parity)]
-#[path = "real.rs"]
-pub mod real;
-#[cfg(not(cabi_parity))]
 pub use super::real::Real;
-#[cfg(cabi_parity)]
-pub use real::Real;
 
 #[path = "neighbor/certify.rs"]
 mod certify;
@@ -50,7 +44,7 @@ pub use simd::{
 };
 
 /// Posterior variance law for precision-weighted neighbor estimation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, core::marker::ConstParamTy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum UncertaintyLaw {
     /// Inverse total precision `1 / sum(w_i)` plus precision-weighted
     /// observation noise.
@@ -65,12 +59,17 @@ pub enum UncertaintyLaw {
 
 impl UncertaintyLaw {
     #[inline(always)]
-    pub const fn code(self) -> u32 {
+    pub const fn tag(self) -> u8 {
         match self {
             Self::InversePrecision => 0,
             Self::BiasVariance => 1,
             Self::Geometric => 2,
         }
+    }
+
+    #[inline(always)]
+    pub const fn code(self) -> u32 {
+        self.tag() as u32
     }
 
     #[inline(always)]
@@ -239,15 +238,11 @@ pub fn region_bounds<T: Real>(
 
 /// Pairwise local-scale dissimilarity transformation applied to stored and
 /// queried rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[cfg_attr(not(cabi_parity), derive(deser::Serialize, deser::Deserialize))]
-#[cfg_attr(
-    not(cabi_parity),
-    deser(
-        tag = "kind",
-        rename_all = "kebab-case",
-        rename_all_fields = "kebab-case"
-    )
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, deser::Serialize, deser::Deserialize)]
+#[deser(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "kebab-case"
 )]
 pub enum Dissimilarity {
     #[default]
@@ -258,7 +253,7 @@ pub enum Dissimilarity {
     Hyperbolic {
         local_k: usize,
     },
-    #[cfg_attr(not(cabi_parity), deser(alias = "scale-transport"))]
+    #[deser(alias = "scale-transport")]
     Wasserstein {
         local_k: usize,
     },
@@ -272,6 +267,11 @@ impl Dissimilarity {
     #[inline(always)]
     pub const fn kind(self) -> MetricKind {
         MetricKind::from_metric(self)
+    }
+
+    #[inline(always)]
+    pub const fn tag(self) -> u8 {
+        self.kind().tag()
     }
 
     #[inline(always)]
@@ -375,7 +375,6 @@ pub fn metric_delta(metric: DistanceMetric, sq_dist: f64, scale_a: f64, scale_b:
 
 /// Draw `(epistemic, aleatoric)` variance scale candidates from the canonical
 /// log-uniform hyperparameter prior (`10^[-3, 3] / d_scale` and `10^[-6, 0]`).
-#[cfg(not(cabi_parity))]
 pub fn draw_scales(
     num_candidates: usize,
     d_scale: f64,
@@ -412,7 +411,6 @@ pub fn draw_scales(
 
 /// Sample `count` distinct row indices from `0..n` without replacement (or all
 /// `0..n` in order when `count >= n`).
-#[cfg(not(cabi_parity))]
 pub fn sampled_rows(
     n: usize,
     count: usize,

@@ -1,4 +1,4 @@
-use super::exact_backend::{pad_k, unpack_search};
+use super::exact::{pad_k, unpack_search};
 use super::*;
 use ndarray::array;
 

@@ -50,10 +50,10 @@ pub fn neighbor_weight<T: Real>(dist: T, epistemic: T, aleatoric: T, yvar_scaled
     T::ONE / total.max(T::NOISE_FLOOR)
 }
 
-/// `ConstParamTy` posterior error law returning `(se_total, se_epi, se_ale)`
-/// over [`Real`].
+/// Compile-time specialized (`const L: u8`) posterior error law returning
+/// `(se_total, se_epi, se_ale)` over [`Real`].
 #[inline(always)]
-pub fn error_law<const L: UncertaintyLaw, T: Real>(
+pub fn error_law<const L: u8, T: Real>(
     denom: T,
     inv_denom: T,
     weighted_noise: T,
@@ -63,13 +63,13 @@ pub fn error_law<const L: UncertaintyLaw, T: Real>(
     scale: T,
 ) -> (T, T, T) {
     match L {
-        UncertaintyLaw::InversePrecision => {
+        0 => {
             let total = (inv_denom + weighted_noise).max(T::NOISE_FLOOR).sqrt() * scale;
             let epi = inv_denom.max(T::ZERO).sqrt() * scale;
             let ale = weighted_noise.max(T::ZERO).sqrt() * scale;
             (total, epi, ale)
         }
-        UncertaintyLaw::BiasVariance => {
+        1 => {
             let geom_var = epistemic * dist_var;
             let noise_var = sq_noise / (denom * denom).max(T::VAR_FLOOR);
             let total = (noise_var + geom_var).max(T::NOISE_FLOOR).sqrt() * scale;
@@ -77,7 +77,7 @@ pub fn error_law<const L: UncertaintyLaw, T: Real>(
             let ale = noise_var.max(T::ZERO).sqrt() * scale;
             (total, epi, ale)
         }
-        UncertaintyLaw::Geometric => {
+        _ => {
             let se = (epistemic * dist_var).max(T::NOISE_FLOOR).sqrt() * scale;
             (se, se, T::ZERO)
         }
@@ -119,7 +119,7 @@ fn adaptive_count<T: Real>(
 /// Evaluate `#![no_std]` ENN posterior directly from a sorted [`TopK`]
 /// `(distance, index)` slice and optional heteroscedastic `variances` (`yvar`).
 #[inline]
-pub fn posterior_topk<const L: UncertaintyLaw, T: Real>(
+pub fn posterior_topk<const L: u8, T: Real>(
     topk: &[(T, u32)],
     outcomes: &[T],
     variances: Option<&[T]>,
@@ -199,7 +199,7 @@ pub fn posterior_topk<const L: UncertaintyLaw, T: Real>(
 /// `d_k^2`, converted internally to linear radii `sigma = sqrt(max(d_k^2,
 /// NOISE_FLOOR))`.
 #[allow(clippy::too_many_arguments)]
-pub fn posterior_const<const M: MetricKind, const L: UncertaintyLaw, T: Real>(
+pub fn posterior_const<const M: u8, const L: u8, T: Real>(
     distances: &[T],
     local_scales: Option<&[T]>,
     query_scale: T,
@@ -275,7 +275,7 @@ pub fn posterior_eval<T: Real>(
 ) -> Posterior<T> {
     macro_rules! run_post {
         ($m:ident, $l:ident) => {
-            posterior_const::<{ MetricKind::$m }, { UncertaintyLaw::$l }, T>(
+            posterior_const::<{ MetricKind::$m.tag() }, { UncertaintyLaw::$l.tag() }, T>(
                 distances,
                 local_scales,
                 query_scale,

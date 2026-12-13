@@ -71,8 +71,8 @@ theorem pushMatch (tiles : Vec (U32 × U32)) (value : U32 × U32)
 
 theorem bodyStep (leaf ordinal : U32) (tiles : Vec (U32 × U32))
     (inside : ordinal.val < count leaf) (size : tiles.val.length = ordinal.val) :
-    ∃ result, dispatch.tiles_loop.body leaf ordinal tiles =
-        Result.ok (ControlFlow.cont (next ordinal, result)) ∧
+    ∃ result, (∀ rest, dispatch.tiles_loop (next ordinal) leaf result = rest →
+        dispatch.tiles_loop ordinal leaf tiles = rest) ∧
       result.val = tiles.val ++ [pair leaf ordinal.val] := by
   have guard := (active leaf ordinal).mpr inside
   have originInside : (Geometry.word ordinal).val < leaf.val := by
@@ -83,20 +83,20 @@ theorem bodyStep (leaf ordinal : U32) (tiles : Vec (U32 × U32))
   have increment := nextMatch ordinal guard.1
   change Vec.push tiles (Geometry.word ordinal, Tile.length leaf (Geometry.word ordinal)) =
     Result.ok result at pushed
-  simp [dispatch.tiles_loop.body, Geometry.startMatch, guard, Tile.tileMatch,
-    originInside, pushed]
-  change Aeneas.Std.bind (UScalar.add ordinal 1#u32)
-    (fun value ↦ Result.ok (ControlFlow.cont (value, result))) = _
-  rw [increment, bind_ok]
+  have increment' : ordinal + 1#u32 = Result.ok (next ordinal) := increment
+  intro rest same
+  rw [← same]
+  conv_lhs => unfold dispatch.tiles_loop
+  simp [Geometry.startMatch, guard, Tile.tileMatch, originInside, pushed, increment']
 
 theorem bodyDone (leaf ordinal : U32) (tiles : Vec (U32 × U32))
     (outside : count leaf ≤ ordinal.val) :
-    dispatch.tiles_loop.body leaf ordinal tiles =
-      Result.ok (ControlFlow.done (some tiles)) := by
+    dispatch.tiles_loop ordinal leaf tiles = Result.ok (some tiles) := by
   have guard : ¬(ordinal.val < 65536 ∧ Partition.start ordinal.val < leaf.val) := by
     rw [active]
     omega
-  simp [dispatch.tiles_loop.body, Geometry.startMatch, guard]
+  unfold dispatch.tiles_loop
+  simp [Geometry.startMatch, guard]
 
 /-- Full extracted-loop refinement, with the remaining tile count as termination measure. -/
 theorem loopMatch (leaf ordinal : U32) (tiles : Vec (U32 × U32))
@@ -109,20 +109,11 @@ theorem loopMatch (leaf ordinal : U32) (tiles : Vec (U32 × U32))
     have nextValue := nextVal ordinal ordinalBound
     obtain ⟨result, finished, resultVal⟩ := loopMatch leaf (next ordinal) appended
       (by omega) (by simp [appendedVal, size, nextValue])
-    refine ⟨result, ?_, ?_⟩
-    · unfold dispatch.tiles_loop
-      rw [loop]
-      change Aeneas.Std.bind (dispatch.tiles_loop.body leaf ordinal tiles) _ = _
-      rw [step, bind_ok]
-      exact finished
-    · rw [resultVal, appendedVal, nextValue, suffixStep leaf ordinal.val inside]
-      simp [List.append_assoc]
-  · refine ⟨tiles, ?_, ?_⟩
-    · unfold dispatch.tiles_loop
-      rw [loop]
-      change Aeneas.Std.bind (dispatch.tiles_loop.body leaf ordinal tiles) _ = _
-      rw [bodyDone leaf ordinal tiles (by omega), bind_ok]
-    · simp [suffix, Nat.sub_eq_zero_of_le (by omega : count leaf ≤ ordinal.val)]
+    refine ⟨result, step _ finished, ?_⟩
+    rw [resultVal, appendedVal, nextValue, suffixStep leaf ordinal.val inside]
+    simp [List.append_assoc]
+  · refine ⟨tiles, bodyDone leaf ordinal tiles (by omega), ?_⟩
+    simp [suffix, Nat.sub_eq_zero_of_le (by omega : count leaf ≤ ordinal.val)]
 termination_by count leaf - ordinal.val
 decreasing_by omega
 

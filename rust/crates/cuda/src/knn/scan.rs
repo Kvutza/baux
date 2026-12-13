@@ -212,6 +212,89 @@ impl CudaIndex {
         self.stage_input(scratch, problem, Some(queries), 0)
     }
 
+    fn copy_queries(
+        &self,
+        scratch: &mut CudaScratch,
+        query_len: usize,
+        host: Option<&[f32]>,
+        pointer: u64,
+    ) -> CudaResult<()> {
+        if let Some(values) = host {
+            capture::copy_prefix(&scratch.knn.queries, values, &self.runtime.stream)
+        } else {
+            // SAFETY: device_posterior validates length and retains the DLPack
+            // input until this stream has completed its device-to-device copy.
+            unsafe {
+                cuda_core::simt::memory::memcpy_dtod_async(
+                    scratch.knn.queries.cu_deviceptr(),
+                    pointer,
+                    query_len
+                        .checked_mul(size_of::<f32>())
+                        .ok_or("query byte size overflow")?,
+                    self.runtime.stream.cu_stream(),
+                )
+                .map_err(capture::cuda_error)
+            }
+        }
+    }
+
+    fn stage_cuvs(
+        &self,
+        scratch: &mut CudaScratch,
+        problem: ScanProblem,
+        query_len: usize,
+        host: Option<&[f32]>,
+        pointer: u64,
+    ) -> CudaResult<SearchStage> {
+        let query_count = problem.queries;
+        let neighbors = problem.neighbors;
+        if problem.rows == 0 || query_count == 0 || neighbors == 0 {
+            return Err("CUDA cuVS search shape must be non-zero".into());
+        }
+        if neighbors > problem.rows || neighbors > self.mode.max_neighbors() {
+            return Err("CUDA cuVS neighbor count is out of bounds".into());
+        }
+        let partials = query_count
+            .checked_mul(neighbors)
+            .ok_or("CUDA index scratch size overflow")?;
+        scratch
+            .knn
+            .ensure(&self.runtime.stream, query_len, partials)?;
+        self.copy_queries(scratch, query_len, host, pointer)?;
+        let start = capture::timing_event(&self.runtime.stream)?;
+        scratch.ensure_cuvs(&self.runtime.stream)?;
+        let cuvs_state = scratch
+            .cuvs
+            .as_mut()
+            .ok_or("cuVS backend was not initialized")?;
+        let cuvs_index = self.cuvs_index.as_ref().ok_or("cuVS index was not built")?;
+        let plan_name = cuvs_state.search_into(
+            cuvs_index,
+            &self.runtime.stream,
+            &scratch.knn.queries,
+            query_count,
+            self.dims,
+            neighbors,
+            &mut scratch.knn.distances_a,
+            &mut scratch.knn.indices_a,
+        )?;
+        let scan_end = capture::timing_event(&self.runtime.stream)?;
+        let merge_end = capture::timing_event(&self.runtime.stream)?;
+        self.runtime
+            .context
+            .check_err()
+            .map_err(capture::cuda_error)?;
+        Ok(SearchStage {
+            plan_name,
+            input_a: true,
+            queries: query_count,
+            neighbors,
+            start,
+            scan_end,
+            merge_end,
+        })
+    }
+
     pub(super) fn stage_input(
         &self,
         scratch: &mut CudaScratch,
@@ -225,65 +308,7 @@ impl CudaIndex {
             .checked_mul(self.dims)
             .ok_or("query size overflow")?;
         if self.mode != CudaKnnMode::Kernel {
-            if problem.rows == 0 || problem.queries == 0 || problem.neighbors == 0 {
-                return Err("CUDA cuVS search shape must be non-zero".into());
-            }
-            if problem.neighbors > problem.rows || problem.neighbors > self.mode.max_neighbors() {
-                return Err("CUDA cuVS neighbor count is out of bounds".into());
-            }
-            let partials = query_count
-                .checked_mul(neighbors)
-                .ok_or("CUDA index scratch size overflow")?;
-            scratch
-                .knn
-                .ensure(&self.runtime.stream, query_len, partials)?;
-            if let Some(values) = host {
-                capture::copy_prefix(&scratch.knn.queries, values, &self.runtime.stream)?;
-            } else {
-                unsafe {
-                    cuda_core::simt::memory::memcpy_dtod_async(
-                        scratch.knn.queries.cu_deviceptr(),
-                        pointer,
-                        query_len
-                            .checked_mul(size_of::<f32>())
-                            .ok_or("query byte size overflow")?,
-                        self.runtime.stream.cu_stream(),
-                    )
-                    .map_err(capture::cuda_error)?;
-                }
-            }
-            let start = capture::timing_event(&self.runtime.stream)?;
-            scratch.ensure_cuvs(&self.runtime.stream)?;
-            let cuvs_state = scratch
-                .cuvs
-                .as_mut()
-                .ok_or("cuVS backend was not initialized")?;
-            let cuvs_index = self.cuvs_index.as_ref().ok_or("cuVS index was not built")?;
-            let plan_name = cuvs_state.search_into(
-                cuvs_index,
-                &self.runtime.stream,
-                &scratch.knn.queries,
-                query_count,
-                self.dims,
-                neighbors,
-                &mut scratch.knn.distances_a,
-                &mut scratch.knn.indices_a,
-            )?;
-            let scan_end = capture::timing_event(&self.runtime.stream)?;
-            let merge_end = capture::timing_event(&self.runtime.stream)?;
-            self.runtime
-                .context
-                .check_err()
-                .map_err(capture::cuda_error)?;
-            return Ok(SearchStage {
-                plan_name,
-                input_a: true,
-                queries: query_count,
-                neighbors,
-                start,
-                scan_end,
-                merge_end,
-            });
+            return self.stage_cuvs(scratch, problem, query_len, host, pointer);
         }
 
         let family = scan_family()?;
@@ -302,23 +327,7 @@ impl CudaIndex {
         scratch
             .knn
             .ensure(&self.runtime.stream, query_len, partials)?;
-        if let Some(values) = host {
-            capture::copy_prefix(&scratch.knn.queries, values, &self.runtime.stream)?;
-        } else {
-            // SAFETY: device_posterior validates length and retains the DLPack
-            // input until this stream has completed its device-to-device copy.
-            unsafe {
-                cuda_core::simt::memory::memcpy_dtod_async(
-                    scratch.knn.queries.cu_deviceptr(),
-                    pointer,
-                    query_len
-                        .checked_mul(size_of::<f32>())
-                        .ok_or("query byte size overflow")?,
-                    self.runtime.stream.cu_stream(),
-                )
-                .map_err(capture::cuda_error)?;
-            }
-        }
+        self.copy_queries(scratch, query_len, host, pointer)?;
 
         let params = dev::KnnParams {
             rows: capture::to_u32(self.row_count, "index row count")?,

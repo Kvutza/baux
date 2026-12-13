@@ -26,7 +26,7 @@ const LOCAL_ROOTS: [&str; 5] = [
     "crate::optimizer_dispatch::tell_gate",
     "crate::optimizer_dispatch::variance_gate",
 ];
-const ACTION_ROOTS: [&str; 172] = [
+const ACTION_ROOTS: [&str; 151] = [
     "crate::gaussian::normal_bounds",
     "crate::gaussian::mix32",
     "crate::gaussian::bits",
@@ -50,13 +50,13 @@ const ACTION_ROOTS: [&str; 172] = [
     "crate::float::double_lt",
     "crate::random::sobol_base",
     "crate::random::sobol_seed",
-    "crate::arena::ArenaPlan::total_peak",
-    "crate::arena::BlockLayout::f16",
-    "crate::arena::BlockLayout::f32",
-    "crate::arena::BlockLayout::fp8",
-    "crate::arena::BlockLayout::mx_fp4",
-    "crate::arena::BlockLayout::nv_fp4",
-    "crate::arena::BlockLayout::scale_bytes",
+    "crate::arena::plan::ArenaPlan::total_peak",
+    "crate::arena::view::BlockLayout::f16",
+    "crate::arena::view::BlockLayout::f32",
+    "crate::arena::view::BlockLayout::fp8",
+    "crate::arena::view::BlockLayout::mx_fp4",
+    "crate::arena::view::BlockLayout::nv_fp4",
+    "crate::arena::view::BlockLayout::scale_bytes",
     "crate::autotune::HardwareCaps::cuda_device",
     "crate::autotune::HardwareProfile::is_cpu",
     "crate::autotune::HardwareProfile::is_cuda",
@@ -121,26 +121,6 @@ const ACTION_ROOTS: [&str; 172] = [
     "crate::float::single_order",
     "crate::float::single_total",
     "crate::float::single_zero",
-    "crate::ir::layout::Swizzle::bytes",
-    "crate::ir::layout::planar_snake",
-    "crate::ir::schedule::tile_target",
-    "crate::ir::tile::TileTarget::blackwell",
-    "crate::ir::tile::TileTarget::direct_mma",
-    "crate::ir::tile::TileTarget::hopper",
-    "crate::ir::tile::TileTarget::metal_apple",
-    "crate::ir::tile::TileTarget::sram_limit",
-    "crate::ir::uop::DType::bits",
-    "crate::ir::uop::DType::bytes",
-    "crate::ir::uop::DType::cuda",
-    "crate::ir::uop::DType::hlo",
-    "crate::ir::uop::DType::metal",
-    "crate::ir::uop::DType::rust",
-    "crate::ir::uop::TileSchedule::metal4_tops",
-    "crate::ir::uop::TileSchedule::vectorized",
-    "crate::ir::uop::TileSchedule::wide_map",
-    "crate::ir::uop::TileSchedule::wide_row",
-    "crate::ir::uop::buf",
-    "crate::ir::uop::sp",
     "crate::kernel::Access::writes",
     "crate::kernel::Elem::bytes",
     "crate::kernel::Scale::inv",
@@ -161,12 +141,12 @@ const ACTION_ROOTS: [&str; 172] = [
     "crate::neighbor::simd::MetricKind::from_metric",
     "crate::numerical::Kind::code",
     "crate::numerical::Outcome::label",
-    "crate::optimizer::lean_kernels::cone_scratch",
-    "crate::optimizer::lean_kernels::diaginv_scratch",
-    "crate::optimizer::lean_kernels::kacz_scratch",
-    "crate::optimizer::lean_kernels::kron_scratch",
-    "crate::optimizer::lean_kernels::polya_scratch",
-    "crate::optimizer::lean_kernels::precema_scratch",
+    "crate::optimizer::lean_kernels::kacz::cone_scratch",
+    "crate::optimizer::lean_kernels::diaginv::diaginv_scratch",
+    "crate::optimizer::lean_kernels::kacz::kacz_scratch",
+    "crate::optimizer::lean_kernels::kacz::kron_scratch",
+    "crate::optimizer::lean_kernels::polya::polya_scratch",
+    "crate::optimizer::lean_kernels::kacz::precema_scratch",
     "crate::optimizer::portfolio::ticket::RegionTicket::from_parts",
     "crate::optimizer::portfolio::ticket::RegionTicket::sequence",
     "crate::optimizer::provenance::WorldId::key",
@@ -198,7 +178,6 @@ const ACTION_ROOTS: [&str; 172] = [
     "crate::stiefel::Stiefel::loadings",
     "crate::stiefel::Stiefel::projector",
     "crate::stiefel::Stiefel::rows",
-    "crate::target::PersistentMap::total_bytes",
 ];
 
 #[derive(Default)]
@@ -442,7 +421,7 @@ fn run_aeneas(
         .current_dir(root)
         .args(["-backend", "lean", "-namespace", namespace, "-dest"])
         .arg(destination)
-        .args(["-subdir", relative, "-split-files"])
+        .args(["-subdir", relative, "-split-files", "-loops-to-rec"])
         .arg(llbc);
     extraction_step(translate, probe_root, "aeneas").and_then(|()| {
         let generated = destination.join(relative).join("Funs.lean");

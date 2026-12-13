@@ -77,12 +77,7 @@ def build(root: Path) -> dict:
     }
 
 
-@click.command()
-@click.option("--root", type=click.Path(file_okay=False), default=".")
-@click.option(
-    "--output", type=click.Path(dir_okay=False), default=".cache/kpop/sbom.cdx.json"
-)
-def main(root: str, output: str) -> None:
+def _runmain(root: str, output: str) -> None:
     rootpath = Path(root)
     out = Path(output)
     doc = build(rootpath)
@@ -90,6 +85,20 @@ def main(root: str, output: str) -> None:
     resolved.parent.mkdir(parents=True, exist_ok=True)
     resolved.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
     click.echo(f"sbom: wrote {len(doc['components'])} components to {resolved}")
+
+
+main: click.Command = click.Command(
+    name="main",
+    callback=_runmain,
+    params=[
+        click.Option(["--root"], type=click.Path(file_okay=False), default="."),
+        click.Option(
+            ["--output"],
+            type=click.Path(dir_okay=False),
+            default=".cache/kpop/sbom.cdx.json",
+        ),
+    ],
+)
 
 
 if __name__ == "__main__":

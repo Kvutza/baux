@@ -227,35 +227,7 @@ impl SignedCoreset {
         Ok((next, residual))
     }
 
-    /// Compresses the `normaIter` weights `alpha_s = -e_s / (lambda * t)` into
-    /// `r` signed unit-magnitude support points via greedy RKHS herding
-    /// (`NoDim.lean::carath_step`), guaranteeing the uniform `L1 / sqrt(r)`
-    /// approximation bound (`NoDim.norma_core`).
-    #[must_use]
-    pub fn compress_coreset(mut self) -> Self {
-        self.coreset_points.clear();
-        self.coreset_signs.clear();
-        self.coreset_len = 0;
-        self.l1_weight = 0.0;
-        if self.step == 0 {
-            return self;
-        }
-        let inv_lt = 1.0 / (self.config.lambda * self.step as f64);
-        let mut l1 = 0.0;
-        for &e in &self.norma_residuals {
-            l1 += e.abs() * inv_lt;
-        }
-        self.l1_weight = l1;
-        if l1 <= 0.0 {
-            return self;
-        }
-        let r = self.config.coreset_size;
-        if r == 0 {
-            return self;
-        }
-        self.coreset_points.reserve(r * self.dim);
-        self.coreset_signs.reserve(r);
-
+    fn herding_atoms(&self, inv_lt: f64, l1: f64) -> (Vec<f64>, Vec<f64>, Vec<usize>) {
         // Precompute signed target inner products `<mu, s_j K(x_j, .)>` for
         // each nonzero-weight support atom so each Frank-Wolfe / herding step
         // runs in `O(step)` with zero Gram-matrix storage.
@@ -273,22 +245,53 @@ impl SignedCoreset {
             mu_dot[j] = sj * (self.predict_exact(pj) / l1);
             active.push(j);
         }
+        (signs, mu_dot, active)
+    }
+
+    fn best_atom(active: &[usize], mu_dot: &[f64], sum_dot: &[f64], scale: f64) -> usize {
+        let mut best_pos = 0usize;
+        let mut best_score = f64::NEG_INFINITY;
+        for (pos, &j) in active.iter().enumerate() {
+            let score = scale * mu_dot[j] - sum_dot[pos];
+            if score > best_score {
+                best_score = score;
+                best_pos = pos;
+            }
+        }
+        best_pos
+    }
+
+    /// Compresses the `normaIter` weights `alpha_s = -e_s / (lambda * t)` into
+    /// `r` signed unit-magnitude support points via greedy RKHS herding
+    /// (`NoDim.lean::carath_step`), guaranteeing the uniform `L1 / sqrt(r)`
+    /// approximation bound (`NoDim.norma_core`).
+    #[must_use]
+    pub fn compress_coreset(mut self) -> Self {
+        self.coreset_points.clear();
+        self.coreset_signs.clear();
+        self.coreset_len = 0;
+        self.l1_weight = 0.0;
+        if self.step == 0 {
+            return self;
+        }
+        let inv_lt = 1.0 / (self.config.lambda * self.step as f64);
+        let l1: f64 = self.norma_residuals.iter().map(|&e| e.abs() * inv_lt).sum();
+        self.l1_weight = l1;
+        let r = self.config.coreset_size;
+        if l1 <= 0.0 || r == 0 {
+            return self;
+        }
+        self.coreset_points.reserve(r * self.dim);
+        self.coreset_signs.reserve(r);
+
+        let (signs, mu_dot, active) = self.herding_atoms(inv_lt, l1);
         if active.is_empty() {
             return self;
         }
 
         let mut sum_dot = alloc::vec![0.0f64; active.len()];
         for t in 0..r {
-            let scale = (t + 1) as f64;
-            let mut best_pos = 0usize;
-            let mut best_score = f64::NEG_INFINITY;
-            for (pos, &j) in active.iter().enumerate() {
-                let score = scale * mu_dot[j] - sum_dot[pos];
-                if score > best_score {
-                    best_score = score;
-                    best_pos = pos;
-                }
-            }
+            let best_pos = Self::best_atom(&active, &mu_dot, &sum_dot, (t + 1) as f64);
             let j_star = active[best_pos];
             let s_star = signs[j_star];
             let p_star = &self.norma_points[j_star * self.dim..(j_star + 1) * self.dim];

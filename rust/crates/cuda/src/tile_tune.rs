@@ -2,44 +2,36 @@
 //! powered by `baux_opt::autotune::ContextTuner` (`TuRBO-ENN` + `RAASP`).
 //!
 //! Zero C++ CUDA strings, zero `nvcc`, and zero `nvrtc`: every candidate
-//! schedule is lowered via `baux_opt::semantics::ir::tileir::emit_bytecode`,
+//! schedule is lowered via `baux_ir::tileir::emit_bytecode`,
 //! assembled to `.cubin` ELF with `tileiras`, spill-gated at `0 B` local
 //! memory, verified against an exact CPU reference slice, and timed on live
 //! NVIDIA silicon with pre-warmed interleaved `A/B/B/A` measurement.
 
 use std::sync::Arc;
 
-use baux_opt::autotune::{AuditStats, BenchConfig, ContextTuner, RejectReason, Tunable, TuneCache};
+use baux_ir::{ops, schedule, tileir, uop};
+use baux_opt::autotune::{self, AuditStats, RejectReason, Tunable};
 use baux_opt::config::turbo_enn;
 use baux_opt::optimizer_config::CandidateSampler;
-use baux_opt::semantics::autotune::{HardwareProfile, OpDtype, OpFamily, OpWorkload, ShapeContext};
-use baux_opt::semantics::ir::ops;
-use baux_opt::semantics::ir::schedule::{
-    ACTION_DIM, decode_ctx, legal_sched, roofline_priors, schedule_tag,
-};
-use baux_opt::semantics::ir::tileir::{self, TileIrVersion};
-use baux_opt::semantics::ir::uop::{DType, KernelSpec, TileSchedule};
+use baux_opt::semantics::autotune::{self as sem_tune, HardwareProfile, ShapeContext};
 use baux_opt::strategy::Strategy;
 use cuda_core::{CudaContext, CudaStream, DeviceBuffer, sys};
 use half::f16;
 
-use crate::capture::{CudaResult, copy_prefix, cuda_error, read_prefix, upload, zeros};
-use crate::tile_exec::{
-    TileModule, compile_cubin, decode_bf16_bits, device_sm, encode_bf16_bits, fill_vec,
-    find_tileiras, pick_version, probe_tileiras,
-};
+use crate::capture::{self, CudaResult};
+use crate::tile_exec::{self, TileModule};
 
 const VERIFY_CAP: usize = 256;
 
 /// Candidate 16D Pallas/Mosaic schedule explored by `ContextTuner` over Tile IR
 /// GEMM.
-pub type TileGemmSpec = TileSchedule;
+pub type TileGemmSpec = uop::TileSchedule;
 
 /// Loaded, `0 B`-spill-audited Tile IR GEMM kernel handle.
 pub struct TileGemmHandle {
     module: TileModule,
     func: sys::CUfunction,
-    spec: KernelSpec,
+    spec: uop::KernelSpec,
 }
 
 /// Element precision for Tile IR GEMM auto-tuning.
@@ -59,11 +51,11 @@ impl GemmDtype {
         }
     }
 
-    const fn op_dtype(self) -> OpDtype {
+    const fn op_dtype(self) -> sem_tune::OpDtype {
         match self {
-            Self::F16 => OpDtype::F16,
-            Self::Bf16 => OpDtype::Bf16,
-            Self::F32 => OpDtype::Tf32,
+            Self::F16 => sem_tune::OpDtype::F16,
+            Self::Bf16 => sem_tune::OpDtype::Bf16,
+            Self::F32 => sem_tune::OpDtype::Tf32,
         }
     }
 }
@@ -99,22 +91,22 @@ impl GemmBufs {
         match self {
             Self::F16 { c, .. } => {
                 let sentinel = vec![f16::from_f32(-999.0).to_bits(); len];
-                copy_prefix(c, &sentinel, stream)
+                capture::copy_prefix(c, &sentinel, stream)
             }
             Self::Bf16 { c, .. } | Self::F32 { c, .. } => {
                 let sentinel = vec![-999.0f32; len];
-                copy_prefix(c, &sentinel, stream)
+                capture::copy_prefix(c, &sentinel, stream)
             }
         }
     }
 
     fn read_out(&self, stream: &CudaStream, len: usize) -> CudaResult<Vec<f32>> {
         match self {
-            Self::F16 { c, .. } => Ok(read_prefix(c, stream, len)?
+            Self::F16 { c, .. } => Ok(capture::read_prefix(c, stream, len)?
                 .into_iter()
                 .map(|bits| f16::from_bits(bits).to_f32())
                 .collect()),
-            Self::Bf16 { c, .. } | Self::F32 { c, .. } => read_prefix(c, stream, len),
+            Self::Bf16 { c, .. } | Self::F32 { c, .. } => capture::read_prefix(c, stream, len),
         }
     }
 }
@@ -128,35 +120,35 @@ fn detect_hw(ctx: &CudaContext) -> HardwareProfile {
 }
 
 fn decode_spec(u: &[f64], dtype: GemmDtype, hw: HardwareProfile, shape: [u32; 3]) -> TileGemmSpec {
-    let base = gemm_spec(TileSchedule::default(), dtype);
+    let base = gemm_spec(uop::TileSchedule::default(), dtype);
     let env = [
         ("batch", 1u32),
         ("m", shape[0]),
         ("n", shape[1]),
         ("k", shape[2]),
     ];
-    decode_ctx(&base, u, hw, &env)
+    schedule::decode_ctx(&base, u, hw, &env)
 }
 
 fn prior_actions(dtype: GemmDtype, hw: HardwareProfile, shape: [u32; 3]) -> Vec<Vec<f64>> {
-    let base = gemm_spec(TileSchedule::default(), dtype);
+    let base = gemm_spec(uop::TileSchedule::default(), dtype);
     let env = [
         ("batch", 1u32),
         ("m", shape[0]),
         ("n", shape[1]),
         ("k", shape[2]),
     ];
-    roofline_priors(&base, &env, hw, hw.caps())
+    schedule::roofline_priors(&base, &env, hw, hw.caps())
 }
 
-fn gemm_spec(sched: TileGemmSpec, dtype: GemmDtype) -> KernelSpec {
+fn gemm_spec(sched: TileGemmSpec, dtype: GemmDtype) -> uop::KernelSpec {
     match dtype {
         GemmDtype::Bf16 => ops::bgemm_bf16(false, false, false, sched),
         GemmDtype::F16 => {
             let mut spec = ops::bgemm(false, false, false, sched);
             spec.name = "bgemm_nn_f16";
             for b in &mut spec.bufs {
-                b.dtype = DType::F16;
+                b.dtype = uop::DType::F16;
             }
             spec
         }
@@ -185,7 +177,7 @@ pub struct TileGemmTarget {
     stream: Arc<CudaStream>,
     hw: HardwareProfile,
     sm: u32,
-    ver: TileIrVersion,
+    ver: tileir::TileIrVersion,
     dtype: GemmDtype,
     m: u32,
     n: u32,
@@ -202,7 +194,7 @@ impl TileGemmTarget {
         ctx: Arc<CudaContext>,
         stream: Arc<CudaStream>,
         sm: u32,
-        ver: TileIrVersion,
+        ver: tileir::TileIrVersion,
         dtype: GemmDtype,
         shape: [u32; 3],
     ) -> CudaResult<Self> {
@@ -221,8 +213,8 @@ impl TileGemmTarget {
             .checked_mul(n_us)
             .ok_or("tile-tune out element count overflow")?;
         let scale = (1.0f32 / (k as f32).sqrt()).clamp(0.02, 0.5);
-        let mut a_host = fill_vec(mk, 4001, scale);
-        let mut b_host = fill_vec(kn, 4002, scale);
+        let mut a_host = tile_exec::fill_vec(mk, 4001, scale);
+        let mut b_host = tile_exec::fill_vec(kn, 4002, scale);
         let bufs = match dtype {
             GemmDtype::F16 => {
                 let mut a_bits = Vec::with_capacity(mk);
@@ -238,34 +230,34 @@ impl TileGemmTarget {
                     b_bits.push(h.to_bits());
                 }
                 GemmBufs::F16 {
-                    a: upload(&stream, &a_bits)?,
-                    b: upload(&stream, &b_bits)?,
-                    c: zeros::<u16>(&stream, mn)?,
+                    a: capture::upload(&stream, &a_bits)?,
+                    b: capture::upload(&stream, &b_bits)?,
+                    c: capture::zeros::<u16>(&stream, mn)?,
                 }
             }
             GemmDtype::Bf16 => {
                 let mut a_bits = Vec::with_capacity(mk);
                 for v in &mut a_host {
-                    let b = encode_bf16_bits(*v);
-                    *v = decode_bf16_bits(b);
+                    let b = tile_exec::encode_bf16_bits(*v);
+                    *v = tile_exec::decode_bf16_bits(b);
                     a_bits.push(b);
                 }
                 let mut b_bits = Vec::with_capacity(kn);
                 for v in &mut b_host {
-                    let b = encode_bf16_bits(*v);
-                    *v = decode_bf16_bits(b);
+                    let b = tile_exec::encode_bf16_bits(*v);
+                    *v = tile_exec::decode_bf16_bits(b);
                     b_bits.push(b);
                 }
                 GemmBufs::Bf16 {
-                    a: upload(&stream, &a_bits)?,
-                    b: upload(&stream, &b_bits)?,
-                    c: zeros::<f32>(&stream, mn)?,
+                    a: capture::upload(&stream, &a_bits)?,
+                    b: capture::upload(&stream, &b_bits)?,
+                    c: capture::zeros::<f32>(&stream, mn)?,
                 }
             }
             GemmDtype::F32 => GemmBufs::F32 {
-                a: upload(&stream, &a_host)?,
-                b: upload(&stream, &b_host)?,
-                c: zeros::<f32>(&stream, mn)?,
+                a: capture::upload(&stream, &a_host)?,
+                b: capture::upload(&stream, &b_host)?,
+                c: capture::zeros::<f32>(&stream, mn)?,
             },
         };
         let ref_c = ref_slice(&a_host, &b_host, m_us, n_us, k_us);
@@ -291,8 +283,8 @@ impl Tunable for TileGemmTarget {
     type Spec = TileGemmSpec;
     type Handle = TileGemmHandle;
 
-    fn family(&self) -> OpFamily {
-        OpFamily::Gemm
+    fn family(&self) -> sem_tune::OpFamily {
+        sem_tune::OpFamily::Gemm
     }
 
     fn hw(&self) -> HardwareProfile {
@@ -300,7 +292,7 @@ impl Tunable for TileGemmTarget {
     }
 
     fn action_dim(&self) -> usize {
-        ACTION_DIM
+        schedule::ACTION_DIM
     }
 
     fn decode(&self, u: &[f64], _ctx: ShapeContext) -> TileGemmSpec {
@@ -308,11 +300,11 @@ impl Tunable for TileGemmTarget {
     }
 
     fn tag(&self, spec: TileGemmSpec) -> String {
-        schedule_tag(spec)
+        schedule::schedule_tag(spec)
     }
 
-    fn workload(&self, ctx: ShapeContext) -> Option<OpWorkload> {
-        Some(OpWorkload::gemm(
+    fn workload(&self, ctx: ShapeContext) -> Option<sem_tune::OpWorkload> {
+        Some(sem_tune::OpWorkload::gemm(
             ctx.n as u32,
             ctx.d as u32,
             ctx.k as u32,
@@ -332,11 +324,11 @@ impl Tunable for TileGemmTarget {
         _ctx: ShapeContext,
     ) -> Result<(TileGemmHandle, AuditStats), RejectReason> {
         let spec = gemm_spec(cand, self.dtype);
-        legal_sched(&spec, cand, self.hw).map_err(RejectReason::Build)?;
+        schedule::legal_sched(&spec, cand, self.hw).map_err(RejectReason::Build)?;
         let dim_div = 1u64 << (self.m | self.n | self.k).trailing_zeros().min(4);
         let bytecode =
             tileir::emit_aligned(&spec, self.sm, self.ver, dim_div).map_err(RejectReason::Build)?;
-        let cubin = compile_cubin(&bytecode, self.sm).map_err(RejectReason::Build)?;
+        let cubin = tile_exec::compile_cubin(&bytecode, self.sm).map_err(RejectReason::Build)?;
         let module = TileModule::load_cubin(self.ctx.clone(), &cubin, self.sm)
             .map_err(RejectReason::Build)?;
         let (func, regs, smem, local) =
@@ -378,7 +370,7 @@ impl Tunable for TileGemmTarget {
             .map_err(RejectReason::Build)?;
         self.stream
             .synchronize()
-            .map_err(|e| RejectReason::Build(cuda_error(e)))?;
+            .map_err(|e| RejectReason::Build(capture::cuda_error(e)))?;
         let got = self
             .bufs
             .read_out(&self.stream, check_len)
@@ -509,7 +501,7 @@ fn tune_dtype(
     ctx: &Arc<CudaContext>,
     stream: &Arc<CudaStream>,
     sm: u32,
-    ver: TileIrVersion,
+    ver: tileir::TileIrVersion,
     dtype: GemmDtype,
     cfg: TuneArgs,
 ) -> CudaResult<()> {
@@ -521,16 +513,16 @@ fn tune_dtype(
         dtype,
         [cfg.m, cfg.n, cfg.k],
     )?;
-    let bench = BenchConfig {
+    let bench = autotune::BenchConfig {
         warmup: 3,
         pairs: 3,
         iters: 4,
-        ..BenchConfig::default()
+        ..autotune::BenchConfig::default()
     };
     let mut opt = turbo_enn();
     opt.candidates.candidate_rv = CandidateSampler::RAASP;
     let domain = format!("tile-gemm-{}-sm{sm}-{}", dtype.tag(), ver.tag());
-    let tuner = ContextTuner::new(target, TuneCache::memory(), bench)
+    let tuner = autotune::ContextTuner::new(target, autotune::TuneCache::memory(), bench)
         .with_optimizer(opt, Strategy::turbo())
         .with_domain(domain);
     let shape = ShapeContext::new(u64::from(cfg.m), u64::from(cfg.n), 1, u64::from(cfg.k));
@@ -564,17 +556,17 @@ fn tune_dtype(
 /// f16|f32|both] [--budget N]`.
 pub fn run_tune(args: &[String]) -> CudaResult<()> {
     let cfg = parse_args(args)?;
-    let ctx = CudaContext::new(0).map_err(cuda_error)?;
-    let dev = ctx.device_name().map_err(cuda_error)?;
-    let (maj, min, sm) = device_sm(&ctx)?;
-    let bin = find_tileiras();
-    let avail = probe_tileiras().ok_or_else(|| {
+    let ctx = CudaContext::new(0).map_err(capture::cuda_error)?;
+    let dev = ctx.device_name().map_err(capture::cuda_error)?;
+    let (maj, min, sm) = tile_exec::device_sm(&ctx)?;
+    let bin = tile_exec::find_tileiras();
+    let avail = tile_exec::probe_tileiras().ok_or_else(|| {
         format!(
             "tileiras not found at {} (requires CUDA 13.2/13.3+)",
             bin.display()
         )
     })?;
-    let ver = pick_version(maj, min, &avail)
+    let ver = tile_exec::pick_version(maj, min, &avail)
         .ok_or_else(|| format!("no compatible Tile IR version for sm_{sm}"))?;
     let hw = detect_hw(&ctx);
     let stream = ctx.default_stream();
@@ -610,15 +602,15 @@ mod tests {
         let shape = [2048, 2048, 2048];
         let priors = prior_actions(GemmDtype::Bf16, hw, shape);
         assert!(!priors.is_empty());
-        let base = gemm_spec(TileSchedule::default(), GemmDtype::Bf16);
+        let base = gemm_spec(uop::TileSchedule::default(), GemmDtype::Bf16);
         for p in &priors {
-            assert_eq!(p.len(), ACTION_DIM);
+            assert_eq!(p.len(), schedule::ACTION_DIM);
             let sc = decode_spec(p, GemmDtype::Bf16, hw, shape);
-            assert!(legal_sched(&base, sc, hw).is_ok());
+            assert!(schedule::legal_sched(&base, sc, hw).is_ok());
         }
-        let lo = decode_spec(&[0.0; ACTION_DIM], GemmDtype::Bf16, hw, shape);
+        let lo = decode_spec(&[0.0; schedule::ACTION_DIM], GemmDtype::Bf16, hw, shape);
         assert_eq!((lo.bm, lo.bn, lo.bk, lo.stages), (32, 32, 16, 1));
-        let hi = decode_spec(&[1.0; ACTION_DIM], GemmDtype::Bf16, hw, shape);
+        let hi = decode_spec(&[1.0; schedule::ACTION_DIM], GemmDtype::Bf16, hw, shape);
         assert_eq!((hi.bm, hi.bn, hi.bk, hi.collective), (256, 256, 128, 2));
         assert!(hi.dynamic_grid);
         assert!(hi.sched_barrier);
@@ -666,16 +658,16 @@ mod tests {
             bk: 32,
             swizzle_log: 2,
             load_latency: 4,
-            ..TileSchedule::default()
+            ..uop::TileSchedule::default()
         };
         let f16_s = gemm_spec(cand, GemmDtype::F16);
         assert_eq!(f16_s.name, "bgemm_nn_f16");
-        assert!(f16_s.bufs.iter().all(|b| b.dtype == DType::F16));
+        assert!(f16_s.bufs.iter().all(|b| b.dtype == uop::DType::F16));
         assert_eq!(f16_s.schedule.swizzle_log, 2);
         assert_eq!(f16_s.schedule.load_latency, 4);
 
         let f32_s = gemm_spec(cand, GemmDtype::F32);
         assert_eq!(f32_s.name, "bgemm_nn");
-        assert!(f32_s.bufs.iter().all(|b| b.dtype == DType::F32));
+        assert!(f32_s.bufs.iter().all(|b| b.dtype == uop::DType::F32));
     }
 }

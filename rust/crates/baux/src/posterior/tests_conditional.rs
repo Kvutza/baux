@@ -1,7 +1,7 @@
 use super::*;
+use crate::fixtures::test_model as create_test_model;
 use crate::index::IndexDriver;
 use crate::model::ENN;
-use crate::test_helpers::test_model as create_test_model;
 use ndarray::array;
 
 #[test]

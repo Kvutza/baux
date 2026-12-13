@@ -92,15 +92,9 @@ fn natural_overlap() {
 #[test]
 fn modeled_completion() {
     let rng = prng(19);
-    let (opt, rng) = baux::optimizer_factory::region_configured(
-        array![[0.0, 1.0], [0.0, 1.0]],
-        1,
-        0,
-        2,
-        rng,
-        None,
-    )
-    .unwrap();
+    let (opt, rng) =
+        baux::presets::region_configured(array![[0.0, 1.0], [0.0, 1.0]], 1, 0, 2, rng, None)
+            .unwrap();
     let (opt, rng) = opt
         .import_variance(
             &array![[0.2, 0.2], [0.8, 0.8]].view(),

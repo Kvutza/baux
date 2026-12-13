@@ -87,10 +87,10 @@ pub struct PyTvmPending {
 #[pymethods]
 impl PyTvmPending {
     fn ready(&self) -> bool {
-        crate::py_native::pending_ready(&self.inner)
+        crate::py_portable::pending_ready(&self.inner)
     }
     fn wait(&self, py: Python<'_>) -> PyResult<Vec<PyTvmBuffer>> {
-        let pending = crate::py_native::pending_take(&self.inner)?;
+        let pending = crate::py_portable::pending_take(&self.inner)?;
         py.detach(|| pending.wait())
             .map(results)
             .map_err(PyValueError::new_err)

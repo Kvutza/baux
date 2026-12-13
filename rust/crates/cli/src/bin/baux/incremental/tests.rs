@@ -558,5 +558,5 @@ acquisition = "upper-confidence-bound"
     let ocean_cfg: crate::experiment::julia::config::Config =
         from_str(ocean_raw).expect("parse ocean 1m");
     let oc_backend = super::engine::resolve_backend(&root, &ocean_cfg, "ocean__auto", 0);
-    assert!(matches!(oc_backend, baux::AnyBackend::Disk { .. }));
+    assert!(matches!(oc_backend, baux_engine::AnyBackend::Disk { .. }));
 }

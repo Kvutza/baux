@@ -11,9 +11,7 @@
 use baux::artifact::gpu::{self, Backend, Kind, Recipe, Stage};
 #[cfg(feature = "simt")]
 use baux_cuda_device::{MODULE_NAME, fbt_model, trials};
-#[cfg(feature = "simt")]
-use cuda_core::CudaEvent;
-use cuda_core::{CudaContext, CudaStream, DeviceBuffer, DeviceCopy};
+use cuda_core::{CudaContext, CudaEvent, CudaStream, DeviceBuffer, DeviceCopy};
 #[cfg(feature = "simt")]
 use cuda_host::embedded::{ArtifactPayloadKind, EmbeddedModuleError, OwnedArtifactBundle};
 use std::sync::Arc;
@@ -181,7 +179,6 @@ pub(crate) fn cuda_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-#[cfg(feature = "simt")]
 pub(crate) fn timing_event(stream: &CudaStream) -> CudaResult<CudaEvent> {
     stream
         .record_event(Some(cuda_core::sys::CUevent_flags_enum_CU_EVENT_DEFAULT))

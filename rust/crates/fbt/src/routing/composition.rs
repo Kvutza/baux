@@ -30,30 +30,31 @@ fn normalize(logits: [f64; 3]) -> [f64; 3] {
     p.map(|x| x / sum)
 }
 
-fn location(index: usize) -> (bool, usize) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParamLoc {
+    Input(usize),
+    Weight(usize),
+}
+
+fn location(index: usize) -> ParamLoc {
     if index < ROUTER {
-        return (true, index / 2 * WIDTH as usize + INPUT[index % 2]);
+        return ParamLoc::Input(index / 2 * WIDTH as usize + INPUT[index % 2]);
     }
     if index < GATE {
         let index = index - ROUTER;
-        return (
-            false,
-            INPUT[index % 2] * ROUTED_EXPERTS as usize + ROUTES[index / 2],
-        );
+        return ParamLoc::Weight(INPUT[index % 2] * ROUTED_EXPERTS as usize + ROUTES[index / 2]);
     }
     if index < DOWN {
         let index = index - GATE;
         let channel = HIDDEN[index % 2] + index % 4 / 2 * ROUTED_WIDTH as usize;
-        return (
-            false,
+        return ParamLoc::Weight(
             ROUTER_SIZE
                 + (BANKS[index / 8] * WIDTH as usize + INPUT[index % 8 / 4]) * MOE_GATEUP as usize
                 + channel,
         );
     }
     let index = index - DOWN;
-    (
-        false,
+    ParamLoc::Weight(
         DOWN_BASE
             + (BANKS[index / 4] * ROUTED_WIDTH as usize + HIDDEN[index % 4 / 2]) * WIDTH as usize
             + OUTPUT[index % 2],
@@ -220,11 +221,9 @@ fn check(
             let minus = loss(&changed);
             changed[i] = original[i];
             let expected = (plus - minus) / (2.0 * step);
-            let (is_input, index) = location(i);
-            let actual = f64::from(if is_input {
-                input[index]
-            } else {
-                gradients[index]
+            let actual = f64::from(match location(i) {
+                ParamLoc::Input(idx) => input[idx],
+                ParamLoc::Weight(idx) => gradients[idx],
             }) - 0.125;
             assert!(
                 (actual - expected).abs() < 2e-4 * (1.0 + expected.abs()),
@@ -232,18 +231,20 @@ fn check(
             );
         }
     }
-    for (is_input, values) in [(false, gradients), (true, input)] {
+    for (want_input, values) in [(false, gradients), (true, input)] {
         let mut support: Vec<_> = (0..PARAMETERS)
-            .map(location)
-            .filter(|(input, _)| *input == is_input)
-            .map(|(_, i)| i)
+            .filter_map(|i| match location(i) {
+                ParamLoc::Input(idx) if want_input => Some(idx),
+                ParamLoc::Weight(idx) if !want_input => Some(idx),
+                _ => None,
+            })
             .collect();
         support.sort_unstable();
         let mut first = 0;
         for end in support.into_iter().chain(std::iter::once(values.len())) {
             assert!(
                 values[first..end].iter().all(|&v| v == 0.125),
-                "unexpected gradient in input={is_input} range={first}..{end}"
+                "unexpected gradient in input={want_input} range={first}..{end}"
             );
             first = end + 1;
         }
@@ -262,11 +263,9 @@ fn expert_adjoint() -> Result<(), String> {
         input_values.fill(0);
         weight_values.fill(0);
         for (i, &value) in x.iter().enumerate() {
-            let (is_input, index) = location(i);
-            if is_input {
-                input_values[index] = half_bits(value as f32);
-            } else {
-                weight_values[index] = half_bits(value as f32);
+            match location(i) {
+                ParamLoc::Input(idx) => input_values[idx] = half_bits(value as f32),
+                ParamLoc::Weight(idx) => weight_values[idx] = half_bits(value as f32),
             }
         }
         let upstream: Vec<[f64; 2]> = (0..ROWS)

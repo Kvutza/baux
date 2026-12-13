@@ -144,7 +144,7 @@ def _checkmembers(root: Path, members: list[str], targets_text: str) -> list[str
         if not (root / member / "Cargo.toml").is_file():
             errors.append(f"workspace member `{member}` missing Cargo.toml")
             continue
-        if member.startswith("rust/crates/") and member.count("/") == 2:
+        if member.startswith("rust/crates/"):
             stem = member.rsplit("/", 1)[1].replace("-", "_").upper()
             if f"{stem}_PROGRAMS = [" not in targets_text:
                 errors.append(
@@ -160,6 +160,7 @@ def _checktools(root: Path) -> list[str]:
     for rel in ("admin/targets.bzl", "rust/crates/tooling/src/bin/build-graph.rs"):
         path = root / rel
         if not path.is_file():
+            errors.append(f"missing build metadata file `{rel}`")
             continue
         for match in _TOOL_REF_RE.finditer(path.read_text(encoding="utf-8")):
             tool = match.group(1)

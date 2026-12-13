@@ -14,8 +14,8 @@ def cuda_oxide(
         python_requires):
     """Package native Buck2 CUDA-Oxide outputs into a CPython Linux wheel."""
     wheel = name + "-wheel"
-    release_version = read_config("baux", "release_version", "0.0.6")
-    cuda_arch = read_config("baux", "cuda_arch", "sm_75")
+    release_version = read_config("baux", "release_version", "0.0.8")
+    cuda_arch = read_config("baux", "cuda_arch", "sm_80")
     arch_tag = cuda_arch.replace("sm_", "")
     filename = "baux-{}+cuda{}-{}-{}-manylinux_2_28_x86_64.whl".format(
         release_version,
@@ -65,10 +65,11 @@ def cuda_oxide(
             "$OUT_DIR/bin/baux-corpus",
             "$OUT_DIR/bin/baux-cuda",
             "$TMP/source.sha256",
-            "$TMP/wheel --root $ROOT --version {} --python-abi {} --python-requires '{}';".format(
+            "$TMP/wheel --root $ROOT --version {} --python-abi {} --python-requires '{}' --cuda-arch {};".format(
                 release_version,
                 python_abi,
                 python_requires,
+                cuda_arch,
             ),
             "mkdir -p ${OUT_FILE%/*};",
             "cp $TMP/wheel/*.whl $OUT_FILE",

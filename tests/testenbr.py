@@ -4,7 +4,7 @@ import baux
 import numpy as np
 import pytest
 from baux.surrogate import NeighborIndex
-from enn_helpers import enn_model
+from enn_fixtures import enn_model
 
 
 def test_001():

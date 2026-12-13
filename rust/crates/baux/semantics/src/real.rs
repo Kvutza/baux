@@ -11,6 +11,8 @@ mod float32;
 mod float64;
 #[path = "real/sealed.rs"]
 mod sealed;
+#[path = "real/simd4.rs"]
+pub mod simd4;
 
 /// Sealed `#![no_std]` IEEE-754 binary floating-point scalar (`f32` or `f64`).
 pub trait Real:

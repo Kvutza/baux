@@ -3,8 +3,8 @@
 extern crate metal as metal_crate;
 
 mod adam;
-mod ir;
 mod meq;
+mod metal_ir;
 mod polar;
 
 pub use adam::Adam;
@@ -12,15 +12,14 @@ pub use meq::{MeqMatrix, MeqVector};
 pub use polar::{Muon, MuonVs};
 
 use super::{Shape, Step};
-use baux::apple_gpu::{PipeSpec, Runtime};
-use baux::autotune::metal::compile_audited;
+use baux::apple_gpu::{PipeSpec, Runtime, compile_audited};
 use baux::semantics::muon::exec::Extents;
-use ir::IrKernels;
 use metal_crate::foreign_types::{ForeignType, ForeignTypeRef};
 use metal_crate::{
     Buffer, BufferRef, CommandBufferRef, ComputeCommandEncoderRef, ComputePipelineState,
     MTLCommandBufferStatus, MTLSize,
 };
+use metal_ir::IrKernels;
 use std::sync::{Arc, OnceLock};
 
 const SOURCE: &str = include_str!("update.metal");

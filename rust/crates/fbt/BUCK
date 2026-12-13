@@ -51,10 +51,11 @@ app_rust_library(
     visibility = ["PUBLIC"],
     deps = FBT_BUCK_DEPS + [
         "//rust/crates/baux:baux",
+        "//rust/crates/baux/ir:ir",
     ] + select({
         "//:linux-arm64": [],
         "//:linux-x86_64": [],
-        "//:macos-arm64": ["//rust:metal"],
+        "//:macos-arm64": ["//rust/crates/baux/resident:resident", "//rust:metal"],
     }),
 )
 
@@ -80,10 +81,12 @@ app_rust_test(
     visibility = ["PUBLIC"],
     deps = FBT_BUCK_TEST_DEPS + [
         "//rust/crates/baux:baux",
+        "//rust/crates/baux/ir:ir",
     ] + select({
         "//:linux-arm64": [],
         "//:linux-x86_64": [],
         "//:macos-arm64": [
+            "//rust/crates/baux/resident:resident",
             "//admin/buck2/native:openmp-macos",
             "//rust:metal",
         ],

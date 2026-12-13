@@ -5,9 +5,9 @@
 
 use baux::TRLengthConfig;
 use baux::experimental::{
-    AcquisitionKind, AcquisitionParams, MetalSearchState, ProposalParams, RoundConfig,
-    SurrogateParams,
+    AcquisitionKind, AcquisitionParams, ProposalParams, RoundConfig, SurrogateParams,
 };
+use baux_resident::MetalSearchState;
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -160,7 +160,7 @@ impl PyMetalSearchState {
 
     #[getter]
     fn last_profile(&self) -> Option<(f32, f32, f32, f32)> {
-        crate::py_util::format_profile(self.inner.last_profile())
+        crate::py_ops::format_profile(self.inner.last_profile())
     }
 
     fn memory_info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {

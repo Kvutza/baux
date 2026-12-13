@@ -114,7 +114,11 @@ app_rust_test(
     srcs = ["portfolio.rs"],
     crate_root = "portfolio.rs",
     edition = "2024",
-    deps = ["//rust/crates/baux:baux", "//admin/buck2/native:openmp-macos"],
+    deps = [
+        "//rust/crates/baux:baux",
+        "//rust/crates/baux/resident:resident",
+        "//admin/buck2/native:openmp-macos",
+    ],
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
@@ -176,7 +180,11 @@ _TESTS = [
     "//rust/crates/corpus:corpus-test",
     "//rust/crates/properties:properties-unit",
     "//rust/crates/baux/semantics:semantics-unit",
+    "//rust/crates/baux/ir:ir-unit",
+    "//rust/crates/baux/bayesop:bayesop-unit",
     "//rust/crates/baux/artifact:artifact-unit",
+    "//rust/crates/baux/autotune:autotune-unit",
+    "//rust/crates/baux/engine:engine-unit",
     "//rust/crates/baux/neighbor-index:neighbor-index-unit",
     "//rust/crates/baux:baux-unit",
     "//rust/crates/baux:baux-tune-test",
@@ -197,6 +205,8 @@ _TESTS = [
         "//ocaml:test",
         ":metal",
         ":resident-regions",
+        "//rust/crates/baux/autotune:autotune-metal",
+        "//rust/crates/baux/portable:portable-unit",
         "//rust/crates/baux:region-metal",
         "//rust/crates/fbt:fbt-unit",
     ],

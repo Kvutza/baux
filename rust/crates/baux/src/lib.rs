@@ -3,16 +3,6 @@
 //! This crate owns the optimizer semantics shared by the Python API and the
 //! accelerator backends.
 
-#![allow(incomplete_features, internal_features)]
-#![feature(
-    adt_const_params,
-    contracts,
-    diagnostic_on_move,
-    diagnostic_on_type_error,
-    negative_impls,
-    portable_simd
-)]
-
 extern crate alloc;
 extern crate self as baux;
 
@@ -22,15 +12,10 @@ pub mod apple_gpu;
 pub use baux_artifact as artifact;
 pub use baux_artifact;
 pub use baux_artifact::wire_json;
-pub mod autotune;
 pub mod backend;
+pub use baux::semantics::optimizer::SurrogateSpec;
 pub use baux_neighbor_index;
 pub use baux_neighbor_index as neighbor_index;
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub mod resident_metal;
-pub use baux::semantics::optimizer::SurrogateSpec;
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub use resident_metal as resident;
 pub mod candidates;
 mod candidates_fast;
 // Compile and execute the backend-independent CUDA mHC4 controller tests on
@@ -39,9 +24,11 @@ mod candidates_fast;
 // are verified in the ordinary cross-backend test suite.
 pub mod capability;
 pub mod checkpoint;
+#[doc(hidden)]
+pub mod codec;
 pub mod config;
 pub mod coord_space;
-mod coordinate;
+pub mod coordinate;
 mod coordinate_flat;
 mod coordinate_scalar;
 pub mod device;
@@ -58,7 +45,6 @@ pub mod extraction;
 pub mod file_config;
 pub mod fit;
 pub mod fitter;
-pub mod flow;
 pub mod forward_program;
 pub mod hash;
 pub mod hypervolume;
@@ -81,28 +67,32 @@ pub mod objective_observation;
 pub mod optimizer;
 pub mod optimizer_config;
 mod optimizer_dispatch;
-pub mod optimizer_factory;
 mod optimizer_mu;
 pub mod params;
-pub mod pipeline;
 #[cfg(target_os = "macos")]
-pub mod portable;
+pub use baux_portable;
+#[cfg(target_os = "macos")]
+pub use baux_portable as portable;
 pub mod posterior;
 pub mod prelude;
+pub mod presets;
 pub mod procedural_pool;
 pub mod proposal_distribution;
 pub use proposal_distribution as proposal_kernel;
 pub mod quantization;
 pub mod response_observation;
 pub mod scratch;
-pub mod search;
+pub use baux_ir;
+pub use baux_ir as ir;
 pub use baux_semantics;
 pub use baux_semantics as semantics;
 pub use baux_semantics::{abi_record, metal_field, metal_kind};
+pub mod enn_math;
 pub mod sense;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod shm_slab;
-pub(crate) mod snapshot_io;
+#[doc(hidden)]
+pub mod snapshot_io;
 pub mod stats;
 pub mod strategy;
 pub mod surrogate;
@@ -113,16 +103,13 @@ pub mod ticket;
 pub mod traits;
 pub mod trials;
 pub mod trust_region;
-pub mod typestate;
 pub mod unified_mem;
-pub mod unified_opt;
-pub mod util;
 pub mod webgpu;
 pub mod weights;
 pub mod y_bounds;
 
 #[cfg(test)]
-pub(crate) mod test_helpers;
+pub(crate) mod fixtures;
 
 pub use acquisition::{
     AcquisitionError, ParetoAcquisition, RandomAcquisition, ThompsonAcquisition, UCBAcquisition,
@@ -159,6 +146,7 @@ pub use neighbor_index::BpannTuning;
 pub fn load_config() -> Result<ConfigFile, String> {
     Config::new().load()
 }
+pub use enn_math::{argmax_tie, pareto2d_max, sobol_indices, standardize_y};
 pub use fit::{row_loglik, subsample_loglik, subsample_model};
 pub use fitter::{ENNFitter, fit_model};
 pub use hash::{
@@ -183,17 +171,9 @@ pub use optimizer_config::{
     AcquisitionConfig, CandidateConfig, InitStrategy, LookaheadSpec, OptimizerConfig,
     SurrogateConfig, lhd_only, turbo_coreset, turbo_enn, turbo_krig, turbo_zero,
 };
-pub use optimizer_factory::{
-    coreset_optimizer, create_lhd, create_optimizer, enn_optimizer, krig_optimizer,
-};
 pub use params::{ENNNormal, ENNParams, ParamsError, PosteriorFlags};
-pub use pipeline::{
-    AcqStage, Active, AnyBackend, CpuBackend, CudaBackend, DesignPipe, Fitted, InitStage,
-    MetalBackend, ModelStage, OptBackend, Pending, PerturbStage, Pipeline, ProposalTicket, Ready,
-    StepTrace, SurrogatePipe, TypedOptimizer, TypedSurrogate, Unfitted, UnifiedEngine, Warmup,
-    pmap_branches, scan_step,
-};
 pub use posterior::{Pool, TopK, WeightedPosteriorData, compute_internals, conditional_internals};
+pub use presets::{coreset_optimizer, create_lhd, create_optimizer, enn_optimizer, krig_optimizer};
 pub use proposal_distribution::{CoordSystem, ProposalDistribution, ProposalKernel};
 pub use scratch::{AlignedBuffer, CacheLine};
 pub use semantics::affine::Affine;
@@ -215,5 +195,4 @@ pub use traits::PosteriorComputation;
 pub use trust_region::{
     NoTrustRegion, TRLengthConfig, TrustRegionConfig, TrustRegionError, TurboTrustRegion,
 };
-pub use util::{argmax_tie, pareto2d_max, sobol_indices, standardize_y};
 pub use y_bounds::OutputTransform;

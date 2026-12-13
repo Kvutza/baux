@@ -436,116 +436,130 @@ impl crate::optimizer_config::OptimizerConfig {
     }
 }
 
+fn krig_recipe(
+    recipe: &SurrogateRecipe,
+) -> Result<crate::optimizer_config::SurrogateConfig, crate::error::ENNError> {
+    use crate::error::ENNError;
+    use crate::semantics::optimizer::KrigConfig;
+    if recipe.neighbors < 1 {
+        return Err(ENNError::InvalidParameter(format!(
+            "k (number of neighbors) must be > 0, got {}",
+            recipe.neighbors
+        )));
+    }
+    let k = usize::try_from(recipe.neighbors)
+        .map_err(|_| ENNError::InvalidParameter("krig k must fit usize".into()))?;
+    let defaults = KrigConfig::default();
+    let cfg = KrigConfig {
+        kernel: recipe.krig_kernel.unwrap_or_default().into_kernel(),
+        k,
+        lengthscale: recipe.lengthscale.unwrap_or(defaults.lengthscale),
+        nugget: recipe.nugget.unwrap_or(defaults.nugget),
+        auto_tune: recipe.auto_tune.unwrap_or(defaults.auto_tune),
+    }
+    .validate()
+    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+    Ok(crate::optimizer_config::SurrogateConfig::Krig(cfg))
+}
+
+fn coreset_recipe(
+    recipe: &SurrogateRecipe,
+) -> Result<crate::optimizer_config::SurrogateConfig, crate::error::ENNError> {
+    use crate::error::ENNError;
+    use crate::semantics::optimizer::SignedCoresetConfig;
+    let defaults = SignedCoresetConfig::default();
+    let coreset_size = match recipe.coreset_size {
+        Some(sz) => sz,
+        None if recipe.neighbors != default_neighbors() => {
+            if recipe.neighbors < 1 {
+                return Err(ENNError::InvalidParameter(format!(
+                    "coreset_size must be > 0, got {}",
+                    recipe.neighbors
+                )));
+            }
+            recipe.neighbors as usize
+        }
+        None => defaults.coreset_size,
+    };
+    let cfg = SignedCoresetConfig {
+        coreset_size,
+        lambda: recipe.lambda.unwrap_or(defaults.lambda),
+        lengthscale: recipe.lengthscale.unwrap_or(defaults.lengthscale),
+        noise_eta: recipe.noise_eta.unwrap_or(defaults.noise_eta),
+        initial_radius: recipe.initial_radius.unwrap_or(defaults.initial_radius),
+    }
+    .validate()
+    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+    Ok(crate::optimizer_config::SurrogateConfig::SignedCoreset(cfg))
+}
+
+fn enn_recipe(
+    recipe: &SurrogateRecipe,
+) -> Result<crate::optimizer_config::SurrogateConfig, crate::error::ENNError> {
+    use crate::error::ENNError;
+    use crate::optimizer_config::ENNSurrogateConfig;
+    use crate::semantics::neighbor::DistanceMetric as GeomMetric;
+    if recipe.neighbors < 1 {
+        return Err(ENNError::InvalidParameter(format!(
+            "k (number of neighbors) must be > 0, got {}",
+            recipe.neighbors
+        )));
+    }
+    crate::params::ENNParams::new(
+        recipe.neighbors,
+        recipe.epistemic_scale,
+        recipe.aleatoric_scale,
+    )
+    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+    if !recipe.y_scale.is_finite() || recipe.y_scale <= 0.0 {
+        return Err(ENNError::InvalidParameter(format!(
+            "y_scale must be finite and positive, got {}",
+            recipe.y_scale
+        )));
+    }
+    let local_k = recipe.local_neighbors.unwrap_or(8);
+    if local_k == 0 || local_k > 128 {
+        return Err(ENNError::InvalidParameter(
+            "local-neighbors must be in 1..=128".into(),
+        ));
+    }
+    if recipe.metric == DistanceMetric::Euclidean && recipe.local_neighbors.is_some() {
+        return Err(ENNError::InvalidParameter(
+            "local-neighbors requires metric = 'conformal', 'hyperbolic', or 'wasserstein'".into(),
+        ));
+    }
+    let geometry = match recipe.metric {
+        DistanceMetric::Euclidean => GeomMetric::Euclidean,
+        DistanceMetric::Conformal => GeomMetric::Conformal { local_k },
+        DistanceMetric::Hyperbolic => GeomMetric::Hyperbolic { local_k },
+        DistanceMetric::Wasserstein => GeomMetric::Wasserstein { local_k },
+    };
+    let (num_candidates, num_samples) = recipe.fit_budget().map_err(ENNError::InvalidParameter)?;
+    let y_scale = (recipe.fit == SurrogateFit::Fixed
+        && (recipe.y_scale - default_scale()).abs() > 1.0e-12)
+        .then_some(recipe.y_scale);
+    Ok(crate::optimizer_config::SurrogateConfig::ENN(
+        ENNSurrogateConfig {
+            k: recipe.neighbors,
+            num_candidates,
+            num_samples,
+            epistemic_scale: recipe.epistemic_scale,
+            aleatoric_scale: recipe.aleatoric_scale,
+            y_scale,
+            adapt_neighbors: recipe.neighbor_rule == NeighborRule::RiskPrefix,
+            geometry,
+            ..Default::default()
+        },
+    ))
+}
+
 impl crate::optimizer_config::SurrogateConfig {
     pub fn from_recipe(recipe: &SurrogateRecipe) -> Result<Self, crate::error::ENNError> {
-        use crate::error::ENNError;
-        use crate::optimizer_config::ENNSurrogateConfig;
-        use crate::semantics::neighbor::DistanceMetric as GeomMetric;
-        use crate::semantics::optimizer::{KrigConfig, SignedCoresetConfig};
-
         match recipe.family {
             SurrogateFamily::None => Ok(Self::None),
-            SurrogateFamily::Krig => {
-                if recipe.neighbors < 1 {
-                    return Err(ENNError::InvalidParameter(format!(
-                        "k (number of neighbors) must be > 0, got {}",
-                        recipe.neighbors
-                    )));
-                }
-                let k = usize::try_from(recipe.neighbors)
-                    .map_err(|_| ENNError::InvalidParameter("krig k must fit usize".into()))?;
-                let defaults = KrigConfig::default();
-                let cfg = KrigConfig {
-                    kernel: recipe.krig_kernel.unwrap_or_default().into_kernel(),
-                    k,
-                    lengthscale: recipe.lengthscale.unwrap_or(defaults.lengthscale),
-                    nugget: recipe.nugget.unwrap_or(defaults.nugget),
-                    auto_tune: recipe.auto_tune.unwrap_or(defaults.auto_tune),
-                }
-                .validate()
-                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(Self::Krig(cfg))
-            }
-            SurrogateFamily::SignedCoreset => {
-                let defaults = SignedCoresetConfig::default();
-                let coreset_size = match recipe.coreset_size {
-                    Some(sz) => sz,
-                    None if recipe.neighbors != default_neighbors() => {
-                        if recipe.neighbors < 1 {
-                            return Err(ENNError::InvalidParameter(format!(
-                                "coreset_size must be > 0, got {}",
-                                recipe.neighbors
-                            )));
-                        }
-                        recipe.neighbors as usize
-                    }
-                    None => defaults.coreset_size,
-                };
-                let cfg = SignedCoresetConfig {
-                    coreset_size,
-                    lambda: recipe.lambda.unwrap_or(defaults.lambda),
-                    lengthscale: recipe.lengthscale.unwrap_or(defaults.lengthscale),
-                    noise_eta: recipe.noise_eta.unwrap_or(defaults.noise_eta),
-                    initial_radius: recipe.initial_radius.unwrap_or(defaults.initial_radius),
-                }
-                .validate()
-                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(Self::SignedCoreset(cfg))
-            }
-            SurrogateFamily::Enn => {
-                if recipe.neighbors < 1 {
-                    return Err(ENNError::InvalidParameter(format!(
-                        "k (number of neighbors) must be > 0, got {}",
-                        recipe.neighbors
-                    )));
-                }
-                crate::params::ENNParams::new(
-                    recipe.neighbors,
-                    recipe.epistemic_scale,
-                    recipe.aleatoric_scale,
-                )
-                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                if !recipe.y_scale.is_finite() || recipe.y_scale <= 0.0 {
-                    return Err(ENNError::InvalidParameter(format!(
-                        "y_scale must be finite and positive, got {}",
-                        recipe.y_scale
-                    )));
-                }
-                let local_k = recipe.local_neighbors.unwrap_or(8);
-                if local_k == 0 || local_k > 128 {
-                    return Err(ENNError::InvalidParameter(
-                        "local-neighbors must be in 1..=128".into(),
-                    ));
-                }
-                if recipe.metric == DistanceMetric::Euclidean && recipe.local_neighbors.is_some() {
-                    return Err(ENNError::InvalidParameter(
-                        "local-neighbors requires metric = 'conformal', 'hyperbolic', or 'wasserstein'"
-                            .into(),
-                    ));
-                }
-                let geometry = match recipe.metric {
-                    DistanceMetric::Euclidean => GeomMetric::Euclidean,
-                    DistanceMetric::Conformal => GeomMetric::Conformal { local_k },
-                    DistanceMetric::Hyperbolic => GeomMetric::Hyperbolic { local_k },
-                    DistanceMetric::Wasserstein => GeomMetric::Wasserstein { local_k },
-                };
-                let (num_candidates, num_samples) =
-                    recipe.fit_budget().map_err(ENNError::InvalidParameter)?;
-                let y_scale = (recipe.fit == SurrogateFit::Fixed
-                    && (recipe.y_scale - default_scale()).abs() > 1.0e-12)
-                    .then_some(recipe.y_scale);
-                Ok(Self::ENN(ENNSurrogateConfig {
-                    k: recipe.neighbors,
-                    num_candidates,
-                    num_samples,
-                    epistemic_scale: recipe.epistemic_scale,
-                    aleatoric_scale: recipe.aleatoric_scale,
-                    y_scale,
-                    adapt_neighbors: recipe.neighbor_rule == NeighborRule::RiskPrefix,
-                    geometry,
-                    ..Default::default()
-                }))
-            }
+            SurrogateFamily::Krig => krig_recipe(recipe),
+            SurrogateFamily::SignedCoreset => coreset_recipe(recipe),
+            SurrogateFamily::Enn => enn_recipe(recipe),
         }
     }
 }

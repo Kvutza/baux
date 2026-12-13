@@ -54,12 +54,18 @@ pub(crate) fn normalize_key(s: &str) -> String {
     }
 }
 
+/// Namespaces that refer to extracted BAUX local code (the `crate::` roots).
+/// Any item whose top-level namespace is not listed here is treated as external
+/// so that an unlisted dependency fails loud instead of silently becoming
+/// "verified local code".
+const LOCAL_NAMESPACES: &[&str] = &["baux_semantics", "baux_optimizer_extraction"];
+
 fn external_item(rec: &AeneasRecord) -> bool {
     if rec.span.contains("'/rustc/") || rec.span.contains("/.cargo/") {
         return true;
     }
     let trimmed = rec.rust_item.trim_start_matches('&');
-    [
+    if [
         "core::",
         "alloc::",
         "std::",
@@ -79,6 +85,11 @@ fn external_item(rec: &AeneasRecord) -> bool {
     ]
     .iter()
     .any(|prefix| trimmed.starts_with(prefix))
+    {
+        return true;
+    }
+    let top = trimmed.split("::").next().unwrap_or(trimmed);
+    !LOCAL_NAMESPACES.contains(&top)
 }
 
 fn impl_type(rust_item: &str) -> Option<&str> {

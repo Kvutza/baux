@@ -15,6 +15,7 @@ from .boep_opts import (
     BoepMode,
     BoepOpts,
     BoepPull,
+    BoepRecipe,
     BoepSchedule,
 )
 from .lower import dump_json
@@ -41,6 +42,8 @@ class BoepCall(TypedDict):
     save_path: str | None
     load_path: str | None
     manifest_path: str | None
+    history_path: str | None
+    recipe: str
     skip_preflight: bool
     device: str
     mode: str
@@ -48,6 +51,7 @@ class BoepCall(TypedDict):
     pull: str
     skip_batches: int
     kron_rank: int
+    strip_width: int
     polar_steps: int
     tied_cap: float
     ada_ns: bool
@@ -69,12 +73,42 @@ def _savepath(out: object, root: Path) -> Path | None:
     )
 
 
-def _trainkwargs(
+class _RunHead(TypedDict):
+    preset: str
+    arch: str
+    seed: int | None
+    save_path: str | None
+    device: str
+
+
+class _OptStep(TypedDict):
+    lr: float
+    lr_embed: float
+    ridge: float
+    decay: float
+    momentum: float
+
+
+class _OptExtra(TypedDict):
+    skip_batches: int
+    kron_rank: int
+    strip_width: int
+    polar_steps: int
+    tied_cap: float
+    ada_ns: bool
+    kacz_iters: int
+    kacz_vel: float
+    metric_gs: bool
+    shortlist_k: int
+    keep_checkpoints: int
+
+
+def _runheader(
     spec: _PretrainBase,
     opts: BoepOpts,
     eff: Mapping[str, object],
     root: Path,
-) -> BoepCall:
+) -> _RunHead:
     seed_raw = eff.get("seed")
     seed = (
         int(seed_raw)
@@ -93,27 +127,27 @@ def _trainkwargs(
     return {
         "preset": preset,
         "arch": arch,
-        "rounds": int(spec.rounds),
-        "seq_len": int(spec.window),
-        "check_interval": int(spec.check_every or 64),
-        "save_interval": 512,
+        "seed": seed,
+        "save_path": str(save) if save is not None else None,
+        "device": spec.device.strip().lower(),
+    }
+
+
+def _optstep(opts: BoepOpts) -> _OptStep:
+    return {
         "lr": float(opts.lr),
         "lr_embed": float(opts.lr_embed),
         "ridge": float(opts.ridge),
         "decay": float(opts.decay),
         "momentum": float(opts.momentum),
-        "schedule": opts.schedule,
-        "seed": seed,
-        "save_path": str(save) if save is not None else None,
-        "load_path": None,
-        "manifest_path": opts.schedule_path or None,
-        "skip_preflight": bool(opts.skip_checks),
-        "device": spec.device.strip().lower(),
-        "mode": opts.mode,
-        "dtype": opts.dtype,
-        "pull": opts.pull,
+    }
+
+
+def _optextra(opts: BoepOpts) -> _OptExtra:
+    return {
         "skip_batches": int(opts.skip_batches),
         "kron_rank": int(opts.kron_rank),
+        "strip_width": int(opts.strip_width),
         "polar_steps": int(opts.polar_steps),
         "tied_cap": float(opts.tied_cap),
         "ada_ns": bool(opts.ada_ns),
@@ -122,6 +156,32 @@ def _trainkwargs(
         "metric_gs": bool(opts.metric_gs),
         "shortlist_k": int(opts.shortlist_k),
         "keep_checkpoints": int(opts.keep_checkpoints),
+    }
+
+
+def _trainkwargs(
+    spec: _PretrainBase,
+    opts: BoepOpts,
+    eff: Mapping[str, object],
+    root: Path,
+) -> BoepCall:
+    return {
+        **_runheader(spec, opts, eff, root),
+        **_optstep(opts),
+        **_optextra(opts),
+        "rounds": int(spec.rounds),
+        "seq_len": int(spec.window),
+        "check_interval": int(spec.check_every or 64),
+        "save_interval": 512,
+        "schedule": opts.schedule,
+        "load_path": None,
+        "manifest_path": opts.schedule_path or None,
+        "history_path": opts.history_path or None,
+        "recipe": opts.recipe,
+        "skip_preflight": bool(opts.skip_checks),
+        "mode": opts.mode,
+        "dtype": opts.dtype,
+        "pull": opts.pull,
     }
 
 
@@ -155,6 +215,7 @@ __all__ = [
     "BoepMode",
     "BoepOpts",
     "BoepPull",
+    "BoepRecipe",
     "BoepSchedule",
     "run_boep",
 ]

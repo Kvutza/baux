@@ -94,6 +94,12 @@ enum Action {
     #[command(visible_alias = "t")]
     Test(TestArgs),
 
+    /// Self-adjusting incremental verification (Acar RSP change propagation).
+    Sac {
+        #[command(subcommand)]
+        command: baux_tooling::sac::SacAction,
+    },
+
     /// Execute an experiment manifest or spec (*.json, *.toml, *.py).
     #[command(visible_alias = "r", alias = "exec")]
     Run(exec::ExecArgs),
@@ -216,6 +222,7 @@ fn dispatch_tool(root: &Path, action: Action, engine: BuildSystem) -> Result<(),
         Action::Research { command } => research::run(root, command, engine),
         Action::Tex(args) => research::tex::run(root, &args),
         Action::Pages { command } => pages::run(root, command),
+        Action::Sac { command } => baux_tooling::sac::run_cli(root, command),
         Action::CudaTuneT4 { config, out } => cuda_tune::run(root, &config, &out),
         _ => unreachable!("handled in run"),
     }
@@ -368,5 +375,9 @@ mod tests {
 
         let perf = Cli::try_parse_from(["baux", "perf", "show"]).expect("must parse perf");
         assert!(matches!(perf.action, Some(Action::Perf { .. })));
+
+        let sac = Cli::try_parse_from(["baux", "sac", "plan", "--crate", "semantics", "--json"])
+            .expect("must parse sac plan");
+        assert!(matches!(sac.action, Some(Action::Sac { .. })));
     }
 }

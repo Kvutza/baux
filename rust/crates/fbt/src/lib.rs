@@ -24,14 +24,16 @@
 
 #[cfg(test)]
 pub(crate) use baux::TRLengthConfig;
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
+pub(crate) use baux::apple_gpu;
 pub(crate) use baux::artifact::pretrain as pretrain_data;
 pub use baux::semantics::context;
 pub(crate) use baux::{
     ProposalDistribution, config, forward_program, hash, objective_observation,
-    response_observation, search, tensor_store, traits, trust_region,
+    response_observation, tensor_store, traits, trust_region,
 };
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub(crate) use baux::{apple_gpu, resident_metal};
+pub(crate) use baux_resident::{self as resident_metal, search};
 
 pub mod base_policy;
 pub(crate) use base_policy::BasePolicyManifest;

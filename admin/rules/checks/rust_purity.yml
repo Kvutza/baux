@@ -7,6 +7,7 @@ files:
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/src/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -58,14 +59,14 @@ ignores:
   - rust/crates/baux/src/index.rs
   - rust/crates/baux/src/knn/**
   - rust/crates/baux/src/lib.rs
-  - rust/crates/baux/src/portable/**
+  - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
-  - rust/crates/baux/src/autotune/trace.rs
+  - rust/crates/baux/autotune/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
@@ -91,6 +92,7 @@ files:
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/src/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -142,14 +144,14 @@ ignores:
   - rust/crates/baux/src/index.rs
   - rust/crates/baux/src/knn/**
   - rust/crates/baux/src/lib.rs
-  - rust/crates/baux/src/portable/**
+  - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
-  - rust/crates/baux/src/autotune/trace.rs
+  - rust/crates/baux/autotune/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
@@ -173,6 +175,7 @@ files:
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/src/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -223,16 +226,16 @@ ignores:
   - rust/crates/baux/src/index.rs
   - rust/crates/baux/src/knn/**
   - rust/crates/baux/src/lib.rs
-  - rust/crates/baux/src/portable/**
+  - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
-  - rust/crates/baux/src/resident_metal/**
-  - rust/crates/baux/src/resident_metal.rs
+  - rust/crates/baux/resident/src/resident_metal/**
+  - rust/crates/baux/resident/src/resident_metal.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
-  - rust/crates/baux/src/autotune/trace.rs
+  - rust/crates/baux/autotune/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
@@ -259,6 +262,7 @@ files:
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/src/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -309,16 +313,16 @@ ignores:
   - rust/crates/baux/src/index.rs
   - rust/crates/baux/src/knn/**
   - rust/crates/baux/src/lib.rs
-  - rust/crates/baux/src/portable/**
+  - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
-  - rust/crates/baux/src/resident_metal/**
-  - rust/crates/baux/src/resident_metal.rs
+  - rust/crates/baux/resident/src/resident_metal/**
+  - rust/crates/baux/resident/src/resident_metal.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
-  - rust/crates/baux/src/autotune/trace.rs
+  - rust/crates/baux/autotune/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
@@ -342,6 +346,7 @@ files:
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/src/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -392,16 +397,16 @@ ignores:
   - rust/crates/baux/src/index.rs
   - rust/crates/baux/src/knn/**
   - rust/crates/baux/src/lib.rs
-  - rust/crates/baux/src/portable/**
+  - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
-  - rust/crates/baux/src/resident_metal/**
-  - rust/crates/baux/src/resident_metal.rs
+  - rust/crates/baux/resident/src/resident_metal/**
+  - rust/crates/baux/resident/src/resident_metal.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
-  - rust/crates/baux/src/autotune/trace.rs
+  - rust/crates/baux/autotune/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs

@@ -8,6 +8,7 @@ use cuda_core::{
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
+mod bo_geom;
 mod bo_report;
 mod cached;
 mod gen_bench;

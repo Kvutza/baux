@@ -735,8 +735,8 @@ mod tests {
 
     #[test]
     fn get_batch() {
+        use crate::fixtures::test_model as create_test_model;
         use crate::params::{ENNParams, PosteriorFlags};
-        use crate::test_helpers::test_model as create_test_model;
 
         let model = create_test_model();
         let params = ENNParams::new(2, 1.0, 0.1).unwrap();

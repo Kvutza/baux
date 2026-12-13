@@ -162,3 +162,67 @@ pub fn trace(stage: &str) {
         eprintln!("[baux-metal] {stage}");
     }
 }
+
+impl super::Runtime {
+    pub fn race<F>(
+        &self,
+        family: &str,
+        shape: &[usize],
+        candidates: usize,
+        rounds: usize,
+        mut evaluate: F,
+    ) -> Result<usize, String>
+    where
+        F: FnMut(usize) -> Result<Option<std::time::Duration>, String>,
+    {
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(&format!("{family}:{shape:?}"), &mut hasher);
+        let key = std::hash::Hasher::finish(&hasher);
+        if let Some(choice) = self
+            .schedules
+            .lock()
+            .map_err(|_| "Apple GPU schedule cache poisoned")?
+            .get(&key)
+        {
+            return Ok(*choice);
+        }
+        if candidates == 0 || rounds == 0 {
+            return Err("Apple GPU race must have candidates and rounds".to_string());
+        }
+        let mut times = vec![Vec::with_capacity(rounds); candidates];
+        let mut valid = vec![true; candidates];
+        for round in 0..rounds {
+            for offset in 0..candidates {
+                let candidate = (round + offset) % candidates;
+                if !valid[candidate] {
+                    continue;
+                }
+                if let Some(elapsed) = evaluate(candidate)? {
+                    times[candidate].push(elapsed);
+                } else {
+                    valid[candidate] = false;
+                    times[candidate].clear();
+                }
+            }
+        }
+        let mut best = None;
+        for (candidate, elapsed) in times.iter_mut().enumerate() {
+            if !valid[candidate] || elapsed.is_empty() {
+                continue;
+            }
+            elapsed.sort_unstable();
+            let median = elapsed[elapsed.len() / 2];
+            if best.is_none_or(|(_, current)| median < current) {
+                best = Some((candidate, median));
+            }
+        }
+        let choice = best
+            .map(|(candidate, _)| candidate)
+            .ok_or_else(|| format!("no valid Apple GPU race for {family} {shape:?}"))?;
+        self.schedules
+            .lock()
+            .map_err(|_| "Apple GPU schedule cache poisoned")?
+            .insert(key, choice);
+        Ok(choice)
+    }
+}

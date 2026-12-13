@@ -50,11 +50,11 @@ fn code_digest(root: &Path) -> Result<String, String> {
     if let Some(cached) = CODE_DIGEST.get() {
         return Ok(cached.clone());
     }
-    let res_dir = root.join("rust/crates/baux/src/resident_metal");
+    let res_dir = root.join("rust/crates/baux/resident/src/resident_metal");
     let tree_d = cached_tree(&res_dir)?;
     let spec_path = root.join("rust/crates/baux/src/config/spec/optimizer.rs");
     let file_d = file_digest(&spec_path)?;
-    let uni_path = root.join("rust/crates/baux/src/unified_opt.rs");
+    let uni_path = root.join("rust/crates/baux/engine/src/unified_opt.rs");
     let uni_d = file_digest(&uni_path)?;
     let combined = format!("{tree_d}:{file_d}:{uni_d}");
     let digest = hash_hex(combined.as_bytes());

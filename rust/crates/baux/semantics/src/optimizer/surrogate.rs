@@ -107,7 +107,7 @@ pub struct FitState {
 /// backends.
 #[derive(Clone)]
 pub struct NeighborValueEstimator {
-    pub(super) distances: [[f64; MAX_HISTORY]; MAX_HISTORY],
+    pub(super) distances: Box<[[f64; MAX_HISTORY]]>,
     pub(super) outcomes: [f32; MAX_HISTORY],
     pub(super) variances: [f32; MAX_HISTORY],
     pub(super) len: usize,
@@ -173,7 +173,7 @@ impl NeighborValueEstimator {
         outcomes[0] = initial_value;
         variances[0] = initial_variance;
         Ok(Self {
-            distances: [[0.0; MAX_HISTORY]; MAX_HISTORY],
+            distances: vec![[0.0; MAX_HISTORY]; MAX_HISTORY].into_boxed_slice(),
             outcomes,
             variances,
             len: 1,
@@ -281,7 +281,7 @@ impl NeighborValueEstimator {
         let value = self.base_value();
         let variance = self.base_variance();
         let identity = self.identities[self.base];
-        self.distances = [[0.0; MAX_HISTORY]; MAX_HISTORY];
+        self.distances.fill([0.0; MAX_HISTORY]);
         self.outcomes = [0.0; MAX_HISTORY];
         self.variances = [0.0; MAX_HISTORY];
         self.outcomes[0] = value;
@@ -322,7 +322,6 @@ impl NeighborValueEstimator {
 
     /// Append a new observation and return `(Self, slot)` for the archive slot
     /// index that was written.
-    #[allow(clippy::large_unopt_stack_frames)]
     pub fn append(
         mut self,
         row: &[f64],

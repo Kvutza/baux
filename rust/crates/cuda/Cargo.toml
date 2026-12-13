@@ -1,6 +1,6 @@
 [package]
 name = "baux-cuda"
-version = "0.0.7"
+version = "0.0.8"
 edition = "2024"
 publish = false
 
@@ -19,6 +19,8 @@ anstyle = "1.0"
 cuda-core.workspace = true
 cuda-host = { workspace = true, optional = true }
 baux-artifact = { path = "../baux/artifact" }
+baux-bayesop = { path = "../baux/bayesop" }
+baux-ir = { path = "../baux/ir" }
 baux-semantics = { path = "../baux/semantics", features = ["cuda"] }
 baux_opt = { package = "baux", path = "../baux", default-features = false, features = [
   "disk-bpann",

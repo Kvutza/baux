@@ -8,6 +8,7 @@ pub use baux::semantics::shape::*;
 /// and optimization round on the selected accelerator.
 pub fn perf_sources(root: &Path, backend: Backend) -> Result<Vec<PathBuf>, String> {
     let source = root.join("rust/crates/baux/src");
+    let resident_source = root.join("rust/crates/baux/resident/src");
     let fbt_source = root.join("rust/crates/fbt/src");
     let mut files = [
         "apple_gpu.rs",
@@ -16,12 +17,12 @@ pub fn perf_sources(root: &Path, backend: Backend) -> Result<Vec<PathBuf>, Strin
         "hash.rs",
         "objective_observation.rs",
         "procedural_pool.rs",
-        "resident_metal.rs",
-        "search.rs",
         "trust_region.rs",
     ]
     .map(|path| source.join(path))
     .to_vec();
+    files.push(resident_source.join("resident_metal.rs"));
+    files.push(resident_source.join("search.rs"));
     files.push(root.join("rust/crates/baux/artifact/src/pretrain.rs"));
     files.extend(
         [
@@ -54,33 +55,35 @@ pub fn perf_sources(root: &Path, backend: Backend) -> Result<Vec<PathBuf>, Strin
         .map(|path| fbt_source.join(path)),
     );
     files.push(source.join("bin/baux-tune/main.rs"));
-    for directory in [
-        root.join("rust/crates/baux/semantics/src"),
-        root.join("rust/crates/baux/artifact/src"),
-        source.join("config"),
-        fbt_source.join("context_metal"),
-        fbt_source.join("block"),
-        fbt_source.join("decode"),
-        fbt_source.join("generation"),
-        fbt_source.join("heldout"),
-        fbt_source.join("hnet"),
-        fbt_source.join("mhc"),
-        fbt_source.join("moe"),
-        fbt_source.join("muon"),
-        fbt_source.join("nn"),
-        fbt_source.join("pisa"),
-        fbt_source.join("routing"),
-        fbt_source.join("scorer"),
-        fbt_source.join("tensor"),
-        fbt_source.join("train"),
-        source.join("forward_program"),
-        source.join("resident_metal"),
+    for rel in [
+        "rust/crates/baux/semantics/src",
+        "rust/crates/baux/ir/src",
+        "rust/crates/baux/bayesop/src",
+        "rust/crates/baux/artifact/src",
+        "rust/crates/baux/src/config",
+        "rust/crates/fbt/src/context_metal",
+        "rust/crates/fbt/src/block",
+        "rust/crates/fbt/src/decode",
+        "rust/crates/fbt/src/generation",
+        "rust/crates/fbt/src/heldout",
+        "rust/crates/fbt/src/hnet",
+        "rust/crates/fbt/src/mhc",
+        "rust/crates/fbt/src/moe",
+        "rust/crates/fbt/src/muon",
+        "rust/crates/fbt/src/nn",
+        "rust/crates/fbt/src/pisa",
+        "rust/crates/fbt/src/routing",
+        "rust/crates/fbt/src/scorer",
+        "rust/crates/fbt/src/tensor",
+        "rust/crates/fbt/src/train",
+        "rust/crates/baux/src/forward_program",
+        "rust/crates/baux/resident/src/resident_metal",
     ] {
-        collect(&directory, &mut files)?;
+        collect(&root.join(rel), &mut files)?;
     }
     match backend {
         Backend::Metal => {
-            for dir in [&source, &fbt_source] {
+            for dir in [&source, &resident_source, &fbt_source] {
                 for entry in std::fs::read_dir(dir).map_err(|error| error.to_string())? {
                     let path = entry.map_err(|error| error.to_string())?.path();
                     if path

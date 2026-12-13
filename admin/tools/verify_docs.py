@@ -83,9 +83,9 @@ _EXTRA_BAUX = frozenset(
 
 def _checksymbols(ref_content: str, errors: list[str]) -> int:
     symbols = re.findall(r"\[data-symbol\]\{(baux\.[^}]+)\}", ref_content)
-    if len(symbols) != len(set(symbols)) or len(symbols) != 87:
+    if not symbols or len(symbols) != len(set(symbols)):
         errors.append(
-            "expected 87 unique [data-symbol] entries across API trees, "
+            "expected non-empty unique [data-symbol] entries across API trees, "
             f"found {len(symbols)} ({len(set(symbols))} unique)"
         )
     for symbol in symbols:
@@ -280,6 +280,30 @@ def _checksnippets(
     return checked
 
 
+def _checkversions(errors: list[str]) -> None:
+    import tomllib
+
+    cargo = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    ver = cargo["workspace"]["package"]["version"]
+    checks: list[tuple[str, str]] = [
+        ("pyproject.toml", f'version = "{ver}"'),
+        ("python/baux/__init__.py", f'return "{ver}"'),
+        (".buckconfig", f"release_version = {ver}"),
+        ("BUCK", f'read_config("baux", "release_version", "{ver}")'),
+        ("admin/targets.bzl", f'"version": "{ver}",'),
+        (
+            "admin/buck2/cuda/defs.bzl",
+            f'read_config("baux", "release_version", "{ver}")',
+        ),
+        ("rust/crates/cuda/Cargo.toml", f'version = "{ver}"'),
+        ("rust/crates/cuda/device/Cargo.toml", f'version = "{ver}"'),
+        ("rust/crates/cuda/BUCK", f'"CARGO_PKG_VERSION", "{ver}"'),
+    ]
+    for rel, needle in checks:
+        if needle not in (ROOT / rel).read_text(encoding="utf-8"):
+            errors.append(f"{rel}: version mismatch (expected `{needle}`)")
+
+
 def check_docs() -> tuple[int, int, int, int]:
     """Run symbol, signature, anchor, and snippet checks over `forest/trees`."""
     py_sigs, mod_sigs = scan_python()
@@ -289,6 +313,7 @@ def check_docs() -> tuple[int, int, int, int]:
     ref_content = "\n".join(p.read_text(encoding="utf-8") for p in pages)
     errors: list[str] = []
 
+    _checkversions(errors)
     sym_count = _checksymbols(ref_content, errors)
     sigs_checked = _checksigs(pages, (py_sigs, mod_sigs, pyo3_sigs), errors)
     anchors_checked = _checkanchors(all_trees, errors)

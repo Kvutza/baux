@@ -5,7 +5,7 @@ static const PJRT_Api* initialize() {
     auto value = GetPjrtApi();
     if (!value || value->struct_size < PJRT_Api_STRUCT_SIZE ||
         value->pjrt_api_version.major_version != PJRT_API_MAJOR ||
-        value->pjrt_api_version.minor_version != PJRT_API_MINOR) {
+        value->pjrt_api_version.minor_version < PJRT_API_MINOR) {
       throw std::runtime_error("PJRT plugin does not match the pinned C API header");
     }
     ARGS(PJRT_Plugin_Initialize_Args, args);
@@ -31,9 +31,6 @@ extern "C" int bauxpjrt_compile(const char* source, size_t length, const char* d
                                 void** output, char* error, size_t capacity) {
   *output = nullptr;
   return guarded(error, capacity, [&] {
-    if (std::string(device) != "cpu") {
-      throw std::invalid_argument("the bundled XLA PJRT plugin supports CPU only");
-    }
     auto api = initialize();
     auto session = std::make_unique<Session>(api);
     ARGS(PJRT_Client_Create_Args, create);
@@ -43,8 +40,16 @@ extern "C" int bauxpjrt_compile(const char* source, size_t length, const char* d
     ARGS(PJRT_Client_AddressableDevices_Args, devices);
     devices.client = session->client;
     checked(api, api->PJRT_Client_AddressableDevices(&devices));
-    if (!devices.num_addressable_devices) throw std::runtime_error("PJRT has no CPU device");
+    if (!devices.num_addressable_devices) throw std::runtime_error("PJRT has no addressable device");
     session->device = devices.addressable_devices[0];
+    ARGS(PJRT_Client_PlatformName_Args, platform);
+    platform.client = session->client;
+    checked(api, api->PJRT_Client_PlatformName(&platform));
+    std::string actual(platform.platform_name, platform.platform_name_size);
+    if (actual != device) {
+      throw std::invalid_argument("PJRT device " + std::string(device) +
+                                  " does not match loaded plugin platform " + actual);
+    }
     ARGS(PJRT_Program, program);
     program.code = const_cast<char*>(source); program.code_size = length;
     program.format = "mlir"; program.format_size = 4;

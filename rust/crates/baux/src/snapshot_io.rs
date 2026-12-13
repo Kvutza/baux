@@ -6,20 +6,20 @@ use ndarray::{Array1, Array2};
 use crate::error::ENNError;
 
 mod encode;
-pub(crate) use encode::{
+pub use encode::{
     FREEZE_MAGIC, MAX_BYTES, MAX_DIM, MAX_METRICS, MAX_OBS, MAX_PENDING, MAX_REGIONS, MAX_SOBOL,
     MAX_TEXT, SNAPSHOT_VERSION, bad_state, seal_frame, write_arr, write_bool, write_byte,
     write_header, write_int, write_len, write_mat, write_quad, write_real, write_slice, write_uint,
     write_word,
 };
 
-pub(crate) struct WireReader<'a> {
+pub struct WireReader<'a> {
     bytes: &'a [u8],
     pos: usize,
 }
 
 impl<'a> WireReader<'a> {
-    pub(crate) fn open_frame(bytes: &'a [u8]) -> Result<Self, ENNError> {
+    pub fn open_frame(bytes: &'a [u8]) -> Result<Self, ENNError> {
         if bytes.len() > MAX_BYTES {
             return Err(bad_state("frozen state exceeds maximum allowed byte size"));
         }
@@ -44,22 +44,22 @@ impl<'a> WireReader<'a> {
         Ok(reader)
     }
 
-    pub(crate) fn from_slice(bytes: &'a [u8], pos: usize) -> Self {
+    pub fn from_slice(bytes: &'a [u8], pos: usize) -> Self {
         Self { bytes, pos }
     }
 
-    pub(crate) fn position(&self) -> usize {
+    pub fn position(&self) -> usize {
         self.pos
     }
 
-    pub(crate) fn finish(&self) -> Result<(), ENNError> {
+    pub fn finish(&self) -> Result<(), ENNError> {
         if self.pos != self.bytes.len() {
             return Err(bad_state("trailing bytes in frozen state payload"));
         }
         Ok(())
     }
 
-    pub(crate) fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], ENNError> {
+    pub fn read_bytes(&mut self, len: usize) -> Result<&'a [u8], ENNError> {
         let end = self
             .pos
             .checked_add(len)
@@ -72,11 +72,11 @@ impl<'a> WireReader<'a> {
         Ok(slice)
     }
 
-    pub(crate) fn read_byte(&mut self) -> Result<u8, ENNError> {
+    pub fn read_byte(&mut self) -> Result<u8, ENNError> {
         Ok(self.read_bytes(1)?[0])
     }
 
-    pub(crate) fn read_bool(&mut self) -> Result<bool, ENNError> {
+    pub fn read_bool(&mut self) -> Result<bool, ENNError> {
         match self.read_byte()? {
             0 => Ok(false),
             1 => Ok(true),
@@ -84,35 +84,35 @@ impl<'a> WireReader<'a> {
         }
     }
 
-    pub(crate) fn read_int(&mut self) -> Result<i32, ENNError> {
+    pub fn read_int(&mut self) -> Result<i32, ENNError> {
         let raw = self.read_bytes(4)?;
         let mut arr = [0u8; 4];
         arr.copy_from_slice(raw);
         Ok(i32::from_le_bytes(arr))
     }
 
-    pub(crate) fn read_uint(&mut self) -> Result<u32, ENNError> {
+    pub fn read_uint(&mut self) -> Result<u32, ENNError> {
         let raw = self.read_bytes(4)?;
         let mut arr = [0u8; 4];
         arr.copy_from_slice(raw);
         Ok(u32::from_le_bytes(arr))
     }
 
-    pub(crate) fn read_word(&mut self) -> Result<u64, ENNError> {
+    pub fn read_word(&mut self) -> Result<u64, ENNError> {
         let raw = self.read_bytes(8)?;
         let mut arr = [0u8; 8];
         arr.copy_from_slice(raw);
         Ok(u64::from_le_bytes(arr))
     }
 
-    pub(crate) fn read_quad(&mut self) -> Result<u128, ENNError> {
+    pub fn read_quad(&mut self) -> Result<u128, ENNError> {
         let raw = self.read_bytes(16)?;
         let mut arr = [0u8; 16];
         arr.copy_from_slice(raw);
         Ok(u128::from_le_bytes(arr))
     }
 
-    pub(crate) fn read_len(&mut self, max_len: usize) -> Result<usize, ENNError> {
+    pub fn read_len(&mut self, max_len: usize) -> Result<usize, ENNError> {
         let raw = self.read_word()?;
         let val =
             usize::try_from(raw).map_err(|_| bad_state("frozen length exceeds platform usize"))?;
@@ -122,11 +122,11 @@ impl<'a> WireReader<'a> {
         Ok(val)
     }
 
-    pub(crate) fn read_real(&mut self) -> Result<f64, ENNError> {
+    pub fn read_real(&mut self) -> Result<f64, ENNError> {
         Ok(f64::from_bits(self.read_word()?))
     }
 
-    pub(crate) fn read_finite(&mut self) -> Result<f64, ENNError> {
+    pub fn read_finite(&mut self) -> Result<f64, ENNError> {
         let val = self.read_real()?;
         if !val.is_finite() {
             return Err(bad_state("non-finite float in frozen state"));
@@ -134,11 +134,7 @@ impl<'a> WireReader<'a> {
         Ok(val)
     }
 
-    pub(crate) fn read_vec(
-        &mut self,
-        max_len: usize,
-        require_finite: bool,
-    ) -> Result<Vec<f64>, ENNError> {
+    pub fn read_vec(&mut self, max_len: usize, require_finite: bool) -> Result<Vec<f64>, ENNError> {
         let len = self.read_len(max_len)?;
         let byte_len = len
             .checked_mul(8)
@@ -157,7 +153,7 @@ impl<'a> WireReader<'a> {
         Ok(out)
     }
 
-    pub(crate) fn read_arr(
+    pub fn read_arr(
         &mut self,
         expected_len: usize,
         require_finite: bool,
@@ -169,7 +165,7 @@ impl<'a> WireReader<'a> {
         Ok(Array1::from_vec(vals))
     }
 
-    pub(crate) fn read_mat(
+    pub fn read_mat(
         &mut self,
         max_rows: usize,
         max_cols: usize,
@@ -197,7 +193,7 @@ impl<'a> WireReader<'a> {
         Array2::from_shape_vec((rows, cols), vals).map_err(|e| bad_state(e.to_string()))
     }
 
-    pub(crate) fn read_str(&mut self, max_len: usize) -> Result<String, ENNError> {
+    pub fn read_str(&mut self, max_len: usize) -> Result<String, ENNError> {
         let len = self.read_len(max_len)?;
         let raw = self.read_bytes(len)?;
         let s =

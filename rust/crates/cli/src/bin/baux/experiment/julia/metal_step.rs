@@ -4,10 +4,8 @@
 use baux::artifact::inc::{EvalOutcome, StepRecord};
 use baux::config::{ObjectivePolicy, OptimizerSpec};
 use baux::optimizer::DomainFrame;
-use baux::{
-    AffineKey, AnyBackend, Maximize, OptBackend, OptimizerConfig, TypedOptimizer, UnifiedEngine,
-    Warmup,
-};
+use baux::{AffineKey, Maximize, OptimizerConfig};
+use baux_engine::{AnyBackend, OptBackend, TypedOptimizer, UnifiedEngine, Warmup};
 use ndarray::Array2;
 
 use super::metal::{lhd_batch, round_seed};

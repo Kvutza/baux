@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from baux.enn.enn_util import standardize_y
+from baux.enn.enn_math import standardize_y
 
 from .model import Base, Exact, Noisy
 

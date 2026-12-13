@@ -1,5 +1,5 @@
 use crate::objective_observation::ObjectiveObservation;
-use crate::search::DeviceView;
+use crate::trials::DeviceView;
 
 /// A black-box function evaluated at a resident candidate.
 ///

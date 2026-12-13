@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 baux.workspace = true
+baux-ir.workspace = true
 deser.workspace = true
 memmap2 = "0.9"
 ndarray.workspace = true
@@ -23,11 +24,12 @@ tokenizers = { version = "0.23.1", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+baux-resident = { workspace = true, optional = true }
 metal = { version = "0.33.0", optional = true, features = ["mps"] }
 
 [features]
 default = ["metal"]
-metal = ["dep:metal", "baux/metal"]
+metal = ["dep:metal", "dep:baux-resident", "baux/metal", "baux-resident/metal"]
 
 [dev-dependencies]
 rand_chacha = "0.3"

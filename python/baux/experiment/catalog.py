@@ -8,6 +8,7 @@ from typing import TypedDict, Unpack
 
 import numpy as np
 
+from .boep_opts import _defaults
 from .cli import StudyOpts
 from .recipe import Arm, OptInput, Recipe, TaskSpec, check_keys, coerce_recipe
 from .results import HardcamlOpts
@@ -36,6 +37,7 @@ class PretrainOpts(TypedDict, total=False):
     objective: str
     target_ms: int
     check_every: int | None
+    val_every: int | None
     stage_samples: int | None
     trace: bool
     device: str
@@ -162,21 +164,26 @@ class TaskCatalog:
     ) -> PretrainSpec:
         """Define a native Metal/CUDA full-weight pretraining experiment."""
         check_keys("pretrain", dict(opts), _PRETRAIN_KEYS)
-        ve = opts.get("check_every", opts.get("val_every"))
-        ss = opts.get("stage_samples")
+        defaults = {
+            name: value
+            for name, value in _defaults(PretrainSpec).items()
+            if name not in ("model", "recipe", "opt")
+        }
+        ve = opts.get("check_every", opts.get("val_every", defaults["check_every"]))
+        ss = opts.get("stage_samples", defaults["stage_samples"])
         return PretrainSpec(
             model=model,
             recipe=recipe,
             opt=coerce_recipe(opt),
-            window=int(opts.get("window", 4096)),
-            rounds=int(opts.get("rounds", 128)),
-            reps=int(opts.get("reps", 1)),
-            objective=opts.get("objective", "cross-entropy"),
-            target_ms=int(opts.get("target_ms", 200)),
+            window=int(opts.get("window", defaults["window"])),
+            rounds=int(opts.get("rounds", defaults["rounds"])),
+            reps=int(opts.get("reps", defaults["reps"])),
+            objective=opts.get("objective", defaults["objective"]),
+            target_ms=int(opts.get("target_ms", defaults["target_ms"])),
             check_every=None if ve is None else int(ve),
             stage_samples=None if ss is None else int(ss),
-            trace=bool(opts.get("trace", False)),
-            device=opts.get("device", "metal"),
+            trace=bool(opts.get("trace", defaults["trace"])),
+            device=opts.get("device", defaults["device"]),
         )
 
     @staticmethod

@@ -2717,7 +2717,10 @@ reindeer_rust_library(
     ],
     rustc_flags = ["@$(location :crc32fast-1-build-script-run[rustc_flags])"],
     visibility = [],
-    deps = [":cfg-if-1"],
+    deps = [":cfg-if-1"] + select({
+        "//:wasm32-emscripten": [":libc-0.2"],
+        "DEFAULT": [],
+    }),
 )
 
 reindeer_rust_binary(
@@ -6141,9 +6144,15 @@ reindeer_rust_library(
         "macos-x86_64": dict(
             deps = [":libc-0.2"],
         ),
+        "wasm32-emscripten": dict(
+            deps = [":libc-0.2"],
+        ),
     },
     visibility = [],
-    deps = [":cfg-if-1"],
+    deps = [":cfg-if-1"] + select({
+        "//:wasm32-emscripten": [":libc-0.2"],
+        "DEFAULT": [],
+    }),
 )
 
 http_archive(
@@ -6193,10 +6202,16 @@ reindeer_rust_library(
         "macos-x86_64": dict(
             deps = [":libc-0.2"],
         ),
+        "wasm32-emscripten": dict(
+            deps = [":libc-0.2"],
+        ),
     },
     rustc_flags = ["@$(location :getrandom-0.3-build-script-run[rustc_flags])"],
     visibility = [],
-    deps = [":cfg-if-1"],
+    deps = [":cfg-if-1"] + select({
+        "//:wasm32-emscripten": [":libc-0.2"],
+        "DEFAULT": [],
+    }),
 )
 
 reindeer_rust_binary(
@@ -6292,10 +6307,16 @@ reindeer_rust_library(
         "macos-x86_64": dict(
             deps = [":libc-0.2"],
         ),
+        "wasm32-emscripten": dict(
+            deps = [":libc-0.2"],
+        ),
     },
     rustc_flags = ["@$(location :getrandom-0.4-build-script-run[rustc_flags])"],
     visibility = [],
-    deps = [":cfg-if-1"],
+    deps = [":cfg-if-1"] + select({
+        "//:wasm32-emscripten": [":libc-0.2"],
+        "DEFAULT": [],
+    }),
 )
 
 reindeer_rust_binary(
@@ -8192,6 +8213,10 @@ reindeer_rust_library(
         ),
     },
     visibility = [],
+    deps = select({
+        "//:wasm32-emscripten": [":jiff-tzdb-platform-0.1"],
+        "DEFAULT": [],
+    }),
 )
 
 http_archive(
@@ -8762,6 +8787,12 @@ reindeer_rust_library(
     },
     visibility = [],
     deps = [":rle-decode-fast-1"],
+)
+
+alias(
+    name = "libloading",
+    actual = ":libloading-0.8",
+    visibility = ["PUBLIC"],
 )
 
 http_archive(
@@ -9426,6 +9457,9 @@ reindeer_rust_library(
         "macos-x86_64": dict(
             deps = [":libc-0.2"],
         ),
+        "wasm32-emscripten": dict(
+            deps = [":libc-0.2"],
+        ),
     },
     visibility = [],
     deps = [":stable_deref_trait-1"],
@@ -9657,6 +9691,9 @@ reindeer_rust_library(
             deps = [":libc-0.2"],
         ),
         "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "wasm32-emscripten": dict(
             deps = [":libc-0.2"],
         ),
         "windows-gnu": dict(
@@ -10440,6 +10477,9 @@ reindeer_rust_library(
             deps = [":libc-0.2"],
         ),
         "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "wasm32-emscripten": dict(
             deps = [":libc-0.2"],
         ),
     },
@@ -11577,6 +11617,9 @@ reindeer_rust_library(
             deps = [":libc-0.2"],
         ),
         "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "wasm32-emscripten": dict(
             deps = [":libc-0.2"],
         ),
         "windows-gnu": dict(
@@ -13719,6 +13762,9 @@ reindeer_rust_library(
         "macos-x86_64": dict(
             deps = [":libc-0.2"],
         ),
+        "wasm32-emscripten": dict(
+            deps = [":libc-0.2"],
+        ),
     },
     rustc_flags = [
         "-Zalways-encode-mir",
@@ -14449,6 +14495,9 @@ reindeer_rust_library(
             deps = [":libc-0.2"],
         ),
         "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "wasm32-emscripten": dict(
             deps = [":libc-0.2"],
         ),
     },
@@ -16319,9 +16368,11 @@ reindeer_rust_library(
     visibility = [],
     deps = [
         ":cfg-if-1",
-        ":cpufeatures-0.2",
         ":digest-0.10",
-    ],
+    ] + select({
+        "//:wasm32-emscripten": [],
+        "DEFAULT": [":cpufeatures-0.2"],
+    }),
 )
 
 http_archive(
@@ -16687,6 +16738,9 @@ reindeer_rust_library(
             deps = [":libc-0.2"],
         ),
         "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "wasm32-emscripten": dict(
             deps = [":libc-0.2"],
         ),
         "windows-gnu": dict(
@@ -17971,6 +18025,9 @@ reindeer_rust_library(
             deps = [":libc-0.2"],
         ),
         "macos-x86_64": dict(
+            deps = [":libc-0.2"],
+        ),
+        "wasm32-emscripten": dict(
             deps = [":libc-0.2"],
         ),
     },

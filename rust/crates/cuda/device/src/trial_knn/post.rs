@@ -15,7 +15,6 @@ pub(crate) struct FullIn<'a> {
     pub(crate) indices: &'a [u32],
     pub(crate) outcomes: &'a [f32],
     pub(crate) variances: &'a [f32],
-    pub(crate) scales: &'a [f32],
 }
 
 #[derive(Clone, Copy)]
@@ -271,7 +270,7 @@ pub(crate) fn run_postfull(
     let metric = block - query * params.metrics;
     let tid = thread::threadIdx_x();
     let sums = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SUMS) };
-    let scale = input.scales[metric as usize];
+    let scale = unsafe { *(params.scales as usize as *const f32).add(metric as usize) };
     let sample = full_neighbor(input, selected, query, metric, tid, scale * scale, params);
     unsafe { sums.add(tid as usize).write(sample.weight) };
     let denom = unsafe { block_sum(sums) }.max(params.epsilon.max(f32::NOISE_FLOOR));

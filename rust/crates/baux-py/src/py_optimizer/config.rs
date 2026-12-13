@@ -59,38 +59,55 @@ fn apply_scalars(
     Ok(())
 }
 
+fn parse_mode<T: Copy>(norm: &str, raw: &str, table: &[(&str, T)], label: &str) -> PyResult<T> {
+    table
+        .iter()
+        .find_map(|&(key, val)| (key == norm).then_some(val))
+        .ok_or_else(|| PyValueError::new_err(format!("Unknown {label}: {raw}")))
+}
+
 fn apply_modes(
     dict: &Bound<'_, pyo3::types::PyDict>,
     config: &mut baux::config::RunConfig,
 ) -> PyResult<()> {
+    use baux::config::{Dissimilarity, KrigKernelSpec, SurrogateFamily};
+
     if let Some(s) = opt_val::<String>(dict, "surrogate_family")? {
-        config.surrogate_family = Some(match s.trim().to_ascii_lowercase().as_str() {
-            "enn" => baux::config::SurrogateFamily::Enn,
-            "krig" | "kriging" | "lagp" => baux::config::SurrogateFamily::Krig,
-            "signed-coreset" | "signed_coreset" | "coreset" => {
-                baux::config::SurrogateFamily::SignedCoreset
-            }
-            "none" | "zero" => baux::config::SurrogateFamily::None,
-            _ => {
-                return Err(PyValueError::new_err(format!(
-                    "Unknown surrogate_family: {s}"
-                )));
-            }
-        });
+        let families = [
+            ("enn", SurrogateFamily::Enn),
+            ("krig", SurrogateFamily::Krig),
+            ("kriging", SurrogateFamily::Krig),
+            ("lagp", SurrogateFamily::Krig),
+            ("signed-coreset", SurrogateFamily::SignedCoreset),
+            ("signed_coreset", SurrogateFamily::SignedCoreset),
+            ("coreset", SurrogateFamily::SignedCoreset),
+            ("none", SurrogateFamily::None),
+            ("zero", SurrogateFamily::None),
+        ];
+        let norm = s.trim().to_ascii_lowercase();
+        config.surrogate_family = Some(parse_mode(&norm, &s, &families, "surrogate_family")?);
     }
     if let Some(s) = opt_val::<String>(dict, "krig_kernel")? {
-        config.krig_kernel = Some(match s.trim().to_ascii_lowercase().as_str() {
-            "matern52" | "matern-52" | "matern_52" => baux::config::KrigKernelSpec::Matern52,
-            "squared-exp" | "squared_exp" | "rbf" => baux::config::KrigKernelSpec::SquaredExp,
-            _ => return Err(PyValueError::new_err(format!("Unknown krig_kernel: {s}"))),
-        });
+        let kernels = [
+            ("matern52", KrigKernelSpec::Matern52),
+            ("matern-52", KrigKernelSpec::Matern52),
+            ("matern_52", KrigKernelSpec::Matern52),
+            ("squared-exp", KrigKernelSpec::SquaredExp),
+            ("squared_exp", KrigKernelSpec::SquaredExp),
+            ("rbf", KrigKernelSpec::SquaredExp),
+        ];
+        let norm = s.trim().to_ascii_lowercase();
+        config.krig_kernel = Some(parse_mode(&norm, &s, &kernels, "krig_kernel")?);
     }
     if let Some(s) = opt_val::<String>(dict, "enn_storage")? {
-        config.enn_storage = Some(match s.to_lowercase().as_str() {
-            "disk" => baux::EnnStorage::Disk,
-            "memory" | "in_memory" | "inmemory" => baux::EnnStorage::InMemory,
-            _ => return Err(PyValueError::new_err(format!("Unknown enn_storage: {s}"))),
-        });
+        let storage = [
+            ("disk", baux::EnnStorage::Disk),
+            ("memory", baux::EnnStorage::InMemory),
+            ("in_memory", baux::EnnStorage::InMemory),
+            ("inmemory", baux::EnnStorage::InMemory),
+        ];
+        let norm = s.to_lowercase();
+        config.enn_storage = Some(parse_mode(&norm, &s, &storage, "enn_storage")?);
     }
     if let Some(s) = opt_val::<String>(dict, "metric_learning")? {
         config.metric_learning = Some(
@@ -99,15 +116,16 @@ fn apply_modes(
         );
     }
     if let Some(s) = opt_val::<String>(dict, "geometry")? {
-        config.distance_metric = Some(match s.to_lowercase().as_str() {
-            "euclidean" => baux::config::Dissimilarity::Euclidean,
-            "conformal" => baux::config::Dissimilarity::Conformal,
-            "hyperbolic" => baux::config::Dissimilarity::Hyperbolic,
-            "wasserstein" | "scale-transport" | "scale_transport" => {
-                baux::config::Dissimilarity::Wasserstein
-            }
-            _ => return Err(PyValueError::new_err(format!("Unknown geometry: {s}"))),
-        });
+        let geometries = [
+            ("euclidean", Dissimilarity::Euclidean),
+            ("conformal", Dissimilarity::Conformal),
+            ("hyperbolic", Dissimilarity::Hyperbolic),
+            ("wasserstein", Dissimilarity::Wasserstein),
+            ("scale-transport", Dissimilarity::Wasserstein),
+            ("scale_transport", Dissimilarity::Wasserstein),
+        ];
+        let norm = s.to_lowercase();
+        config.distance_metric = Some(parse_mode(&norm, &s, &geometries, "geometry")?);
     }
     Ok(())
 }

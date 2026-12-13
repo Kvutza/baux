@@ -57,15 +57,14 @@ def coordinate_scalar.from_unit
   let fl1 ← lift (BauxResearch.Extraction.Native.F64.mul value fl)
   ok (BauxResearch.Extraction.Native.F64.add lower fl1)
 
-/-- [baux_optimizer_extraction::coordinate_flat::from_unit]: loop body 0:
+/-- [baux_optimizer_extraction::coordinate_flat::from_unit]: loop 0:
     Source: 'src/coordinate_flat.rs', lines 18:4-24:5
     Visibility: public -/
-@[rust_loop_body]
-def coordinate_flat.from_unit_loop.body
-  (columns : Std.Usize) (bounds : Slice BauxResearch.Extraction.Native.F64)
-  (values : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) × Std.Usize)
-    (Slice BauxResearch.Extraction.Native.F64))
+@[rust_loop]
+def coordinate_flat.from_unit_loop
+  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
+  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
+  Result (Slice BauxResearch.Extraction.Native.F64)
   := do
   let i := Slice.len values
   if index < i
@@ -79,22 +78,9 @@ def coordinate_flat.from_unit_loop.body
     let fl1 ← coordinate_scalar.from_unit fl lower upper
     let s ← Slice.update values index fl1
     let index1 ← index + 1#usize
-    ok (cont (s, index1))
-  else ok (done values)
-
-/-- [baux_optimizer_extraction::coordinate_flat::from_unit]: loop 0:
-    Source: 'src/coordinate_flat.rs', lines 18:4-24:5
-    Visibility: public -/
-@[rust_loop]
-def coordinate_flat.from_unit_loop
-  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (Slice BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (values1, index1) => coordinate_flat.from_unit_loop.body columns
-      bounds values1 index1)
-    (values, index)
+    coordinate_flat.from_unit_loop columns s bounds index1
+  else ok values
+partial_fixpoint
 
 /-- [baux_optimizer_extraction::coordinate_flat::from_unit]:
     Source: 'src/coordinate_flat.rs', lines 13:0-26:1
@@ -132,15 +118,14 @@ def coordinate_scalar.to_unit
     ok (BauxResearch.Extraction.Native.F64.div fl range)
   else ok (BauxResearch.Extraction.Native.F64.literal false 5 10)
 
-/-- [baux_optimizer_extraction::coordinate_flat::to_unit]: loop body 0:
+/-- [baux_optimizer_extraction::coordinate_flat::to_unit]: loop 0:
     Source: 'src/coordinate_flat.rs', lines 33:4-39:5
     Visibility: public -/
-@[rust_loop_body]
-def coordinate_flat.to_unit_loop.body
-  (columns : Std.Usize) (bounds : Slice BauxResearch.Extraction.Native.F64)
-  (values : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) × Std.Usize)
-    (Slice BauxResearch.Extraction.Native.F64))
+@[rust_loop]
+def coordinate_flat.to_unit_loop
+  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
+  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
+  Result (Slice BauxResearch.Extraction.Native.F64)
   := do
   let i := Slice.len values
   if index < i
@@ -154,22 +139,9 @@ def coordinate_flat.to_unit_loop.body
     let fl1 ← coordinate_scalar.to_unit fl lower upper
     let s ← Slice.update values index fl1
     let index1 ← index + 1#usize
-    ok (cont (s, index1))
-  else ok (done values)
-
-/-- [baux_optimizer_extraction::coordinate_flat::to_unit]: loop 0:
-    Source: 'src/coordinate_flat.rs', lines 33:4-39:5
-    Visibility: public -/
-@[rust_loop]
-def coordinate_flat.to_unit_loop
-  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (Slice BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (values1, index1) => coordinate_flat.to_unit_loop.body columns bounds
-      values1 index1)
-    (values, index)
+    coordinate_flat.to_unit_loop columns s bounds index1
+  else ok values
+partial_fixpoint
 
 /-- [baux_optimizer_extraction::coordinate_flat::to_unit]:
     Source: 'src/coordinate_flat.rs', lines 28:0-41:1

@@ -98,11 +98,14 @@ def _runnative(
             detail = (proc.stderr or proc.stdout or "").strip()
             msg = f"baux-runner exec failed with exit code {proc.returncode}"
             raise RuntimeError(f"{msg}:\n{detail}" if detail else msg)
-        if result_path.is_file():
-            payload = json.loads(result_path.read_text(encoding="utf-8"))
-            if isinstance(payload, dict):
-                return cli.decode_result(payload, frozen)
-        return RunResult(kind=str(frozen.get("kind", "unknown")), frozen=frozen)
+        if not result_path.is_file():
+            raise RuntimeError(
+                f"baux-runner exec exited 0 without writing {result_path.name}"
+            )
+        payload = json.loads(result_path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise RuntimeError("baux-runner exec result must be a JSON object")
+        return cli.decode_result(payload, frozen)
 
 
 def run(

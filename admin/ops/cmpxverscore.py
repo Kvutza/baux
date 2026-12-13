@@ -103,7 +103,7 @@ def separable_objective(x: np.ndarray) -> np.ndarray:
 
 
 def compute_hypervolume(y: np.ndarray, ref_point: np.ndarray) -> float:
-    from baux.enn.enn_util import pareto2d_max
+    from baux.enn.enn_math import pareto2d_max
 
     try:
         from baux.hypervolume import hypervolume2d_max

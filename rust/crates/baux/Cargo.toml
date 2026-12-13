@@ -26,6 +26,7 @@ workspace = true
 anstream = "1.0"
 anstyle = "1.0"
 baux-artifact.workspace = true
+baux-ir.workspace = true
 baux-neighbor-index.workspace = true
 baux-semantics.workspace = true
 charming = { version = "=0.6.0", default-features = false, optional = true }
@@ -48,6 +49,7 @@ thiserror = { workspace = true }
 usearch = { version = "2.26", optional = true, default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+baux-portable.workspace = true
 metal = { version = "0.33.0", optional = true }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]

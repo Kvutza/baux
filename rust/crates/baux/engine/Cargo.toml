@@ -1,0 +1,37 @@
+[package]
+name = "baux-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Unified cross-backend optimizer engine, typestate pipeline, and flow operators for baux"
+readme = false
+
+[lib]
+name = "baux_engine"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+baux.workspace = true
+baux-artifact.workspace = true
+baux-semantics.workspace = true
+ndarray.workspace = true
+rayon = "1.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+baux-resident = { workspace = true, optional = true }
+
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
+cuda-core = { workspace = true, optional = true }
+
+[features]
+default = []
+cuda = ["baux/cuda", "dep:cuda-core"]
+metal = ["baux/metal", "dep:baux-resident", "baux-resident/metal"]

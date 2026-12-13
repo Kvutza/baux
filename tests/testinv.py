@@ -9,7 +9,7 @@ from baux.config import (
     turbo_one,
     turbo_zero,
 )
-from enn_helpers import sphere_objective
+from enn_fixtures import sphere_objective
 
 
 def _unit(x: np.ndarray, bounds: np.ndarray) -> np.ndarray:

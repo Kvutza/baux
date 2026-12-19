@@ -221,6 +221,22 @@ impl ExtractOpts<'_> {
     }
 }
 
+/// Use the same root lists for extraction and compiled theorem auditing.
+pub(crate) fn proof_roots() -> Vec<String> {
+    let mut roots = Vec::new();
+    for (family, items) in [
+        ("Optimizer", ACTION_ROOTS.as_slice()),
+        ("Floating", FLOAT_ROOTS.as_slice()),
+        ("LocalCoord", LOCAL_ROOTS.as_slice()),
+    ] {
+        for item in items {
+            let path = item.trim_start_matches("crate::").replace("::", ".");
+            roots.push(format!("BauxResearch.Generated.{family}.{path}"));
+        }
+    }
+    roots
+}
+
 fn charon_cmd(
     charon: &Path,
     source: &Path,

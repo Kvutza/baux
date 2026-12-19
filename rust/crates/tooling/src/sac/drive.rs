@@ -81,11 +81,11 @@ pub fn impacted(root: &Path, files: &[String]) -> Result<Vec<String>, String> {
         .output()
         .map_err(|e| format!("buck2w bxl impacted_tests: {e}"))?;
     if !out.status.success() {
-        eprintln!(
-            "sac: impacted_tests failed: {}",
+        return Err(format!(
+            "sac: impacted_tests failed ({}): {}",
+            out.status,
             String::from_utf8_lossy(&out.stderr)
-        );
-        return Ok(Vec::new());
+        ));
     }
     let text = String::from_utf8_lossy(&out.stdout);
     Ok(text

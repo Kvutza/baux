@@ -60,7 +60,7 @@ fn neighbor_query() {
     assert!(estimator.predict(&[]).is_err());
 
     let counts = ParamTree::<usize>::mhc4_counts(1);
-    assert_eq!(ParamTree::<usize>::total_parameters(1), 265_623_320);
+    // Lean Optimizer.totalMatch checks the literal. Keep the Rust API comparison.
     assert_eq!(
         ParamTree::<usize>::total_parameters(1) as u64,
         baux::semantics::optimizer::param_tree::total_count()

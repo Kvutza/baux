@@ -30,6 +30,9 @@ pub enum ResearchAction {
         #[arg(long = "via-build", visible_alias = "isolated", alias = "clean")]
         via_build: bool,
     },
+    /// Check extraction and report compiled theorem dependencies for all Rust
+    /// roots.
+    Coverage,
     /// Check selected Lean modules and their dependencies in one incremental
     /// Lake build. Use `research check` for extraction, ABI checks and the
     /// experiment contract.
@@ -258,6 +261,7 @@ fn run_research(
 ) -> Result<(), String> {
     match action {
         ResearchAction::Check { via_build } => check(root, build_system, via_build),
+        ResearchAction::Coverage => coverage(root),
         ResearchAction::Module { modules } => {
             let mut command = Command::new("sh");
             command
@@ -352,31 +356,56 @@ fn require_sandbox() -> Result<(), String> {
     }
 }
 
+fn check_sources(root: &Path) -> Result<(), String> {
+    for (floats, local) in [(false, false), (true, false), (false, true)] {
+        extract::extract(
+            root,
+            &extract::ExtractOpts {
+                check: true,
+                floats,
+                local,
+                ..Default::default()
+            },
+        )?;
+    }
+    Ok(())
+}
+
+fn coverage(root: &Path) -> Result<(), String> {
+    check_sources(root)?;
+    let mut build = Command::new("sh");
+    build
+        .arg(root.join("research/lean/module.sh"))
+        .arg(root)
+        .args([
+            "BauxResearch",
+            "BauxResearch.Semantics.Optimizer",
+            "BauxResearch.Coverage",
+        ]);
+    crate::execute(build)?;
+    let output = Command::new("lake")
+        .current_dir(root.join("research/lean"))
+        .args(["env", "lean", "--run", "BauxResearch/Coverage.lean"])
+        .args(extract::proof_roots())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|err| format!("Lean dependency audit: {err}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Lean dependency audit failed: {} {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout)
+        ));
+    }
+    let path = root.join(".cache/baux/coverage.json");
+    fs::write(&path, output.stdout).map_err(|err| err.to_string())?;
+    println!("Theorem dependency report written to {}", path.display());
+    Ok(())
+}
+
 fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), String> {
     println!("o|research [1/6]: verifying Charon/Aeneas Rust -> Lean extraction...");
-    extract::extract(
-        root,
-        &extract::ExtractOpts {
-            check: true,
-            ..extract::ExtractOpts::default()
-        },
-    )?;
-    extract::extract(
-        root,
-        &extract::ExtractOpts {
-            check: true,
-            floats: true,
-            ..extract::ExtractOpts::default()
-        },
-    )?;
-    extract::extract(
-        root,
-        &extract::ExtractOpts {
-            check: true,
-            local: true,
-            ..extract::ExtractOpts::default()
-        },
-    )?;
+    check_sources(root)?;
     println!("o|research [2/6]: checking Lean naming policy...");
     gpu_inv::lint_names(root)?;
     let target = if via_build {

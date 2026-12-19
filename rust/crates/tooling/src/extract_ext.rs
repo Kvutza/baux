@@ -63,6 +63,9 @@ pub fn build_base(root: &Path) -> Result<PathBuf, String> {
 }
 
 pub fn build_float(root: &Path) -> Result<PathBuf, String> {
+    if let Some(bin) = std::env::var_os("BAUX_AENEAS_FLOAT_BIN") {
+        return Ok(PathBuf::from(bin));
+    }
     let patches = vec![root.join("research/extraction/aeneas-float.patch")];
     build_aeneas(root, "float", "Float extension", &patches)
 }

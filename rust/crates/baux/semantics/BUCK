@@ -1,5 +1,5 @@
-load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
 load("//admin:targets.bzl", "RUST_EDITION", "SEMANTICS_CRATES", "SEMANTICS_TEST_CRATES")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
 
 cuda_simt = read_config("baux", "cuda_simt", "0") == "1"
 
@@ -19,51 +19,158 @@ filegroup(
 )
 
 app_rust_library(
-    name = "compute",
-    srcs = ["src/compute.rs"],
     crate = "baux_compute",
     crate_root = "src/compute.rs",
-    edition = RUST_EDITION,
-    visibility = ["PUBLIC"],
     deps = [],
+    edition = RUST_EDITION,
+    name = "compute",
+    srcs = ["src/compute.rs"],
+    visibility = ["PUBLIC"],
 )
 
 app_rust_test(
-    name = "compute-test",
-    srcs = ["src/compute.rs"],
     crate = "baux_compute",
     crate_root = "src/compute.rs",
     edition = RUST_EDITION,
+    name = "compute-test",
+    srcs = ["src/compute.rs"],
+    visibility = ["PUBLIC"],
+)
+
+# Disjoint Rust module trees keep host codegen local to the changed layer.
+# Use the original root for CUDA, source extraction and the full unit harness.
+_SEMCORE = [
+    "abi",
+    "half",
+    "key",
+    "numerical",
+    "random",
+    "real",
+    "semcore",
+    "shape",
+]
+
+_SEMMISC = [
+    "arena",
+    "cut",
+    "dispatch",
+    "float",
+    "gaussian",
+    "graph",
+    "hazard",
+    "memory",
+    "muon",
+    "proposal",
+    "recurrence",
+    "semmisc",
+    "tensor",
+]
+
+_SEMOPT = [
+    "affine",
+    "categorical",
+    "morbo",
+    "neighbor",
+    "optimizer",
+    "pool",
+    "semopt",
+    "stiefel",
+    "ybounds",
+]
+
+_SEMMODEL = [
+    "context",
+    "mhc4",
+    "model",
+    "schedule",
+    "semmodel",
+]
+
+_HOST = [
+    "autotune",
+    "bayes_op",
+    "compute",
+    "hnet",
+    "host",
+    "kernel",
+    "profile",
+]
+
+_SEMCORE_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _SEMCORE] + ["src/prelude.metal"]
+_SEMMISC_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _SEMMISC]
+_SEMOPT_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _SEMOPT]
+_SEMMODEL_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _SEMMODEL] + ["src/prelude.metal"]
+_HOST_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _HOST] + ["src/prelude.metal"]
+
+app_rust_library(
+    crate = "semcore",
+    crate_root = "src/semcore.rs",
+    deps = ["//rust:rand", "//rust:deser"],
+    edition = RUST_EDITION,
+    name = "semcore",
+    srcs = _SEMCORE_SRCS,
     visibility = ["PUBLIC"],
 )
 
 app_rust_library(
-    name = "semantics",
-    srcs = _SRCS,
+    crate = "semmisc",
+    crate_root = "src/semmisc.rs",
+    deps = [],
+    edition = RUST_EDITION,
+    name = "semmisc",
+    srcs = _SEMMISC_SRCS,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    crate = "semopt",
+    crate_root = "src/semopt.rs",
+    deps = [":semcore", "//rust:deser", "//rust:sobol", "//rust:rand"],
+    edition = RUST_EDITION,
+    name = "semopt",
+    srcs = _SEMOPT_SRCS,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    crate = "semmodel",
+    crate_root = "src/semmodel.rs",
+    deps = [":semcore", ":semmisc"],
+    edition = RUST_EDITION,
+    name = "semmodel",
+    srcs = _SEMMODEL_SRCS,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
     crate = "baux_semantics",
-    crate_root = "src/lib.rs",
+    crate_root = "src/lib.rs" if cuda_simt else "src/host.rs",
+    deps = _DEPS
+    + ([] if cuda_simt else [":semcore", ":semmisc", ":semmodel", ":semopt"])
+    + select({
+        "//:linux-x86_64": ["//rust:cuda-core"] if cuda_simt else [],
+        "DEFAULT": [],
+    }),
     edition = RUST_EDITION,
     features = select({
         "//:linux-x86_64": ["cuda"] if cuda_simt else [],
         "DEFAULT": [],
     }),
+    name = "semantics",
     rustc_flags = select({
         "//:linux-x86_64": ["-Zalways-encode-mir"] if cuda_simt else [],
         "DEFAULT": [],
     }),
+    srcs = _SRCS if cuda_simt else _HOST_SRCS,
     visibility = ["PUBLIC"],
-    deps = _DEPS + select({
-        "//:linux-x86_64": ["//rust:cuda-core"] if cuda_simt else [],
-        "DEFAULT": [],
-    }),
 )
 
 app_rust_test(
-    name = "semantics-unit",
-    srcs = _SRCS,
     crate = "baux_semantics",
     crate_root = "src/lib.rs",
-    edition = RUST_EDITION,
-    visibility = ["PUBLIC"],
     deps = _TEST_DEPS,
+    edition = RUST_EDITION,
+    name = "semantics-unit",
+    srcs = _SRCS,
+    visibility = ["PUBLIC"],
 )

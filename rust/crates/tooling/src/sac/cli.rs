@@ -29,6 +29,9 @@ pub enum SacAction {
     },
     /// Execute self-adjusting verification across dirty crates.
     Verify {
+        /// Also check all Rust extraction families and their Lean dependencies.
+        #[arg(long, conflicts_with = "json")]
+        proofs: bool,
         /// Limit verification to a single workspace crate.
         #[arg(long = "crate")]
         crate_name: Option<String>,
@@ -196,13 +199,26 @@ pub fn run_cli(root: &Path, action: SacAction) -> Result<(), String> {
             print_plan(scan_ms, diff_ms, &steps, &bound, json)
         }
         SacAction::Verify {
+            proofs,
             crate_name,
             no_patch,
             json,
         } => {
             let opts = make_opts(crate_name, no_patch, json);
             let rep = run_verify(root, &opts)?;
-            print_verify(&rep, json)
+            print_verify(&rep, json)?;
+            if proofs {
+                // A Rust memo hit cannot certify a Lean module or a changed extractor.
+                let status = std::process::Command::new(root.join("baux"))
+                    .current_dir(root)
+                    .args(["research", "coverage"])
+                    .status()
+                    .map_err(|err| format!("proof verification: {err}"))?;
+                if !status.success() {
+                    return Err(format!("proof verification failed: {status}"));
+                }
+            }
+            Ok(())
         }
         SacAction::Analyze { crate_name, json } => {
             let specs = select_crates(crate_name.as_deref())?;

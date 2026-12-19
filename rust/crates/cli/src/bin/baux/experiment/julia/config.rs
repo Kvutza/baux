@@ -8,7 +8,7 @@ use deser::{Deserialize, Serialize};
 pub enum Backend {
     #[default]
     Auto,
-    ResidentMetal,
+    Metal,
     HostRam,
     HostDisk,
 }
@@ -269,10 +269,129 @@ pub fn ocean_key(cfg: &Config) -> String {
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExecMode {
-    ResidentMetal,
-    HostRam,
-    HostDisk,
-    MetalPpo,
+pub fn scalar_score(scores: &[f64], row: usize, n_obj: usize) -> f64 {
+    let base = row * n_obj;
+    scores[base..base + n_obj].iter().sum()
+}
+
+fn check_manifold(cfg: &Config) -> Result<(), String> {
+    let Some(ref mf) = cfg.manifold else {
+        return Ok(());
+    };
+    if mf.stiefel_rank == Some(0) {
+        return Err("manifold.stiefel-rank must be positive".into());
+    }
+    if let Some(alpha) = mf.calibrate_alpha
+        && (!alpha.is_finite() || alpha <= 0.0 || alpha >= 1.0)
+    {
+        return Err("manifold.calibrate-alpha must lie in (0, 1)".into());
+    }
+    Ok(())
+}
+
+fn check_morbo(cfg: &Config) -> Result<(), String> {
+    let Some(ref m) = cfg.morbo else {
+        return Ok(());
+    };
+    let n_obj = obj_count(cfg);
+    if m.regions == 0 {
+        return Err("morbo.regions must be positive".into());
+    }
+    if !m.alpha.is_finite() || m.alpha < 0.0 {
+        return Err("morbo.alpha must be finite and nonnegative".into());
+    }
+    if !m.preferences.is_empty()
+        && (m.preferences.len() != n_obj
+            || m.preferences.iter().any(|w| !w.is_finite() || *w <= 0.0))
+    {
+        return Err(
+            "morbo.preferences must supply one positive finite weight per objective".into(),
+        );
+    }
+    if !m.scales.is_empty()
+        && (m.scales.len() != n_obj || m.scales.iter().any(|s| !s.is_finite() || *s <= 0.0))
+    {
+        return Err("morbo.scales must supply one positive finite scale per objective".into());
+    }
+    Ok(())
+}
+
+pub fn metal_ok(cfg: &Config) -> Result<(), String> {
+    if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        return Err("metal backend requires macOS with Metal feature".into());
+    }
+    check_manifold(cfg)?;
+    check_morbo(cfg)?;
+    engine::UnifiedEngine::check_metal(&cfg.optimizer).map_err(|e| e.to_string())
+}
+
+fn configure_manifold(
+    cfg_opt: &mut baux::optimizer_config::OptimizerConfig,
+    manifold: Option<&ManifoldCfg>,
+) {
+    let Some(mf) = manifold else {
+        return;
+    };
+    if mf.noise_aware {
+        cfg_opt.noise_aware = true;
+    }
+    let baux::optimizer_config::SurrogateConfig::ENN(ref mut enn) = cfg_opt.surrogate else {
+        return;
+    };
+    if mf.scale_x {
+        enn.scale_x = true;
+    }
+    if mf.metric_learning {
+        enn.metric_learning = baux::layout::MetricLearning::Auto;
+    }
+    if let Some(rank) = mf.stiefel_rank {
+        enn.stiefel_rank = Some(rank);
+    }
+    if let Some(alpha) = mf.calibrate_alpha {
+        enn.calibrate_alpha = Some(alpha);
+    }
+}
+
+fn configure_morbo(
+    cfg_opt: &mut baux::optimizer_config::OptimizerConfig,
+    n_obj: usize,
+    morbo: Option<&MorboCfg>,
+    noise: bool,
+) {
+    if n_obj < 2 {
+        if noise
+            && let baux::trust_region::TrustRegionConfig::Morbo(ref mut ms) = cfg_opt.trust_region
+        {
+            ms.noise_aware = true;
+        }
+        return;
+    }
+    let len = match cfg_opt.trust_region.clone() {
+        baux::trust_region::TrustRegionConfig::Turbo(l) => l,
+        baux::trust_region::TrustRegionConfig::Morbo(ms) => ms.length,
+    };
+    let (alpha, rescal) = match morbo {
+        Some(m) => (m.alpha, m.rescalarize),
+        None => (0.05, baux::Rescalarize::OnRestart),
+    };
+    cfg_opt.trust_region =
+        baux::trust_region::TrustRegionConfig::Morbo(baux::trust_region::MorboTRSettings {
+            num_metrics: n_obj,
+            alpha,
+            length: len,
+            rescalarize: rescal,
+            noise_aware: noise || cfg_opt.noise_aware,
+        });
+}
+
+pub fn opt_cfg(
+    cfg: &Config,
+    n_obj: usize,
+) -> Result<baux::optimizer_config::OptimizerConfig, String> {
+    let mut cfg_opt = baux::optimizer_config::OptimizerConfig::from_spec(&cfg.optimizer)
+        .map_err(|e| e.to_string())?;
+    let noise = cfg.manifold.as_ref().is_some_and(|m| m.noise_aware);
+    configure_manifold(&mut cfg_opt, cfg.manifold.as_ref());
+    configure_morbo(&mut cfg_opt, n_obj, cfg.morbo.as_ref(), noise);
+    Ok(cfg_opt)
 }

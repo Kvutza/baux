@@ -50,14 +50,13 @@ impl PosteriorStore {
         }
     }
 
-    pub fn append(
+    fn append_other(
         mut self,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(Self, Prng), ENNError> {
-        self = self.check_variance(yvar.is_some())?;
         match self.backend {
             PosteriorBackend::Empirical { x_log, y_log } => {
                 self.backend = PosteriorBackend::Empirical {
@@ -76,12 +75,6 @@ impl PosteriorStore {
                 };
                 Ok((self, rng))
             }
-            PosteriorBackend::Enn(enn) => {
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let (updated, rng) = inner.append(x, y, yvar, rng)?;
-                self.backend = PosteriorBackend::Enn(Arc::new(updated));
-                Ok((self, rng))
-            }
             PosteriorBackend::External(ext) => {
                 let boxed = match Arc::try_unwrap(ext) {
                     Ok(b) => b,
@@ -91,16 +84,45 @@ impl PosteriorStore {
                 self.backend = PosteriorBackend::External(Arc::new(updated));
                 Ok((self, rng))
             }
+            PosteriorBackend::Enn(_) | PosteriorBackend::Krig(_) | PosteriorBackend::Coreset(_) => {
+                unreachable!("handled in place")
+            }
         }
     }
 
-    pub fn fit_delta(
+    pub fn append(
         mut self,
-        delta: &ObservationDelta,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
+        yvar: Option<&ArrayView2<f64>>,
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
+        self = self.check_variance(yvar.is_some())?;
+        match &mut self.backend {
+            PosteriorBackend::Enn(enn) => {
+                let rng = Arc::make_mut(enn).append_mut(x, y, yvar, rng)?;
+                Ok((self, rng))
+            }
+            PosteriorBackend::Krig(krig) => {
+                Arc::make_mut(krig).append_mut(x, y)?;
+                Ok((self, rng))
+            }
+            PosteriorBackend::Coreset(coreset) => {
+                Arc::make_mut(coreset).append_mut(x, y)?;
+                Ok((self, rng))
+            }
+            _ => self.append_other(x, y, yvar, rng),
+        }
+    }
+
+    pub(crate) fn fit_views(
+        mut self,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(Self, Option<f64>, Prng), ENNError> {
-        let ncols = delta.y_new.ncols();
+        let ncols = y.ncols();
         if let Some(nm) = self.surrogate().and_then(|s| s.fitted_metrics())
             && nm != ncols
         {
@@ -109,20 +131,28 @@ impl PosteriorStore {
                  width is unsupported"
             )));
         }
-        match self.backend {
+        match &mut self.backend {
             PosteriorBackend::Enn(enn) => {
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let (updated, rng) = inner.append(&delta.x_view(), &delta.y_view(), yvar, rng)?;
-                self.backend = PosteriorBackend::Enn(Arc::new(updated));
+                let rng = Arc::make_mut(enn).append_mut(x, y, yvar, rng)?;
                 Ok((self, Some(0.0), rng))
             }
-            PosteriorBackend::External(ext) => {
+            PosteriorBackend::Krig(krig) => {
+                Arc::make_mut(krig).append_mut(x, y)?;
+                Ok((self, Some(0.0), rng))
+            }
+            PosteriorBackend::Coreset(coreset) => {
+                Arc::make_mut(coreset).append_mut(x, y)?;
+                Ok((self, Some(0.0), rng))
+            }
+            PosteriorBackend::External(_) => {
+                let PosteriorBackend::External(ext) = self.backend else {
+                    unreachable!()
+                };
                 let boxed = match Arc::try_unwrap(ext) {
                     Ok(b) => b,
                     Err(arc) => arc.clone_box()?,
                 };
-                let (updated, rng) =
-                    boxed.with_append(&delta.x_view(), &delta.y_view(), yvar, rng)?;
+                let (updated, rng) = boxed.with_append(x, y, yvar, rng)?;
                 self.backend = PosteriorBackend::External(Arc::new(updated));
                 Ok((self, Some(0.0), rng))
             }
@@ -130,14 +160,17 @@ impl PosteriorStore {
         }
     }
 
-    pub fn clear(mut self) -> Result<Self, ENNError> {
+    pub fn fit_delta(
+        self,
+        delta: &ObservationDelta,
+        yvar: Option<&ArrayView2<f64>>,
+        rng: Prng,
+    ) -> Result<(Self, Option<f64>, Prng), ENNError> {
+        self.fit_views(&delta.x_view(), &delta.y_view(), yvar, rng)
+    }
+
+    fn clear_other(mut self) -> Result<Self, ENNError> {
         match self.backend {
-            PosteriorBackend::Enn(enn) => {
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let cleared = inner.cleared()?;
-                self.backend = PosteriorBackend::Enn(Arc::new(cleared));
-                Ok(self)
-            }
             PosteriorBackend::External(ext) => {
                 let boxed = match Arc::try_unwrap(ext) {
                     Ok(b) => b,
@@ -165,17 +198,32 @@ impl PosteriorStore {
                 };
                 Ok(self)
             }
+            PosteriorBackend::Enn(_) | PosteriorBackend::Krig(_) | PosteriorBackend::Coreset(_) => {
+                unreachable!("handled in place")
+            }
         }
     }
 
-    pub fn thaw(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
-        match self.backend {
+    pub fn clear(mut self) -> Result<Self, ENNError> {
+        match &mut self.backend {
             PosteriorBackend::Enn(enn) => {
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let thawed = inner.with_thawed(bytes, pos)?;
-                self.backend = PosteriorBackend::Enn(Arc::new(thawed));
+                Arc::make_mut(enn).clear_mut()?;
                 Ok(self)
             }
+            PosteriorBackend::Krig(krig) => {
+                Arc::make_mut(krig).clear_mut();
+                Ok(self)
+            }
+            PosteriorBackend::Coreset(coreset) => {
+                Arc::make_mut(coreset).clear_mut();
+                Ok(self)
+            }
+            _ => self.clear_other(),
+        }
+    }
+
+    fn thaw_other(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
+        match self.backend {
             PosteriorBackend::External(ext) => {
                 let boxed = match Arc::try_unwrap(ext) {
                     Ok(b) => b,
@@ -188,6 +236,27 @@ impl PosteriorStore {
             PosteriorBackend::Empirical { .. } => self.clear(),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
             PosteriorBackend::Disk { .. } => self.clear(),
+            PosteriorBackend::Enn(_) | PosteriorBackend::Krig(_) | PosteriorBackend::Coreset(_) => {
+                unreachable!("handled in place")
+            }
+        }
+    }
+
+    pub fn thaw(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
+        match &mut self.backend {
+            PosteriorBackend::Enn(enn) => {
+                Arc::make_mut(enn).thaw_mut(bytes, pos)?;
+                Ok(self)
+            }
+            PosteriorBackend::Krig(krig) => {
+                Arc::make_mut(krig).thaw_mut(bytes, pos)?;
+                Ok(self)
+            }
+            PosteriorBackend::Coreset(coreset) => {
+                Arc::make_mut(coreset).thaw_mut(bytes, pos)?;
+                Ok(self)
+            }
+            _ => self.thaw_other(bytes, pos),
         }
     }
 
@@ -197,6 +266,7 @@ impl PosteriorStore {
                 s.schedule_flush()?;
                 Ok(self)
             }
+            PosteriorBackend::Krig(_) | PosteriorBackend::Coreset(_) => Ok(self),
             PosteriorBackend::External(ref s) => {
                 s.schedule_flush()?;
                 Ok(self)
@@ -228,12 +298,19 @@ impl PosteriorStore {
                 s.wait_flush()?;
                 Ok(self)
             }
+            PosteriorBackend::Krig(_) | PosteriorBackend::Coreset(_) => Ok(self),
             PosteriorBackend::External(ref s) => {
                 s.wait_flush()?;
                 Ok(self)
             }
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
             PosteriorBackend::Disk { work_dir, store } => {
+                if !store.flush_pending() {
+                    return Ok(Self {
+                        backend: PosteriorBackend::Disk { work_dir, store },
+                        ..self
+                    });
+                }
                 let mut this = Self {
                     backend: PosteriorBackend::Empirical {
                         x_log: ImLog::empty(),
@@ -259,6 +336,7 @@ impl PosteriorStore {
                 s.release_pages()?;
                 Ok(self)
             }
+            PosteriorBackend::Krig(_) | PosteriorBackend::Coreset(_) => Ok(self),
             PosteriorBackend::External(ref s) => {
                 s.release_pages()?;
                 Ok(self)
@@ -319,6 +397,22 @@ impl PosteriorStore {
                 buf.push(2);
                 let before = buf.len();
                 <ENNSurrogate as Surrogate>::hash_surrogate(s.as_ref(), buf);
+                if buf.len() == before {
+                    hash_rows(buf);
+                }
+            }
+            PosteriorBackend::Krig(s) => {
+                buf.push(2);
+                let before = buf.len();
+                s.hash_surrogate(buf);
+                if buf.len() == before {
+                    hash_rows(buf);
+                }
+            }
+            PosteriorBackend::Coreset(s) => {
+                buf.push(2);
+                let before = buf.len();
+                s.hash_surrogate(buf);
                 if buf.len() == before {
                     hash_rows(buf);
                 }

@@ -65,26 +65,41 @@ pub(super) fn tell_common(
             )));
         }
     }
+    if x.nrows() != y.nrows() {
+        return Err(ENNError::InvalidShape {
+            expected: vec![x.nrows(), y.ncols()],
+            got: vec![y.nrows(), y.ncols()],
+        });
+    }
+    let old_n = optimizer.obs_count();
+    let new_n = old_n.saturating_add(x.nrows());
+    if new_n <= old_n {
+        return Err(ENNError::InvalidParameter(
+            "observation delta requires appended rows".to_string(),
+        ));
+    }
 
-    let (mut optimizer, delta) = optimizer.add_observations(x, y)?;
-    let (posterior, dt_fit, rng) = optimizer.posterior.fit_delta(&delta, yvar, rng)?;
+    let mut optimizer = optimizer.commit_views(old_n, x, y)?;
+    let (posterior, dt_fit, rng) = optimizer.posterior.fit_views(x, y, yvar, rng)?;
     optimizer.posterior = posterior;
     if let Some(dt_fit) = dt_fit {
         optimizer.telemetry.dt_fit = dt_fit;
     }
 
-    if optimizer.regions.is_morbo() && delta.new_n > delta.old_n {
-        optimizer = optimizer.map_regions(|r| r.morbo_only(&delta.y_view()))?;
+    if optimizer.regions.is_morbo() && new_n > old_n {
+        optimizer = optimizer.map_regions(|r| r.morbo_only(y))?;
     }
 
     let (mut optimizer, rng) = optimizer.update_incumbent(rng)?;
 
-    if optimizer.regions.is_morbo() && delta.new_n > 0 {
+    if optimizer.regions.is_morbo() && new_n > 0 {
         let y_inc = optimizer
+            .incumbent
             .y_scalar()
-            .ok_or_else(|| ENNError::InvalidParameter("Missing incumbent y".to_string()))?
-            .to_owned();
-        optimizer = optimizer.map_regions(|r| r.update_morbo(&y_inc.view(), delta.new_n))?;
+            .ok_or_else(|| ENNError::InvalidParameter("Missing incumbent y".to_string()))?;
+        let slot = std::sync::Arc::make_mut(&mut optimizer.regions);
+        let prev = std::mem::replace(slot, TrustRegionState::sentinel());
+        *slot = prev.update_morbo(&y_inc.view(), new_n)?;
     }
 
     if x.nrows() >= 64 {
@@ -487,16 +502,19 @@ pub(super) fn tell_multi(
     // Imports have no generating region to credit, but shared and
     // nearest-center relevance can still update their regional incumbents.
     let Some(_pending_regions) = pending_regions else {
+        let should_share = matches!(
+            optimizer.regions.as_ref(),
+            TrustRegionState::Multi { state, .. }
+                if state.sharing_policy() != crate::optimizer::SharingPolicy::OriginOnly
+        );
+        if !should_share {
+            return Ok((optimizer, rng));
+        }
         let optimizer = optimizer.map_regions(|regions| match regions {
             TrustRegionState::Multi { state, pending } => {
-                let state = if state.sharing_policy() != crate::optimizer::SharingPolicy::OriginOnly
-                {
-                    state
-                        .tell_scaled(x, &y.column(0), None, ls_ref.as_ref())
-                        .map_err(|e| ENNError::InvalidParameter(e.to_string()))?
-                } else {
-                    state
-                };
+                let state = state
+                    .tell_scaled(x, &y.column(0), None, ls_ref.as_ref())
+                    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
                 Ok(TrustRegionState::Multi { state, pending })
             }
             other => Ok(other),

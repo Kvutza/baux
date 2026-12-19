@@ -3,7 +3,9 @@ valid:
   - |
     struct S(i32);
     impl S {
-        pub fn step(mut self) -> Self { self.0 += 1; self }
+        pub fn step(mut self) -> Self { self.bump_mut(); self }
+        fn bump_mut(&mut self) { self.0 += 1; }
+        pub(crate) fn add_mut(&mut self, v: i32) { self.0 += v; }
     }
     impl Drop for S {
         fn drop(&mut self) {}
@@ -11,7 +13,7 @@ valid:
     #[cfg(test)]
     mod tests {
         impl super::S {
-            fn bump(&mut self) { self.0 += 1; }
+            pub fn bump(&mut self) { self.0 += 1; }
         }
     }
 invalid:

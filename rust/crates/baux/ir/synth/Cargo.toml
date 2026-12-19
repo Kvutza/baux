@@ -1,0 +1,28 @@
+[package]
+name = "synth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Graph synthesis and verification"
+readme = false
+
+[lints]
+workspace = true
+
+[dependencies]
+executor.workspace = true
+fuse.workspace = true
+ops.workspace = true
+plan.workspace = true
+schedule.workspace = true
+baux-semantics.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+tileir.workspace = true
+msl.workspace = true

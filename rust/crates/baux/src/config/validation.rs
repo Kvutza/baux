@@ -38,7 +38,7 @@ impl RunConfig {
 
     pub fn validate_fields(&self, pretrain: bool) -> Result<(), String> {
         self.validate_objectives()?;
-        self.resident_pool()?;
+        self.device_pool()?;
         if let Some(regional) = &self.regional_search {
             regional.validate()?;
         }
@@ -91,32 +91,29 @@ impl RunConfig {
         if self.experiment != Some(ExperimentKind::Pretrain) {
             return Err("objective.window-tokens requires a pretrain experiment".into());
         }
-        if self.optimizer().is_matrix()
-            && (tokens != crate::artifact::pretrain::CONTEXT
-                || self.model != Some(ModelArchitecture::Mhc4)
-                || self.objective_function() != ObjectiveFunction::CrossEntropy)
-        {
-            return Err("gradient-based matrix training requires mhc4, cross-entropy and window-tokens=4096".into());
-        }
-        if !(128..=crate::context::MAX_TOKENS).contains(&tokens) || tokens % 128 != 0 {
+        if self.optimizer().is_matrix() {
             return Err(
-                "objective.window-tokens must be a multiple of 128 from 128 through 1048576".into(),
+                "fixed-corpus window-tokens requires Bayesian search or single-state BO".into(),
             );
         }
-        if tokens > crate::artifact::pretrain::CONTEXT
-            && !matches!(
-                self.model,
-                Some(ModelArchitecture::Mhc4 | ModelArchitecture::Hnet)
-            )
+        if !(crate::context::MIN_TOKENS..=crate::context::MAX_TOKENS).contains(&tokens)
+            || tokens % 128 != 0
         {
-            return Err("pretraining sequences above 4096 positions require mhc4 or hnet".into());
+            return Err(
+                "objective.window-tokens must be a multiple of 128 from 32768 through 1048576"
+                    .into(),
+            );
         }
-        if tokens > crate::artifact::pretrain::CONTEXT
-            && !matches!(
-                self.optimizer(),
-                TrainingOptimizer::Enn | TrainingOptimizer::SingleBo
-            )
-        {
+        if !matches!(
+            self.model,
+            Some(ModelArchitecture::Mhc4 | ModelArchitecture::Hnet)
+        ) {
+            return Err("pretraining sequences require mhc4 or hnet".into());
+        }
+        if !matches!(
+            self.optimizer(),
+            TrainingOptimizer::Enn | TrainingOptimizer::SingleBo
+        ) {
             return Err(
                 "long fixed-corpus likelihood requires Bayesian search or single-state BO".into(),
             );
@@ -259,7 +256,7 @@ impl RunConfig {
         Ok(())
     }
 
-    pub fn validate_resident(&self, pretrain: bool) -> Result<(), String> {
+    pub fn validate_device(&self, pretrain: bool) -> Result<(), String> {
         if self.trust_region_kind == Some(TrustRegionKind::Morbo) {
             return Err("the LocalV1 FBT latency run requires the TuRBO trust region".into());
         }
@@ -277,7 +274,7 @@ impl RunConfig {
             AcquisitionConfig::UCB { .. } | AcquisitionConfig::Thompson => {}
         }
         if pretrain || self.surrogate_family.unwrap_or_default() == SurrogateFamily::Enn {
-            self.resident_enn(self.acquisition_seed())?;
+            self.device_enn(self.acquisition_seed())?;
         } else {
             effective.surrogate.validate(1).map_err(|e| e.to_string())?;
         }

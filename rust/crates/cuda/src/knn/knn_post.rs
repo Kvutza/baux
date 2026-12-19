@@ -1,7 +1,7 @@
-use baux_cuda_device::{
+use cuda_core::LaunchConfig1D;
+use cudadev::{
     BatchParams, BatchValue, DrawParams, KNN_K, PosteriorParams, THREADS, WeightedParams,
 };
-use cuda_core::LaunchConfig1D;
 
 mod spec;
 

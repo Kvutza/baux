@@ -1,8 +1,8 @@
 //! MeqMuon auxiliary 2D matrix and 1D vector Metal 4 optimizers.
 
 use super::metal_crate::{Buffer, BufferRef, CommandBufferRef, ComputeCommandEncoderRef};
-use super::{PassUpdate, Shape, State, Step, bytes, elem_groups, encode_cmd};
-use baux::apple_gpu::{barrier_buffers, thread_group};
+use super::{PassUpdate, Shape, State, Step, encode_cmd};
+use baux::apple_gpu::barrier_buffers;
 
 /// MeqMuon two-sided normalized momentum for non-hidden 2D matrices (e.g.
 /// `[WIDTH, VOCAB]` readout/embedding table), eliminating AdamW's second-moment
@@ -62,16 +62,30 @@ impl MeqMatrix {
             .validate_buffers(weights, offset, gradient, grad_offset, step)?;
         let k = &self.state.kernels;
 
-        encoder.set_compute_pipeline_state(&k.meq_aux_col_rms);
-        encoder.set_buffer(0, Some(gradient), grad_offset);
-        encoder.set_buffer(1, Some(&self.state.momentum), 0);
-        encoder.set_buffer(2, Some(&self.col_inv), 0);
-        bytes(encoder, 3, &self.shape);
-        bytes(encoder, 4, &step);
-        encoder.dispatch_thread_groups(
-            thread_group(elem_groups(self.shape.cols)),
-            thread_group(256),
-        );
+        let count = self.shape.elements() as u32;
+        k.ir.aux_mom.dispatch(
+            encoder,
+            &[("count", count)],
+            &[step.momentum],
+            &[(gradient, grad_offset), (&self.state.momentum, 0)],
+        )?;
+        barrier_buffers(encoder);
+        k.ir.aux_sum.dispatch(
+            encoder,
+            &[("rows", self.shape.rows), ("cols", self.shape.cols)],
+            &[],
+            &[(&self.state.momentum, 0), (&self.col_inv, 0)],
+        )?;
+        barrier_buffers(encoder);
+        k.ir.aux_inv.dispatch(
+            encoder,
+            &[("cols", self.shape.cols)],
+            &[
+                1.0 / self.shape.rows as f32,
+                baux::semantics::muon::MEQ_FLOOR,
+            ],
+            &[(&self.col_inv, 0)],
+        )?;
         barrier_buffers(encoder);
 
         k.ir.meq_aux_row_rms.dispatch(

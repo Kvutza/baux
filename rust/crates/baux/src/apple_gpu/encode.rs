@@ -83,8 +83,11 @@ pub fn buffer_slice<T: Copy>(buffer: &BufferRef, len: usize) -> Result<&[T], Str
     Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
 }
 
-#[allow(clippy::mut_from_ref)]
-pub fn slice_mut<T: Copy>(buffer: &BufferRef, len: usize) -> Result<&mut [T], String> {
+/// # Safety
+/// Caller must ensure host-CPU access is synchronized with GPU work and no
+/// other Rust reference aliases `buffer` for the lifetime of the returned
+/// slice.
+pub unsafe fn slice_mut<T: Copy>(buffer: &BufferRef, len: usize) -> Result<&mut [T], String> {
     let elem = std::mem::size_of::<T>();
     if elem == 0 {
         return Err("zero-sized buffer element type".into());

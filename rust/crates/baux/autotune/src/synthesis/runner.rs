@@ -1,10 +1,10 @@
 //! Dense and mHC4 training adapters for whole-program plan selection.
 
 use super::{Experiment, Selection, Workload};
-use baux_bayesop::lower::{MhcPlan, TrainPlan, dense::TrainSource, mhc::MhcSource};
-use baux_ir::plan::CompiledPlan;
-use baux_ir::synth::{Algorithm, Choice, Kernels, Policy};
-use baux_ir::target::{State, Target};
+use ::executor::target::{State, Target};
+use ::plan::plan::CompiledPlan;
+use ::synth::synth::{Algorithm, Choice, Kernels, Policy};
+use bayesop::lower::{MhcPlan, TrainPlan, dense::TrainSource, mhc::MhcSource};
 
 /// Seed, learning rates, and two matched `(tokens, labels)` batches for dense
 /// whole-plan validation and ABBA timing.

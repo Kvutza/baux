@@ -17,7 +17,7 @@ use repl_zip::{WASM_ARCNAME, pyzip_bytes};
 
 const LOCAL_MARKERS: [&str; 2] = ["/Users/", "/home/runner/"];
 const PYODIDE_PREFIX: &str = "https://cdn.jsdelivr.net/pyodide/";
-const WASM_FILENAME: &str = "baux_rust.cpython-312-wasm32-emscripten.so";
+const WASM_FILENAME: &str = "bx.cpython-312-wasm32-emscripten.so";
 
 const PINS_JSON: &str = include_str!("pins.json");
 
@@ -132,7 +132,7 @@ fn find_wasmso(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, String> 
         root.join(".cache/baux/wasm").join(WASM_FILENAME),
         root.join("rust/target/wasm32-unknown-emscripten/release")
             .join(WASM_FILENAME),
-        root.join("rust/target/wasm32-unknown-emscripten/release/libbaux_rust.so"),
+        root.join("rust/target/wasm32-unknown-emscripten/release/libbx.so"),
     ];
     for cand in direct_candidates {
         if cand.is_file() {

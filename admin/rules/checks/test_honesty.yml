@@ -53,9 +53,6 @@ files:
   - admin/**/*.py
   - evals/**/*.py
   - tests/**/*.py
-ignores:
-  # Filed click refactor (blckbaux-c9bg); remove ignore when migrated.
-  - python/baux/experiment/cli.py
 message: Python CLIs use click (the sanctioned framework); argparse is banned in new code. Tiny zero-dependency bare-python3 tools hand-parse `sys.argv` instead.
 rule:
   any:

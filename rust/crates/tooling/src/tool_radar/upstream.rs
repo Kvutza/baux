@@ -124,9 +124,7 @@ pub(super) fn bodyrelease(body: &str) -> Option<(String, String)> {
     let mut offset = 0;
     while let Some(rel) = body[offset..].find("\"tag_name\"") {
         let tag_at = offset + rel;
-        let Some((tag, value_end)) = jsonvalue(body, tag_at) else {
-            return None;
-        };
+        let (tag, value_end) = jsonvalue(body, tag_at)?;
         if version_shaped(&tag) {
             let notes = body[value_end..]
                 .find("\"body\"")

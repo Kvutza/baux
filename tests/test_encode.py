@@ -37,6 +37,15 @@ def test_fitparams(samples, candidates):
         assert out["num_candidates"] == candidates
 
 
+def test_aleatoric():
+    cfg = turbo_enn(
+        enn=ENNSurrogate(fit=SurrogateFit(infer_aleatoric_variance_scale=False))
+    )
+    assert encode(cfg)["infer_aleatoric"] is False
+    on = turbo_enn(enn=ENNSurrogate(fit=SurrogateFit()))
+    assert "infer_aleatoric" not in encode(on)
+
+
 def test_indexdriver():
     cfg = turbo_enn(enn=ENNSurrogate(index_driver=NeighborIndex.BPANN_DISK))
     assert encode(cfg)["index_driver"] == "bpann_disk"

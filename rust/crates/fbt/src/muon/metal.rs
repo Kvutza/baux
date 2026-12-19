@@ -12,25 +12,17 @@ pub use meq::{MeqMatrix, MeqVector};
 pub use polar::{Muon, MuonVs};
 
 use super::{Shape, Step};
-use baux::apple_gpu::{PipeSpec, Runtime, compile_audited};
+use baux::apple_gpu::Runtime;
 use baux::semantics::muon::exec::Extents;
 use metal_crate::foreign_types::{ForeignType, ForeignTypeRef};
 use metal_crate::{
-    Buffer, BufferRef, CommandBufferRef, ComputeCommandEncoderRef, ComputePipelineState,
-    MTLCommandBufferStatus, MTLSize,
+    Buffer, BufferRef, CommandBufferRef, ComputeCommandEncoderRef, MTLCommandBufferStatus, MTLSize,
 };
 use metal_ir::IrKernels;
 use std::sync::{Arc, OnceLock};
 
-const SOURCE: &str = include_str!("update.metal");
-
 pub(super) struct Kernels {
     pub(super) ir: IrKernels,
-    pub(super) norm_tall: ComputePipelineState,
-    pub(super) meq_col_rms: ComputePipelineState,
-    pub(super) upd_tall: ComputePipelineState,
-    pub(super) vs_upd_tall: ComputePipelineState,
-    pub(super) meq_aux_col_rms: ComputePipelineState,
 }
 
 static KERNELS: OnceLock<Result<Arc<Kernels>, String>> = OnceLock::new();
@@ -46,37 +38,7 @@ impl Kernels {
 
     fn build(runtime: &Runtime) -> Result<Self, String> {
         let ir = IrKernels::build(runtime)?;
-        let compile = |name: &str,
-                       max_threads: u64,
-                       immutable_mask: u32|
-         -> Result<ComputePipelineState, String> {
-            let spec = PipeSpec {
-                simd_multiple: true,
-                max_threads,
-                immutable_mask,
-            };
-            let (pipe, stats) = compile_audited(runtime, SOURCE, &[], "Muon/AdamW", name, spec)
-                .map_err(|e| format!("kernel {name} compile failed: {e:?}"))?;
-            if stats.spill_bytes != 0 || stats.fp_atomics != 0 {
-                return Err(format!(
-                    "kernel {name} failed audit: spill_bytes={}, fp_atomics={}",
-                    stats.spill_bytes, stats.fp_atomics
-                ));
-            }
-            Ok(pipe)
-        };
-        let result = Self {
-            ir,
-            norm_tall: compile("muon_norm_tall", 256, (1 << 0) | (1 << 1) | (1 << 3))?,
-            meq_col_rms: compile("meq_col_rms", 256, (1 << 0) | (1 << 2))?,
-            upd_tall: compile("muon_upd_tall", 256, (1 << 0) | (1 << 3) | (1 << 4))?,
-            vs_upd_tall: compile(
-                "muon_vs_upd_tall",
-                256,
-                (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 6) | (1 << 7),
-            )?,
-            meq_aux_col_rms: compile("meq_aux_col_rms", 256, (1 << 0) | (1 << 3) | (1 << 4))?,
-        };
+        let result = Self { ir };
         if result
             .ir
             .momentum
@@ -92,7 +54,7 @@ impl Kernels {
 }
 
 fn extent(runtime: &Runtime, buffer: &BufferRef, offset: u64, bytes: u64) -> Result<(), String> {
-    if offset % 4 != 0
+    if !offset.is_multiple_of(4)
         || offset
             .checked_add(bytes)
             .is_none_or(|n| n > buffer.length())
@@ -103,20 +65,12 @@ fn extent(runtime: &Runtime, buffer: &BufferRef, offset: u64, bytes: u64) -> Res
     Ok(())
 }
 
-pub(super) fn bytes<T: Copy>(encoder: &ComputeCommandEncoderRef, slot: u64, value: &T) {
-    encoder.set_bytes(slot, size_of::<T>() as u64, (value as *const T).cast());
-}
-
 pub(super) fn size3(width: u64, height: u64, depth: u64) -> MTLSize {
     MTLSize {
         width,
         height,
         depth,
     }
-}
-
-pub(super) fn elem_groups(count: u32) -> u64 {
-    u64::from(count.div_ceil(256))
 }
 
 pub(super) fn run_encoder(
@@ -138,11 +92,9 @@ pub(super) fn chunk_cap(matrix: Shape, workspace: &Workspace) -> u32 {
         + u64::from(wide.rows) * u64::from(wide.rows))
         * 4;
     let budget = u64::from(workspace.chunk_mb.max(4)) * 1024 * 1024;
-    let cap = if per_mat > 0 {
-        (budget / per_mat).clamp(2, 65535) as u32
-    } else {
-        workspace.capacity.batch
-    };
+    let cap = budget
+        .checked_div(per_mat)
+        .map_or(workspace.capacity.batch, |n| n.clamp(2, 65535) as u32);
     workspace.capacity.batch.min(cap)
 }
 

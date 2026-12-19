@@ -11,11 +11,7 @@ use baux::artifact::toml::from_str;
 use super::digest::hash_halves;
 use crate::experiment::julia::config::Config as JuliaConfig;
 use crate::experiment::julia::worker::JuliaWorker;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-use crate::experiment::tokamak::worker::WorkerSpec;
-
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-use crate::experiment::tokamak::worker::TokamakWorker;
+use crate::experiment::tokamak::worker::{TokamakWorker, WorkerSpec};
 
 pub struct EvalBroker {
     pub jobs: usize,
@@ -70,30 +66,25 @@ fn eval_synthetic(misses: &[(String, Vec<u16>)]) -> Result<Vec<(String, EvalOutc
     Ok(out)
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn tokamak_spec(is_tokagym: bool) -> (WorkerSpec, Vec<f64>, Vec<f64>) {
     let (domain, spec) = if is_tokagym {
         (
-            baux_tokamak::tokagym_domain(),
+            tokamak::tokagym_domain(),
             WorkerSpec {
                 kind: "tokagym",
                 lock: "tokagym",
                 arms: 16,
-                num_dim: baux_tokamak::TOKAGYM_PARAMS,
-                obs: baux_tokamak::TOKAGYM_OBS,
-                act: baux_tokamak::TOKAGYM_ACT,
+                num_dim: tokamak::TOKAGYM_PARAMS,
             },
         )
     } else {
         (
-            baux_tokamak::domain_frame(),
+            tokamak::domain_frame(),
             WorkerSpec {
                 kind: "torax",
                 lock: "torax",
                 arms: 16,
-                num_dim: baux_tokamak::TOTAL_PARAMS,
-                obs: baux_tokamak::OBS_DIM,
-                act: baux_tokamak::ACTION_DIM,
+                num_dim: tokamak::TOTAL_PARAMS,
             },
         )
     };
@@ -105,7 +96,6 @@ fn tokamak_spec(is_tokagym: bool) -> (WorkerSpec, Vec<f64>, Vec<f64>) {
     (spec, low, span)
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn tokamak_worker(
     root: &Path,
     worker_id: usize,
@@ -137,7 +127,6 @@ fn tokamak_worker(
     Ok(())
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn julia_worker(
     root: &Path,
     worker_id: usize,
@@ -164,22 +153,6 @@ fn julia_worker(
     Ok(())
 }
 
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-fn julia_worker(
-    root: &Path,
-    worker_id: usize,
-    cfg: &JuliaConfig,
-    items: &[&(String, Vec<u16>)],
-    out_list: &Mutex<Vec<(String, EvalOutcome)>>,
-) -> Result<(), String> {
-    let _worker = JuliaWorker::connect_slot(root, cfg, Some(worker_id))?;
-    let _ = out_list;
-    if items.is_empty() {
-        return Ok(());
-    }
-    Err("eval_half requires macOS aarch64".into())
-}
-
 fn partition_items<T>(items: &[T], worker_id: usize, num_workers: usize) -> Vec<&T> {
     let mut out = Vec::new();
     for (i, item) in items.iter().enumerate() {
@@ -199,7 +172,6 @@ impl EvalBroker {
         }
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn eval_tokamak(
         &self,
         root: &Path,
@@ -234,16 +206,6 @@ impl EvalBroker {
         })?;
         let res = out_list.into_inner().unwrap_or_default();
         Ok(res)
-    }
-
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    fn eval_tokamak(
-        &self,
-        _root: &Path,
-        _cell: &StudyCell,
-        misses: &[(String, Vec<u16>)],
-    ) -> Result<Vec<(String, EvalOutcome)>, String> {
-        eval_synthetic(misses)
     }
 
     fn eval_julia(

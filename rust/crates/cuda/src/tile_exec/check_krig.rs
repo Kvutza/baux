@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use baux_ir::krig::{self, KrigCfg, KrigShape, KrigSlots};
-use baux_ir::target::{Cpu, State, Target};
-use baux_ir::uop::TileSchedule;
+use ::executor::target::{Cpu, State, Target};
+use ::krig::krig::{self, KrigCfg, KrigShape, KrigSlots};
+use ::uop::uop::TileSchedule;
 use baux_opt::semantics::optimizer::krig::{KrigKernel, LocalKrig};
 
 use super::bits::max_diff;

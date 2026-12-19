@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use memmap2::Mmap;
 use ndarray::{Array2, ArrayView2, Axis};
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::residency::{Residency, ResidencyPolicy};
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::residency::{Residency, ResidencyPolicy};
 
 pub const GROW_ROWS: usize = 64;
 
@@ -220,6 +220,13 @@ impl MmapColumnStore {
 
     pub fn mmap_append(self, rows: &ArrayView2<f64>) -> Result<Self, BpannError> {
         self.append(rows)
+    }
+
+    /// Advise the OS to drop faulted pages in place without remapping.
+    pub fn forget_pages(&self) {
+        if let Some(base) = self.base.as_ref() {
+            self.residency.forget(&base.mmap);
+        }
     }
 
     /// Drop faulted/dirty pages from process RSS while keeping the file

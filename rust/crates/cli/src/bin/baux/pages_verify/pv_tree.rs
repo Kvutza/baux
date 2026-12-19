@@ -12,21 +12,93 @@ const RETIRED_SCRIPTS: [&str; 5] = [
     "admin/ops/pyodide_manifest.json",
 ];
 
-const TEXT_ALLOWLIST: [&str; 13] = [
-    "README.md",
-    "admin/buck2/iree/CMakeLists.txt",
-    "admin/ops/flame/requirements-coding.txt",
-    "admin/ops/flame/requirements-cuda.txt",
-    "admin/ops/flame/requirements-metal.txt",
-    "admin/ops/flame/requirements-native.txt",
-    "admin/ops/qwen/requirements-metal.txt",
-    "admin/ops/qwen/requirements.txt",
-    "forest/theme/LICENSES/CC0-1.0.txt",
-    "forest/theme/LICENSES/MIT.txt",
-    "forest/theme/LICENSES/OFL-1.1.txt",
-    "tests/cli/drills_test.md",
-    "tests/cli/toolchain_test.md",
-];
+const HYGIENE_FILE: &str = ".hygiene.toml";
+
+struct TextPolicy {
+    exact: BTreeSet<String>,
+    prefixes: Vec<String>,
+}
+
+fn parse_array(text: &str, key: &str) -> Result<Vec<String>, String> {
+    let mut items = Vec::new();
+    let mut in_text = false;
+    let mut in_array = false;
+    let mut saw_key = false;
+
+    for (idx, raw) in text.lines().enumerate() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            if in_array {
+                return Err(format!(
+                    "{HYGIENE_FILE}:{}: unclosed array for `{key}`",
+                    idx + 1
+                ));
+            }
+            in_text = line == "[text]";
+            continue;
+        }
+        if !in_text {
+            continue;
+        }
+        if in_array {
+            if line == "]" {
+                in_array = false;
+                continue;
+            }
+            let item = line.strip_suffix(',').unwrap_or(line).trim();
+            let val = item
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .ok_or_else(|| {
+                    format!(
+                        "{HYGIENE_FILE}:{}: expected quoted string in `{key}`",
+                        idx + 1
+                    )
+                })?;
+            items.push(val.to_string());
+            continue;
+        }
+        if let Some((lhs, rhs)) = line.split_once('=')
+            && lhs.trim() == key
+        {
+            saw_key = true;
+            let val = rhs.trim();
+            if val == "[]" {
+                continue;
+            }
+            if val != "[" {
+                return Err(format!(
+                    "{HYGIENE_FILE}:{}: `{key}` must be a multiline array",
+                    idx + 1
+                ));
+            }
+            in_array = true;
+        }
+    }
+
+    if in_array {
+        return Err(format!("{HYGIENE_FILE}: unclosed array for `{key}`"));
+    }
+    if !saw_key {
+        return Err(format!("{HYGIENE_FILE}: missing `[text].{key}`"));
+    }
+    Ok(items)
+}
+
+fn load_policy(root: &Path) -> Result<TextPolicy, String> {
+    let path = root.join(HYGIENE_FILE);
+    let raw = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let exact = parse_array(&raw, "allow_exact")?.into_iter().collect();
+    let prefixes = parse_array(&raw, "allow_prefixes")?;
+    Ok(TextPolicy { exact, prefixes })
+}
+
+fn text_allowed(policy: &TextPolicy, rel: &str) -> bool {
+    policy.exact.contains(rel) || policy.prefixes.iter().any(|p| rel.starts_with(p))
+}
 
 pub(super) const USER_MARKERS: [&str; 2] = ["/Users/", "/home/runner/"];
 
@@ -119,7 +191,7 @@ fn check_gitbypass(root: &Path, paths: &[String]) -> Result<(), String> {
 
 /// Core pure validator over a list of repo-relative tracked POSIX paths.
 pub fn check_publictree(root: &Path, paths: &[String]) -> Result<(), String> {
-    let allowed_text: BTreeSet<&str> = TEXT_ALLOWLIST.iter().copied().collect();
+    let policy = load_policy(root)?;
     let retired: BTreeSet<&str> = RETIRED_SCRIPTS.iter().copied().collect();
     let mut violations = Vec::new();
 
@@ -176,7 +248,7 @@ pub fn check_publictree(root: &Path, paths: &[String]) -> Result<(), String> {
             ));
         }
 
-        if matches!(ext.as_str(), "md" | "txt") && !allowed_text.contains(rel.as_str()) {
+        if matches!(ext.as_str(), "md" | "txt") && !text_allowed(&policy, rel) {
             violations.push(format!(
                 "{rel}: unapproved .md/.txt file in tracked public tree"
             ));

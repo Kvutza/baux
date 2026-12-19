@@ -23,8 +23,10 @@ type SearchOutput = (Array2<f64>, Array2<i64>);
 #[derive(Clone)]
 pub struct MetalIndex {
     runtime: Arc<Runtime>,
-    distance: Vec<ComputePipelineState>,
-    distance_choice: usize,
+    init_pipe: ComputePipelineState,
+    init_spec: ::uop::uop::KernelSpec,
+    l2_pipe: ComputePipelineState,
+    l2_spec: ::uop::uop::KernelSpec,
     topk16: ComputePipelineState,
     fused16: ComputePipelineState,
     tree16: ComputePipelineState,
@@ -36,7 +38,6 @@ pub struct MetalIndex {
     fold: ComputePipelineState,
     local_topk: ComputePipelineState,
     merge: ComputePipelineState,
-    init_results: ComputePipelineState,
     rows: Arc<metal::Buffer>,
     row_norms: Arc<metal::Buffer>,
     host_rows: Arc<Vec<f32>>,
@@ -77,16 +78,19 @@ impl MetalIndex {
             let result = runtime.pipeline(SOURCE, "index", name);
             result.map_err(IndexError::InvalidParameter)
         };
-        let names = &[
-            "distance_rows",
-            "distance_rows_2",
-            "distance_rows_4",
-            "distance_simd",
-        ];
-        let distance = names
-            .iter()
-            .map(|name| pipeline(name))
-            .collect::<Result<Vec<_>, _>>()?;
+        let init_spec = ::bo::bo::bo_knninit();
+        let l2_spec = ::bo::bo::bo_knnl2();
+        let ir_msl = ::msl::metal::emit_program(&::uop::uop::Program {
+            name: "knn_ir",
+            kernels: vec![init_spec.clone(), l2_spec.clone()],
+        })
+        .map_err(IndexError::InvalidParameter)?;
+        let init_pipe = runtime
+            .precise(&ir_msl, "knn_ir", init_spec.name)
+            .map_err(IndexError::InvalidParameter)?;
+        let l2_pipe = runtime
+            .precise(&ir_msl, "knn_ir", l2_spec.name)
+            .map_err(IndexError::InvalidParameter)?;
         let topk16 = pipeline("topk_16")?;
         let fused16 = pipeline("l2_topk_16")?;
         let tree16 = pipeline("l2_topk_16_batch")?;
@@ -98,7 +102,6 @@ impl MetalIndex {
         let fold = pipeline("fold_topk")?;
         let local_topk = pipeline("local_topk")?;
         let merge = pipeline("merge_topk")?;
-        let init_results = pipeline("init_results")?;
 
         let host_rows = flatten_f32(train);
         let host_norms = norms(&host_rows, num_dim);
@@ -117,8 +120,10 @@ impl MetalIndex {
 
         Ok(Self {
             runtime,
-            distance,
-            distance_choice: 0,
+            init_pipe,
+            init_spec,
+            l2_pipe,
+            l2_spec,
             topk16,
             fused16,
             tree16,
@@ -130,7 +135,6 @@ impl MetalIndex {
             fold,
             local_topk,
             merge,
-            init_results,
             rows: Arc::new(rows),
             row_norms: Arc::new(row_norms),
             host_rows: Arc::new(host_rows),
@@ -341,14 +345,7 @@ impl MetalIndex {
         queries: usize,
         k: usize,
     ) -> Result<(), String> {
-        scratch.encode_init(
-            command,
-            &self.init_results,
-            self.len(),
-            self.num_dim,
-            queries,
-            k,
-        )?;
+        scratch.encode_init(command, &self.init_pipe, &self.init_spec, queries, k)?;
         for tile_start in (0..self.len()).step_by(TILE_ROWS) {
             let params = Params {
                 rows: to_u32(self.len(), "row count").map_err(|e| e.to_string())?,
@@ -358,12 +355,12 @@ impl MetalIndex {
                 tile_rows: to_u32((self.len() - tile_start).min(TILE_ROWS), "tile rows")
                     .map_err(|e| e.to_string())?,
                 k: to_u32(k, "neighbor count").map_err(|e| e.to_string())?,
-                lanes: self.distance_lanes(),
+                lanes: 1,
                 tiles: 0,
                 lists: 0,
                 groups: 0,
             };
-            self.encode_step(scratch, command, plan, &params, queries, k);
+            self.encode_step(scratch, command, plan, &params, queries, k)?;
         }
         Ok(())
     }
@@ -376,16 +373,34 @@ impl MetalIndex {
         params: &Params,
         queries: usize,
         k: usize,
-    ) {
+    ) -> Result<(), String> {
         match plan {
             Plan::Split => {
+                let pairs = to_u32(queries * TILE_ROWS, "pair count").map_err(|e| e.to_string())?;
+                let env = [
+                    ("pairs", pairs),
+                    ("dim", params.dim),
+                    ("tstart", params.tile_start),
+                    ("trows", params.tile_rows),
+                ];
+                let launch = ::msl::metal::launch(&self.l2_spec, &env)?;
+                let words = ::msl::metal::arg_words(&self.l2_spec, &env, &[])?;
                 let encoder = command.new_compute_command_encoder();
-                encoder.set_compute_pipeline_state(&self.distance[self.distance_choice]);
+                encoder.set_compute_pipeline_state(&self.l2_pipe);
                 encoder.set_buffer(0, Some(&self.rows), 0);
                 encoder.set_buffer(1, Some(&scratch.query), 0);
-                encoder.set_buffer(2, Some(&scratch.tile_distances), 0);
-                set_params(encoder, 3, params);
-                self.default_distance(encoder, queries);
+                encoder.set_buffer(2, Some(&scratch.qids), 0);
+                encoder.set_buffer(3, Some(&scratch.tids), 0);
+                encoder.set_buffer(4, Some(&scratch.tile_distances), 0);
+                encoder.set_bytes(5, (words.len() * 4) as u64, words.as_ptr().cast());
+                encoder.dispatch_thread_groups(
+                    MTLSize::new(
+                        u64::from(launch.groups[0]),
+                        u64::from(launch.groups[1]),
+                        u64::from(launch.groups[2]),
+                    ),
+                    MTLSize::new(u64::from(launch.threads), 1, 1),
+                );
                 encoder.end_encoding();
 
                 let encoder = command.new_compute_command_encoder();
@@ -460,6 +475,7 @@ impl MetalIndex {
             },
         );
         encoder.end_encoding();
+        Ok(())
     }
 
     pub(crate) fn plan(&self) -> &'static str {
@@ -486,11 +502,7 @@ impl MetalIndex {
             tile_start: 0,
             tile_rows: 0,
             k: to_u32(k, "neighbor count").map_err(|error| error.to_string())?,
-            lanes: if plan == Plan::Wide {
-                1
-            } else {
-                self.distance_lanes()
-            },
+            lanes: 1,
             tiles: to_u32(scan_lists, "list count").map_err(|error| error.to_string())?,
             lists: 0,
             groups: 0,
@@ -553,17 +565,5 @@ impl MetalIndex {
             tree_input = !tree_input;
         }
         Ok(())
-    }
-
-    fn distance_lanes(&self) -> u32 {
-        [1, 2, 4, 4][self.distance_choice]
-    }
-
-    fn default_distance(&self, encoder: &metal::ComputeCommandEncoderRef, queries: usize) {
-        dispatch_distance(
-            encoder,
-            self.distance_choice + 1 == self.distance.len(),
-            queries,
-        );
     }
 }

@@ -74,7 +74,11 @@ impl ENN {
         }
         if x.nrows() > 0 {
             let old_obs = self.num_obs;
-            let old_scale = Arc::clone(&self.x_scale);
+            let track_scale = !matches!(
+                self.dist_metric,
+                baux::semantics::neighbor::DistanceMetric::Euclidean
+            );
+            let old_scale = track_scale.then(|| Arc::clone(&self.x_scale));
             self.backend = self.backend.wait_flush()?;
             if self.bounded_outputs {
                 let warped_y = crate::y_bounds::warp_y(*y, &self.y_bounds)?;
@@ -99,13 +103,13 @@ impl ENN {
                 );
             }
             let n = self.backend.len();
-            self.y_scale = Arc::new(scale_moments(
+            scale_into(
+                Arc::make_mut(&mut self.y_scale),
                 n,
-                self.num_metrics,
                 &self.y_sum,
                 &self.y_sumsq,
                 0.0,
-            ));
+            );
 
             if self.scale_x && !self.metric_fixed {
                 accumulate_columns(
@@ -122,7 +126,9 @@ impl ENN {
                 .as_deref()
                 .map(|s| Arc::new(s.with_count(self.num_obs)));
             self = self.observe_metric(x, y)?;
-            self = self.update_scales(old_obs, &old_scale);
+            if let Some(prev_scale) = old_scale.as_deref() {
+                self = self.update_scales(old_obs, prev_scale);
+            }
         }
         Ok(self)
     }
@@ -174,8 +180,14 @@ impl ENN {
     }
 
     pub(crate) fn y_metadata(&self) -> Result<(), ENNError> {
+        #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
         match self.work_dir.as_deref() {
-            Some(dir) => crate::backend::persist_bounds(dir, &self.y_bounds),
+            Some(dir) => crate::disk_bpann::persist_bounds(dir, &self.y_bounds),
+            None => Ok(()),
+        }
+        #[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
+        match self.work_dir.as_deref() {
+            Some(_) => Err(crate::backend::disk_unavailable()),
             None => Ok(()),
         }
     }
@@ -283,6 +295,30 @@ pub(super) fn accumulate_columns(
     }
 }
 
+pub(crate) fn scale_into(
+    dst: &mut Array1<f64>,
+    n: usize,
+    sum: &Array1<f64>,
+    sumsq: &Array1<f64>,
+    min_std: f64,
+) {
+    if n < 2 {
+        dst.fill(1.0);
+        return;
+    }
+    let nf = n as f64;
+    for j in 0..dst.len() {
+        let mean = sum[j] / nf;
+        let var = (sumsq[j] / nf - mean * mean).max(0.0);
+        let std = var.sqrt();
+        dst[j] = if std.is_finite() && std > min_std {
+            std
+        } else {
+            1.0
+        };
+    }
+}
+
 pub(crate) fn scale_moments(
     n: usize,
     ncol: usize,
@@ -290,20 +326,9 @@ pub(crate) fn scale_moments(
     sumsq: &Array1<f64>,
     min_std: f64,
 ) -> Array1<f64> {
-    if n < 2 {
-        return Array1::ones(ncol);
-    }
-    let nf = n as f64;
-    Array1::from_iter((0..ncol).map(|j| {
-        let mean = sum[j] / nf;
-        let var = (sumsq[j] / nf - mean * mean).max(0.0);
-        let std = var.sqrt();
-        if std.is_finite() && std > min_std {
-            std
-        } else {
-            1.0
-        }
-    }))
+    let mut dst = Array1::ones(ncol);
+    scale_into(&mut dst, n, sum, sumsq, min_std);
+    dst
 }
 
 #[cfg(test)]

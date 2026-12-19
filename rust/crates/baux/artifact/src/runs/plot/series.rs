@@ -2,8 +2,8 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use baux::artifact::json::{self, Value};
-use baux::artifact::runs::{Record, field};
+use crate::artifact::json::{self, Value};
+use crate::artifact::runs::{Record, field};
 
 fn filtered_incumbent(
     record: &Record,
@@ -114,7 +114,7 @@ pub(in super::super) fn comparison_band(record: &Record, name: &str) -> Option<V
 
 pub(in super::super) fn infer_recipe(output: &Path) -> Option<String> {
     let text = fs::read_to_string(output.join("config.toml")).ok()?;
-    let val: Value = baux::artifact::toml::from_str(&text).ok()?;
+    let val: Value = crate::artifact::toml::from_str(&text).ok()?;
     let exp = val["experiment"].as_str().unwrap_or("");
     if exp == "tokamak-tcv" || exp == "tokamak-tokagym" {
         let tag = if exp == "tokamak-tokagym" {
@@ -360,7 +360,7 @@ fn decode_value(bytes: &[u8]) -> Option<Value> {
     if first == Some(&b'{') {
         json::from_slice(bytes).ok()
     } else {
-        baux::artifact::cbor::from_slice(bytes).ok()
+        crate::artifact::cbor::from_slice(bytes).ok()
     }
 }
 

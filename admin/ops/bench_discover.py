@@ -7,7 +7,7 @@ Combines:
    `LowerBound` / `TightBound` signatures.
 2. Gate 2 (Silicon): Links formal benchmark families to `TensorIr.lean` /
    `baux::semantics::ir` kernels and locked 3-seed NVIDIA H100
-   `slowrun_gpt2_100m` (`T=4096 bf16`) baselines so automated Researcher vs.
+   `slowrun_gpt2_100m` (`T>=32768 bf16`) baselines so automated Researcher vs.
    Reviewer loops optimize both formal complexity and real GPU Pareto frontiers.
 """
 

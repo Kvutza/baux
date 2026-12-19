@@ -166,7 +166,7 @@ def _stagepkg(work: Path, pkg_dir: Path, built_so: Path, built_bin: Path) -> Non
     if tmp_dir.exists():
         shutil.rmtree(tmp_dir)
     shutil.copytree(work / "python/baux", tmp_dir / "baux")
-    shutil.copy2(built_so, tmp_dir / "baux" / f"baux_rust{ext_suffix}")
+    shutil.copy2(built_so, tmp_dir / "baux" / f"bx{ext_suffix}")
     shutil.copy2(built_bin, tmp_dir / "baux-tile")
     os.chmod(tmp_dir / "baux-tile", 0o700)
     if pkg_dir.exists():

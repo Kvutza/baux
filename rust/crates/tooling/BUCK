@@ -14,7 +14,7 @@ _TEST_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for c
 app_rust_library(
     name = "tooling",
     srcs = glob(["src/**/*.rs"]),
-    crate = "baux_tooling",
+    crate = "tooling",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     deps = _DEPS,
@@ -24,7 +24,7 @@ app_rust_library(
 app_rust_test(
     name = "tooling-unit",
     srcs = glob(["src/**/*.rs"]),
-    crate = "baux_tooling",
+    crate = "tooling",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["//admin/buck2/tests:all"],

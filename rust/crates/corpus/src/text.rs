@@ -170,10 +170,11 @@ pub(super) async fn prepare(value: Value) -> Result<()> {
 }
 
 fn build_operator(root: &str) -> Result<Operator> {
+    opendal::install_default();
     let op = if root.starts_with("https://") || root.starts_with("http://") {
-        Operator::new(opendal::services::Http::default().endpoint(root))?.finish()
+        Operator::via_iter("http", [("endpoint".into(), root.to_owned())])?
     } else {
-        Operator::new(opendal::services::Fs::default().root(root))?.finish()
+        Operator::via_iter("fs", [("root".into(), root.to_owned())])?
     };
     Ok(op
         .layer(

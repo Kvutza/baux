@@ -143,7 +143,7 @@ _PYTHON_BUNDLES = {
     "3.15": ("3.15.3", {
         "aarch64-apple-darwin": "6481800a99099ac2ec9fb995eb5ac4e44fd978d810219dfcce38a44e1cf20927",
         "aarch64-unknown-linux-gnu": "786cb313810cb278545221609c69a71f199291d39e3ffa34101d6d739fb9ac31",
-        "x86_64-unknown-linux-gnu": "26f40486b03841eb86fe056e5e8d264b6f54d9ce7f6159dd50f81e37b3a7684d",
+        "x86_64-unknown-linux-gnu": "26f40486b03841eb86fe056e5e8d264b6f54d9ce7f6159dd50f81e37b5a7684d",
     }),
 }
 

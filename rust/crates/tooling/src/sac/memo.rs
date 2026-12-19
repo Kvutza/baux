@@ -99,7 +99,7 @@ impl MemoStore {
         }
         let decoded: Vec<Vec<FileSnap>> = blobs
             .par_iter()
-            .filter_map(|raw| baux_artifact::json::from_str::<Vec<FileSnap>>(raw).ok())
+            .filter_map(|raw| artifact::json::from_str::<Vec<FileSnap>>(raw).ok())
             .collect();
         let mut out = BTreeMap::new();
         for batch in decoded {
@@ -124,7 +124,7 @@ impl MemoStore {
         let mut out = BTreeMap::new();
         for entry in table.iter().map_err(|e| e.to_string())? {
             let (k, v) = entry.map_err(|e| e.to_string())?;
-            if let Ok(snap) = baux_artifact::json::from_str::<FileSnap>(v.value()) {
+            if let Ok(snap) = artifact::json::from_str::<FileSnap>(v.value()) {
                 out.insert(k.value().to_owned(), snap);
             }
         }
@@ -138,7 +138,7 @@ impl MemoStore {
         let tx = db.begin_write().map_err(|e| e.to_string())?;
         {
             let mut table = tx.open_table(PATCHED).map_err(|e| e.to_string())?;
-            let encoded = baux_artifact::json::to_string(snap).map_err(|e| e.to_string())?;
+            let encoded = artifact::json::to_string(snap).map_err(|e| e.to_string())?;
             table
                 .insert(snap.rel_path.as_str(), encoded.as_str())
                 .map_err(|e| e.to_string())?;
@@ -161,7 +161,7 @@ impl MemoStore {
                 .map_err(|e| e.to_string())?
                 .filter_map(|row| {
                     let (k, v) = row.ok()?;
-                    let snap: FileSnap = baux_artifact::json::from_str(v.value()).ok()?;
+                    let snap: FileSnap = artifact::json::from_str(v.value()).ok()?;
                     crates
                         .contains(&snap.crate_name.as_str())
                         .then(|| k.value().to_owned())
@@ -185,7 +185,7 @@ impl MemoStore {
             .map(|&cname| {
                 let batch: Vec<&FileSnap> =
                     snaps.values().filter(|s| s.crate_name == cname).collect();
-                let json = baux_artifact::json::to_string(&batch).map_err(|e| e.to_string())?;
+                let json = artifact::json::to_string(&batch).map_err(|e| e.to_string())?;
                 Ok((cname, json))
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -215,7 +215,7 @@ impl MemoStore {
         let Some(val) = table.get(crate_name).map_err(|e| e.to_string())? else {
             return Ok(None);
         };
-        Ok(baux_artifact::json::from_str::<CrateArt>(val.value()).ok())
+        Ok(artifact::json::from_str::<CrateArt>(val.value()).ok())
     }
 
     /// Persist Buck2 link metadata for `crate_name`.
@@ -224,7 +224,7 @@ impl MemoStore {
         let tx = db.begin_write().map_err(|e| e.to_string())?;
         {
             let mut table = tx.open_table(ARTIFACTS).map_err(|e| e.to_string())?;
-            let encoded = baux_artifact::json::to_string(art).map_err(|e| e.to_string())?;
+            let encoded = artifact::json::to_string(art).map_err(|e| e.to_string())?;
             table
                 .insert(crate_name, encoded.as_str())
                 .map_err(|e| e.to_string())?;

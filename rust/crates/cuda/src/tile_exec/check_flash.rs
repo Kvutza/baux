@@ -1,5 +1,5 @@
-use baux_ir::ops;
-use baux_ir::uop::{Access, AttnMask, BufParam, DType, Dim, Shape, TileSchedule};
+use ::ops::ops;
+use ::uop::uop::{Access, AttnMask, BufParam, DType, Dim, Shape, TileSchedule};
 
 use super::bits::fill_vec;
 use super::parity_ctx::ParityCtx;

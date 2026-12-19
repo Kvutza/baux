@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use baux::artifact::blake3::hash_hex;
 use baux::unified_mem::ShmSlab;
 
-#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
 #[path = "worker_batch.rs"]
 pub mod batch;
 
@@ -20,11 +19,7 @@ pub struct WorkerSpec {
     pub lock: &'static str,
     pub arms: usize,
     pub num_dim: usize,
-    pub obs: usize,
-    pub act: usize,
 }
-
-pub type TrajRollout = (f64, Vec<f32>, Vec<f32>, Vec<f32>);
 
 fn eval_timeout(kind: &str) -> Duration {
     if let Ok(ms) = std::env::var("BAUX_EVAL_TIMEOUT_MS")
@@ -332,10 +327,6 @@ impl TokamakWorker {
         })
     }
 
-    pub fn spawn(root: &Path, spec: WorkerSpec) -> Result<Self, String> {
-        Self::connect_slot(root, spec, None)
-    }
-
     pub(crate) fn respawn(&mut self) -> Result<(), String> {
         if let Some(mut old) = self.session.take() {
             old.close(true);
@@ -345,134 +336,13 @@ impl TokamakWorker {
         Ok(())
     }
 
-    fn eval_once(&mut self, batch_weights: &[f64], count: usize) -> Result<Vec<f64>, String> {
-        let sess = self.session.as_mut().ok_or("no active daemon session")?;
-        if let Some(ref mut c) = sess.child
-            && let Ok(Some(st)) = c.try_wait()
-        {
-            return Err(format!("daemon exited with {st}"));
-        }
-        sess.slab.write_f64(batch_weights, count)?;
-        let timeout = self.timeout;
-        let _ = sess
-            .slab
-            .doorbell_wait(baux::unified_mem::CMD_EVAL, count, timeout, || Ok(()))?;
-        let pen = self.penalty;
-        let out = sess
-            .slab
-            .read_scores(count)
-            .iter()
-            .map(|&s| if s.is_finite() && s > -1.0e8 { s } else { pen })
-            .collect();
-        Ok(out)
-    }
-
-    pub fn eval(&mut self, batch_weights: &[f64], count: usize) -> Result<Vec<f64>, String> {
-        if self.evals_done >= self.max_evals || self.session.is_none() {
-            self.respawn()?;
-        }
-        match self.eval_once(batch_weights, count) {
-            Ok(scores) => {
-                self.evals_done += 1;
-                Ok(scores)
-            }
-            Err(err) => {
-                eprintln!("[tokamak.worker] eval error ({err}); respawning & retrying once");
-                self.respawn()?;
-                match self.eval_once(batch_weights, count) {
-                    Ok(scores) => {
-                        self.evals_done += 1;
-                        Ok(scores)
-                    }
-                    Err(err2) => {
-                        eprintln!("[tokamak.worker] retry failed ({err2}); assigning penalty");
-                        self.respawn()?;
-                        Ok(vec![self.penalty; count])
-                    }
-                }
-            }
-        }
-    }
-
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    fn half_once(
+    pub fn eval_halves(
         &mut self,
-        half_ptr: *const u16,
+        rows: &[&[u16]],
         low: &[f64],
         span: &[f64],
-    ) -> Result<(f64, u64), String> {
-        let sess = self.session.as_mut().ok_or("no active daemon session")?;
-        if let Some(ref mut c) = sess.child
-            && let Ok(Some(st)) = c.try_wait()
-        {
-            return Err(format!("daemon exited with {st}"));
-        }
-        unsafe { sess.slab.write_half(0, half_ptr, low, span)? };
-        let timeout = self.timeout;
-        let (dt_us, _, _) =
-            sess.slab
-                .doorbell_wait(baux::unified_mem::CMD_EVAL, 1, timeout, || Ok(()))?;
-        let raw = sess.slab.read_scores(1)[0];
-        let sc = if raw.is_finite() && raw > -1.0e8 {
-            raw
-        } else {
-            self.penalty
-        };
-        Ok((sc, dt_us))
-    }
-
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    pub fn eval_half(
-        &mut self,
-        half_ptr: *const u16,
-        low: &[f64],
-        span: &[f64],
-    ) -> Result<(f64, u64), String> {
-        if self.evals_done >= self.max_evals || self.session.is_none() {
-            self.respawn()?;
-        }
-        if let Ok(res) = self.half_once(half_ptr, low, span) {
-            self.evals_done += 1;
-            return Ok(res);
-        }
-        self.respawn()?;
-        if let Ok(res) = self.half_once(half_ptr, low, span) {
-            self.evals_done += 1;
-            return Ok(res);
-        }
-        self.respawn()?;
-        Ok((self.penalty, 0))
-    }
-
-    pub fn eval_traj(
-        &mut self,
-        weights: &[f64],
-        eps: &[f32],
-        steps: usize,
-    ) -> Result<TrajRollout, String> {
-        if self.evals_done >= self.max_evals || self.session.is_none() {
-            self.respawn()?;
-        }
-        let sess = self.session.as_mut().ok_or("no active daemon session")?;
-        sess.slab.write_f64(weights, 1)?;
-        sess.slab.write_state(eps)?;
-        let _ = sess
-            .slab
-            .doorbell_wait(baux::unified_mem::CMD_TRAJ, 1, self.timeout, || Ok(()))?;
-        self.evals_done += 1;
-        let raw = sess.slab.read_scores(1)[0];
-        let score = if raw.is_finite() && raw > -1.0e8 {
-            raw
-        } else {
-            self.penalty
-        };
-        let state = sess.slab.read_state();
-        let obs_len = steps * self.spec.obs;
-        let u_len = steps * self.spec.act;
-        let obs = state[..obs_len].to_vec();
-        let u = state[obs_len..obs_len + u_len].to_vec();
-        let r = state[obs_len + u_len..obs_len + u_len + steps].to_vec();
-        Ok((score, obs, u, r))
+    ) -> Result<(Vec<f64>, u64), String> {
+        batch::eval_halves(self, rows, low, span)
     }
 }
 
@@ -481,5 +351,61 @@ impl Drop for TokamakWorker {
         if let Some(mut sess) = self.session.take() {
             sess.close(false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_recovery() {
+        let dir = std::env::temp_dir().join(format!("baux_chaos_worker_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        let state_file = dir.join("counter.txt");
+        let script = dir.join("chaos_daemon.py");
+        fs::write(&script, include_str!("chaos_daemon.py")).expect("write chaos script");
+
+        // SAFETY: test-local env overrides for chaos timing & mock script.
+        unsafe {
+            std::env::set_var("BAUX_CHAOS_STATE", &state_file);
+            std::env::set_var("BAUX_DAEMON_SCRIPT", &script);
+            std::env::set_var("BAUX_EVAL_TIMEOUT_MS", "250");
+            std::env::set_var("BAUX_DAEMON_MAX_EVALS", "3");
+        }
+        let spec = WorkerSpec {
+            kind: "tokagym",
+            lock: "",
+            arms: 1,
+            num_dim: 8,
+        };
+        let mut worker = TokamakWorker::connect_slot(&dir, spec, None).expect("spawn chaos worker");
+        let row = vec![engine::encode_half(0.1f32); 8];
+        let low = vec![0.0f64; 8];
+        let span = vec![1.0f64; 8];
+        let s1 = worker.eval_halves(&[&row], &low, &span).expect("eval 1").0[0];
+        let s2 = worker
+            .eval_halves(&[&row], &low, &span)
+            .expect("eval 2 recovers from crash")
+            .0[0];
+        let s3 = worker
+            .eval_halves(&[&row], &low, &span)
+            .expect("eval 3 recovers & triggers penalty on double hang")
+            .0[0];
+        let s4 = worker
+            .eval_halves(&[&row], &low, &span)
+            .expect("eval 4 normal after penalty respawn")
+            .0[0];
+        drop(worker);
+        unsafe {
+            std::env::remove_var("BAUX_CHAOS_STATE");
+            std::env::remove_var("BAUX_DAEMON_SCRIPT");
+            std::env::remove_var("BAUX_EVAL_TIMEOUT_MS");
+            std::env::remove_var("BAUX_DAEMON_MAX_EVALS");
+        }
+        assert!(s1 > -100.0 && s2 > -100.0 && s4 > -100.0);
+        assert_eq!(s3, -500.0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

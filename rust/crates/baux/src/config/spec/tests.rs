@@ -13,7 +13,7 @@ const GAUSSIAN: &str = "version = 4\n\
     model = \"mhc4\"\n\
     recipe = \"stack-v3-rust-go-v1\"\n\
     objective = \"cross-entropy\"\n\
-    window-tokens = 4096\n\
+    window-tokens = 32768\n\
     rounds = 128\n\
     round-target-ms = 200\n\
     validation-interval = 128\n\
@@ -67,7 +67,7 @@ const WASSERSTEIN_BO: &str = "version = 4\n\
     model = \"mhc4\"\n\
     recipe = \"fineweb-slowrun-100m-v1\"\n\
     objective = \"cross-entropy\"\n\
-    window-tokens = 4096\n\
+    window-tokens = 32768\n\
     rounds = 128\n\
     round-target-ms = 200\n\
     validation-interval = 1\n\
@@ -93,7 +93,7 @@ const CONFORMAL_HNET: &str = "version = 4\n\
     model = \"hnet\"\n\
     recipe = \"fineweb-bytes-100m-v1\"\n\
     objective = \"cross-entropy\"\n\
-    window-tokens = 4096\n\
+    window-tokens = 32768\n\
     rounds = 1000\n\
     round-target-ms = 250\n\
     validation-interval = 100\n\
@@ -156,11 +156,15 @@ fn hnet_long() {
         .replace("stack-v3-rust-go-v1", "fineweb-bytes-100m-v1");
     assert!(ExperimentSpec::parse(&text).is_ok());
     assert!(
-        ExperimentSpec::parse(&text.replace("window-tokens = 4096", "window-tokens = 1048576"))
+        ExperimentSpec::parse(&text.replace("window-tokens = 32768", "window-tokens = 1048576"))
             .is_ok()
     );
     assert!(
-        ExperimentSpec::parse(&text.replace("window-tokens = 4096", "window-tokens = 2097152"))
+        ExperimentSpec::parse(&text.replace("window-tokens = 32768", "window-tokens = 2097152"))
+            .is_err()
+    );
+    assert!(
+        ExperimentSpec::parse(&text.replace("window-tokens = 32768", "window-tokens = 4096"))
             .is_err()
     );
     assert!(ExperimentSpec::parse(&text.replace("cross-entropy", "simpo")).is_err());
@@ -169,10 +173,10 @@ fn hnet_long() {
 #[test]
 fn fixed_data() {
     let spec = ExperimentSpec::parse(GAUSSIAN).unwrap();
-    assert_eq!(spec.window_tokens, Some(4_096));
+    assert_eq!(spec.window_tokens, Some(32_768));
     assert!(spec.generation.is_none());
     let restored = ExperimentSpec::parse(&spec.to_toml().unwrap()).unwrap();
-    assert_eq!(restored.window_tokens, Some(4_096));
+    assert_eq!(restored.window_tokens, Some(32_768));
 }
 
 #[test]
@@ -439,7 +443,7 @@ fn budgets() {
         "fit='leave-one-out'\nfit-candidates=64\nfit-samples=32",
     ))
     .unwrap();
-    let surrogate = config.resident_enn(17).unwrap();
+    let surrogate = config.device_enn(17).unwrap();
     assert_eq!(surrogate.pool.count(), 4);
     assert_eq!(surrogate.pool.arms(), 2);
     assert_eq!(surrogate.num_candidates, 64);
@@ -462,7 +466,7 @@ fn search_conflict() {
 #[test]
 fn neighbor_controls() {
     let fixed = resident("acquisition='upper-confidence-bound'", 4, 1, "fit='fixed'");
-    let fixed = parse_tune(&fixed).unwrap().resident_enn(17).unwrap();
+    let fixed = parse_tune(&fixed).unwrap().device_enn(17).unwrap();
     assert!(!fixed.fit_params);
     assert!(!fixed.adapt_neighbors);
 
@@ -472,7 +476,7 @@ fn neighbor_controls() {
         1,
         "fit='leave-one-out'\nfit-candidates=4\nfit-samples=4",
     );
-    let fitted = parse_tune(&fitted).unwrap().resident_enn(17).unwrap();
+    let fitted = parse_tune(&fitted).unwrap().device_enn(17).unwrap();
     assert!(fitted.fit_params);
     assert!(!fitted.adapt_neighbors);
 
@@ -482,7 +486,7 @@ fn neighbor_controls() {
         1,
         "neighbor-rule='risk-prefix'\nfit='fixed'",
     );
-    let adaptive = parse_tune(&adaptive).unwrap().resident_enn(17).unwrap();
+    let adaptive = parse_tune(&adaptive).unwrap().device_enn(17).unwrap();
     assert!(!adaptive.fit_params);
     assert!(adaptive.adapt_neighbors);
 
@@ -494,7 +498,7 @@ fn neighbor_controls() {
     );
     let fitted_adaptive = parse_tune(&fitted_adaptive)
         .unwrap()
-        .resident_enn(17)
+        .device_enn(17)
         .unwrap();
     assert!(fitted_adaptive.fit_params);
     assert!(fitted_adaptive.adapt_neighbors);
@@ -527,7 +531,7 @@ fn vectors() {
     let config = parse_tune(&(base.clone() + generation)).unwrap();
     assert_eq!(
         config.objective_acquisition.unwrap().mode,
-        ResidentObjectiveMode::Pareto
+        ObjectiveMode::Pareto
     );
     assert!(
         parse_tune(
@@ -589,23 +593,24 @@ fn natural_objective() {
 
 #[test]
 fn window_budget() {
-    let with_window = PRETRAIN_MUON.replace(
-        "objective='cross-entropy'\n",
-        "objective='cross-entropy'\nwindow-tokens=4096\n",
-    );
-    let spec = ExperimentSpec::parse(&with_window).unwrap();
-    let config = spec.compile().unwrap();
-    assert_eq!(config.window_tokens, Some(4096));
-    assert!(config.generation.is_none());
-    assert_eq!(config.optimizer(), TrainingOptimizer::Muon);
-    for tokens in [128, 2048, 8192] {
-        let invalid = PRETRAIN_MUON.replace(
+    for tokens in [128, 2048, 4096, 8192, 16_384] {
+        let invalid = GAUSSIAN.replace(
+            "window-tokens = 32768",
+            &format!("window-tokens = {tokens}"),
+        );
+        assert!(ExperimentSpec::parse(&invalid).is_err());
+        let invalid_muon = PRETRAIN_MUON.replace(
             "objective='cross-entropy'\n",
             &format!("objective='cross-entropy'\nwindow-tokens={tokens}\n"),
         );
-        assert!(ExperimentSpec::parse(&invalid).is_err());
+        assert!(ExperimentSpec::parse(&invalid_muon).is_err());
     }
-    assert!(ExperimentSpec::parse(&GAUSSIAN.replace("window-tokens = 4096\n", "")).is_err());
+    let invalid_muon_32k = PRETRAIN_MUON.replace(
+        "objective='cross-entropy'\n",
+        "objective='cross-entropy'\nwindow-tokens=32768\n",
+    );
+    assert!(ExperimentSpec::parse(&invalid_muon_32k).is_err());
+    assert!(ExperimentSpec::parse(&GAUSSIAN.replace("window-tokens = 32768\n", "")).is_err());
     assert!(
         ExperimentSpec::parse(&GAUSSIAN.replace(
             "objective = \"cross-entropy\"",

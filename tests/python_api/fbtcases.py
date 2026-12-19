@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from baux import experimental as exp
+from baux import train as bt
 
 
 def pattern(seq_len: int, vocab: int, period: int = 8) -> tuple[np.ndarray, np.ndarray]:
@@ -12,29 +12,38 @@ def pattern(seq_len: int, vocab: int, period: int = 8) -> tuple[np.ndarray, np.n
     return stream[:-1].copy(), stream[1:].copy()
 
 
-def densemodel() -> exp.Transformer:
-    return exp.Transformer(
-        layers=2, width=128, q_heads=2, kv_heads=1, ff_width=256, vocab=256
-    )
-
-
-def denseone() -> exp.Transformer:
-    return exp.Transformer(
-        layers=1, width=128, q_heads=2, kv_heads=1, ff_width=256, vocab=256
-    )
-
-
-def mhcmodel() -> exp.Mhc:
-    return exp.Mhc(
+def densemodel() -> bt.Transformer:
+    return bt.Transformer(
         layers=2,
-        d_model=64,
+        width=128,
+        q_heads=2,
+        kv_heads=1,
+        ffn=bt.SwiGlu(width=256),
+        vocab=256,
+    )
+
+
+def denseone() -> bt.Transformer:
+    return bt.Transformer(
+        layers=1,
+        width=128,
+        q_heads=2,
+        kv_heads=1,
+        ffn=bt.SwiGlu(width=256),
+        vocab=256,
+    )
+
+
+def mhcmodel() -> bt.Transformer:
+    return bt.Transformer(
+        layers=2,
+        width=64,
         q_heads=4,
         kv_heads=2,
-        head_dim=16,
-        ffn_width=64,
-        experts=4,
-        top_k=2,
         vocab=256,
         context=64,
-        shortlist_k=8,
+        residual=bt.MhcResidual(),
+        attention=bt.LocalWindowAttn(),
+        ffn=bt.SharedMoe(experts=4, top_k=2, width=64),
+        readout=bt.SampledSoftmax(negatives=8),
     )

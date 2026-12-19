@@ -12,7 +12,10 @@ use super::*;
 
 #[path = "optimizer/regional.rs"]
 mod regional;
-pub use regional::*;
+pub use regional::{
+    ObservationSharing, RegionAllocation, RegionController, RegionMemory, RegionalSearchSpec,
+    RestartCenter,
+};
 
 /// A closed optimizer recipe. The selected algorithm determines which
 /// scientific roles exist; unrelated sections are rejected by deserialization.
@@ -362,7 +365,7 @@ pub enum AcquisitionSpec {
 
 #[path = "optimizer/bounds.rs"]
 mod bounds;
-pub use bounds::*;
+pub use bounds::{PerturbationSpec, TrustRegionBounds};
 
 /// Reuse the shared UCB exploration default rather than a second local
 /// constant.
@@ -598,18 +601,5 @@ impl crate::optimizer_config::AcquisitionConfig {
             AcquisitionSpec::Random => Self::Random,
             AcquisitionSpec::Pareto { .. } => Self::Pareto,
         }
-    }
-}
-
-impl crate::trust_region::TrustRegionConfig {
-    pub fn from_spec(bounds: &TrustRegionBounds) -> Result<Self, crate::error::ENNError> {
-        bounds
-            .validate()
-            .map_err(crate::error::ENNError::InvalidParameter)?;
-        Ok(Self::Turbo(crate::trust_region::TRLengthConfig {
-            length_init: bounds.initial,
-            length_min: bounds.min,
-            length_max: bounds.max,
-        }))
     }
 }

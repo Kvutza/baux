@@ -11,7 +11,7 @@ import optree
 import optree.dataclasses
 
 if TYPE_CHECKING:
-    from ..baux_rust import NativeBuffer
+    from ..bx import NativeBuffer
 
 
 @dataclass(frozen=True)

@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use baux_cuda_device::{FbtShape, FeedbackShape, MatmulShape, PisaShape, RouteShape, fbt_model};
 use cuda_core::{
     CudaContext, CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D, simt::LaunchConfig2D,
 };
+use cudadev::{FbtShape, FeedbackShape, MatmulShape, PisaShape, RouteShape, fbt_model};
 
 use crate::capture::{CudaResult, copy_prefix, cuda_error, read_prefix, timing_event};
 
 const WIDTH: usize = baux::semantics::mhc4::WIDTH;
-const VOCAB: usize = baux_cuda_device::VOCAB as usize;
+const VOCAB: usize = cudadev::VOCAB as usize;
 const QKV: usize = 640;
 const CONTEXT: usize = 4096;
 const HEADS: usize = 8;

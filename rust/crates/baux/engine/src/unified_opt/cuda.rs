@@ -19,12 +19,12 @@ const CUDA_TAG: u8 = 0x43;
 
 #[derive(Clone)]
 enum CudaDriver {
-    Single(baux_cuda::knn::turbo::TurboCuda),
+    Single(cuda::knn::turbo::TurboCuda),
     Morbo {
-        inner: baux_cuda::knn::turbo::MorboCuda,
+        inner: cuda::knn::turbo::MorboCuda,
         last_reg: Option<usize>,
     },
-    Regional(baux_cuda::knn::turbo::RegionalCuda),
+    Regional(cuda::knn::turbo::RegionalCuda),
 }
 
 #[derive(Clone)]
@@ -32,7 +32,7 @@ struct CudaPending {
     ids: Vec<EvaluationId>,
     unit: Array2<f64>,
     tickets: Vec<(
-        baux_cuda::knn::turbo::RegionTicket,
+        cuda::knn::turbo::RegionTicket,
         Vec<EvaluationId>,
         Vec<Vec<f32>>,
     )>,
@@ -115,7 +115,7 @@ impl CudaEngine {
                 (u, Vec::new())
             }
             CudaDriver::Regional(rc) => {
-                let batches: Vec<baux_cuda::RegionalBatch> = rc
+                let batches: Vec<cuda::RegionalBatch> = rc
                     .ask_seeded(step_seed, num_arms)
                     .map_err(ENNError::InvalidParameter)?;
                 let mut flat = Vec::with_capacity(num_arms * d);

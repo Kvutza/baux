@@ -17,7 +17,7 @@ from .state import OptimizerState
 
 if TYPE_CHECKING:
     from ._portfolio import PortfolioState
-    from .baux_rust import Key as RustKey
+    from .bx import Key as RustKey
 
 
 type _BoState = OptimizerState | PortfolioState

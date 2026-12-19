@@ -756,7 +756,7 @@ mod tests {
             array![[0.0, 1.0]],
             OptimizerConfig {
                 surrogate: SurrogateConfig::None,
-                acquisition: AcquisitionConfig::UCB { beta: 0.0 },
+                acquisition: AcquisitionConfig::UCB { beta: 1.0 },
                 ..Default::default()
             },
             Strategy::turbo(),

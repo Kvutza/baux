@@ -68,9 +68,9 @@ impl BpannBackend {
     pub fn reopen(work_dir: PathBuf) -> Result<Self, BpannError> {
         let text = fs::read_to_string(work_dir.join("metadata.json"))
             .map_err(|error| BpannError::InvalidParameter(error.to_string()))?;
-        let num_dim = baux::neighbor_index::observation::parse_number(&text, "num_dim")
+        let num_dim = crate::neighbor_index::observation::parse_number(&text, "num_dim")
             .ok_or_else(|| BpannError::InvalidParameter("missing num_dim".into()))?;
-        let num_metrics = baux::neighbor_index::observation::parse_number(&text, "num_metrics")
+        let num_metrics = crate::neighbor_index::observation::parse_number(&text, "num_metrics")
             .ok_or_else(|| BpannError::InvalidParameter("missing num_metrics".into()))?;
         Self::new(
             work_dir,

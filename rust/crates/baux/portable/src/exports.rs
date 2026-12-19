@@ -1,5 +1,8 @@
 //! C ABI for language bindings. See portable.h for pointer/ownership contracts.
-pub use baux_portable::*;
+pub use portable::{
+    Buffer, DTYPES, Executable, Pending, Result, Tensor, TvmExecutable, TvmFfiVersion, TvmFunction,
+    TvmModule, TvmTensor,
+};
 
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char, c_int};

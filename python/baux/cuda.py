@@ -15,7 +15,7 @@ from ._rust import cuda as _cuda
 if TYPE_CHECKING:
     import click
 
-    from .baux_rust import _CudaModule
+    from .bx import _CudaModule
 
 
 def _backend() -> _CudaModule:
@@ -35,9 +35,12 @@ def check() -> None:
 
 
 def trace(output: str | Path) -> Path:
-    """Write the initialized production-model trace used for backend parity."""
+    """Write the initialized production-model trace used for backend parity.
+
+    The CUDA trace writer is not implemented, so this raises
+    ``NotImplementedError`` and writes nothing; no directory is created.
+    """
     path = Path(output).expanduser().resolve()
-    path.parent.mkdir(parents=True, exist_ok=True)
     _backend().trace(path)
     return path
 
@@ -134,7 +137,7 @@ def _buildcli() -> click.Group:
         """Write an initialized-model parity trace."""
         try:
             click.echo(trace(output))
-        except RuntimeError as error:
+        except (RuntimeError, NotImplementedError) as error:
             raise click.ClickException(str(error)) from error
 
     cli.command("trace")(trace_cmd)

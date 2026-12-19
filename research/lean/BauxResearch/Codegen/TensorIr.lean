@@ -1124,7 +1124,13 @@ def rustNode (kern : Kernel) (pack : Bool) (pos : Nat) : Node → List String
       [s!"    v[{pos}] = diag_buf(&mut scratch, {m.rust}, {n.rust});"]
   | .un op x sh =>
       let rx := rustRef kern pack x
-      [s!"    v[{pos}] = un_buf(&mut scratch, {rx}, {sh.rustLen}, |x| {rustUn op "x"});"]
+      let fn := match op with
+        | .abs => "<f32 as Real>::abs"
+        | .sqrt => "<f32 as Real>::sqrt"
+        | .exp => "<f32 as Real>::exp"
+        | .log => "<f32 as Real>::ln"
+        | other => s!"|x| {rustUn other "x"}"
+      [s!"    v[{pos}] = un_buf(&mut scratch, {rx}, {sh.rustLen}, {fn});"]
   | .bin op x y sh =>
       let rx := rustRef kern pack x
       let ry := rustRef kern pack y
@@ -1168,10 +1174,11 @@ def emitRust (kern : Kernel) : String :=
     (dimParams ++ inParams ++ outParams ++ ["mut scratch: &mut [f32]"])
   let inChecks := kern.inputs.map fun (nm, sh) ↦
     let pfx := if pack then s!"inp.{nm}" else nm
-    s!"{pfx}.len() >= {sh.rustLen}"
+    let len := sh.rustLen
+    if len == "1" then s!"!{pfx}.is_empty()" else s!"{pfx}.len() >= {len}"
   let outChecks := kern.outputs.map fun (nm, id) ↦
     let sz := ((kern.nodes[id]?).map Node.shape).map Shape.rustLen |>.getD "1"
-    s!"{nm}.len() >= {sz}"
+    if sz == "1" then s!"!{nm}.is_empty()" else s!"{nm}.len() >= {sz}"
   let scratchCheck := s!"scratch.len() >= {kern.name}_scratch({dimArgs})"
   let allCheck := s!"    assert!({String.intercalate " && " (inChecks ++ outChecks ++ [scratchCheck])});"
   let body := (List.range kern.nodes.length).flatMap fun pos ↦
@@ -1197,7 +1204,7 @@ def emitRust (kern : Kernel) : String :=
      "}",
      ""] ++
     structDecl ++
-    [s!"#[allow(unused_variables)]",
+    [s!"#[allow(unused_variables, clippy::too_many_arguments)]",
      s!"pub fn {kern.name}({allParams}) \{",
      allCheck,
      s!"    let mut v: [&[f32]; {kern.nodes.length}] = [&[]; {kern.nodes.length}];"] ++

@@ -31,8 +31,8 @@ pub use turbo::{
 pub(super) use super::capture::{
     CudaResult, Runtime, copy_prefix, cuda_error, read_prefix, timing_event, to_u32, upload, zeros,
 };
-pub(super) use baux_cuda_device::{KNN_K, THREADS};
 pub(super) use cuda_core::{CudaStream, DeviceBuffer, DeviceCopy, LaunchConfig1D};
+pub(super) use cudadev::{KNN_K, THREADS};
 
 pub struct CudaScratch {
     pub(super) knn: KnnScratch,

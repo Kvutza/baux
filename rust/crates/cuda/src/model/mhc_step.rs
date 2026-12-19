@@ -1,19 +1,5 @@
-use super::readout::Mhc4State;
+use super::readout::{Mhc4Profile, Mhc4Stage, Mhc4State};
 use super::*;
-
-#[derive(Clone, Copy)]
-pub(super) enum Mhc4Stage {
-    Gemm,
-    Reduce,
-}
-
-pub(super) struct Mhc4Profile {
-    pub init_ms: f32,
-    pub gemm_ms: f32,
-    pub project_ms: f32,
-    pub reduce_ms: f32,
-    pub total_ms: f32,
-}
 
 impl FbtModel {
     pub(crate) fn prepare(&mut self, layer: usize, attention: bool) -> CudaResult<()> {

@@ -59,9 +59,9 @@ fn run() -> Result<(), String> {
 
     let tok_path = match tokenizer {
         Some(path) => path,
-        None => baux_fbt::bayes_op::corpus_dir(&preset)?.join("tokenizer.json"),
+        None => fbt::bayes_op::corpus_dir(&preset)?.join("tokenizer.json"),
     };
-    let server = baux_fbt::serve::ModelServer::load(&checkpoint, &tok_path, model)?;
+    let server = fbt::serve::ModelServer::load(&checkpoint, &tok_path, model)?;
     server.listen(&host, port)
 }
 

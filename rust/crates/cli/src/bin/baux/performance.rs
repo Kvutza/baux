@@ -6,10 +6,10 @@ use baux::experimental::{
     Backend, BackendSchedule, MHC4_COEFFS, MHC4_PARAMS, MHC4_PATCH, ModelProgram, PISA_BYTES,
     ProgramKind, perf_digest, perf_sources,
 };
-use baux_tooling::radar::{PerformanceAction, PerformanceBackend};
 use perf_measure::measured;
 use std::fs::File;
 use std::path::Path;
+use tooling::radar::{PerformanceAction, PerformanceBackend};
 
 const SCHEMA: &str = "baux.performance-certificate.v1";
 const REGRESSION_SCHEMA: &str = "baux.experiment-regression.v1";

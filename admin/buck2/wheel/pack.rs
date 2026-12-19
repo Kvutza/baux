@@ -324,10 +324,17 @@ fn zip(entries: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
     out
 }
 
+fn is_pyfile(path: &Path) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|ext| matches!(ext, "py" | "pyi"))
+        || path.file_name().and_then(|value| value.to_str()) == Some("py.typed")
+}
+
 fn add_python(args: &Args, wheel_files: &mut BTreeMap<String, Vec<u8>>) -> io::Result<()> {
     let source_package = args.src_dir.join("python").join(&args.package);
     for source in files_below(&source_package)? {
-        if source.extension().and_then(|value| value.to_str()) == Some("py") {
+        if is_pyfile(&source) {
             let relative = source.strip_prefix(&source_package).unwrap();
             let entry = format!(
                 "{}/{}",
@@ -408,7 +415,7 @@ fn collect_payloads(args: &Args) -> io::Result<(BTreeMap<String, Vec<u8>>, Strin
     add_python(args, &mut wheel_files)?;
     add_optimizer(args, &mut wheel_files)?;
     wheel_files.insert(
-        format!("{}/baux_rust{}", args.package, args.extension_suffix),
+        format!("{}/bx{}", args.package, args.extension_suffix),
         fs::read(extensions[0])?,
     );
     add_libs(args, &all_files, &mut wheel_files)?;

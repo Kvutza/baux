@@ -95,9 +95,7 @@ pub struct RegionProvenance {
     pub(crate) ticket: RegionTicket,
 }
 
-/// Identity of one generated evaluation, distinct from its region generation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct EvaluationId(pub u64);
+pub use crate::ticket::EvaluationId;
 
 /// Outcome of a generated evaluation; cancellation has no measured reward.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -416,6 +414,11 @@ impl MultiTrustRegionState {
             )));
         }
         self.validate_regions(regions, n)?;
+        if y_batch.iter().any(|v| !v.is_finite()) {
+            return Err(TrustRegionError::InvalidState(
+                "regional outcomes must be finite".into(),
+            ));
+        }
 
         for r in 0..self.num_regions {
             if !self.active_mask[r] {
@@ -617,6 +620,19 @@ mod tests {
             beta: f64::INFINITY,
         });
         assert!(MultiTrustRegionState::new(1, config, None, rng).is_err());
+    }
+
+    #[test]
+    fn nanoutcome() {
+        let rng = Prng::from_seed(5);
+        let cfg = MultiTrustRegionConfig::new(1, TRLengthConfig::default());
+        let (state, _) = MultiTrustRegionState::new(1, cfg, None, rng).unwrap();
+        let x = array![[0.5]];
+        let err = state
+            .tell(&x.view(), &array![f64::NAN].view(), Some(&[0]))
+            .unwrap_err();
+        assert!(matches!(err, TrustRegionError::InvalidState(_)));
+        assert!(err.to_string().contains("finite"));
     }
 
     #[test]

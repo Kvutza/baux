@@ -21,7 +21,7 @@ from ._seed import SeedLike, _readonly
 from ._types import PathKey
 
 if TYPE_CHECKING:
-    from .baux_rust import Key as RustKey
+    from .bx import Key as RustKey
 
 _MASK64 = 0xFFFFFFFFFFFFFFFF
 
@@ -190,15 +190,7 @@ class Categorical:
                 for i, c in enumerate(self.categories)
                 if not isinstance(c, bool) and c == value
             ]
-        idx = (
-            m[0]
-            if m
-            else (
-                int(value)
-                if isinstance(value, (int, np.integer)) and not isinstance(value, bool)
-                else -1
-            )
-        )
+        idx = m[0] if m else -1
         if not (0 <= idx < len(self.categories)):
             raise ValueError(f"unknown category {value!r}")
         return self.codebook(variable_idx)[idx].copy()
@@ -259,7 +251,15 @@ class Periodic:
 
     def encode(self, theta: ArrayLike) -> np.ndarray:
         arr = np.asarray(theta, dtype=float)
-        ang = 2.0 * np.pi * (arr - self.low) / (self.high - self.low)
+        period = self.high - self.low
+        with np.errstate(over="ignore", invalid="ignore"):
+            diff = arr - self.low
+            rem = np.where(
+                np.isfinite(diff),
+                np.mod(diff, period),
+                np.mod(np.mod(arr, period) - np.mod(self.low, period), period),
+            )
+        ang = 2.0 * np.pi * (rem / period)
         c0, c1 = 0.5 + np.cos(ang) / (2.0 * np.pi), 0.5 + np.sin(ang) / (2.0 * np.pi)
         return (
             np.array([float(c0), float(c1)])
@@ -314,12 +314,19 @@ class Simplex:
 
     def decode(self, u: ArrayLike) -> np.ndarray:
         arr = np.asarray(u, dtype=float)
-        w = np.maximum(arr, 0.0) ** 2
-        if arr.ndim == 1:
-            s = float(np.sum(w))
-            return w / s if s > 1e-30 else np.full(self.dim, 1.0 / self.dim)
+        uniform = np.full(arr.shape, 1.0 / self.dim, dtype=float)
+        has_nan = np.any(np.isnan(arr), axis=-1, keepdims=True)
+        pos_inf = np.isposinf(arr)
+        has_inf = np.any(pos_inf, axis=-1, keepdims=True)
+        pos = np.where(np.isfinite(arr), np.maximum(arr, 0.0), 0.0)
+        scale = np.max(pos, axis=-1, keepdims=True)
+        safe_scale = np.where(scale > 0.0, scale, 1.0)
+        scaled = np.where(scale > 0.0, pos / safe_scale, 0.0)
+        w = np.where(has_inf, pos_inf.astype(float), scaled**2)
         s = np.sum(w, axis=-1, keepdims=True)
-        return np.where(s > 1e-30, w / np.maximum(s, 1e-30), 1.0 / self.dim)
+        valid = (~has_nan) & (s > 0.0)
+        out = np.where(valid, w / np.where(valid, s, 1.0), uniform)
+        return out
 
     flatten = encode
     unflatten = decode
@@ -355,15 +362,20 @@ class Log:
         arr = np.asarray(x, dtype=float)
         if not np.all(np.isfinite(arr)) or np.any(arr <= 0.0):
             raise ValueError("Log.encode requires finite strictly positive inputs")
-        u = np.log(arr / self.low) / np.log(self.high / self.low)
+        log_lo = float(np.log(self.low))
+        log_hi = float(np.log(self.high))
+        u = (np.log(arr) - log_lo) / (log_hi - log_lo)
         return np.array([float(u)], dtype=float) if arr.ndim == 0 else u.reshape(-1, 1)
 
     def decode(self, u: ArrayLike) -> float | np.ndarray:
         arr = np.asarray(u, dtype=float)
-        ratio = self.high / self.low
+        log_lo = float(np.log(self.low))
+        log_hi = float(np.log(self.high))
         if arr.ndim <= 1 and arr.size == 1:
-            return float(self.low * (ratio ** float(arr.reshape(-1)[0])))
-        return self.low * (ratio ** arr.reshape(-1))
+            t = float(arr.reshape(-1)[0])
+            return float(np.exp((1.0 - t) * log_lo + t * log_hi))
+        t_arr = arr.reshape(-1)
+        return np.exp((1.0 - t_arr) * log_lo + t_arr * log_hi)
 
     flatten = encode
     unflatten = decode

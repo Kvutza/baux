@@ -7,7 +7,7 @@ use baux::semantics::optimizer::trust_region::{
 };
 use baux::semantics::stiefel::Stiefel;
 use baux::semantics::ybounds;
-use baux_cuda_device::{KNN_K, MAX_METRICS, MOD_AFFINE, MOD_CORR, MOD_MORBO, MOD_STIEFEL};
+use cudadev::{KNN_K, MAX_METRICS, MOD_AFFINE, MOD_CORR, MOD_MORBO, MOD_STIEFEL};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatSnap {

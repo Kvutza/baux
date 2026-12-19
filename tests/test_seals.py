@@ -55,3 +55,40 @@ def test_lean() -> None:
 def test_repo() -> None:
     mod = load_seals()
     mod.verify_all(REPO_ROOT, strict_extraction=False)
+
+
+def test_genpydeps() -> None:
+    path = REPO_ROOT / "admin/tools/genpydeps.py"
+    spec = importlib.util.spec_from_file_location("genpydeps", path)
+    assert spec is not None and spec.loader is not None
+    mod: Any = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    pkg = {
+        "name": "demo",
+        "wheels": [
+            {
+                "url": "https://example.invalid/demo-1.0-cp313-abi3-macosx_13_0_arm64.whl"
+            },
+        ],
+    }
+    assert mod.wheelfor(pkg, "3.12", "osx-arm64") is None
+    assert mod.wheelfor(pkg, "3.13", "osx-arm64") is not None
+    assert mod.wheelfor(pkg, "3.14", "osx-arm64") is not None
+
+    cp_none = {
+        "name": "demo",
+        "wheels": [
+            {"url": "https://example.invalid/demo-1.0-cp314-none-any.whl"},
+        ],
+    }
+    assert mod.wheelfor(cp_none, "3.12", "osx-arm64") is None
+    assert mod.wheelfor(cp_none, "3.14", "osx-arm64") is not None
+
+    partial = {("3.14", "osx-arm64"): pkg["wheels"][0]}
+    names = {("3.14", "osx-arm64"): "demo-wheel-py314-osx-arm64"}
+    compat_lines = "\n".join(mod._emitcompat(partial, names))
+    assert "wheel_compat(" in compat_lines
+    select_lines = "\n".join(mod._emitselect(partial, names))
+    assert "pick_wheel(" in select_lines
+    assert '"DEFAULT"' not in select_lines

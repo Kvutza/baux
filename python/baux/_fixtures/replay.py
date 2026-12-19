@@ -18,7 +18,7 @@ from .capture import (
 )
 
 if TYPE_CHECKING:
-    from baux.baux_rust import BayesOptimizer
+    from baux.bx import BayesOptimizer
 from .catalog import (
     FIXTURE_OBJECTIVES,
     PREFIX_CONFIG,

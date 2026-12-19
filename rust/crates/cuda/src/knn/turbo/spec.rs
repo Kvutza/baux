@@ -209,7 +209,7 @@ impl RadiiCache {
             *slot = None;
             return Vec::new();
         }
-        let k_cap = k.clamp(1, baux_cuda_device::KNN_K);
+        let k_cap = k.clamp(1, cudadev::KNN_K);
         let next = match slot.as_deref() {
             Some(prev)
                 if prev.table.k == k_cap

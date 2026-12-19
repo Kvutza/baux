@@ -15,6 +15,7 @@ from ..config.candidates import CandidateSampler, RAASPDriver
 from ..config.optimizer import OptimizerConfig
 from ..region import RegionalSearchPolicy, TurboTrustRegion
 from ..surrogate import ENNSurrogate, NoSurrogate
+from ..train.encode import encode_opt
 from .boep_opts import BoepOpts
 from .facets import ManifoldOpts, MorboOpts, SurrogateOpts, norm_alloc, norm_sharing
 from .recipe import Recipe
@@ -22,8 +23,7 @@ from .tasks import FuseTask, OceanTask
 
 _DEVICE_MAP = {
     "auto": "auto",
-    "metal": "resident-metal",
-    "resident-metal": "resident-metal",
+    "metal": "metal",
     "cpu": "host-ram",
     "host-ram": "host-ram",
     "disk": "host-disk",
@@ -90,9 +90,9 @@ def surr_ir(recipe: Recipe) -> dict[str, object] | None:
     return out
 
 
-def pert_ir(recipe: Recipe, *, resident_metal: bool) -> dict[str, object] | None:
+def pert_ir(recipe: Recipe, *, metal: bool) -> dict[str, object] | None:
     """Lower candidate perturbation settings for host execution."""
-    if resident_metal or recipe.distribution == "gaussian":
+    if metal or recipe.distribution == "gaussian":
         return None
     cand = recipe.config.candidates
     sampler = _SAMPLER_MAP.get(cand.sampler)
@@ -252,6 +252,12 @@ def _acqfields(recipe: Recipe, cfg: OptimizerConfig) -> dict[str, object]:
 
 
 def _boepextra(opts: BoepOpts, out: dict[str, object]) -> None:
+    if opts.expert_opt != "auto":
+        out["expert-opt"] = opts.expert_opt
+    if opts.embed_opt != "auto":
+        out["embed-opt"] = opts.embed_opt
+    if opts.norm_opt != "auto":
+        out["norm-opt"] = opts.norm_opt
     if opts.tied_cap > 0.0:
         out["tied-cap"] = float(opts.tied_cap)
     if opts.ada_ns:
@@ -262,6 +268,8 @@ def _boepextra(opts: BoepOpts, out: dict[str, object]) -> None:
         out["kacz-vel"] = float(opts.kacz_vel)
     if opts.metric_gs:
         out["metric-gs"] = True
+    if opts.secant > 0.0:
+        out["secant"] = float(opts.secant)
 
 
 def _boepmeta(opts: BoepOpts, out: dict[str, object]) -> None:
@@ -283,6 +291,19 @@ def _boepir(recipe: Recipe) -> dict[str, object]:
     opts = recipe.boep
     out: dict[str, object] = {"algorithm": "boep"}
     if opts is None:
+        return out
+    if opts.opt_spec is not None:
+        opt_arch = "dense" if opts.arch == "dense" else "moe"
+        out.update(
+            {
+                "arch": opts.arch,
+                "dtype": opts.dtype,
+                "schedule": opts.opt_spec.schedule.kind,
+                "skip-batches": int(opts.skip_batches),
+                "opt-spec": encode_opt(opts.opt_spec, arch=opt_arch),
+            }
+        )
+        _boepmeta(opts, out)
         return out
     out.update(
         {
@@ -307,14 +328,14 @@ def _boepir(recipe: Recipe) -> dict[str, object]:
     return out
 
 
-def lower_opt(recipe: Recipe, *, resident_metal: bool = False) -> dict[str, object]:
+def lower_opt(recipe: Recipe, *, metal: bool = False) -> dict[str, object]:
     """Lower a `Recipe` into the canonical Rust `OptimizerSpec` JSON object."""
     algo = recipe.algorithm or "bayesian-search"
     if algo == "boep":
         return _boepir(recipe)
     if algo in ("muon", "muon-vs", "adamw", "ppo"):
         return {"algorithm": algo}
-    pert = pert_ir(recipe, resident_metal=resident_metal)
+    pert = pert_ir(recipe, metal=metal)
     if algo == "single-state-bo":
         out: dict[str, object] = {
             "algorithm": "single-state-bo",

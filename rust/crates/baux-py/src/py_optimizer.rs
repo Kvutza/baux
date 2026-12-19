@@ -20,7 +20,7 @@ pub use opt_base::{OptBase, PyTelemetry};
 pub struct PyBayesOptimizer;
 
 pub(crate) fn wrap_opt(
-    inner: baux_engine::UnifiedEngine,
+    inner: engine::UnifiedEngine,
     rng: baux::Prng,
 ) -> PyClassInitializer<PyBayesOptimizer> {
     PyClassInitializer::from(OptBase { inner, rng }).add_subclass(PyBayesOptimizer)

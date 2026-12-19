@@ -5,14 +5,15 @@ use std::collections::HashMap;
 use std::ops::Deref;
 use std::path::PathBuf;
 
+use autotune::train::{self, ArchKind, ExecArena, TrainJob as CoreTrainJob, codec};
 use baux::semantics::key::Key;
-use baux_autotune::train::{self, ArchKind, ExecArena, TrainJob as CoreTrainJob, codec};
 use pyo3::types::PyDict;
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 use super::arena::PyArena;
 use super::corpus;
 use super::parse::{self, ExecDev, OptArgs};
+use super::spec;
 use super::store;
 use super::target::{ArenaBox, BuildOpts};
 use crate::py_hash::PyKey;
@@ -156,11 +157,37 @@ pub fn load_states(
 }
 
 fn parse_job(preset: String, kw: Option<&Bound<'_, PyDict>>) -> PyResult<(TrainJob, ExecDev)> {
-    let mut allowed = Vec::with_capacity(JOB_KEYS.len() + parse::OPT_KEYS.len());
+    let plan = spec::extract_optplan(kw)?;
+    let extra = if plan.is_some() {
+        spec::EXEC_KEYS
+    } else {
+        parse::OPT_KEYS
+    };
+    let mut allowed = Vec::with_capacity(JOB_KEYS.len() + extra.len());
     allowed.extend_from_slice(JOB_KEYS);
-    allowed.extend_from_slice(parse::OPT_KEYS);
+    allowed.extend_from_slice(extra);
     parse::check_keys(kw, &allowed, "train_boep")?;
-    let opt = OptArgs::parse(kw, "bf16", 0.05, 0.01, 0)?;
+    let (opt, dev, lr, elr, dtype, history, recipe) = if let Some(p) = plan {
+        let comp = spec::parse_compile(kw, "bf16")?;
+        (
+            OptArgs::parse(None, "bf16", 0.05, 0.01, 0)?,
+            comp.dev,
+            p.lr,
+            p.lr_embed,
+            comp.compile.gemm_dtype,
+            comp.history,
+            comp.recipe,
+        )
+    } else {
+        let o = OptArgs::parse(kw, "bf16", 0.05, 0.01, 0)?;
+        let dev = o.dev;
+        let dtype = o.dtype;
+        let history = o.history.clone();
+        let recipe = o.recipe;
+        let lr = parse::kw_get(kw, "lr", 0.0025f32)?;
+        let elr = parse::kw_get(kw, "lr_embed", 0.008f32)?;
+        (o, dev, lr, elr, dtype, history, recipe)
+    };
     let key = match kw.and_then(|dict| dict.get_item("key").transpose()) {
         Some(Ok(value)) => value
             .extract::<Option<PyRef<'_, PyKey>>>()?
@@ -178,11 +205,11 @@ fn parse_job(preset: String, kw: Option<&Bound<'_, PyDict>>) -> PyResult<(TrainJ
         preset,
         arch: parse::parse_arch(&parse::kw_str(kw, "arch", "dense")?)?,
         rounds: parse::kw_get(kw, "rounds", 24_415u32)?,
-        seq_len: parse::kw_get(kw, "seq_len", 4096u32)?,
+        seq_len: parse::kw_get(kw, "seq_len", 32_768u32)?,
         check_int: parse::kw_get(kw, "check_interval", 64u32)?,
         save_int: parse::kw_get(kw, "save_interval", 512u32)?,
-        lr: parse::kw_get(kw, "lr", 0.0025f32)?,
-        elr: parse::kw_get(kw, "lr_embed", 0.008f32)?,
+        lr,
+        elr,
         ridge: opt.ridge,
         decay: opt.decay,
         momentum: opt.momentum,
@@ -191,12 +218,15 @@ fn parse_job(preset: String, kw: Option<&Bound<'_, PyDict>>) -> PyResult<(TrainJ
         save: parse::kw_get::<Option<String>>(kw, "save_path", None)?.map(PathBuf::from),
         load: parse::kw_get::<Option<String>>(kw, "load_path", None)?.map(PathBuf::from),
         manifest: parse::kw_get::<Option<String>>(kw, "manifest_path", None)?.map(PathBuf::from),
-        history: opt.history,
-        recipe: opt.recipe,
+        history,
+        recipe,
         preflight: !parse::kw_get(kw, "skip_preflight", false)?,
         mode: opt.mode,
         pull: opt.pull,
-        dtype: opt.dtype,
+        expert_opt: opt.expert_opt,
+        embed_opt: opt.embed_opt,
+        norm_opt: opt.norm_opt,
+        dtype,
         skip_batches: parse::kw_get(kw, "skip_batches", 2u32)?,
         kron_rank: opt.kron_rank,
         strip_width: opt.strip_width,
@@ -219,8 +249,9 @@ fn parse_job(preset: String, kw: Option<&Bound<'_, PyDict>>) -> PyResult<(TrainJ
         short_k: parse::kw_get(kw, "shortlist_k", 8u32)?,
         keep: parse::kw_get(kw, "keep_checkpoints", 0u32)?,
         chunk_rows: parse::kw_get(kw, "chunk_rows", None)?,
+        plan,
     };
-    Ok((TrainJob { key, inner: job }, opt.dev))
+    Ok((TrainJob { key, inner: job }, dev))
 }
 
 /// Runs unified-IR corpus pretraining in-process (`dense` or `mhc4` + `PISA`)
@@ -263,7 +294,7 @@ pub fn train_boep(
                 }
                 ArchKind::Mhc4 => {
                     let model = train::build_mhc(&job, raw_vocab);
-                    let cfg = train::mhc_cfg(&job);
+                    let cfg = train::mhc_cfg(&job)?;
                     #[cfg(all(target_os = "macos", feature = "metal"))]
                     if let Some(path) = job.manifest.as_deref() {
                         return ArenaBox::mhc_tuned(

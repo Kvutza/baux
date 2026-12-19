@@ -2,7 +2,11 @@
 name = "baux-cuda"
 version = "0.0.8"
 edition = "2024"
+license.workspace = true
 publish = false
+
+[lib]
+name = "cuda"
 
 [lints]
 workspace = true
@@ -11,32 +15,31 @@ workspace = true
 default = ["cuda-host"]
 cuda-host = []
 simt = ["dep:cuda-host", "dep:baux-cuda-device"]
-native-flame = []
 
 [dependencies]
-anstream = "1.0"
-anstyle = "1.0"
 cuda-core.workspace = true
 cuda-host = { workspace = true, optional = true }
 baux-artifact = { path = "../baux/artifact" }
 baux-bayesop = { path = "../baux/bayesop" }
-baux-ir = { path = "../baux/ir" }
+belief = { path = "../baux/ir/belief" }
+bo = { path = "../baux/ir/bo" }
+cpu = { path = "../baux/ir/cpu" }
+executor = { path = "../baux/ir/executor" }
+krig = { path = "../baux/ir/krig" }
+ops = { path = "../baux/ir/ops" }
+plan = { path = "../baux/ir/plan" }
+schedule = { path = "../baux/ir/schedule" }
+tileir = { path = "../baux/ir/tileir" }
+tiles = { path = "../baux/ir/tiles" }
+uop = { path = "../baux/ir/uop" }
 baux-semantics = { path = "../baux/semantics", features = ["cuda"] }
 baux_opt = { package = "baux", path = "../baux", default-features = false, features = [
   "disk-bpann",
 ] }
 baux-cuda-device = { path = "device", optional = true }
-charming = { version = "=0.6.0", default-features = false }
-deser-cbor = "=0.9.1"
-deser-json = { version = "=0.9.1", features = ["speedups"] }
-deser-toml = "=0.9.1"
-deser-value = "=0.9.1"
-jiff = "=0.2.38"
-kuva = { version = "=0.6.0", default-features = false }
 memmap2 = "0.9"
 deser.workspace = true
 half = "2.7"
 rand.workspace = true
 rand_distr.workspace = true
-redb = "=2.6.4"
 sha2.workspace = true

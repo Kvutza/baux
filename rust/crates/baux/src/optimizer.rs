@@ -41,7 +41,7 @@ pub fn fold_digest(digest: &[u8; 32], seed: u64, epoch: u64, identified: bool) -
     buf[32..40].copy_from_slice(&seed.to_le_bytes());
     buf[40..48].copy_from_slice(&epoch.to_le_bytes());
     buf[48] = u8::from(identified);
-    crate::artifact::blake3::hash(&buf)
+    wire::blake3::hash(&buf)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
@@ -101,8 +101,9 @@ impl BayesOptimizer {
     where
         F: FnOnce(TrustRegionState) -> TrustRegionState,
     {
-        let inner = Arc::try_unwrap(self.regions).unwrap_or_else(|shared| (*shared).clone());
-        self.regions = Arc::new(f(inner));
+        let slot = Arc::make_mut(&mut self.regions);
+        let prev = std::mem::replace(slot, TrustRegionState::sentinel());
+        *slot = f(prev);
         self
     }
 
@@ -111,8 +112,9 @@ impl BayesOptimizer {
     where
         F: FnOnce(TrustRegionState) -> Result<TrustRegionState, ENNError>,
     {
-        let inner = Arc::try_unwrap(self.regions).unwrap_or_else(|shared| (*shared).clone());
-        self.regions = Arc::new(f(inner)?);
+        let slot = Arc::make_mut(&mut self.regions);
+        let prev = std::mem::replace(slot, TrustRegionState::sentinel());
+        *slot = f(prev)?;
         Ok(self)
     }
 
@@ -121,9 +123,10 @@ impl BayesOptimizer {
     where
         F: FnOnce(TrustRegionState) -> Result<(TrustRegionState, T), ENNError>,
     {
-        let inner = Arc::try_unwrap(self.regions).unwrap_or_else(|shared| (*shared).clone());
-        let (next, out) = f(inner)?;
-        self.regions = Arc::new(next);
+        let slot = Arc::make_mut(&mut self.regions);
+        let prev = std::mem::replace(slot, TrustRegionState::sentinel());
+        let (next, out) = f(prev)?;
+        *slot = next;
         Ok((self, out))
     }
 
@@ -204,29 +207,29 @@ impl BayesOptimizer {
         observation_delta::observation_batch(old_n, x, y)
     }
 
-    pub(crate) fn commit_observations(
+    pub(crate) fn commit_views(
         mut self,
-        delta: &ObservationDelta,
+        old_n: usize,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
     ) -> Result<Self, ENNError> {
         let is_empirical = matches!(self.posterior.backend, PosteriorBackend::Empirical { .. });
         let is_disk = self.posterior.is_disk();
         if is_disk {
-            self.posterior = self
-                .posterior
-                .append_disk(&delta.x_view(), &delta.y_view())?;
+            self.posterior = self.posterior.append_disk(x, y)?;
             self.posterior = self.posterior.release_pages()?;
         }
         if is_empirical {
-            self.posterior = self
-                .posterior
-                .append_empirical(&delta.x_view(), &delta.y_view())?;
+            self.posterior = self.posterior.append_empirical(x, y)?;
         }
-        for i in 0..delta.y_new.nrows() {
-            self.incumbent = self
-                .incumbent
-                .tell_view(delta.old_n + i, delta.y_new.row(i));
+        for i in 0..y.nrows() {
+            self.incumbent = self.incumbent.tell_view(old_n + i, y.row(i));
         }
         Ok(self)
+    }
+
+    pub(crate) fn commit_observations(self, delta: &ObservationDelta) -> Result<Self, ENNError> {
+        self.commit_views(delta.old_n, &delta.x_view(), &delta.y_view())
     }
 
     /// Fork this optimizer into an independent state branch in $O(1)$ via
@@ -255,7 +258,7 @@ impl BayesOptimizer {
             None => buf.push(0),
         }
         buf.push(0);
-        crate::artifact::blake3::hash(&buf)
+        wire::blake3::hash(&buf)
     }
 
     /// Lowercase hexadecimal BLAKE3 digest of canonical optimizer state.
@@ -302,6 +305,89 @@ impl BayesOptimizer {
             opt.next_eval_id = opt.next_eval_id.max(mr.id_floor());
         }
         Ok((opt, host))
+    }
+
+    /// Issue an affine [`crate::ticket::ProposalTicket`] in natural domain
+    /// coordinates.
+    pub fn ask_ticket(
+        mut self,
+        num_arms: usize,
+        rng: crate::hash::Prng,
+    ) -> Result<(crate::ticket::ProposalTicket, Self, crate::hash::Prng), ENNError> {
+        let (next, natural, rng) = self.ask_natural(num_arms, rng)?;
+        self = next;
+        let ids = match self.regions.as_ref() {
+            TrustRegionState::Multi {
+                pending: Some(prop),
+                ..
+            } => {
+                let n = natural.nrows();
+                let total = prop.ids.len();
+                Some(prop.ids[total.saturating_sub(n)..].to_vec())
+            }
+            _ => None,
+        };
+        let mut raw = Vec::with_capacity(natural.len() * 8);
+        for &v in natural.iter() {
+            raw.extend_from_slice(&v.to_le_bytes());
+        }
+        self.proposals.ticket_tag = Some(crate::artifact::blake3::hash(&raw));
+        let origin_digest = Some(self.digest());
+        Ok((
+            crate::ticket::ProposalTicket::new_ticket(natural, ids, origin_digest),
+            self,
+            rng,
+        ))
+    }
+
+    fn verify_ticket(mut self, origin_digest: Option<[u8; 32]>) -> Result<Self, ENNError> {
+        if let Some(expected) = origin_digest
+            && self.digest() != expected
+        {
+            return Err(ENNError::InvalidParameter(
+                "ProposalTicket state digest mismatch: ticket belongs to a different optimizer branch or epoch"
+                    .to_string(),
+            ));
+        }
+        self.proposals.ticket_tag = None;
+        Ok(self)
+    }
+
+    /// Consume an affine [`crate::ticket::ProposalTicket`] by value and record
+    /// its measured outcomes.
+    pub fn tell_ticket(
+        self,
+        ticket: crate::ticket::ProposalTicket,
+        y: &ArrayView2<f64>,
+        yvar: Option<&ArrayView2<f64>>,
+        rng: crate::hash::Prng,
+    ) -> Result<(Self, crate::hash::Prng), ENNError> {
+        let (x, ids, origin_digest) = ticket.into_parts();
+        let this = self.verify_ticket(origin_digest)?;
+        if let Some(eval_ids) = ids
+            && this.regions.is_multi()
+            && y.ncols() == 1
+        {
+            return this.complete_ids(&eval_ids, y, yvar, rng);
+        }
+        this.tell_natural(&x.as_array().view(), y, yvar, rng)
+    }
+
+    /// Consume an affine [`crate::ticket::ProposalTicket`] by value and retire
+    /// its pending evaluations.
+    pub fn cancel_ticket(
+        self,
+        ticket: crate::ticket::ProposalTicket,
+        rng: crate::hash::Prng,
+    ) -> Result<(Self, crate::hash::Prng), ENNError> {
+        let (_, ids, origin_digest) = ticket.into_parts();
+        let this = self.verify_ticket(origin_digest)?;
+        if let Some(eval_ids) = ids
+            && this.regions.is_multi()
+        {
+            return this.cancel_ids(&eval_ids, rng);
+        }
+        Ok((this, rng))
     }
 }
 

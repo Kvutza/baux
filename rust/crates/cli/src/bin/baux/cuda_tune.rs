@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use baux_tooling::build::BuildSystem;
+use tooling::build::BuildSystem;
 
 struct Mhc4Job<'a> {
     root: &'a Path,
@@ -194,27 +194,39 @@ fn resolve_digest(root: &Path) -> Result<String, String> {
     }
 }
 
-fn load_config(root: &Path, config_path: &Path) -> Result<baux::config::RunConfig, String> {
-    let (source, _) = baux::config::load_tune(config_path)?;
-    let resolved;
-    let execution_path = if source.dataset().is_none() {
-        resolved = crate::experiment::resolve(root, config_path, None, BuildSystem::from_env())?;
-        resolved.as_path()
-    } else {
-        config_path
-    };
-    let (run, _) = baux::config::load_tune(execution_path)?;
-    run.validate_experiment()?;
-    if run.model != Some(baux::ModelArchitecture::Mhc4) {
-        return Err("CUDA TOML execution currently requires model=mhc4".into());
+pub(crate) fn run_spec(
+    root: &Path,
+    spec: &mut baux::config::ExperimentSpec,
+    rounds: Option<u32>,
+    out: &Path,
+) -> Result<(), String> {
+    let source_digest = resolve_digest(root)?;
+    if spec.train.is_none() {
+        crate::experiment::prepare_pretrain(root, spec, rounds, BuildSystem::from_env())?;
+    } else if let Some(rounds) = rounds {
+        spec.rounds = rounds;
     }
-    Ok(run)
+    let run = spec.compile()?;
+    if run.model != Some(baux::ModelArchitecture::Mhc4) {
+        return Err("CUDA execution currently requires model=mhc4".into());
+    }
+    run_compiled(root, spec, &run, out, &source_digest)
 }
 
 pub(crate) fn run(root: &Path, path: &Path, out: &Path) -> Result<(), String> {
-    let source_digest = resolve_digest(root)?;
     let config_path = absolute(root, path);
-    let run = load_config(root, &config_path)?;
+    let text = std::fs::read_to_string(&config_path).map_err(|e| e.to_string())?;
+    let mut spec = baux::config::ExperimentSpec::from_json(&text)?;
+    run_spec(root, &mut spec, None, out)
+}
+
+fn run_compiled(
+    root: &Path,
+    spec: &baux::config::ExperimentSpec,
+    run: &baux::config::RunConfig,
+    out: &Path,
+    source_digest: &str,
+) -> Result<(), String> {
     let (prompt, generated, temperature, window) = objective_shape(&run)?;
     let dataset = run
         .dataset()
@@ -229,7 +241,7 @@ pub(crate) fn run(root: &Path, path: &Path, out: &Path) -> Result<(), String> {
         return Err("CUDA mHC-4 training and validation corpora must be separate files".into());
     }
     let interval = validation.map(|_| run.validation_interval.unwrap_or(run.rounds()));
-    let policy = run.resident_enn(run.acquisition_seed())?;
+    let policy = run.device_enn(run.acquisition_seed())?;
     check_spec(&run, &policy)?;
     let output = absolute(root, out);
     if let Some(parent) = output.parent() {
@@ -280,7 +292,9 @@ pub(crate) fn run(root: &Path, path: &Path, out: &Path) -> Result<(), String> {
     };
     let status = status?;
     if status.success() {
-        std::fs::copy(&config_path, output.join("experiment.toml"))
+        let encoded =
+            baux::artifact::json::pretty_string(spec).map_err(|error| error.to_string())?;
+        std::fs::write(output.join("experiment.json"), encoded)
             .map_err(|error| error.to_string())?;
         std::fs::write(
             output.join("performance-source.sha256"),
@@ -318,10 +332,7 @@ fn objective_shape(run: &baux::config::RunConfig) -> Result<(u32, u32, f32, Opti
     Ok((prompt, generated, generation.temperature, None))
 }
 
-fn check_spec(
-    run: &baux::config::RunConfig,
-    policy: &baux::ResidentEnnConfig,
-) -> Result<(), String> {
+fn check_spec(run: &baux::config::RunConfig, policy: &baux::DeviceEnnConfig) -> Result<(), String> {
     policy.surrogate_spec()?;
     if run.proposal_distribution() != baux::ProposalDistribution::Gaussian {
         return Err(
@@ -379,7 +390,7 @@ max = 0.2
         )
         .unwrap();
         let run = spec.compile().unwrap();
-        let policy = run.resident_enn(73).unwrap();
+        let policy = run.device_enn(73).unwrap();
         assert_eq!(
             objective_shape(&run).unwrap(),
             (64, 1_048_576, 0.0, Some(1_048_576))
@@ -418,7 +429,7 @@ max = 0.2
             prompt: 64,
             interval: Some(128),
             model_seed: 11,
-            generated: 4096,
+            generated: 32_768,
             temperature: 0.0,
             proposal_seed: 17,
             acquisition: "thompson",
@@ -438,7 +449,7 @@ max = 0.2
                 fit: true,
                 ..Default::default()
             },
-            window: Some(4096),
+            window: Some(32_768),
             reference_seed: 31,
             output,
         };
@@ -467,7 +478,7 @@ max = 0.2
         assert!(
             modal
                 .windows(2)
-                .any(|pair| pair == ["--window-tokens", "4096"])
+                .any(|pair| pair == ["--window-tokens", "32768"])
         );
         assert!(
             modal
@@ -493,7 +504,7 @@ max = 0.2
         assert!(
             local
                 .windows(2)
-                .any(|pair| pair == ["--window-tokens", "4096"])
+                .any(|pair| pair == ["--window-tokens", "32768"])
         );
         assert!(
             local

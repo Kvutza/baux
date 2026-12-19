@@ -6,7 +6,8 @@ import pytest
 
 def test_capabilities():
     rows = baux.capabilities()
-    assert [row.name for row in rows] == ["cpu", "cuda", "metal", "opencl", "webgpu"]
+    assert [row.name for row in rows] == ["cpu", "cuda", "metal", "webgpu"]
+    assert "opencl" not in [row.name for row in rows]
     assert rows[0].available
     assert "posterior" in rows[0].direct_operations
     for row in rows:
@@ -38,11 +39,9 @@ def test_immutable():
 
 
 def test_native():
-    from baux import baux_rust
+    from baux import bx
 
-    for public, native in zip(
-        baux.capabilities(), baux_rust.capabilities(), strict=True
-    ):
+    for public, native in zip(baux.capabilities(), bx.capabilities(), strict=True):
         actual = dict.fromkeys(public.direct_operations, "direct")
         actual.update(dict.fromkeys(public.fallback_operations, "fallback"))
         actual.update(dict.fromkeys(public.missing_operations, "missing"))
@@ -61,7 +60,7 @@ def test_imports():
             "-c",
             (
                 "import sys, baux; baux.capabilities(); "
-                "assert not {'torch', 'jax', 'pyopencl'} & sys.modules.keys()"
+                "assert not {'torch', 'jax'} & sys.modules.keys()"
             ),
         ],
         env=os.environ.copy(),

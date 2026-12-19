@@ -1,6 +1,6 @@
 use std::io;
 
-use baux_cuda::{FbtPrefill, FbtPrefillProfile};
+use cuda::{FbtPrefill, FbtPrefillProfile};
 
 mod main_bench;
 mod main_parity;
@@ -22,7 +22,7 @@ fn run() -> AppResult<()> {
         "parity" => parity(),
         "bench" => benchmark(tail),
         "prefill" => prefill(),
-        "context" => baux_cuda::context::run(tail).map_err(|e| io::Error::other(e).into()),
+        "context" => cuda::context::run(tail).map_err(|e| io::Error::other(e).into()),
         command => run_model(command, tail),
     }
 }
@@ -30,15 +30,13 @@ fn run() -> AppResult<()> {
 fn run_model(command: &str, args: &[String]) -> AppResult<()> {
     match command {
         "model-check" => check_model(args),
-        "diffusion" => baux_cuda::model_diffusion(args).map_err(|e| io::Error::other(e).into()),
-        "diffusion-check" => baux_cuda::diffusion_check().map_err(|e| io::Error::other(e).into()),
-        "generate" => baux_cuda::model_generate(args).map_err(|e| io::Error::other(e).into()),
-        "generation-bench" => {
-            baux_cuda::generation_bench(args).map_err(|e| io::Error::other(e).into())
-        }
-        "mhc4-bench" => baux_cuda::mhc4_bench(args).map_err(|e| io::Error::other(e).into()),
-        "mhc4-bo-bench" => baux_cuda::mhc4_bo(args).map_err(|e| io::Error::other(e).into()),
-        "model" => baux_cuda::model_run(args).map_err(|e| io::Error::other(e).into()),
+        "diffusion" => cuda::model_diffusion(args).map_err(|e| io::Error::other(e).into()),
+        "diffusion-check" => cuda::diffusion_check().map_err(|e| io::Error::other(e).into()),
+        "generate" => cuda::model_generate(args).map_err(|e| io::Error::other(e).into()),
+        "generation-bench" => cuda::generation_bench(args).map_err(|e| io::Error::other(e).into()),
+        "mhc4-bench" => cuda::mhc4_bench(args).map_err(|e| io::Error::other(e).into()),
+        "mhc4-bo-bench" => cuda::mhc4_bo(args).map_err(|e| io::Error::other(e).into()),
+        "model" => cuda::model_run(args).map_err(|e| io::Error::other(e).into()),
         _ => run_boep(command, args),
     }
 }
@@ -46,19 +44,19 @@ fn run_model(command: &str, args: &[String]) -> AppResult<()> {
 fn run_boep(command: &str, args: &[String]) -> AppResult<()> {
     match command {
         "boep" | "ir-train" => {
-            baux_cuda::tile_exec::run_ir_train(args).map_err(|e| io::Error::other(e).into())
+            cuda::tile_exec::run_ir_train(args).map_err(|e| io::Error::other(e).into())
         }
         "boep-tune" | "tile-tune" => {
-            baux_cuda::tile_tune::run_tune(args).map_err(|e| io::Error::other(e).into())
+            cuda::tile_tune::run_tune(args).map_err(|e| io::Error::other(e).into())
         }
         "boep-parity" | "tile-parity" => {
-            baux_cuda::tile_exec::run_parity(args).map_err(|e| io::Error::other(e).into())
+            cuda::tile_exec::run_parity(args).map_err(|e| io::Error::other(e).into())
         }
         "boep-ptx" => {
             let dir = args.first().map(String::as_str).unwrap_or("/tmp/boep-ptx");
             dump_ptx(std::path::Path::new(dir)).map_err(|e| io::Error::other(e).into())
         }
-        "tile-audit" => baux_cuda::tile_exec::run_audit(args).map_err(|e| io::Error::other(e).into()),
+        "tile-audit" => cuda::tile_exec::run_audit(args).map_err(|e| io::Error::other(e).into()),
         _ => Err(io::Error::other(format!(
             "unknown command {command:?}; expected parity, prefill, model-check, model, generate, generation-bench, mhc4-bench, mhc4-bo-bench, boep, boep-tune, boep-parity, tile-audit, tile-parity, tile-tune, ir-train, diffusion, diffusion-check, context, or bench"
         ))
@@ -105,15 +103,15 @@ fn check_model(args: &[String]) -> AppResult<()> {
             return Err(io::Error::other("usage: model-check [--initialized OUTPUT]").into());
         }
     };
-    baux_cuda::model_check().map_err(io::Error::other)?;
+    cuda::model_check().map_err(io::Error::other)?;
     if let Some(path) = initialized {
-        baux_cuda::initialized_check(path).map_err(io::Error::other)?;
+        cuda::initialized_check(path).map_err(io::Error::other)?;
     }
     Ok(())
 }
 
 fn prefill() -> AppResult<()> {
-    let embedding = vec![0x3c00_u16; baux_cuda_device::VOCAB as usize * 512];
+    let embedding = vec![0x3c00_u16; cudadev::VOCAB as usize * 512];
     let rms = vec![0x3c00_u16; 512];
     let qkv = vec![0x1800_u16; 512 * 640];
     let output_weight = vec![0x1800_u16; 512 * 512];
@@ -121,7 +119,7 @@ fn prefill() -> AppResult<()> {
     let mut executor = FbtPrefill::new(&embedding, &rms, &qkv, &output_weight, &router_weight)
         .map_err(|error| io::Error::other(format!("prefill init: {error}")))?;
     let tokens = (0..4096)
-        .map(|index| (index % baux_cuda_device::VOCAB) as u32)
+        .map(|index| (index % cudadev::VOCAB) as u32)
         .collect::<Vec<_>>();
     // Warm-up absorbs first-launch/module state. Keep all weights and scratch
     // buffers resident for the measured repetitions.

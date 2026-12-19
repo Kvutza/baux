@@ -67,26 +67,28 @@ impl BayesOptimizer {
         num_arms: usize,
         rng: Prng,
     ) -> Result<(Self, Array2<f64>, Prng), ENNError> {
-        let (this, unit, rng) = self.ask(num_arms, rng)?;
+        let (mut this, unit, rng) = self.ask(num_arms, rng)?;
         let natural = this.domain.from_unit(&unit.view());
-        let rebuilt_unit = this.domain.to_unit(&natural.view());
-        let this = this.update_regions(|regions| match regions {
+        if matches!(
+            this.regions.as_ref(),
             TrustRegionState::Multi {
-                state,
-                pending: Some(mut proposal),
-            } => {
+                pending: Some(_),
+                ..
+            }
+        ) {
+            let rebuilt_unit = this.domain.to_unit(&natural.view());
+            if let TrustRegionState::Multi {
+                pending: Some(proposal),
+                ..
+            } = std::sync::Arc::make_mut(&mut this.regions)
+            {
                 // Compare the exact values that a natural-coordinate tell will
                 // reconstruct; floating-point normalization need not
                 // round-trip.
                 let start = proposal.x.nrows() - natural.nrows();
                 proposal.x.slice_mut(s![start.., ..]).assign(&rebuilt_unit);
-                TrustRegionState::Multi {
-                    state,
-                    pending: Some(proposal),
-                }
             }
-            other => other,
-        });
+        }
         Ok((this, natural, rng))
     }
 
@@ -526,6 +528,13 @@ fn observe_morbo(optimizer: BayesOptimizer) -> Result<BayesOptimizer, ENNError> 
 }
 
 fn maybe_rescale(optimizer: BayesOptimizer, rng: Prng) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let needs_rescale = optimizer
+        .regions
+        .morbo()
+        .is_some_and(|m| m.rescalarize() == crate::morbo::Rescalarize::OnPropose);
+    if !needs_rescale {
+        return Ok((optimizer, rng));
+    }
     let (mut optimizer, (should_rescale, mut rng)) = optimizer.fold_regions(|r| {
         let (r, rescale, rng) = r.resample_propose(rng);
         Ok((r, (rescale, rng)))
@@ -613,17 +622,18 @@ fn tell_turbo(
     let (optimizer, mut rng) = tell_common(optimizer, x, y, yvar, rng)?;
 
     let num_obs = optimizer.obs_count();
-    let y_incumbent = optimizer
+    let y_inc_scalar = optimizer
         .y_scalar()
-        .ok_or_else(|| ENNError::InvalidParameter("Missing incumbent y".to_string()))?
-        .to_owned();
+        .ok_or_else(|| ENNError::InvalidParameter("Missing incumbent y".to_string()))?[0];
     let mut optimizer = optimizer.update_regions(|r| r.set_arms(x.nrows()));
     if !optimizer.regions.is_morbo() {
         if optimizer.regions.turbo_obs() == 0 {
             let prev = num_obs.saturating_sub(y.nrows());
             optimizer = optimizer.update_regions(|r| r.set_obs(prev));
         }
-        optimizer = optimizer.map_regions(|r| r.update_batch(y, &y_incumbent.view(), num_obs))?;
+        let y_inc = [y_inc_scalar];
+        let y_view = ArrayView1::from(&y_inc);
+        optimizer = optimizer.map_regions(|r| r.update_batch(y, &y_view, num_obs))?;
     }
     if optimizer.regions.needs_restart() && optimizer.regions.is_morbo() {
         let (next_opt, next_rng) = optimizer.fold_regions(|r| {
@@ -635,8 +645,10 @@ fn tell_turbo(
         let (next_opt, next_rng) = optimizer.update_incumbent(next_rng)?;
         optimizer = next_opt;
         rng = next_rng;
-        if let Some(y_inc) = optimizer.y_scalar().cloned() {
-            optimizer = optimizer.map_regions(|r| r.update_morbo(&y_inc.view(), num_obs))?;
+        if let Some(y_inc) = optimizer.incumbent.y_scalar() {
+            let slot = std::sync::Arc::make_mut(&mut optimizer.regions);
+            let prev = std::mem::replace(slot, TrustRegionState::sentinel());
+            *slot = prev.update_morbo(&y_inc.view(), num_obs)?;
         }
     }
     Ok((optimizer, rng))

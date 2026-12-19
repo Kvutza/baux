@@ -269,10 +269,10 @@ pub fn meq_matrix(
     let rate = f64::from(step.rate);
     let scale = 0.2 * f64::from(step.scale);
     let decay = 1.0 - rate * f64::from(step.decay);
-    for r in 0..rows {
-        for c in 0..cols {
+    for (r, &ri) in row_inv.iter().enumerate().take(rows) {
+        for (c, &ci) in col_inv.iter().enumerate().take(cols) {
             let idx = r * cols + c;
-            let u = momentum[idx] * col_inv[c] * row_inv[r];
+            let u = momentum[idx] * ci * ri;
             master[idx] = decay * master[idx] - rate * scale * u;
         }
     }

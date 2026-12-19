@@ -7,8 +7,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use baux_tooling::build::BuildSystem;
-use baux_tooling::terminal::{self, Tag};
+use tooling::build::BuildSystem;
+use tooling::terminal::{self, Tag};
 
 mod encoding;
 mod mixture;

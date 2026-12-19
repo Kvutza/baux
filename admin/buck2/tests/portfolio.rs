@@ -36,21 +36,20 @@ fn retired_completion() {
 #[test]
 fn resident_completion() {
     use baux::{TRLengthConfig, trials::RoundConfig};
-    use baux_resident::{ParamBlock, RegionalSearch, SearchState};
+    use metalopt::{Block, Portfolio, Region};
     let state = |value| {
-        SearchState::new(
+        Region::new(
             &[0x3e80; 17],
             value,
             0.0,
-            vec![ParamBlock::new(1, 0, 17, 0.25, 1.0).unwrap()],
+            vec![Block::new(1, 0, 17, 0.25, 1.0).unwrap()],
             3,
             1,
             TRLengthConfig::new(0.1, 0.001, 0.8),
         )
         .unwrap()
     };
-    let search =
-        RegionalSearch::new(vec![state(0.0), state(1.0)], Allocation::LeastTrials).unwrap();
+    let search = Portfolio::new(vec![state(0.0), state(1.0)], Allocation::LeastTrials).unwrap();
     let mut config = RoundConfig::default();
     config.surrogate.neighbors = 1;
     let (search, first) = search.ask(12, config).unwrap();

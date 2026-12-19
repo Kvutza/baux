@@ -1,8 +1,8 @@
 //! Persistent single-sequence KV cache with bounded PISA query scratch.
 use crate::{CudaResult, copy_prefix, cuda_error, read_prefix, timing_event};
 pub use baux::semantics::context as layout;
-use baux_cuda_device::{PisaShape, fbt_model};
 use cuda_core::{CudaContext, CudaStream, DeviceBuffer, LaunchConfig1D};
+use cudadev::{PisaShape, fbt_model};
 use half::f16;
 use layout::{BLOCK, HEADS, Layout, Output, SELECTED, WIDTH};
 use std::sync::Arc;

@@ -59,7 +59,7 @@ pub fn diaginv_scratch(b: usize, n: usize) -> usize {
         + (b * n)
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn diaginv(
     b: usize,
     n: usize,
@@ -75,9 +75,9 @@ pub fn diaginv(
     assert!(
         batch_d.len() >= (b * n)
             && ema_in.len() >= (b * n)
-            && beta.len() >= 1
-            && ridge.len() >= 1
-            && floor.len() >= 1
+            && !beta.is_empty()
+            && !ridge.is_empty()
+            && !floor.is_empty()
             && ema_out.len() >= (b * n)
             && inv_out.len() >= (b * n)
             && scratch.len() >= diaginv_scratch(b, n)
@@ -141,7 +141,7 @@ pub fn axpby_scratch(m: usize, n: usize) -> usize {
     (m * n) + (m * n) + (m * n) + (m * n) + (m * n) + (m * n) + (m * n) + (m * n) + (m * n)
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn axpby(
     m: usize,
     n: usize,
@@ -156,9 +156,9 @@ pub fn axpby(
     assert!(
         x.len() >= (m * n)
             && y.len() >= (m * n)
-            && alpha.len() >= 1
-            && beta.len() >= 1
-            && diag.len() >= 1
+            && !alpha.is_empty()
+            && !beta.is_empty()
+            && !diag.is_empty()
             && dst.len() >= (m * n)
             && scratch.len() >= axpby_scratch(m, n)
     );
@@ -196,7 +196,7 @@ pub fn lse_scratch(m: usize, n: usize) -> usize {
     m + (m * n) + (m * n) + (m * n) + m + m + m
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn lse(
     m: usize,
     n: usize,
@@ -215,9 +215,9 @@ pub fn lse(
     v[1] = red_row(&mut scratch, x, m, n, RedOp::Max);
     v[2] = bcast_row(&mut scratch, v[1], m, n);
     v[3] = bin_buf(&mut scratch, x, v[2], (m * n), |a, b| a - b);
-    v[4] = un_buf(&mut scratch, v[3], (m * n), |x| <f32 as Real>::exp(x));
+    v[4] = un_buf(&mut scratch, v[3], (m * n), <f32 as Real>::exp);
     v[5] = red_row(&mut scratch, v[4], m, n, RedOp::Sum);
-    v[6] = un_buf(&mut scratch, v[5], m, |x| <f32 as Real>::ln(x));
+    v[6] = un_buf(&mut scratch, v[5], m, <f32 as Real>::ln);
     v[7] = bin_buf(&mut scratch, v[1], v[6], m, |a, b| a + b);
     rowmax[..m].copy_from_slice(&v[1][..m]);
     lse[..m].copy_from_slice(&v[7][..m]);

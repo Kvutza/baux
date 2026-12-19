@@ -11,9 +11,13 @@ exports_files(["Cargo.toml"])
 BAUX_SRCS = glob(
     [
         "src/**/*.rs",
+        "optcore/src/**/*.rs",
+        "leaf/src/**/*.rs",
         "semantics/src/**/*.rs",
         "neighbor-index/src/**/*.rs",
         "artifact/src/**/*.rs",
+        "artifact/artcore/src/**/*.rs",
+        "artifact/wire/src/**/*.rs",
     ],
     exclude = ["src/baux_build.rs"],
 )

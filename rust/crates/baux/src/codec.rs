@@ -56,11 +56,17 @@ pub fn decode_halves(rows: &[Vec<u16>], d: usize) -> Array2<f64> {
     all(any(target_os = "macos", target_os = "ios"), feature = "metal"),
     all(target_os = "linux", target_arch = "x86_64", feature = "cuda")
 ))]
+type AskFn<E> = fn(E, usize, Prng) -> Result<(E, Array2<f64>, Prng), ENNError>;
+
+#[cfg(any(
+    all(any(target_os = "macos", target_os = "ios"), feature = "metal"),
+    all(target_os = "linux", target_arch = "x86_64", feature = "cuda")
+))]
 pub fn ask_domain<E>(
     engine: E,
     num_arms: usize,
     rng: Prng,
-    ask_fn: fn(E, usize, Prng) -> Result<(E, Array2<f64>, Prng), ENNError>,
+    ask_fn: AskFn<E>,
     domain_fn: fn(&E) -> &DomainFrame,
 ) -> Result<(E, Array2<f64>, Prng), ENNError> {
     let (next, unit, rng) = ask_fn(engine, num_arms, rng)?;

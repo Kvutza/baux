@@ -21,7 +21,7 @@ from ._resident import ModelInvocation, ModelOutput, ResidentModel
 from ._tensor import Buffer, TensorSpec, _check, _flatten, _spec, register
 
 if TYPE_CHECKING:
-    from ..baux_rust import NativeBuffer, NativePending, Program
+    from ..bx import NativeBuffer, NativePending, Program
 
 
 class Executable:
@@ -185,7 +185,7 @@ def compile(
     Fbt : Experimental compiler-visible model graph.
     ResidentModel : Native Metal model execution and parameter export.
     """
-    from .. import baux_rust
+    from .. import bx
 
     if callable(source):
         from ._trace import lower
@@ -196,7 +196,7 @@ def compile(
     ins, _ = _flatten(inputs)
     outs, _ = _flatten(outputs)
     in_specs, out_specs = tuple(map(_spec, ins)), tuple(map(_spec, outs))
-    native = baux_rust.Program(
+    native = bx.Program(
         source,
         [(x.shape, x.dtype) for x in in_specs],
         [(x.shape, x.dtype) for x in out_specs],

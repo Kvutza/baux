@@ -42,7 +42,7 @@ jobs:
 
       - name: Enforce public-tree allowlist with standalone Rust verifier
         run: |
-          rustc --edition 2021 -O -D warnings --cfg pages_verify_cli \
+          rustc --edition 2024 -O -D warnings --cfg pages_verify_cli \
             rust/crates/cli/src/bin/baux/pages_verify.rs -o /tmp/verify-pages
           /tmp/verify-pages --tree .
 
@@ -77,7 +77,12 @@ jobs:
       - name: Audit locked Python dependencies with pip-audit
         run: |
           uv export --frozen --no-emit-project --no-hashes --output-file /tmp/baux-locked-requirements.txt
-          uvx pip-audit --strict --no-deps --disable-pip -r /tmp/baux-locked-requirements.txt
+          # CVE-2026-137940 (Pillow ImageMath INT32_MIN % -1 SIGFPE) has no
+          # upstream fix in latest pillow==13.0.0; transitive dev-only dep via
+          # matplotlib/pymoo, unused by baux. Remove once Pillow releases a fix.
+          uvx pip-audit --strict --no-deps --disable-pip \
+            --ignore-vuln CVE-2026-137940 \
+            -r /tmp/baux-locked-requirements.txt
 
   verify-and-attest-pages:
     name: Verify & Attest gh-pages Bundle
@@ -105,7 +110,7 @@ jobs:
 
       - name: Verify gh-pages bundle with standalone Rust verifier and archive subject
         run: |
-          rustc --edition 2021 -O -D warnings --cfg pages_verify_cli \
+          rustc --edition 2024 -O -D warnings --cfg pages_verify_cli \
             verifier/rust/crates/cli/src/bin/baux/pages_verify.rs -o /tmp/verify-pages
           /tmp/verify-pages --bundle bundle
           tar --exclude='./.git' -C bundle -czf /tmp/pages-bundle.tar.gz .

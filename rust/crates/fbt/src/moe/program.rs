@@ -28,7 +28,7 @@ pub enum Backend {
 /// `batch` to validate vocabulary IDs and masks before invoking `forward`.
 pub struct Resident {
     pub forward: Executable,
-    pub search: SearchState,
+    pub search: Region,
     pub parameters: usize,
     pub backend: Backend,
     state: Arc<Mutex<State>>,

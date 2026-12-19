@@ -2,11 +2,13 @@
 
 use super::super::code_digest;
 use super::Workload;
+use ::msl::metal;
+use ::plan::plan::{PlanOp, PlanStep};
+use ::synth::synth::{Choice, Kernels, Policy};
+use ::tileir::tileir;
+use ::uop::uop::KernelSpec;
 use baux::artifact::autotune::{append_jsonl, read_manifest};
 use baux::semantics::autotune::HardwareProfile;
-use baux_ir::plan::{PlanOp, PlanStep};
-use baux_ir::synth::{Choice, Kernels, Policy};
-use baux_ir::{KernelSpec, metal, tileir};
 use std::fmt::Write;
 use std::path::Path;
 

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use baux_bayesop::{GraphSpec, OptMode, PullMode, TrainCfg};
-use baux_ir::uop::{DType, TileSchedule};
+use ::uop::uop::{DType, TileSchedule};
+use bayesop::{GraphSpec, OptMode, PullMode, TrainCfg};
 
 use crate::capture::CudaResult;
 
@@ -51,8 +51,8 @@ impl Default for IrTrainCfg {
     fn default() -> Self {
         Self {
             corpus: PathBuf::from("/corpora/slowrun_gpt2_100m"),
-            mode_str: String::from("mnd-polar"),
-            pull_str: String::from("expect"),
+            mode_str: String::from("equil_polar"),
+            pull_str: String::from("backprop"),
             dtype_str: String::from("bf16"),
             layers: 12,
             width: 768,
@@ -212,17 +212,17 @@ fn manifest_bpt(corpus: &Path) -> Option<f64> {
 
 fn parse_mode(s: &str) -> CudaResult<OptMode> {
     match s {
-        "mnd-polar" => Ok(OptMode::MndPolar),
-        "mnd-diag" => Ok(OptMode::MndDiag),
+        "equil_polar" => Ok(OptMode::EquilPolar),
+        "equil_diag" => Ok(OptMode::EquilDiag),
         "polar" => Ok(OptMode::Polar),
-        "polya" => Ok(OptMode::Polya),
-        "kron-polar" => Ok(OptMode::KronPolar),
-        "kron-diag" => Ok(OptMode::KronDiag),
-        "newton-polar" | "newton_polar" => Ok(OptMode::NewtonPolar),
-        "rmt-polar" | "rmt_polar" => Ok(OptMode::RmtPolar),
-        "rel-faml" | "rel_faml" => Ok(OptMode::RelFaml),
-        "strip-polar" | "strip_polar" => Ok(OptMode::StripPolar),
-        "poly-polar" | "poly_polar" => Ok(OptMode::PolyPolar),
+        "col_scale" => Ok(OptMode::ColScale),
+        "nystrom_polar" => Ok(OptMode::NystromPolar),
+        "nystrom_diag" => Ok(OptMode::NystromDiag),
+        "nystrom_left" | "newton_polar" => Ok(OptMode::NystromLeft),
+        "spiked_polar" | "rmt_polar" => Ok(OptMode::SpikedPolar),
+        "secant_spiked" | "rel_faml" => Ok(OptMode::SecantSpiked),
+        "hadamard_polar" | "strip_polar" => Ok(OptMode::HadamardPolar),
+        "block_polar" | "poly_polar" => Ok(OptMode::BlockPolar),
         other => Err(format!("unknown --mode {other:?}")),
     }
 }
@@ -231,12 +231,7 @@ pub(super) fn build_train(
     c: &IrTrainCfg,
 ) -> CudaResult<(GraphSpec, TrainCfg, TileSchedule, Option<DType>, f64)> {
     let mode = parse_mode(&c.mode_str)?;
-    let pull = match c.pull_str.as_str() {
-        "expect" => PullMode::Expect,
-        "kacz" => PullMode::Kacz,
-        "nat" => PullMode::Nat,
-        other => return Err(format!("unknown --pull {other:?}")),
-    };
+    let pull = PullMode::parse(&c.pull_str)?;
     let gemm_dtype = match c.dtype_str.as_str() {
         "bf16" => Some(DType::Bf16),
         "f16" => Some(DType::F16),

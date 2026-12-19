@@ -1,10 +1,8 @@
 use super::*;
 pub(super) use crate::apple_gpu::{gpu_interval, gpu_seconds, thread_group};
 pub(super) use crate::fbt_mps::{Matmul, Matrix};
-pub(super) use crate::resident_metal::{
-    ControllerInfo, NoisyDecision, ParamBlock, ProgramAddress, Proposals, SearchState,
-};
 pub(super) use metal::MTLSize;
+pub(super) use metalopt::{Block, ControllerInfo, Outcome, ProgramAddress, Proposal, Region};
 use rand::{Rng, SeedableRng};
 use rand_distr::{Distribution, StandardNormal};
 
@@ -196,8 +194,6 @@ impl Pipelines {
             mhc_update: utility("fbt_mhc_update_rows")?,
             combine_mhc: utility("combine_mhc")?,
             mhc_mean_rms: utility("fbt_mhc_mean_rms")?,
-            #[cfg(test)]
-            copy_u4: utility("fbt_copy_u4")?,
         })
     }
 }

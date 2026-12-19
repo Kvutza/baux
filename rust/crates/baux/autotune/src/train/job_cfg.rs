@@ -4,11 +4,12 @@
 use std::path::PathBuf;
 
 use super::synthesis::PlanRecipe;
-use baux_bayesop::lower::MhcCfg;
-use baux_bayesop::{
-    GraphSpec, HeadKind, LrSchedule, ModelConfig, OptMode, PullMode, TrainCfg, YarnConfig,
+use ::uop::uop::DType;
+use bayesop::lower::MhcCfg;
+use bayesop::{
+    CompileCfg, EmbedOpt, ExpertOpt, GraphSpec, HeadKind, LrSchedule, ModelConfig, NormOpt,
+    OptMode, OptPlan, PullMode, TrainCfg, YarnConfig,
 };
-use baux_ir::DType;
 
 #[derive(Clone, Copy)]
 pub enum ArchKind {
@@ -38,6 +39,9 @@ pub struct TrainJob {
     pub preflight: bool,
     pub mode: OptMode,
     pub pull: PullMode,
+    pub expert_opt: ExpertOpt,
+    pub embed_opt: EmbedOpt,
+    pub norm_opt: NormOpt,
     pub dtype: Option<DType>,
     pub skip_batches: u32,
     pub kron_rank: u32,
@@ -61,6 +65,9 @@ pub struct TrainJob {
     pub short_k: u32,
     pub keep: u32,
     pub chunk_rows: Option<u32>,
+    /// Optional explicit Optax-modeled [`OptPlan`] (takes precedence over flat
+    /// legacy fields when present).
+    pub plan: Option<OptPlan>,
 }
 
 pub fn pad_vocab(raw_vocab: u32) -> u32 {
@@ -117,7 +124,7 @@ pub fn build_mhc(job: &TrainJob, raw_vocab: u32) -> ModelConfig {
     ModelConfig {
         d_model,
         layers,
-        kv_anchors: layers.min(3).max(1),
+        kv_anchors: layers.clamp(1, 3),
         q_heads,
         kv_heads,
         head_dim,
@@ -130,17 +137,27 @@ pub fn build_mhc(job: &TrainJob, raw_vocab: u32) -> ModelConfig {
         head: if job.short_k == 0 {
             HeadKind::ExactSoftmax { vocab }
         } else {
-            HeadKind::GumbelSoftmax {
+            HeadKind::UniformNegs {
                 vocab,
-                k: job.short_k,
+                negs: job.short_k,
             }
         },
+        arch: Default::default(),
     }
 }
 
 pub fn dense_cfg(job: &TrainJob) -> Result<TrainCfg, String> {
     if job.short_k != 8 {
         return Err("shortlist_k is unsupported for dense arch".into());
+    }
+    if let Some(plan) = job.plan {
+        return TrainCfg::from_plan(
+            job.seq_len.max(1),
+            plan,
+            CompileCfg {
+                gemm_dtype: job.dtype,
+            },
+        );
     }
     let mut cfg = TrainCfg::for_seq(job.seq_len.max(1), job.mode);
     cfg.pull = job.pull;
@@ -168,27 +185,42 @@ pub fn dense_cfg(job: &TrainJob) -> Result<TrainCfg, String> {
     cfg.kacz_vel = job.kacz_vel;
     cfg.metric_gs = job.metric_gs;
     cfg.secant = job.secant.max(0.0);
+    cfg.embed_opt = job.embed_opt;
+    cfg.norm_opt = job.norm_opt;
     Ok(cfg)
 }
 
-pub fn mhc_cfg(job: &TrainJob) -> MhcCfg {
-    let mut cfg = MhcCfg::default();
-    cfg.mode = job.mode;
-    cfg.pull = job.pull;
-    cfg.gemm_dtype = job.dtype;
-    cfg.ridge = job.ridge;
-    cfg.momentum = job.momentum;
-    cfg.decay = job.decay;
-    cfg.polar_steps = job.polar_steps.max(1);
-    cfg.kron_rank = if job.kron_rank == 0 {
-        0
-    } else {
-        job.kron_rank.clamp(1, 32)
-    };
-    cfg.strip_width = if job.strip_width == 0 {
-        0
-    } else {
-        job.strip_width.clamp(4, 32)
+pub fn mhc_cfg(job: &TrainJob) -> Result<MhcCfg, String> {
+    if let Some(plan) = job.plan {
+        return MhcCfg::from_plan(
+            plan,
+            CompileCfg {
+                gemm_dtype: job.dtype,
+            },
+        );
+    }
+    let mut cfg = MhcCfg {
+        mode: job.mode,
+        pull: job.pull,
+        expert_opt: job.expert_opt,
+        embed_opt: job.embed_opt,
+        norm_opt: job.norm_opt,
+        gemm_dtype: job.dtype,
+        ridge: job.ridge,
+        momentum: job.momentum,
+        decay: job.decay,
+        polar_steps: job.polar_steps.max(1),
+        kron_rank: if job.kron_rank == 0 {
+            0
+        } else {
+            job.kron_rank.clamp(1, 32)
+        },
+        strip_width: if job.strip_width == 0 {
+            0
+        } else {
+            job.strip_width.clamp(4, 32)
+        },
+        ..MhcCfg::default()
     };
     cfg.tied_cap = job.tied_cap.max(0.0);
     cfg.ada_ns = job.ada_ns;
@@ -197,13 +229,13 @@ pub fn mhc_cfg(job: &TrainJob) -> MhcCfg {
     cfg.secant = job.secant.max(0.0);
     if job.kacz_rows > 0 {
         cfg.kacz_rows = job.kacz_rows;
-    } else if matches!(job.pull, PullMode::Nat) {
+    } else if matches!(job.pull, PullMode::Eki) {
         cfg.kacz_rows = 32;
     }
     if job.kacz_iters > 0 {
         cfg.kacz_iters = job.kacz_iters;
-    } else if matches!(job.pull, PullMode::Nat) {
+    } else if matches!(job.pull, PullMode::Eki) {
         cfg.kacz_iters = 1;
     }
-    cfg
+    Ok(cfg)
 }

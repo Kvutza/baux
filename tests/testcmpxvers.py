@@ -66,6 +66,7 @@ def test_006():
     assert quick["ackley_30d"].num_iterations < PROBLEMS["ackley_30d"].num_iterations
 
 
+@pytest.mark.gp
 def test_007():
     pytest.importorskip("torch")
     problem = apply_overrides3(PROBLEMS)["ackley_30d"]
@@ -79,6 +80,7 @@ def test_007():
     assert result.num_evals == problem.num_iterations * problem.num_arms
 
 
+@pytest.mark.gp
 def test_008():
     pytest.importorskip("torch")
     problem = apply_overrides3(PROBLEMS)["separable_unimodal"]

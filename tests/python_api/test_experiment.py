@@ -51,7 +51,7 @@ def test_monoidlaw() -> None:
     assert lhs.surrogate.fit_candidates == rhs.surrogate.fit_candidates == 24
     assert lhs.surrogate.y_scale == rhs.surrogate.y_scale == 2.0
 
-    ir = baux.experiment.lower_opt(lhs, resident_metal=True)
+    ir = baux.experiment.lower_opt(lhs, metal=True)
     assert ir["algorithm"] == "bayesian-search"
     assert ir["acquisition"] == "upper-confidence-bound"
     assert ir["beta"] == 1.5
@@ -137,9 +137,17 @@ def test_overrides() -> None:
         model="mhc4",
         recipe="stack-v3-rust-go-v1",
         opt=baux.enn(k=10, num_samples=10) | gaussian(candidates=1),
-        window=4096,
+        window=32_768,
         rounds=128,
     )
+    with pytest.raises(ValueError, match="32768"):
+        baux.task.pretrain(
+            model="mhc4",
+            recipe="stack-v3-rust-go-v1",
+            opt=baux.enn(k=10, num_samples=10) | gaussian(candidates=1),
+            window=4096,
+            rounds=128,
+        )
     updated = apply_overrides(
         spec,
         [
@@ -322,14 +330,9 @@ def test_evalscripts() -> None:
     """Every authored Python experiment script in evals/python freezes cleanly."""
     specs = [
         ("boep_1m.py", "SPEC"),
-        ("boep_slowrun.py", "SPEC"),
         ("eval_regions.py", "STUDY"),
         ("fuse.py", "STUDY"),
-        ("hnet_slowrun.py", "SPEC"),
         ("mhc4_1m.py", "MHC4_1M"),
-        ("mhc4_muon.py", "SPEC"),
-        ("mhc4_native.py", "SPEC"),
-        ("mhc4_slowrun.py", "SPEC"),
         ("ocean_1m.py", "STUDY"),
         ("ocean_kh.py", "STUDY"),
         ("suite_b.py", "STUDY"),
@@ -354,3 +357,4 @@ def test_evalscripts() -> None:
             parsed = frozen["spec"]
             assert isinstance(parsed, dict)
             assert parsed["version"] == 4 and parsed["experiment"] == "pretrain"
+            assert parsed["window-tokens"] >= 32_768

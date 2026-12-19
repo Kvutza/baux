@@ -14,7 +14,7 @@ pub fn score_loss(exp: &str, score: f64) -> f64 {
 pub enum RunnerFiber {
     Unified(metal_step::MetalFiber),
     Ppo {
-        ppo: Option<Box<baux_tokamak::ppo::FlatPpo>>,
+        ppo: Option<Box<tokamak::ppo::FlatPpo>>,
         rng: Option<baux::Prng>,
         n_obj: usize,
         num_dim: usize,
@@ -53,7 +53,7 @@ impl RunnerFiber {
                 *pending_raw = Some(raw_u);
                 Ok(unit
                     .into_iter()
-                    .map(|u| baux_engine::encode_half((u as f32).clamp(0.0, 1.0)))
+                    .map(|u| engine::encode_half((u as f32).clamp(0.0, 1.0)))
                     .collect())
             }
             Self::Synthetic { round, num_dim, .. } => {
@@ -81,7 +81,7 @@ impl RunnerFiber {
             } => {
                 let raw = pending_raw.take().ok_or("no PPO proposal to commit")?;
                 let model = ppo.take().ok_or("PPO state missing")?;
-                let sc = crate::experiment::julia::driver::scalar_score(&outcome.scores, 0, *n_obj);
+                let sc = crate::experiment::julia::config::scalar_score(&outcome.scores, 0, *n_obj);
                 let (next_model, _) = model.observe(&raw, sc)?;
                 *ppo = Some(Box::new(next_model));
                 *round += 1;

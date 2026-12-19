@@ -18,12 +18,12 @@ from .._seed import SeedLike, _readonly, _resolveseed
 from ..index import NeighborIndex, Storage
 from . import enn_query as _eq
 from .enn_normal import ENNNormal
-from .enn_params import ENNParams
 from .posterior_flags import (
     _INDEX_KINDS,
     _VALID_OPTS,
     DiagonalMetric,
     EnnInitKw,
+    ENNParams,
     PosteriorFlags,
     metric_options,
 )

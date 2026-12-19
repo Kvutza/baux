@@ -130,40 +130,6 @@ pub struct SignalGate {
     pub min_reward_span: f32,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[deser(rename_all = "kebab-case")]
-pub enum FrozenReadout {
-    #[default]
-    Reference,
-    MpsFp32,
-}
-
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
-#[deser(rename_all = "kebab-case")]
-pub enum FrozenAttention {
-    #[default]
-    Reference,
-    Tiled16,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[deser(rename_all = "kebab-case")]
-pub enum FrozenBackend {
-    Reference,
-    Fp32,
-    Fp16,
-}
-
-impl FrozenBackend {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Reference => "reference",
-            Self::Fp32 => "fp32",
-            Self::Fp16 => "fp16",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[deser(
     tag = "kind",
@@ -215,20 +181,6 @@ pub enum GenerationReward {
     CodeExecution {
         environment: PathBuf,
         interpreter: PathBuf,
-        timeout_ms: u64,
-    },
-    /// Score the generated text under one immutable external Qwen checkpoint.
-    FrozenQwen {
-        checkpoint: PathBuf,
-        tokenizer_program: PathBuf,
-        #[deser(default)]
-        tokenizer_args: Vec<String>,
-        backend: FrozenBackend,
-        #[deser(default)]
-        readout: FrozenReadout,
-        #[deser(default)]
-        attention: FrozenAttention,
-        max_tokens: u32,
         timeout_ms: u64,
     },
     /// Executable receives request and response JSON file paths as final
@@ -539,25 +491,6 @@ impl GenerationConfig {
         {
             return Err("reward command requires a program and positive timeout_ms".into());
         }
-        if let GenerationReward::FrozenQwen {
-            checkpoint,
-            tokenizer_program,
-            max_tokens,
-            timeout_ms,
-            ..
-        } = &self.reward
-            && (checkpoint.as_os_str().is_empty()
-                || tokenizer_program.as_os_str().is_empty()
-                || *max_tokens < 2
-                || *max_tokens > 32768
-                || *timeout_ms == 0)
-        {
-            return Err(
-                "frozen_qwen requires checkpoint, tokenizer_program, max_tokens in 2..32768, \
-                 and positive timeout_ms"
-                    .into(),
-            );
-        }
         Ok(())
     }
 
@@ -604,21 +537,6 @@ impl GenerationConfig {
         {
             *program = parent
                 .join(&*program)
-                .canonicalize()
-                .map_err(|error| error.to_string())?;
-        }
-        if let GenerationReward::FrozenQwen {
-            checkpoint,
-            tokenizer_program,
-            ..
-        } = &mut self.reward
-        {
-            *checkpoint = parent
-                .join(&*checkpoint)
-                .canonicalize()
-                .map_err(|error| error.to_string())?;
-            *tokenizer_program = parent
-                .join(&*tokenizer_program)
                 .canonicalize()
                 .map_err(|error| error.to_string())?;
         }

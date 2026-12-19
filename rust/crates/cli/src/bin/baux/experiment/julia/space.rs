@@ -1,24 +1,11 @@
 //! Parameter space and domain resolution for Julia physics experiments.
 
-use baux::artifact::json::Value;
 use baux::optimizer::DomainFrame;
 use ndarray::Array2;
 use std::path::Path;
 
 use crate::experiment::julia::config::{Config, fuse_key, is_ocean};
 use crate::experiment::julia::worker::{daemon_request, ensure_daemon};
-
-pub fn ensure_upstream(root: &Path, lock_name: &str) -> Result<Value, String> {
-    if let Ok(v) = baux::artifact::merkle::verify_lock(root, lock_name, None) {
-        return Ok(v);
-    }
-    let lock_path = root
-        .join("research/locks")
-        .join(format!("{lock_name}.lock"));
-    let text = std::fs::read_to_string(&lock_path)
-        .map_err(|e| format!("read {}: {e}", lock_path.display()))?;
-    baux::artifact::json::from_str(&text).map_err(|e| format!("parse lock: {e}"))
-}
 
 fn ocean_space(cfg: &Config) -> Result<(DomainFrame, Vec<f64>, Vec<f64>, usize), String> {
     let oc = &cfg.ocean;

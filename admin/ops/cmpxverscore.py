@@ -176,7 +176,7 @@ class ProblemSpec:
             mid = self.num_dim // 2
 
             def objective(x: np.ndarray) -> np.ndarray:
-                from baux.benchmarks.ackley_core import ackley_core
+                from baux.benchmarks.ackley import ackley_core
 
                 x = np.asarray(x, dtype=float)
                 if x.ndim == 1:

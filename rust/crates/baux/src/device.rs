@@ -12,7 +12,6 @@ pub enum Device {
     Cpu,
     Metal,
     Cuda,
-    OpenCl,
     #[deser(rename = "webgpu")]
     WebGpu,
 }
@@ -74,10 +73,9 @@ impl Device {
             "cpu" | "exact" | "flat" => Ok(Self::Cpu),
             "metal" => Ok(Self::Metal),
             "cuda" | "cuvs" | "cuvs_cagra" => Ok(Self::Cuda),
-            "opencl" | "ocl" => Ok(Self::OpenCl),
             "webgpu" | "wgpu" => Ok(Self::WebGpu),
             other => Err(format!(
-                "unknown device {other:?}; expected 'auto', 'cpu', 'metal', 'cuda', 'opencl', or 'webgpu'"
+                "unknown device {other:?}; expected 'auto', 'cpu', 'metal', 'cuda', or 'webgpu'"
             )),
         }
     }
@@ -87,7 +85,6 @@ impl Device {
             Self::Cpu => "cpu",
             Self::Metal => "metal",
             Self::Cuda => "cuda",
-            Self::OpenCl => "opencl",
             Self::WebGpu => "webgpu",
         }
     }
@@ -117,7 +114,6 @@ impl Device {
             Self::Cpu => Backend::Cpu,
             Self::Metal => Backend::Metal,
             Self::Cuda => Backend::Cuda,
-            Self::OpenCl => Backend::OpenCl,
             Self::WebGpu => Backend::WebGpu,
         }
     }
@@ -146,7 +142,6 @@ impl From<Backend> for Device {
             Backend::Cpu => Self::Cpu,
             Backend::Metal => Self::Metal,
             Backend::Cuda => Self::Cuda,
-            Backend::OpenCl => Self::OpenCl,
             Backend::WebGpu => Self::WebGpu,
         }
     }
@@ -165,7 +160,6 @@ impl From<ComputeDevice> for Device {
             ComputeDevice::Cpu => Self::Cpu,
             ComputeDevice::Metal => Self::Metal,
             ComputeDevice::Cuda => Self::Cuda,
-            ComputeDevice::OpenCl => Self::OpenCl,
             ComputeDevice::WebGpu => Self::WebGpu,
         }
     }
@@ -181,7 +175,8 @@ mod tests {
         assert_eq!(Device::parse("EXACT").unwrap(), Device::Cpu);
         assert_eq!(Device::parse("metal").unwrap(), Device::Metal);
         assert_eq!(Device::parse("cuvs_cagra").unwrap(), Device::Cuda);
-        assert_eq!(Device::parse("ocl").unwrap(), Device::OpenCl);
+        assert!(Device::parse("ocl").is_err());
+        assert!(Device::parse("opencl").is_err());
         assert_eq!(Device::parse("webgpu").unwrap(), Device::WebGpu);
         assert_eq!(Device::parse("wgpu").unwrap(), Device::WebGpu);
         assert_eq!(Device::parse("auto").unwrap(), Device::auto());

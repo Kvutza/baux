@@ -4,8 +4,8 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use baux_artifact::blake3::sha256_hex as digest;
-use baux_artifact::json::{self, Value, json};
+use artifact::blake3::sha256_hex as digest;
+use artifact::json::{self, Value, json};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ToolRevs {
@@ -347,7 +347,10 @@ fn walk_hashes(
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
         let child_rel = rel.join(entry.file_name());
-        if child_rel.components().any(|c| c.as_os_str() == skip_dir) {
+        if child_rel
+            .components()
+            .any(|c| c.as_os_str() == skip_dir || c.as_os_str() == ".git")
+        {
             continue;
         }
         let rel_str = child_rel.to_string_lossy().to_string();
@@ -359,7 +362,11 @@ fn walk_hashes(
         }
         let file_type = entry.file_type().map_err(|e| e.to_string())?;
         if file_type.is_symlink() {
-            let target = fs::canonicalize(&path).map_err(|e| e.to_string())?;
+            let target = match fs::canonicalize(&path) {
+                Ok(t) => t,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.to_string()),
+            };
             let meta = fs::metadata(&target).map_err(|e| e.to_string())?;
             if meta.is_dir() {
                 walk_hashes(&target, &child_rel, skip_dir, stack, out)?;

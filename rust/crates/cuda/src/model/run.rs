@@ -4,8 +4,8 @@ pub use super::gen_bench::bench;
 use crate::capture::{CudaResult, cuda_error, read_prefix, target_name};
 use crate::model::{FbtModel, ModelOutput};
 use baux::artifact::json::json;
-use baux_cuda_device::{ObjectiveShape, ScoreStats};
 use cuda_core::{DeviceBuffer, LaunchConfig1D};
+use cudadev::{ObjectiveShape, ScoreStats};
 use half::f16;
 use std::fs;
 use std::path::Path;
@@ -481,17 +481,7 @@ pub fn mhc4_bench(args: &[String]) -> CudaResult<()> {
     Ok(())
 }
 
-pub(super) fn arg<T: std::str::FromStr>(
-    args: &[String],
-    index: usize,
-    default: T,
-) -> CudaResult<T> {
-    args.get(index).map_or(Ok(default), |value| {
-        value
-            .parse()
-            .map_err(|_| format!("invalid argument {index}: {value}"))
-    })
-}
+pub(super) use super::gen_bench::arg;
 
 fn report(result: &ModelOutput) {
     println!(

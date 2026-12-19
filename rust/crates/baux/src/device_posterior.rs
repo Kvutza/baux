@@ -12,7 +12,7 @@ enum Storage {
     #[cfg(all(target_os = "macos", feature = "metal"))]
     Metal(crate::knn::metal_index::MetalPosterior),
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    Cuda(baux_cuda::DevicePosterior),
+    Cuda(cuda::DevicePosterior),
     #[cfg(target_arch = "wasm32")]
     WebGpu(crate::webgpu::WebGpuPosterior),
 }
@@ -27,7 +27,7 @@ pub enum PosteriorDraw {
     #[cfg(all(target_os = "macos", feature = "metal"))]
     Metal(metal::Buffer),
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    Cuda(baux_cuda::DeviceDraw),
+    Cuda(cuda::DeviceDraw),
     #[cfg(target_arch = "wasm32")]
     WebGpu(Vec<f32>),
     #[cfg(not(any(
@@ -234,7 +234,7 @@ unsafe fn eval_storage(
         })),
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
         (KnnBackend::Cuda(inner), 2) => {
-            let spec = baux_cuda::WeightedSpec {
+            let spec = cuda::WeightedSpec {
                 metrics: enn.num_metrics(),
                 input_k: ctx.k + ctx.skip,
                 used_k: ctx.k,

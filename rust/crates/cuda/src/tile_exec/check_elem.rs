@@ -1,5 +1,7 @@
-use baux_bayesop::lower::opt_ops;
-use baux_ir::{ReduceOp, bo, ops};
+use ::bo::bo;
+use ::ops::ops;
+use ::uop::uop::ReduceOp;
+use bayesop::lower::opt_ops;
 
 use super::bits::{fill_vec, pos_vals};
 use super::parity_ctx::ParityCtx;
@@ -465,8 +467,8 @@ fn poly_red(p: &mut ParityCtx<'_>, side: u32, big: u32, batch: u32) -> CudaResul
         ],
         1e-4,
     )?;
-    let mut ctrl = vec![0.0f32; baux_ir::target::CTRL_LEN];
-    ctrl[baux_ir::target::CTRL_LR] = 0.01;
+    let mut ctrl = vec![0.0f32; ::executor::target::CTRL_LEN];
+    ctrl[::executor::target::CTRL_LR] = 0.01;
     p.check_spec(
         &opt_ops::poly_rstep(),
         &[("m", m), ("n", n)],

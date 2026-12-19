@@ -11,7 +11,7 @@ from .ffi import _ext
 from .state import State
 
 if TYPE_CHECKING:
-    from ..baux_rust import _Arena
+    from ..bx import _Arena
 
 CheckpointSource = str | os.PathLike[str] | bytes | bytearray | memoryview
 

@@ -10,7 +10,7 @@ use baux::hash::Key;
 use baux::optimizer::{BayesOptimizer, Strategy, Telemetry};
 
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-use baux_resident::resident_metal::MetalEngine;
+use metalopt::Engine;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 mod cuda;
@@ -30,7 +30,7 @@ pub enum UnifiedEngine {
     Cpu(BayesOptimizer),
     #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
     Metal {
-        inner: MetalEngine,
+        inner: Engine,
         ticket_tag: Option<[u8; 32]>,
     },
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
@@ -105,13 +105,13 @@ impl UnifiedEngine {
     pub fn check_metal(spec: &OptimizerSpec) -> Result<(), ENNError> {
         #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
         {
-            baux_resident::resident_metal::engine::check_spec(spec)
+            metalopt::engine::check_spec(spec)
         }
         #[cfg(not(all(any(target_os = "macos", target_os = "ios"), feature = "metal")))]
         {
             let _ = spec;
             Err(ENNError::InvalidParameter(
-                "resident-metal backend requires macOS with the metal feature enabled".into(),
+                "metal backend requires macOS with the metal feature enabled".into(),
             ))
         }
     }

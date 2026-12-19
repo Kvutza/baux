@@ -127,9 +127,8 @@ impl Tunable for NeighborTarget {
 
     fn decode(&self, u: &[f64], ctx: ShapeContext) -> Self::Spec {
         let mut arr = [0.5; 7];
-        for i in 0..7.min(u.len()) {
-            arr[i] = u[i];
-        }
+        let n = 7.min(u.len());
+        arr[..n].copy_from_slice(&u[..n]);
         decode_neighbor(arr, ctx, self.hw)
     }
 

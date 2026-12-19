@@ -2,7 +2,6 @@
 
 use super::TokamakWorker;
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 fn batch_once(
     worker: &mut TokamakWorker,
     rows: &[&[u16]],
@@ -41,7 +40,6 @@ fn batch_once(
     Ok((scores, cost_us))
 }
 
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub fn eval_halves(
     worker: &mut TokamakWorker,
     rows: &[&[u16]],
@@ -65,14 +63,4 @@ pub fn eval_halves(
     }
     worker.respawn()?;
     Ok((vec![worker.penalty; rows.len()], 0))
-}
-
-#[cfg(all(not(all(target_os = "macos", target_arch = "aarch64")), test))]
-pub fn eval_halves(
-    _worker: &mut TokamakWorker,
-    _rows: &[&[u16]],
-    _low: &[f64],
-    _span: &[f64],
-) -> Result<(Vec<f64>, u64), String> {
-    Err("eval_halves requires macOS aarch64".into())
 }

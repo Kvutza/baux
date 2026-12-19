@@ -81,7 +81,11 @@ impl PyMultiTrustRegion {
         y_batch: PyReadonlyArray1<'_, f64>,
         y_var: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let _ = y_var;
+        if y_var.is_some() {
+            return Err(pyo3::exceptions::PyNotImplementedError::new_err(
+                "MultiTrustRegion.tell does not support y_var",
+            ));
+        }
         let x_view = x_batch.as_array();
         let y_view = y_batch.as_array();
         let inner = self

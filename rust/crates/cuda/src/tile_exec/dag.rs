@@ -1,5 +1,5 @@
-use baux_ir::plan::{PlanOp, PlanStep};
-use baux_ir::uop::{Access, BufParam, KernelSpec};
+use ::plan::plan::{PlanOp, PlanStep};
+use ::uop::uop::{Access, BufParam, KernelSpec};
 use cuda_core::sys;
 
 use super::module::TileModule;

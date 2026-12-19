@@ -53,7 +53,6 @@ impl IndexKind {
             Self::Exact => match device {
                 Device::Metal => IndexDriver::Metal,
                 Device::Cuda => IndexDriver::Cuda,
-                Device::OpenCl => IndexDriver::OpenCl,
                 Device::WebGpu => IndexDriver::WebGpu,
                 Device::Cpu => IndexDriver::Exact,
             },
@@ -76,9 +75,6 @@ pub enum IndexDriver {
     BpAnnDisk,
     /// Apple Metal backend for native quantized-weight paths.
     Metal,
-    /// OpenCL backend for native quantized-weight paths.
-    #[deser(rename = "opencl")]
-    OpenCl,
     /// Browser WebGPU (`wasm32`) exact `f32` backend.
     #[deser(rename = "webgpu")]
     WebGpu,
@@ -100,9 +96,7 @@ impl IndexDriver {
 
     pub const fn kind(self) -> IndexKind {
         match self {
-            Self::Exact | Self::Metal | Self::OpenCl | Self::WebGpu | Self::Cuda | Self::Cuvs => {
-                IndexKind::Exact
-            }
+            Self::Exact | Self::Metal | Self::WebGpu | Self::Cuda | Self::Cuvs => IndexKind::Exact,
             Self::Auto => IndexKind::Auto,
             Self::USearch => IndexKind::Hnsw,
             Self::BpAnnDisk => IndexKind::Tree,
@@ -114,7 +108,6 @@ impl IndexDriver {
         match self {
             Self::Metal => Device::Metal,
             Self::Cuda | Self::Cuvs | Self::CuvsCagra => Device::Cuda,
-            Self::OpenCl => Device::OpenCl,
             Self::WebGpu => Device::WebGpu,
             _ => Device::Cpu,
         }
@@ -131,7 +124,6 @@ impl Device {
             Self::Cpu => IndexDriver::Exact,
             Self::Metal => IndexDriver::Metal,
             Self::Cuda => IndexDriver::Cuda,
-            Self::OpenCl => IndexDriver::OpenCl,
             Self::WebGpu => IndexDriver::WebGpu,
         }
     }

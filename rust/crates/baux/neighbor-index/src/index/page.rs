@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 
-use baux::neighbor_index::distance::l2_f32;
+use crate::neighbor_index::distance::l2_f32;
 
 pub const PAGE_MAGIC: u32 = 0x4250_414E; // "BPAN"
 

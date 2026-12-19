@@ -25,6 +25,7 @@ struct ProbeTable {
     mu_fixed: Vec<f64>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn merge_probe(
     base: &[(f64, usize)],
     qp: &[f64],
@@ -61,6 +62,7 @@ fn used_count(merged: &[(f64, usize)], adapt: bool, epi: f64, ale: f64) -> usize
     (prefix.count as usize).clamp(1, merged.len())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fill_probe(
     merged: &[(f64, usize)],
     adapt: bool,

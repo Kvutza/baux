@@ -1,8 +1,9 @@
-use baux_ir::uop::{
+use ::ops::ops;
+use ::uop::uop::ReduceOp;
+use ::uop::uop::{
     Access, BufParam, DType, Dim, Expr, KernelSpec, MhcOp, Pattern, ScalarParam, Shape,
     TileSchedule,
 };
-use baux_ir::{ReduceOp, ops};
 
 use super::bits::{decode_bf16_bits, encode_bf16_bits, fill_vec, pos_vals};
 use super::parity_ctx::ParityCtx;

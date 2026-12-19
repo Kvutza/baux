@@ -86,7 +86,7 @@ fn iqr(sorted: &[f64]) -> f64 {
     if n < 2 {
         return 0.0;
     }
-    let (lower, upper) = if n % 2 == 0 {
+    let (lower, upper) = if n.is_multiple_of(2) {
         (&sorted[..n / 2], &sorted[n / 2..])
     } else {
         (&sorted[..n / 2], &sorted[n / 2 + 1..])

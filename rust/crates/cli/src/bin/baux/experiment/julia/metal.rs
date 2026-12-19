@@ -1,32 +1,9 @@
-//! Unified half-precision (`eval_half` / `eval_halves`) worker job runner and
-//! objective policy helpers for Julia physics experiments.
+//! Half-precision LHD warmup and multi-objective policy helpers for Julia
+//! physics experiments.
 
-#[cfg(test)]
-use baux::config::ResidentEnnConfig;
 use baux::config::{AcquisitionSpec, ObjectivePolicy, OptimizerSpec};
 
 use crate::experiment::julia::config::Config;
-#[cfg(test)]
-use crate::experiment::julia::config::is_ocean;
-
-#[cfg(any(all(target_os = "macos", target_arch = "aarch64"), test))]
-#[path = "metal_job.rs"]
-pub mod job;
-
-pub struct SeedRun {
-    pub rep: u32,
-    pub seed: u64,
-    pub init_err: f64,
-    pub final_score: f64,
-    pub final_err: f64,
-    pub final_viol: f64,
-    pub reduction_pct: f64,
-    pub accepts: usize,
-    pub elapsed_s: f64,
-    pub worker_s: f64,
-    pub best_scores: Vec<f64>,
-    pub best_viols: Vec<f64>,
-}
 
 #[inline]
 pub(crate) fn round_seed(seed: u64, round: usize) -> u64 {
@@ -39,7 +16,7 @@ pub(crate) fn round_seed(seed: u64, round: usize) -> u64 {
 pub fn lhd_batch(seed: u64, count: usize, num_dim: usize) -> Vec<Vec<u16>> {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        baux_resident::resident_metal::engine::lhd_rows(seed, count, num_dim)
+        metalopt::engine::lhd_rows(seed, count, num_dim)
     }
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
     {
@@ -54,45 +31,6 @@ pub fn lhd_batch(seed: u64, count: usize, num_dim: usize) -> Vec<Vec<u16>> {
             );
         }
         out
-    }
-}
-
-#[cfg(test)]
-pub fn res_enn(
-    cfg: &Config,
-    cfg_opt: &baux::optimizer_config::OptimizerConfig,
-    seed: u64,
-) -> Result<ResidentEnnConfig, String> {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        let dim = if is_ocean(cfg) {
-            let ny = cfg.ocean.ny.max(1);
-            if cfg.ocean.task == "wind-mixing" {
-                2 * cfg.ocean.nx * ny
-            } else {
-                cfg.ocean.nx * ny * cfg.ocean.nz * cfg.ocean.actuators
-            }
-        } else {
-            1
-        };
-        let arms = cfg
-            .optimizer
-            .candidate_generation()
-            .map_or(1, |cg| cg.arms.max(1));
-        let single = matches!(cfg.optimizer, OptimizerSpec::SingleStateBo { .. });
-        return baux_resident::resident_metal::engine::make_enn(
-            cfg_opt,
-            dim.max(1),
-            arms,
-            single,
-            seed,
-        )
-        .map_err(|e| e.to_string());
-    }
-    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    {
-        let _ = (cfg, cfg_opt, seed);
-        Err("resident Metal backend requires macOS + metal feature".into())
     }
 }
 

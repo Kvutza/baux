@@ -56,8 +56,25 @@ def tags(url: str) -> tuple[str, str, str] | None:
     return parts[-3], parts[-2], parts[-1]
 
 
+def _abi3ok(pyt: str, abi_num: int) -> bool:
+    for part in pyt.split("."):
+        if part in ("cp3", "py3"):
+            return True
+        if part.startswith("cp") and part[2:].isdigit() and int(part[2:]) <= abi_num:
+            return True
+    return False
+
+
+def _nonetagsok(pyt: str, short: str) -> bool:
+    parts = pyt.split(".")
+    if any(p in ("py3", "cp3") for p in parts):
+        return True
+    return f"cp{short}" in parts or f"py{short}" in parts
+
+
 def wheelfor(pkg: dict, abi: str, plat: str) -> dict | None:
     short = abi.replace(".", "")
+    abi_num = int(short)
     best = None
     bestrank = 99
     for wheel in pkg.get("wheels") or []:
@@ -76,13 +93,13 @@ def wheelfor(pkg: dict, abi: str, plat: str) -> dict | None:
         platok = platok or (
             plat == "linux-aarch64" and "aarch64" in plt and "linux" in plt
         )
-        if abit == "none" and (plt == "any" or platok):
+        if abit == "none" and (plt == "any" or platok) and _nonetagsok(pyt, short):
             rank = 2
         elif not platok:
             continue
         elif abit == f"cp{short}":
             rank = 0
-        elif abit == "abi3" or pyt == "cp3":
+        elif abit == "abi3" and _abi3ok(pyt, abi_num):
             rank = 1
         else:
             continue
@@ -122,6 +139,15 @@ def _header(pkgs: list[dict], chosen: dict, skipped: list[str]) -> list[str]:
         f"# Packages: {len(pkgs)} locked, {len(chosen)} emitted, "
         f"{len(skipped)} skipped (no applicable wheel).",
         f"# Skipped: {', '.join(sorted(skipped))}",
+        "",
+        'load("//admin/buck2:python.bzl", "pick_wheel", "wheel_compat")',
+        "",
+        'constraint_setting(name = "wheel_compat")',
+        "",
+        "constraint_value(",
+        '    name = "unsupported",',
+        '    constraint_setting = ":wheel_compat",',
+        ")",
         "",
     ]
 
@@ -164,25 +190,43 @@ def _emitwheels(
     return lines
 
 
-def _emitselect(
+def _emitbyabi(
     percombo: dict[tuple[str, str], dict], names: dict[tuple[str, str], str]
 ) -> list[str]:
-    lines = ["    binary_src = select({"]
+    lines = ["{"]
     for abi in ABIS:
         combos = {plat: names[(a, plat)] for a, plat in percombo if a == abi}
         if not combos:
             continue
-        lines.append(f'        "//:py{abi.replace(".", "")}": select({{')
+        lines.append(f'        "{abi}": {{')
         lines.extend(
             f'            "{PLAT_MAP[plat]}": ":{combos[plat]}",'
             for plat in PLAT_MAP
             if plat in combos
         )
-        first = next(iter(combos.values()))
-        lines.extend([f'            "DEFAULT": ":{first}",', "        }),"])
-    firstany = names[next(iter(sorted(percombo)))]
-    lines.extend([f'        "DEFAULT": ":{firstany}",', "    }),"])
+        lines.append("        },")
+    lines.append("    }")
     return lines
+
+
+def _emitselect(
+    percombo: dict[tuple[str, str], dict], names: dict[tuple[str, str], str]
+) -> list[str]:
+    byabi = _emitbyabi(percombo, names)
+    byabi[0] = "    binary_src = pick_wheel(" + byabi[0]
+    byabi[-1] = byabi[-1] + "),"
+    return byabi
+
+
+def _emitcompat(
+    percombo: dict[tuple[str, str], dict], names: dict[tuple[str, str], str]
+) -> list[str]:
+    if len(percombo) == len(ABIS) * len(PLATS):
+        return []
+    byabi = _emitbyabi(percombo, names)
+    byabi[0] = "    target_compatible_with = wheel_compat(" + byabi[0]
+    byabi[-1] = byabi[-1] + "),"
+    return byabi
 
 
 def _emitlib(
@@ -208,6 +252,7 @@ def _emitlib(
         lines.append(f'    binary_src = ":{name}-wheel",')
     else:
         lines.extend(_emitselect(chosen[name], names))
+    lines.extend(_emitcompat(chosen[name], names))
     if deps:
         lines.append("    deps = [")
         lines.extend(f'        "{dep}",' for dep in deps)

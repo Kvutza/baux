@@ -21,7 +21,7 @@ filegroup(
 app_rust_library(
     name = "engine",
     srcs = _SRCS,
-    crate = "baux_engine",
+    crate = "engine",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -30,7 +30,7 @@ app_rust_library(
     }),
     visibility = ["PUBLIC"],
     deps = _DEPS + select({
-        "//:macos-arm64": ["//rust/crates/baux/resident:resident"],
+        "//:macos-arm64": ["//rust/crates/baux/metalopt:metalopt"],
         "DEFAULT": [],
     }),
 )
@@ -38,7 +38,7 @@ app_rust_library(
 app_rust_test(
     name = "engine-unit",
     srcs = _SRCS,
-    crate = "baux_engine",
+    crate = "engine",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["PUBLIC"],

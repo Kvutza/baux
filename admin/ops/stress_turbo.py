@@ -143,7 +143,7 @@ def _initturborun(
     options: dict[str, Any],
 ) -> tuple[Any, Any, np.ndarray, int]:
     import baux
-    from baux.benchmarks.ackley_class import Ackley
+    from baux.benchmarks.ackley import Ackley
 
     seed_chunk = options.get("seed_chunk")
     if seed_chunk is None:
@@ -386,7 +386,7 @@ def run_stress3(
     if seed_chunk < 1:
         raise ValueError("seed_chunk must be >= 1")
     grid = proposal_ns(max_n)
-    from baux.benchmarks.ackley_class import Ackley
+    from baux.benchmarks.ackley import Ackley
 
     objective = options.get("objective")
     ackley = (

@@ -60,7 +60,7 @@ jobs:
 
       - name: Compile and run standalone public-tree verifier
         run: |
-          rustc --edition 2021 -O -D warnings --cfg pages_verify_cli \
+          rustc --edition 2024 -O -D warnings --cfg pages_verify_cli \
             rust/crates/cli/src/bin/baux/pages_verify.rs -o /tmp/verify-pages
           /tmp/verify-pages --tree .
 
@@ -177,6 +177,9 @@ jobs:
       - name: Sync locked Python 3.14 verification environment
         run: uv sync --locked --python 3.14
 
+      - name: Install Z3 for AIR race-freedom verification tests
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends z3
+
       - name: Run Buck2 Rust unit and integration test suites
         run: |
           ./admin/tools/buck2w test \
@@ -188,7 +191,7 @@ jobs:
             //rust/crates/baux/artifact:artifact-unit \
             //rust/crates/baux/neighbor-index:neighbor-index-unit \
             //rust/crates/baux:baux-unit \
-            //rust/crates/baux:baux-tune-test \
+            //rust/crates/baux/autotune:autotune-unit \
             //rust/crates/baux:integration \
             //admin/buck2/tests:neighbor-index \
             //admin/buck2/tests:optimizer-provenance
@@ -197,6 +200,12 @@ jobs:
         run: |
           report=$(mktemp)
           ./admin/tools/buck2w build //:wheel //rust/crates/cli:baux --build-report "$report"
+          wheel=$(.venv/bin/python - "$report" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(doc["results"]["root//:wheel"]["outputs"]["DEFAULT"][0])
+          PY
+          )
           runner=$(.venv/bin/python - "$report" <<'PY'
           import json, sys
           doc = json.load(open(sys.argv[1], encoding="utf-8"))
@@ -205,5 +214,55 @@ jobs:
           )
           rm -f "$report"
           BAUX_PYTHON=.venv/bin/python BAUX_PYTHON_VERSION=3.14 \
+            BAUX_WHEEL_PATH="$wheel" \
             BAUX_RUNNER_EXECUTABLE="$runner" \
             ./admin/tools/buck2-wheel-verify --tests
+
+  wheel-abi-matrix:
+    name: Wheel Smoke (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: "3.12"
+            short: "312"
+          - python: "3.13"
+            short: "313"
+          - python: "3.15"
+            short: "315"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and smoke-verify Python wheel
+        env:
+          PY_VERSION: ${{ matrix.python }}
+          PY_SHORT: ${{ matrix.short }}
+        run: |
+          report=$(mktemp)
+          wheel_target="//:wheel-py${PY_SHORT}"
+          env_target="//admin/buck2/pythondeps:testenv-py${PY_SHORT}-linux-x86_64"
+          ./admin/tools/buck2w build "$wheel_target" "$env_target" --build-report "$report"
+          wheel=$(python3 - "$report" "root${wheel_target}" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(doc["results"][sys.argv[2]]["outputs"]["DEFAULT"][0])
+          PY
+          )
+          testenv=$(python3 - "$report" "root${env_target}" <<'PY'
+          import json, sys
+          doc = json.load(open(sys.argv[1], encoding="utf-8"))
+          print(doc["results"][sys.argv[2]]["outputs"]["DEFAULT"][0])
+          PY
+          )
+          rm -f "$report"
+          BAUX_PYTHON="${testenv}/bin/python${PY_VERSION}" \
+            BAUX_PYTHON_VERSION="${PY_VERSION}" \
+            BAUX_WHEEL_PATH="${wheel}" \
+            ./admin/tools/buck2-wheel-verify

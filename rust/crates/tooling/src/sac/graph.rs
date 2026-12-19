@@ -94,12 +94,13 @@ fn topmods(tokens: &[super::lex::Token]) -> Vec<String> {
             depth += 1;
         } else if tok.kind == TokKind::Punct && tok.text == "}" {
             depth -= 1;
-        } else if depth == 0 && isident(tok, "mod") {
-            if let Some(next) = tokens.get(i + 1) {
-                if next.kind == TokKind::Ident && !out.contains(&next.text) {
-                    out.push(next.text.clone());
-                }
-            }
+        } else if depth == 0
+            && isident(tok, "mod")
+            && let Some(next) = tokens.get(i + 1)
+            && next.kind == TokKind::Ident
+            && !out.contains(&next.text)
+        {
+            out.push(next.text.clone());
         }
     }
     out
@@ -141,20 +142,24 @@ fn istestfile(path: &Path) -> bool {
         || text.ends_with("tests/mod.rs")
 }
 
+struct ScanCtx<'a> {
+    own: &'a str,
+    alias: &'a str,
+    libname: &'a str,
+    rootname: &'a str,
+    tops: &'a BTreeSet<String>,
+    depth: usize,
+}
+
 /// Weighted top-module edge counts found in one file's tokens.
 fn scanfile(
     tokens: &[super::lex::Token],
-    own: &str,
-    alias: &str,
-    libname: &str,
-    rootname: &str,
-    tops: &BTreeSet<String>,
+    ctx: &ScanCtx<'_>,
     counts: &mut BTreeMap<String, usize>,
-    depth: usize,
     globs: &mut usize,
 ) {
     let hit = |name: &str, counts: &mut BTreeMap<String, usize>| {
-        if name != own && tops.contains(name) {
+        if name != ctx.own && ctx.tops.contains(name) {
             *counts.entry(name.to_owned()).or_default() += 1;
         }
     };
@@ -176,127 +181,113 @@ fn scanfile(
                 ups += 1;
                 j += 2;
             }
-            if ups == depth {
-                if let Some(tok) = tokens.get(j) {
-                    if tok.kind == TokKind::Ident {
-                        hit(&tok.text.clone(), counts);
-                    }
-                }
+            if ups == ctx.depth
+                && let Some(tok) = tokens.get(j)
+                && tok.kind == TokKind::Ident
+            {
+                hit(&tok.text.clone(), counts);
             }
         }
-        if isident(&tokens[i], libname) {
-            if let Some(tok) = tokens.get(i + 2) {
-                if tok.kind == TokKind::Ident {
-                    hit(&tok.text.clone(), counts);
-                }
+        if isident(&tokens[i], ctx.libname) {
+            if let Some(tok) = tokens.get(i + 2)
+                && tok.kind == TokKind::Ident
+            {
+                hit(&tok.text.clone(), counts);
             }
-            if tokens.get(i + 2).is_some_and(|t| isident(t, rootname))
+            if tokens.get(i + 2).is_some_and(|t| isident(t, ctx.rootname))
                 && tokens
                     .get(i + 3)
                     .is_some_and(|t| t.kind == TokKind::Punct && t.text == "::")
+                && let Some(tok) = tokens.get(i + 4)
+                && tok.kind == TokKind::Ident
             {
-                if let Some(tok) = tokens.get(i + 4) {
-                    if tok.kind == TokKind::Ident {
-                        hit(&tok.text.clone(), counts);
-                    }
-                }
+                hit(&tok.text.clone(), counts);
             }
         }
         if isident(&tokens[i], "crate") {
-            if let Some(tok) = tokens.get(i + 2) {
-                if tok.kind == TokKind::Ident {
-                    hit(&tok.text.clone(), counts);
-                }
+            if let Some(tok) = tokens.get(i + 2)
+                && tok.kind == TokKind::Ident
+            {
+                hit(&tok.text.clone(), counts);
             }
-            if !alias.is_empty()
-                && tokens.get(i + 2).is_some_and(|t| isident(t, alias))
+            if !ctx.alias.is_empty()
+                && tokens.get(i + 2).is_some_and(|t| isident(t, ctx.alias))
                 && tokens
                     .get(i + 3)
                     .is_some_and(|t| t.kind == TokKind::Punct && t.text == "::")
+                && let Some(tok) = tokens.get(i + 4)
+                && tok.kind == TokKind::Ident
             {
-                if let Some(tok) = tokens.get(i + 4) {
-                    if tok.kind == TokKind::Ident {
-                        hit(&tok.text.clone(), counts);
-                    }
-                }
+                hit(&tok.text.clone(), counts);
             }
         }
     }
 }
 
+struct SccState {
+    index: BTreeMap<String, usize>,
+    low: BTreeMap<String, usize>,
+    counter: usize,
+    stack: Vec<String>,
+    onstack: BTreeSet<String>,
+    out: Vec<Vec<String>>,
+}
+
 /// Tarjan SCC decomposition; result components of size > 1 are cycles.
 fn components(modules: &[ModInfo]) -> Vec<Vec<String>> {
     let names: BTreeSet<String> = modules.iter().map(|m| m.name.clone()).collect();
-    let mut index: BTreeMap<String, usize> = BTreeMap::new();
-    let mut low: BTreeMap<String, usize> = BTreeMap::new();
-    let mut counter = 0usize;
-    let mut stack: Vec<String> = Vec::new();
-    let mut onstack: BTreeSet<String> = BTreeSet::new();
-    let mut out: Vec<Vec<String>> = Vec::new();
-    fn visit(
-        v: &str,
-        modules: &[ModInfo],
-        names: &BTreeSet<String>,
-        index: &mut BTreeMap<String, usize>,
-        low: &mut BTreeMap<String, usize>,
-        counter: &mut usize,
-        stack: &mut Vec<String>,
-        onstack: &mut BTreeSet<String>,
-        out: &mut Vec<Vec<String>>,
-    ) {
-        index.insert(v.to_owned(), *counter);
-        low.insert(v.to_owned(), *counter);
-        *counter += 1;
-        stack.push(v.to_owned());
-        onstack.insert(v.to_owned());
+    let mut state = SccState {
+        index: BTreeMap::new(),
+        low: BTreeMap::new(),
+        counter: 0,
+        stack: Vec::new(),
+        onstack: BTreeSet::new(),
+        out: Vec::new(),
+    };
+    fn visit(v: &str, modules: &[ModInfo], names: &BTreeSet<String>, st: &mut SccState) {
+        st.index.insert(v.to_owned(), st.counter);
+        st.low.insert(v.to_owned(), st.counter);
+        st.counter += 1;
+        st.stack.push(v.to_owned());
+        st.onstack.insert(v.to_owned());
         if let Some(module) = modules.iter().find(|m| m.name == v) {
             for edge in &module.edges {
                 let w = &edge.target;
                 if !names.contains(w) {
                     continue;
                 }
-                if !index.contains_key(w) {
-                    visit(w, modules, names, index, low, counter, stack, onstack, out);
-                    let lw = low[w];
-                    let lv = low[v];
-                    low.insert(v.to_owned(), lv.min(lw));
-                } else if onstack.contains(w) {
-                    let iw = index[w];
-                    let lv = low[v];
-                    low.insert(v.to_owned(), lv.min(iw));
+                if !st.index.contains_key(w) {
+                    visit(w, modules, names, st);
+                    let lw = st.low[w];
+                    let lv = st.low[v];
+                    st.low.insert(v.to_owned(), lv.min(lw));
+                } else if st.onstack.contains(w) {
+                    let iw = st.index[w];
+                    let lv = st.low[v];
+                    st.low.insert(v.to_owned(), lv.min(iw));
                 }
             }
         }
-        if low[v] == index[v] {
+        if st.low[v] == st.index[v] {
             let mut comp = Vec::new();
             loop {
-                let w = stack.pop().expect("tarjan stack");
-                onstack.remove(&w);
+                let w = st.stack.pop().expect("tarjan stack");
+                st.onstack.remove(&w);
                 let done = w == v;
                 comp.push(w);
                 if done {
                     break;
                 }
             }
-            out.push(comp);
+            st.out.push(comp);
         }
     }
     for module in modules {
-        if !index.contains_key(&module.name) {
-            visit(
-                &module.name.clone(),
-                modules,
-                &names,
-                &mut index,
-                &mut low,
-                &mut counter,
-                &mut stack,
-                &mut onstack,
-                &mut out,
-            );
+        if !state.index.contains_key(&module.name) {
+            visit(&module.name.clone(), modules, &names, &mut state);
         }
     }
-    out
+    state.out
 }
 
 /// Dependency layers (`0` = foundation); cyclic components stay unlayered.
@@ -520,10 +511,11 @@ fn libnameof(root: &Path, label: &str) -> String {
             let line = line.trim();
             if line.starts_with('[') {
                 inlib = line == "[lib]";
-            } else if inlib && line.starts_with("name") {
-                if let Some(eq) = line.find('=') {
-                    return line[eq + 1..].trim().trim_matches('"').replace('-', "_");
-                }
+            } else if inlib
+                && line.starts_with("name")
+                && let Some(eq) = line.find('=')
+            {
+                return line[eq + 1..].trim().trim_matches('"').replace('-', "_");
             }
         }
     }
@@ -592,10 +584,10 @@ fn analyzeinner(
     let mut modules = Vec::new();
     let rootname = label.rsplit("::").next().unwrap_or(label);
     for name in &names {
-        let mut files = modfiles(&src, name);
+        let mut files = modfiles(src, name);
         if let Some(block) = inlineblock(&tokens, name) {
             for child in topmods(&block) {
-                files.extend(modfiles(&src, &child));
+                files.extend(modfiles(src, &child));
             }
             files.sort();
             files.dedup();
@@ -661,17 +653,15 @@ fn analyzeinner(
                 }
                 let modpath = super::scan::file_modpath(src, file);
                 let depth = modpath.split("::").filter(|p| !p.is_empty()).count();
-                scanfile(
-                    &ftokens,
-                    name,
-                    &alias,
+                let ctx = ScanCtx {
+                    own: name,
+                    alias: &alias,
                     libname,
                     rootname,
-                    &tops,
-                    &mut counts,
+                    tops: &tops,
                     depth,
-                    &mut globs,
-                );
+                };
+                scanfile(&ftokens, &ctx, &mut counts, &mut globs);
             }
         }
         let edges: Vec<EdgeInfo> = counts

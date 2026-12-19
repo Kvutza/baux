@@ -22,10 +22,10 @@ impl Model {
     }
     fn valid(self) -> bool {
         (2..=20).contains(&self.levels)
-            && self.levels % 2 == 0
+            && self.levels.is_multiple_of(2)
             && (1..=32).contains(&self.steps)
             && (4..=1024).contains(&self.width)
-            && self.width % 2 == 0
+            && self.width.is_multiple_of(2)
             && (1..=32).contains(&self.depth)
             && self.heads > 0
             && self.width.is_multiple_of(self.heads)

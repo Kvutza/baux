@@ -20,7 +20,7 @@ from .state import OptimizerState, _foldseed, _readonly, _resolveseed
 from .transforms import Transform
 
 if TYPE_CHECKING:
-    from .baux_rust import Key as RustKey
+    from .bx import Key as RustKey
 
 
 class _InitArmFn(Protocol):

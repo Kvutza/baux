@@ -1,5 +1,3 @@
-pub use super::fbt_math::{GaussianShape, Mhc4Point, block_flags, half, half_bits};
-
 pub const VOCAB: u32 = baux::semantics::mhc4::VOCABULARY as u32;
 pub use baux::semantics::mhc4::{
     EncodeShape as Mhc4EncodeShape, ObjectiveStats, PairShape, ShardStats, WaveShape,

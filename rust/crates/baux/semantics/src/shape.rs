@@ -1,4 +1,9 @@
 //! Canonical mHC-4 dimensions and partial contraction work count.
+//!
+//! Note on patch constants: `MHC4_PATCH = 1` is the live token-level model
+//! stride (no patch compression). `MHC4_SHAPE.patch = 64` (with `levels = 6`,
+//! `radix = 8`) belongs solely to the historical block-wave cost formula in
+//! [`Mhc4Shape::coeffs`].
 pub const MHC4_PATCH: u64 = 1;
 pub const PISA_BYTES: u64 = 260;
 pub const MHC4_LAYERS: u64 = 5;

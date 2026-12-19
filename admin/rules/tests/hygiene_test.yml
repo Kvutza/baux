@@ -31,3 +31,16 @@ invalid:
   - '#[allow(dead_code)] fn f() {}'
   - '#[allow(non_camel_case_types, dead_code)] struct S;'
   - '#[expect(dead_code)] fn g() {}'
+---
+id: no-cfg-test-field
+valid:
+  - |
+    pub struct S {
+        pub x: usize,
+    }
+invalid:
+  - |
+    pub struct S {
+        #[cfg(test)]
+        pub dead: usize,
+    }

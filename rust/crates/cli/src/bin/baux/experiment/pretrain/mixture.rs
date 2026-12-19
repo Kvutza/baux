@@ -11,10 +11,10 @@ use super::{
 };
 use baux::artifact::json::{Value, json};
 use baux::config::ExperimentSpec;
-use baux_tooling::build::BuildSystem;
-use baux_tooling::terminal::{self, Tag};
 use std::fs;
 use std::path::Path;
+use tooling::build::BuildSystem;
+use tooling::terminal::{self, Tag};
 
 #[derive(Default)]
 struct Identity {

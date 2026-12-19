@@ -1,6 +1,7 @@
 import Mathlib.Algebra.BigOperators.Group.Finset.Basic
 import Mathlib.Algebra.Order.Archimedean.Real.Basic
 import Mathlib.Algebra.Order.Floor.Semiring
+import Mathlib.Analysis.SpecialFunctions.ExpDeriv
 import Mathlib.Tactic.Ring
 import Mathlib.Tactic.SplitIfs
 import BauxResearch.Optimization.EnnCommit
@@ -798,6 +799,107 @@ theorem roofline_one {flops bytes peak bw meas : ℝ} (hMeas : 0 < meas)
 
 end RooflineModel
 
+section DecoupledBo
+
+open scoped BigOperators
+
+/-- Kernel-weighted Laplace probability of feasibility (`arXiv:2212.11142`):
+`(1 + num) / (2 + den)` where `num = ∑ w_i c_i` and `den = ∑ w_i`. -/
+noncomputable def pofVal (num den : ℝ) : ℝ :=
+  (1 + num) / (2 + den)
+
+/-- Empty-history Laplace feasibility prior equals `1 / 2`. -/
+theorem pof_prior : pofVal 0 0 = 1 / 2 := by
+  unfold pofVal
+  norm_num
+
+/-- Laplace probability of feasibility stays strictly inside `(0, 1)` for any nonnegative
+weighted sum `0 ≤ num ≤ den`. -/
+theorem pof_bounds {num den : ℝ} (hNum : 0 ≤ num) (hLe : num ≤ den) :
+    0 < pofVal num den ∧ pofVal num den < 1 := by
+  unfold pofVal
+  have hDen : 0 < 2 + den := by linarith
+  exact ⟨div_pos (by linarith) hDen, (div_lt_one hDen).mpr (by linarith)⟩
+
+/-- Observing a feasible schedule (`c = 1`, `w > 0`) strictly increases Laplace feasibility. -/
+theorem pof_feas {num den w : ℝ} (hNum : 0 ≤ num) (hLe : num ≤ den) (hw : 0 < w) :
+    pofVal num den < pofVal (num + w) (den + w) := by
+  unfold pofVal
+  have hd1 : 0 < 2 + den := by linarith
+  have hd2 : 0 < 2 + (den + w) := by linarith
+  rw [div_lt_div_iff₀ hd1 hd2]
+  nlinarith
+
+/-- Observing an infeasible schedule (`c = 0`, `w > 0`) strictly decreases Laplace feasibility. -/
+theorem pof_infeas {num den w : ℝ} (hNum : 0 ≤ num) (hLe : num ≤ den) (hw : 0 < w) :
+    pofVal num (den + w) < pofVal num den := by
+  unfold pofVal
+  have hd1 : 0 < 2 + (den + w) := by linarith
+  have hd2 : 0 < 2 + den := by linarith
+  rw [div_lt_div_iff₀ hd1 hd2]
+  nlinarith
+
+/-- Finite-history kernel-weighted Laplace feasibility probability over index set `s`. -/
+noncomputable def pofSum {ι : Type*} (s : Finset ι) (w c : ι → ℝ) : ℝ :=
+  pofVal (∑ i ∈ s, w i * c i) (∑ i ∈ s, w i)
+
+/-- Every finite history with nonnegative weights `w` and labels `c ∈ [0, 1]` yields a strict
+interior feasibility probability in `(0, 1)`. -/
+theorem pof_sum {ι : Type*} (s : Finset ι) (w c : ι → ℝ)
+    (hw : ∀ i ∈ s, 0 ≤ w i) (hc0 : ∀ i ∈ s, 0 ≤ c i) (hc1 : ∀ i ∈ s, c i ≤ 1) :
+    0 < pofSum s w c ∧ pofSum s w c < 1 := by
+  unfold pofSum
+  have hNum : 0 ≤ ∑ i ∈ s, w i * c i :=
+    Finset.sum_nonneg (fun i hi ↦ mul_nonneg (hw i hi) (hc0 i hi))
+  have hLe : ∑ i ∈ s, w i * c i ≤ ∑ i ∈ s, w i :=
+    Finset.sum_le_sum (fun i hi ↦ by nlinarith [hw i hi, hc1 i hi])
+  exact pof_bounds hNum hLe
+
+/-- Delta-BO residual target `δ(s) = y(s) - m(s)` (`arXiv:2511.03125`). -/
+def deltaRes (y m : ℝ) : ℝ :=
+  y - m
+
+/-- Exact zero-bias recovery `m + δ = y` for any misspecified analytical roofline baseline `m`. -/
+theorem delta_recov (y m : ℝ) : m + deltaRes y m = y := by
+  unfold deltaRes
+  ring
+
+/-- Pairwise log-latency differences reconstructed from delta residuals are invariant to any
+additive log-thermal drift `shift` and any per-schedule baseline `ma`, `mb`. -/
+theorem delta_shift (ya yb ma mb shift : ℝ) :
+    (ma + deltaRes (ya + shift) ma) - (mb + deltaRes (yb + shift) mb) = ya - yb := by
+  unfold deltaRes
+  ring
+
+/-- Decaying piBO analytical roofline belief `exp(-beta * excess / step)` (`arXiv:2204.11051`). -/
+noncomputable def piboWeight (excess beta step : ℝ) : ℝ :=
+  Real.exp (-beta * excess / step)
+
+/-- Analytical roofline optimum (`excess = 0`) receives unit piBO weight `1`. -/
+theorem pibo_opt (beta step : ℝ) : piboWeight 0 beta step = 1 := by
+  unfold piboWeight
+  simp
+
+/-- piBO decaying belief lies in `(0, 1]` for nonnegative excess cost, `beta ≥ 0`, `step > 0`. -/
+theorem pibo_bounds {excess beta step : ℝ} (he : 0 ≤ excess) (hb : 0 ≤ beta) (hs : 0 < step) :
+    0 < piboWeight excess beta step ∧ piboWeight excess beta step ≤ 1 := by
+  unfold piboWeight
+  refine ⟨Real.exp_pos _, Real.exp_le_one_iff.mpr ?_⟩
+  exact div_nonpos_of_nonpos_of_nonneg (by nlinarith) (le_of_lt hs)
+
+/-- piBO belief monotonically decays toward `1` as evaluation step increases (`0 < t1 ≤ t2`). -/
+theorem pibo_decay {excess beta t1 t2 : ℝ} (he : 0 ≤ excess) (hb : 0 ≤ beta)
+    (ht1 : 0 < t1) (h12 : t1 ≤ t2) :
+    piboWeight excess beta t1 ≤ piboWeight excess beta t2 := by
+  unfold piboWeight
+  apply Real.exp_le_exp.mpr
+  have ht2 : 0 < t2 := lt_of_lt_of_le ht1 h12
+  have hProd : 0 ≤ beta * excess := mul_nonneg hb he
+  rw [div_le_div_iff₀ ht1 ht2]
+  nlinarith [hProd, h12]
+
+end DecoupledBo
+
 #print axioms choose_surj
 #print axioms decode_gemm
 #print axioms gemm_align
@@ -834,5 +936,15 @@ end RooflineModel
 #print axioms wave_dvd
 #print axioms roofline_bounds
 #print axioms roofline_one
+#print axioms pof_prior
+#print axioms pof_bounds
+#print axioms pof_feas
+#print axioms pof_infeas
+#print axioms pof_sum
+#print axioms delta_recov
+#print axioms delta_shift
+#print axioms pibo_opt
+#print axioms pibo_bounds
+#print axioms pibo_decay
 
 end BauxResearch.Semantics.Autotune

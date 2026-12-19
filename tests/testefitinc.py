@@ -4,8 +4,8 @@ import baux
 import numpy as np
 import pytest
 from baux._rust import ENN as _RustENN
-from baux.enn.enn_params import ENNParams
 from baux.enn.enn_state import ENNState
+from baux.enn.posterior_flags import ENNParams
 from enn_fixtures import bind_obs
 
 bind_obs(_RustENN)

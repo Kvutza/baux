@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from baux._rust import ENN as _RustENN
 from baux.enn.enn_fit import subsample_loglik
-from baux.enn.enn_params import ENNParams
 from baux.enn.enn_state import ENNState
+from baux.enn.posterior_flags import ENNParams
 
 if not hasattr(_RustENN, "x_obs"):
     _RustENN.x_obs = lambda self: self.train_rows(list(range(len(self))))[0]

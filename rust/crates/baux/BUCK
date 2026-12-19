@@ -5,8 +5,13 @@ load("//admin:targets.bzl", "BAUX_CRATES", "BAUX_PROGRAMS", "BAUX_TEST_CRATES", 
 
 _SUBCRATE_DEPS = [
     "//rust/crates/baux/artifact:artifact",
-    "//rust/crates/baux/ir:ir",
+    "//rust/crates/baux/ir/bo:bo",
+    "//rust/crates/baux/ir/msl:msl",
+    "//rust/crates/baux/ir/uop:uop",
+    "//rust/crates/baux/leaf:leaf",
     "//rust/crates/baux/neighbor-index:neighbor-index",
+    "//rust/crates/baux/artifact/wire:wire",
+    "//rust/crates/baux/optcore:optcore",
     "//rust/crates/baux/semantics:semantics",
 ]
 
@@ -55,9 +60,8 @@ alias(
     visibility = ["PUBLIC"],
 )
 
-_BAUX_RUST_SRCS = glob(
+_BX_SRCS = glob(
     [
-        "src/trust_region/*.toml",
         "src/**/*.metal",
         "src/**/*.rs",
     ],
@@ -100,7 +104,7 @@ cxx_library(
 
 app_rust_library(
     name = "baux",
-    srcs = _BAUX_RUST_SRCS,
+    srcs = _BX_SRCS,
     crate = "baux",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
@@ -131,13 +135,13 @@ alias(
 
 alias(
     name = "region-metal",
-    actual = "//rust/crates/baux/resident:resident-metal",
+    actual = "//rust/crates/baux/metalopt:metalopt-metal",
     visibility = ["PUBLIC"],
 )
 
 app_rust_test(
     name = "baux-unit",
-    srcs = _BAUX_RUST_SRCS,
+    srcs = _BX_SRCS,
     crate = "baux",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
@@ -194,12 +198,12 @@ app_rust_test(
         run_env = {"RUST_TEST_THREADS": "1"},
         target_compatible_with = ["prelude//os/constraints:macos"] if source == "tests/knn_metal.rs" else [],
     )
-    for source in glob(["tests/*.rs"], exclude = ["tests/resident_metal.rs"])
+    for source in glob(["tests/*.rs"])
 ]
 
 _TESTS = [
     ":" + source.removeprefix("tests/").removesuffix(".rs") + "_test"
-    for source in glob(["tests/*.rs"], exclude = ["tests/knn_metal.rs", "tests/resident_metal.rs"])
+    for source in glob(["tests/*.rs"], exclude = ["tests/knn_metal.rs"])
 ] + select({
     "//:macos-arm64": [":knn_metal_test"],
     "DEFAULT": [],
@@ -208,18 +212,5 @@ _TESTS = [
 test_suite(
     name = "integration",
     tests = _TESTS,
-    visibility = ["//admin/buck2/tests:all"],
-)
-
-app_rust_test(
-    name = "baux-tune-test",
-    srcs = glob(["src/bin/baux-tune/**/*.rs"]),
-    crate = "baux_tune_test",
-    crate_root = [program["root"] for program in BAUX_PROGRAMS if program["name"] == "baux-tune"][0],
-    edition = RUST_EDITION,
-    deps = [":baux", "//rust:anstream", "//rust:tempfile"] + select({
-        "//:macos-arm64": ["//admin/buck2/native:openmp-macos"],
-        "DEFAULT": [],
-    }),
     visibility = ["//admin/buck2/tests:all"],
 )

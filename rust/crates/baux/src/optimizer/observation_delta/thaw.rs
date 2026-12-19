@@ -124,11 +124,13 @@ fn read_proposals(
     })
 }
 
+type RawMats = (usize, usize, Option<(Array2<f64>, Array2<f64>)>);
+
 fn read_mats(
     reader: &mut WireReader<'_>,
     num_dim: usize,
     label: &str,
-) -> Result<(usize, usize, Option<(Array2<f64>, Array2<f64>)>), ENNError> {
+) -> Result<RawMats, ENNError> {
     let n = reader.read_len(MAX_OBS)?;
     let m = reader.read_len(MAX_METRICS)?;
     if (n == 0 && m != 0) || (n > 0 && m == 0) {
@@ -190,12 +192,23 @@ fn thaw_posterior<'a>(
                 posterior = posterior.append_disk(&x_mat.view(), &y_mat.view())?;
             }
         }
-        (2, PosteriorBackend::Enn(enn)) => {
+        (2, PosteriorBackend::Enn(mut enn)) => {
             let mut pos = reader.position();
-            let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-            let thawed = inner.with_thawed(payload, &mut pos)?;
+            Arc::make_mut(&mut enn).thaw_mut(payload, &mut pos)?;
             reader = WireReader::from_slice(payload, pos);
-            posterior.backend = PosteriorBackend::Enn(Arc::new(thawed));
+            posterior.backend = PosteriorBackend::Enn(enn);
+        }
+        (2, PosteriorBackend::Krig(mut krig)) => {
+            let mut pos = reader.position();
+            Arc::make_mut(&mut krig).thaw_mut(payload, &mut pos)?;
+            reader = WireReader::from_slice(payload, pos);
+            posterior.backend = PosteriorBackend::Krig(krig);
+        }
+        (2, PosteriorBackend::Coreset(mut coreset)) => {
+            let mut pos = reader.position();
+            Arc::make_mut(&mut coreset).thaw_mut(payload, &mut pos)?;
+            reader = WireReader::from_slice(payload, pos);
+            posterior.backend = PosteriorBackend::Coreset(coreset);
         }
         (2, PosteriorBackend::External(surrogate)) => {
             let mut pos = reader.position();
@@ -299,8 +312,7 @@ fn thaw_inner(
     let current = read_incumbent(num_dim, next.posterior.obs_count(), &mut reader)?;
     next.incumbent = next.incumbent.set_current(current);
 
-    let regions = Arc::try_unwrap(next.regions).unwrap_or_else(|arc| (*arc).clone());
-    next.regions = Arc::new(regions.thaw_regions(&mut reader)?);
+    next = next.map_regions(|r| r.thaw_regions(&mut reader))?;
 
     match (reader.read_bool()?, next.local_models.take()) {
         (true, Some(models)) => {

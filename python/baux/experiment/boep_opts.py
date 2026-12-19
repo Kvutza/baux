@@ -7,24 +7,32 @@ from typing import Any, Literal, TypedDict, cast
 
 import numpy as np
 
+from ..train.optim import (
+    DTYPE_NAMES,
+    EMBED_OPTS,
+    EXPERT_OPTS,
+    NORM_OPTS,
+    OPT_MODES,
+    PULL_MODES,
+    RECIPE_NAMES,
+    SCHED_NAMES,
+    DTypeName,
+    EmbedOptName,
+    ExpertOptName,
+    NormOptName,
+    OptModeName,
+    PullModeName,
+    RecipeName,
+    ScheduleKind,
+)
+from ..train.tx import OptSpec
+
 BoepArch = Literal["dense", "mhc4"]
-BoepSchedule = Literal["wsd", "cosine", "wsqd"]
-BoepMode = Literal[
-    "polar",
-    "strip-polar",
-    "poly-polar",
-    "rmt-polar",
-    "rel-faml",
-    "newton-polar",
-    "kron-polar",
-    "mnd-polar",
-    "mnd-diag",
-    "kron-diag",
-    "polya",
-]
-BoepPull = Literal["expect", "kacz", "nat"]
-BoepDtype = Literal["f32", "bf16", "f16"]
-BoepRecipe = Literal["separate", "fuse", "sink", "auto"]
+BoepSchedule = ScheduleKind
+BoepMode = OptModeName
+BoepPull = PullModeName
+BoepDtype = DTypeName
+BoepRecipe = RecipeName
 
 
 class BoepKw(TypedDict, total=False):
@@ -39,6 +47,9 @@ class BoepKw(TypedDict, total=False):
     schedule: BoepSchedule
     mode: BoepMode
     pull: BoepPull
+    expert_opt: ExpertOptName
+    embed_opt: EmbedOptName
+    norm_opt: NormOptName
     dtype: BoepDtype
     skip_batches: int
     kron_rank: int
@@ -56,30 +67,19 @@ class BoepKw(TypedDict, total=False):
     schedule_path: str
     recipe: BoepRecipe
     history_path: str
+    opt_spec: OptSpec | None
 
 
 _CHOICES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("arch", ("dense", "mhc4")),
-    ("schedule", ("wsd", "cosine", "wsqd")),
-    (
-        "mode",
-        (
-            "polar",
-            "strip-polar",
-            "poly-polar",
-            "rmt-polar",
-            "rel-faml",
-            "newton-polar",
-            "kron-polar",
-            "mnd-polar",
-            "mnd-diag",
-            "kron-diag",
-            "polya",
-        ),
-    ),
-    ("pull", ("expect", "kacz", "nat")),
-    ("dtype", ("f32", "bf16", "f16")),
-    ("recipe", ("separate", "fuse", "sink", "auto")),
+    ("schedule", SCHED_NAMES),
+    ("mode", OPT_MODES),
+    ("pull", PULL_MODES),
+    ("expert_opt", EXPERT_OPTS),
+    ("embed_opt", EMBED_OPTS),
+    ("norm_opt", NORM_OPTS),
+    ("dtype", DTYPE_NAMES),
+    ("recipe", RECIPE_NAMES),
 )
 _NONNEG_INTS = ("skip_batches", "kacz_iters", "shortlist_k", "keep_checkpoints")
 _INTBOUNDS = (("kron_rank", 1, 32), ("strip_width", 4, 32), ("polar_steps", 1, 5))
@@ -161,8 +161,11 @@ class BoepOpts:
     decay: float = 0.01
     momentum: float = 0.9
     schedule: BoepSchedule = "wsd"
-    mode: BoepMode = "newton-polar"
-    pull: BoepPull = "expect"
+    mode: BoepMode = "nystrom_left"
+    pull: BoepPull = "backprop"
+    expert_opt: ExpertOptName = "auto"
+    embed_opt: EmbedOptName = "auto"
+    norm_opt: NormOptName = "auto"
     dtype: BoepDtype = "bf16"
     skip_batches: int = 2
     kron_rank: int = 8
@@ -180,8 +183,11 @@ class BoepOpts:
     schedule_path: str = ""
     recipe: BoepRecipe = "fuse"
     history_path: str = ""
+    opt_spec: OptSpec | None = None
 
     def __post_init__(self) -> None:
+        if self.opt_spec is not None and not isinstance(self.opt_spec, OptSpec):
+            raise TypeError(f"opt_spec must be OptSpec, got {type(self.opt_spec)!r}")
         _checkfloats(self)
         _checkchoices(self)
         _checkints(self)

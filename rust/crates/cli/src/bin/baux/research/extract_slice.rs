@@ -105,10 +105,17 @@ fn copy_slice(source: &Path, destination: &Path) -> Result<String, String> {
 
 pub(super) fn local_slice(root: &Path, cache: &Path) -> Result<(PathBuf, String), String> {
     let destination = cache.join("local-slice");
-    let source_digest = copy_slice(&root.join("rust/crates/baux/src"), &destination)?;
+    if destination.exists() {
+        fs::remove_dir_all(&destination)
+            .map_err(|error| format!("cannot clear {}: {error}", destination.display()))?;
+    }
+    let destination_src = destination.join("src");
+    copy_tree(&root.join("rust/crates/baux/optcore/src"), &destination_src)?;
+    copy_tree(&root.join("rust/crates/baux/leaf/src"), &destination_src)?;
+    let source_digest = tree_digest(&destination_src)?;
     fs::copy(
         root.join("research/extraction/local/lib.rs"),
-        destination.join("src/lib.rs"),
+        destination_src.join("lib.rs"),
     )
     .map_err(|error| format!("cannot install local extraction root: {error}"))?;
     let manifest = fs::read_to_string(root.join("research/extraction/local/Cargo.toml.in"))
@@ -133,7 +140,7 @@ pub(super) fn semantics_slice(root: &Path, cache: &Path) -> Result<PathBuf, Stri
     let _ = fs::copy(root.join("Cargo.lock"), destination.join("Cargo.lock"));
     fs::write(
         destination.join("Cargo.toml"),
-        "[workspace]\n\n[package]\nname = \"baux-semantics\"\nversion = \"0.0.1\"\nedition = \"2024\"\nrust-version = \"1.88\"\nlicense = \"MIT\"\npublish = false\n\n[dependencies]\ndeser = { version = \"=0.9.1\", features = [\"derive\"] }\nrand = \"0.8\"\n",
+        "[workspace]\n\n[package]\nname = \"baux-semantics\"\nversion = \"0.0.1\"\nedition = \"2024\"\nrust-version = \"1.88\"\nlicense = \"MIT\"\npublish = false\n\n[features]\ndefault = []\ncuda = []\ncuda-device = []\ncuda-host = []\n\n[dependencies]\ndeser = { version = \"=0.9.1\", features = [\"derive\"] }\nrand = \"0.8\"\n",
     )
     .map_err(|error| error.to_string())?;
     Ok(destination)
@@ -142,14 +149,14 @@ pub(super) fn semantics_slice(root: &Path, cache: &Path) -> Result<PathBuf, Stri
 pub(super) fn resolve_tools(
     root: &Path,
     opts: &ExtractOpts,
-) -> Result<(baux_tooling::extract_ext::ToolRevs, PathBuf, PathBuf), String> {
-    let revs = baux_tooling::extract_ext::pinned_revs(root)?;
+) -> Result<(tooling::extract_ext::ToolRevs, PathBuf, PathBuf), String> {
+    let revs = tooling::extract_ext::pinned_revs(root)?;
     let aeneas = if opts.float_backend() {
-        baux_tooling::extract_ext::build_float(root)?
+        tooling::extract_ext::build_float(root)?
     } else {
-        baux_tooling::extract_ext::build_base(root)?
+        tooling::extract_ext::build_base(root)?
     };
-    let charon = baux_tooling::extract_ext::build_charon(root)?;
+    let charon = tooling::extract_ext::build_charon(root)?;
     require_tool(&aeneas, "Aeneas", &revs.aeneas)?;
     require_tool(&charon, "Charon", &revs.charon)?;
     Ok((revs, aeneas, charon))
@@ -223,7 +230,7 @@ pub(super) fn init_probe(
     root: &Path,
     cache: &Path,
     opts: &ExtractOpts,
-    revs: &baux_tooling::extract_ext::ToolRevs,
+    revs: &tooling::extract_ext::ToolRevs,
     tools: (&Path, &Path),
     slice_info: Option<&(PathBuf, String)>,
 ) -> Result<Option<PathBuf>, String> {

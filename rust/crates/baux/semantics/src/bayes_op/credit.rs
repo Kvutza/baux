@@ -11,6 +11,7 @@ use alloc::vec::Vec;
 /// `alpha` (`chunks x c x bank`) and `beta` (`bank x chunks x c`) in `O(bank *
 /// d)` streaming memory with zero dropped cross-chunk terms.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn chunk_credit(
     intra: &[f64],
     alpha: &[f64],

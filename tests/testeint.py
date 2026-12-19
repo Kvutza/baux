@@ -1,7 +1,6 @@
 import numpy as np
-from baux.enn.draw_internals import DrawInternals
+from baux.enn.enn_query import DrawInternals, WeightedStats
 from baux.enn.neighbors import NeighborData
-from baux.enn.weighted_stats import WeightedStats
 
 
 def test_drawinternals2():

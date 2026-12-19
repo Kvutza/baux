@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use baux_bayesop::{GraphSpec, OptMode, PullMode, TrainCfg, TrainPlan, lower_eval, lower_train};
-use baux_ir::target::{Cpu, State};
-use baux_ir::uop::TileSchedule;
+use ::executor::target::{Cpu, State};
+use ::uop::uop::TileSchedule;
+use bayesop::{GraphSpec, OptMode, PullMode, TrainCfg, TrainPlan, lower_eval, lower_train};
 
 use super::parity_ctx::ParityCtx;
 use super::target::Cuda;
@@ -114,7 +114,8 @@ fn check_guard(
     tokens: &[u32],
     labels: &[u32],
 ) -> CudaResult<()> {
-    let mut gcfg = TrainCfg::for_seq(seq, OptMode::MndDiag);
+    let mut gcfg = TrainCfg::for_seq(seq, OptMode::EquilDiag);
+    gcfg.pull = PullMode::Kacz;
     gcfg.mona_beta = Some(0.8);
     gcfg.kacz_rows = 16;
     gcfg.kacz_iters = 1;
@@ -196,15 +197,15 @@ pub(super) fn check_train(p: &mut ParityCtx<'_>) -> CudaResult<()> {
     let cases = [
         ModeCase {
             label: "state/mnd_polar",
-            mode: OptMode::MndPolar,
-            pull: PullMode::Expect,
+            mode: OptMode::EquilPolar,
+            pull: PullMode::Backprop,
             mona: Some(0.8),
             lr: 0.04,
         },
         ModeCase {
             label: "state/mnd_diag",
-            mode: OptMode::MndDiag,
-            pull: PullMode::Expect,
+            mode: OptMode::EquilDiag,
+            pull: PullMode::Backprop,
             mona: None,
             lr: 0.025,
         },
@@ -217,15 +218,15 @@ pub(super) fn check_train(p: &mut ParityCtx<'_>) -> CudaResult<()> {
         },
         ModeCase {
             label: "state/kron_polar",
-            mode: OptMode::KronPolar,
-            pull: PullMode::Expect,
+            mode: OptMode::NystromPolar,
+            pull: PullMode::Backprop,
             mona: None,
             lr: 0.04,
         },
         ModeCase {
             label: "state/kron_diag",
-            mode: OptMode::KronDiag,
-            pull: PullMode::Expect,
+            mode: OptMode::NystromDiag,
+            pull: PullMode::Backprop,
             mona: None,
             lr: 0.025,
         },

@@ -20,7 +20,6 @@ impl PyDevice {
             "cpu" => Ok(Self::cpu()),
             "metal" => Ok(Self { kind: "metal" }),
             "cuda" => Ok(Self { kind: "cuda" }),
-            "opencl" => Ok(Self { kind: "opencl" }),
             "webgpu" | "web_gpu" | "wgpu" => Ok(Self { kind: "webgpu" }),
             _ => Err(PyValueError::new_err(format!("Unknown device: {name}"))),
         }
@@ -153,7 +152,6 @@ pub(crate) fn parse_driver(index_driver: &str) -> PyResult<baux::IndexDriver> {
             Ok(baux::IndexDriver::BpAnnDisk)
         }
         "METAL" | "metal" => Ok(baux::IndexDriver::Metal),
-        "OPENCL" | "OpenCL" | "opencl" | "ocl" => Ok(baux::IndexDriver::OpenCl),
         "WEBGPU" | "WebGpu" | "WebGPU" | "webgpu" | "web_gpu" | "wgpu" => {
             Ok(baux::IndexDriver::WebGpu)
         }

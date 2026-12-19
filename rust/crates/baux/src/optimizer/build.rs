@@ -240,6 +240,13 @@ impl BayesOptimizer {
         regional_factory: Option<RegionalModelFactory>,
         rng: Prng,
     ) -> Result<(Self, Prng), ENNError> {
+        if let crate::config::AcquisitionConfig::UCB { beta } = &config.acquisition
+            && (!beta.is_finite() || *beta <= 0.0)
+        {
+            return Err(ENNError::InvalidParameter(
+                "UCB beta must be finite and > 0".into(),
+            ));
+        }
         let num_dim = domain.num_dim();
         let (warmup, multi_override) = strategy.into_roles();
 

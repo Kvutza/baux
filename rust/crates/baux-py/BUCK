@@ -12,7 +12,7 @@ filegroup(
 app_rust_library(
     name = "baux-py",
     srcs = glob(["src/**/*.rs"]),
-    crate = "baux_rust",
+    crate = "bx",
     crate_root = "src/lib.rs",
     dlopen_enable = True,
     edition = RUST_EDITION,
@@ -38,11 +38,12 @@ app_rust_library(
         "//rust/crates/baux/autotune:autotune",
         "//rust/crates/baux/bayesop:bayesop",
         "//rust/crates/baux/engine:engine",
-        "//rust/crates/baux/ir:ir",
+        "//rust/crates/baux/ir/executor:executor",
+        "//rust/crates/baux/ir/uop:uop",
     ] + ["//rust:" + crate for crate in BAUX_PY_CRATES] + select({
         "//:macos-arm64": [
             "//rust/crates/baux:usearch-bridge",
-            "//rust/crates/baux/resident:resident",
+            "//rust/crates/baux/metalopt:metalopt",
             "//rust/crates/fbt:fbt",
             "//rust:metal",
         ],

@@ -5,7 +5,7 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 
 try:
     from baux._rust import ENN as RustENN

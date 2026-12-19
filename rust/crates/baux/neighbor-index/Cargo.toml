@@ -12,14 +12,14 @@ description = "Disk-backed and in-memory nearest-neighbor index for baux"
 readme = false
 
 [lib]
-name = "baux_neighbor_index"
+name = "index"
 path = "src/lib.rs"
 
 [lints]
 workspace = true
 
 [dependencies]
-baux-artifact.workspace = true
+wire.workspace = true
 deser.workspace = true
 memmap2 = { version = "0.9", optional = true }
 ndarray.workspace = true

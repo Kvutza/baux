@@ -8,17 +8,16 @@
 extern crate alloc;
 extern crate self as baux;
 
-#[cfg(feature = "simt")]
-pub use baux_cuda_device::{
-    BatchValue, FbtShape, FeedbackShape, KNN_K, MAX_DEPTH, MAX_HISTORY, MatmulShape, MoeShape,
-    ObjectiveShape, PisaShape, RouteShape, RoutedTile, ScoreStats, THREADS, boep_kernels,
-    fbt_model, trials,
-};
 pub use baux_opt::artifact;
-pub use baux_semantics as semantics;
 pub use cuda_core::{
     CudaContext, CudaEvent, CudaStream, DeviceBuffer, DeviceCopy, IntoResult, LaunchConfig1D,
     simt::LaunchConfig,
+};
+#[cfg(feature = "simt")]
+pub use cudadev::{
+    BatchValue, FbtShape, FeedbackShape, KNN_K, MAX_DEPTH, MAX_HISTORY, MatmulShape, MoeShape,
+    ObjectiveShape, PisaShape, RouteShape, RoutedTile, ScoreStats, THREADS, boep_kernels,
+    fbt_model, trials,
 };
 
 mod capture;
@@ -38,9 +37,6 @@ pub mod neighbors;
 mod precision;
 pub mod tile_exec;
 pub mod tile_tune;
-
-#[cfg(all(feature = "simt", feature = "native-flame"))]
-pub mod flame;
 
 #[cfg(feature = "simt")]
 pub mod context;

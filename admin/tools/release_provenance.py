@@ -96,6 +96,14 @@ def version_errors(version: str, read: Callable[[str], str]) -> list[str]:
             "rust/crates/cuda/BUCK",
             r'"CARGO_PKG_VERSION",\s*"([^"]+)"',
         ),
+        (
+            "MODULE.bazel",
+            r'module\(\s*name = "baux",\s*version = "([^"]+)"',
+        ),
+        (
+            "BUILD.bazel",
+            r'py_wheel\([\s\S]*?\n\s*version = "([^"]+)"',
+        ),
         ("python/baux/__init__.py", r'return "(\d+\.\d+\.\d+)"'),
     )
     for rel, pattern in patterns:

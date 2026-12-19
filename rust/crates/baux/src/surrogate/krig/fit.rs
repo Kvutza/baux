@@ -42,31 +42,66 @@ impl KrigSurrogate {
         &self.tuned
     }
 
-    /// Fits the surrogate from scratch on full-space observations `(xs, ys)`.
-    #[must_use]
-    pub fn fit(mut self, xs: &ArrayView2<f64>, ys: &ArrayView2<f64>) -> Result<Self, ENNError> {
+    pub(crate) fn fit_mut(
+        &mut self,
+        xs: &ArrayView2<f64>,
+        ys: &ArrayView2<f64>,
+    ) -> Result<(), ENNError> {
         self.config
             .validate()
             .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+        if xs.nrows() != ys.nrows() {
+            return Err(ENNError::InvalidParameter(format!(
+                "row count mismatch: x has {}, y has {}",
+                xs.nrows(),
+                ys.nrows()
+            )));
+        }
+        if xs.nrows() == 0 || xs.ncols() == 0 || ys.ncols() == 0 {
+            return Err(ENNError::InvalidParameter(
+                "observations must be non-empty".to_string(),
+            ));
+        }
+        if xs.iter().any(|v| !v.is_finite()) || ys.iter().any(|v| !v.is_finite()) {
+            return Err(ENNError::InvalidParameter(
+                "observations must be finite".to_string(),
+            ));
+        }
         self.x_obs.clear();
         self.y_obs.clear();
         self.n = 0;
         self.dim = 0;
         self.num_metrics = 0;
         self.tuned.clear();
-        let next = self.ingest(xs, ys)?;
-        Ok(next.tune_metrics())
+        self.ingest_mut(xs, ys)?;
+        self.tune_mut();
+        Ok(())
+    }
+
+    pub(crate) fn append_mut(
+        &mut self,
+        xs: &ArrayView2<f64>,
+        ys: &ArrayView2<f64>,
+    ) -> Result<(), ENNError> {
+        self.config
+            .validate()
+            .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+        self.ingest_mut(xs, ys)?;
+        self.tune_mut();
+        Ok(())
+    }
+
+    /// Fits the surrogate from scratch on full-space observations `(xs, ys)`.
+    pub fn fit(mut self, xs: &ArrayView2<f64>, ys: &ArrayView2<f64>) -> Result<Self, ENNError> {
+        self.fit_mut(xs, ys)?;
+        Ok(self)
     }
 
     /// Appends new observations `(xs, ys)` and refreshes Dubrule LOO
     /// parameters.
-    #[must_use]
-    pub fn append(self, xs: &ArrayView2<f64>, ys: &ArrayView2<f64>) -> Result<Self, ENNError> {
-        self.config
-            .validate()
-            .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-        let next = self.ingest(xs, ys)?;
-        Ok(next.tune_metrics())
+    pub fn append(mut self, xs: &ArrayView2<f64>, ys: &ArrayView2<f64>) -> Result<Self, ENNError> {
+        self.append_mut(xs, ys)?;
+        Ok(self)
     }
 
     /// Predicts `(mean, variance, std)` for every output metric at a single
@@ -148,7 +183,7 @@ impl KrigSurrogate {
         let nq = queries.nrows();
         let mut means = Array2::zeros((nq, self.num_metrics));
         let mut stds = Array2::zeros((nq, self.num_metrics));
-        let mut scratch = Vec::with_capacity(self.dim);
+        let mut scratch = Vec::new();
         for i in 0..nq {
             let row = queries.row(i);
             let preds = if let Some(slice) = row.as_slice() {
@@ -166,7 +201,7 @@ impl KrigSurrogate {
         Ok((means, stds))
     }
 
-    fn ingest(mut self, xs: &ArrayView2<f64>, ys: &ArrayView2<f64>) -> Result<Self, ENNError> {
+    fn ingest_mut(&mut self, xs: &ArrayView2<f64>, ys: &ArrayView2<f64>) -> Result<(), ENNError> {
         if xs.nrows() != ys.nrows() {
             return Err(ENNError::InvalidParameter(format!(
                 "row count mismatch: x has {}, y has {}",
@@ -179,10 +214,7 @@ impl KrigSurrogate {
                 "observations must be non-empty".to_string(),
             ));
         }
-        if self.n == 0 {
-            self.dim = xs.ncols();
-            self.num_metrics = ys.ncols();
-        } else {
+        if self.n > 0 {
             if xs.ncols() != self.dim {
                 return Err(ENNError::InvalidParameter(format!(
                     "dimension mismatch: expected {}, got {}",
@@ -203,6 +235,10 @@ impl KrigSurrogate {
                 "observations must be finite".to_string(),
             ));
         }
+        if self.n == 0 {
+            self.dim = xs.ncols();
+            self.num_metrics = ys.ncols();
+        }
         self.x_obs.reserve(xs.nrows() * self.dim);
         self.y_obs.reserve(ys.nrows() * self.num_metrics);
         for row in xs.rows() {
@@ -220,7 +256,7 @@ impl KrigSurrogate {
             }
         }
         self.n += xs.nrows();
-        Ok(self)
+        Ok(())
     }
 
     /// Exact full-`R^D` `k`-nearest-neighbor retrieval returning `(index,

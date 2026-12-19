@@ -229,16 +229,16 @@ pub fn nds_ranks<T: Real>(objectives: &[T], rows: usize, cols: usize, out_ranks:
             }
         }
         if !progressed {
-            for i in 0..n {
-                if out_ranks[i] == u32::MAX {
-                    out_ranks[i] = front;
+            for r in out_ranks.iter_mut().take(n) {
+                if *r == u32::MAX {
+                    *r = front;
                 }
             }
             break;
         }
-        for i in 0..n {
-            if out_ranks[i] == pending_tag {
-                out_ranks[i] = front;
+        for r in out_ranks.iter_mut().take(n) {
+            if *r == pending_tag {
+                *r = front;
                 assigned += 1;
             }
         }
@@ -270,19 +270,18 @@ pub fn pareto_select<T: Real>(
         if count >= k {
             break;
         }
-        let mut front_size = 0usize;
-        for i in 0..n {
-            if ranks_scratch[i] == front {
-                front_size += 1;
-            }
-        }
+        let front_size = ranks_scratch
+            .iter()
+            .take(n)
+            .filter(|&&r| r == front)
+            .count();
         if front_size == 0 {
             front += 1;
             continue;
         }
         if count + front_size <= k {
-            for idx in 0..n {
-                if ranks_scratch[idx] == front {
+            for (idx, &r) in ranks_scratch.iter().take(n).enumerate() {
+                if r == front {
                     out_selected[count] = idx;
                     count += 1;
                 }
@@ -293,8 +292,8 @@ pub fn pareto_select<T: Real>(
                 let mut best_idx = 0usize;
                 let mut best_prio = 0u64;
                 let mut found = false;
-                for idx in 0..n {
-                    if ranks_scratch[idx] != front {
+                for (idx, &r) in ranks_scratch.iter().take(n).enumerate() {
+                    if r != front {
                         continue;
                     }
                     let p = prio_key.fold(idx as u64).seed();

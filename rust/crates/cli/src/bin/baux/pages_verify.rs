@@ -615,9 +615,19 @@ mod tests {
     #[test]
     fn publictree_allowlist() {
         let tmp = TempDir::new("tree");
+        let empty = vec!["README.md".to_string()];
+        assert!(check_publictree(&tmp.0, &empty).is_err());
+
+        fs::write(
+            tmp.0.join(".hygiene.toml"),
+            "[text]\nallow_exact = [\n  \"README.md\",\n  \"forest/theme/LICENSES/MIT.txt\",\n]\nallow_prefixes = [\n  \"admin/\",\n]\n",
+        )
+        .unwrap();
+
         let good = vec![
             "README.md".to_string(),
             "forest/theme/LICENSES/MIT.txt".to_string(),
+            "admin/skills/code-review/SKILL.md".to_string(),
             "rust/crates/cli/src/bin/baux/pages.rs".to_string(),
         ];
         check_publictree(&tmp.0, &good).expect("allowlisted files pass");
@@ -627,7 +637,7 @@ mod tests {
         assert!(check_publictree(&tmp.0, &bad_doc).is_err());
 
         let mut bad_md = good.clone();
-        bad_md.push("admin/notes.md".to_string());
+        bad_md.push("research/notes.md".to_string());
         assert!(check_publictree(&tmp.0, &bad_md).is_err());
 
         let mut bad_py = good;

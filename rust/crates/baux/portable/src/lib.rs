@@ -7,18 +7,14 @@
 mod dl;
 mod interop;
 #[cfg(test)]
-mod ir_hlo;
-#[cfg(test)]
 mod lean_parity;
 mod pending;
 mod pjrt;
 mod raw;
-mod sacexec;
 mod session;
 mod tensor_layout;
 mod tvm;
 
-pub use sacexec::{SacExec, SacStats};
 pub use session::{Buffer, Executable};
 pub use tensor_layout::{DTYPES, Result, Tensor};
 pub use tvm::{TvmExecutable, TvmFfiVersion, TvmFunction, TvmModule, TvmTensor};

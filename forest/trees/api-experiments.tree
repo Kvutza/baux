@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory() as tmp:
     print(f"baux.run verified: horizon={res.reports[0].horizon}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L111)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L151)}
 }
 
 \<section>[id]{baux.history}[class]{api-entry}[data-symbol]{baux.history}[data-kind]{function}[data-module]{baux.experiment.launch}{
@@ -150,7 +150,7 @@ baux.history(
     \<dt>{Returns}
     \<dd>{Parsed catalogue dictionary when \code{as_json=True}, otherwise \code{None}.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L155)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L186)}
 }
 
 \<section>[id]{baux.ablate}[class]{api-entry}[data-symbol]{baux.ablate}[data-kind]{function}[data-module]{baux.experiment.catalog}{

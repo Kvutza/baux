@@ -68,21 +68,13 @@ impl ExperimentSpec {
             return Ok(self.generation.clone());
         }
         if matrix {
-            if self.window_tokens.is_some() {
-                if self.generation.is_some()
-                    || self.objective != Some(ObjectiveFunction::CrossEntropy)
-                {
-                    return Err("fixed-corpus matrix training requires cross-entropy without generation fields".into());
-                }
-                return Ok(None);
-            }
             if self.generation.is_some()
                 || self.objective != Some(ObjectiveFunction::CrossEntropy)
                 || self.window_tokens.is_some()
             {
                 return Err(
                     "Muon and AdamW pretraining require objective='cross-entropy', \
-                     with no generation fields"
+                     with no generation or window-tokens fields"
                         .into(),
                 );
             }
@@ -162,7 +154,7 @@ impl OptimizerSpec {
         }
         let candidate_generation = CandidateGenerationSpec::from_config(config)?;
         let surrogate = SurrogateRecipe::from_config(config)?;
-        let trust_region = TrustRegionBounds::from_config(config);
+        let trust_region = bounds_from(config);
         if config.optimizer() == TrainingOptimizer::SingleBo {
             if candidate_generation.candidates != 1 || candidate_generation.arms != 1 {
                 return Err("single-bo requires 1 candidate and 1 arm".into());
@@ -251,7 +243,7 @@ impl OptimizerSpec {
 
 impl CandidateGenerationSpec {
     fn from_config(config: &RunConfig) -> Result<Self, String> {
-        let pool = config.resident_pool()?;
+        let pool = config.device_pool()?;
         let perturbation = if config.candidate_rv.is_some()
             || config.num_pert.is_some()
             || config.raasp_fast.is_some()
@@ -320,7 +312,7 @@ impl SurrogateRecipe {
                 .map_err(|e| e.to_string())?;
             return Ok(recipe);
         }
-        let resident = config.resident_enn(config.acquisition_seed())?;
+        let resident = config.device_enn(config.acquisition_seed())?;
         Ok(Self {
             family: SurrogateFamily::Enn,
             neighbors: config.k_neighbors.unwrap_or_else(default_neighbors),
@@ -419,8 +411,8 @@ impl AcquisitionSpec {
             Self::Random | Self::Pareto { .. } => AcquisitionConfig::default(),
         });
         config.objective_acquisition = match self {
-            Self::Pareto { scales } => Some(ResidentObjectiveConfig {
-                mode: ResidentObjectiveMode::Pareto,
+            Self::Pareto { scales } => Some(ObjectiveConfig {
+                mode: ObjectiveMode::Pareto,
                 scales: scales.clone(),
                 preferences: None,
                 regions: None,
@@ -434,14 +426,12 @@ impl AcquisitionSpec {
     }
 }
 
-impl TrustRegionBounds {
-    fn from_config(config: &RunConfig) -> Self {
-        let length = config.length();
-        Self {
-            initial: length.length_init,
-            min: length.length_min,
-            max: length.length_max,
-        }
+fn bounds_from(config: &RunConfig) -> TrustRegionBounds {
+    let length = config.length();
+    TrustRegionBounds {
+        initial: length.length_init,
+        min: length.length_min,
+        max: length.length_max,
     }
 }
 

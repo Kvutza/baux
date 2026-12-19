@@ -134,7 +134,7 @@ def _movesurrmap(document: dict, fields: dict) -> None:
 
 def _lowersurrsub(document: dict, selected: tuple[str, dict]) -> None:
     name, fields = selected
-    if normalize_primitive(name) not in {"enn", "resident_enn"}:
+    if normalize_primitive(name) != "enn":
         raise ValueError("surrogate must select method = 'enn'")
     fit = scalar_section(fields, "fit")
     for key, value in fit.items():
@@ -148,7 +148,7 @@ def _lowersurrsub(document: dict, selected: tuple[str, dict]) -> None:
 def _lowersurrogate(document: dict) -> None:
     surrogate = scalar_section(document, "surrogate")
     method = surrogate.pop("method", None)
-    if method is not None and method not in {"enn", "resident_enn"}:
+    if method is not None and method != "enn":
         raise ValueError("surrogate.method must be 'enn'")
     if "fit_candidates" in surrogate:
         move_absent(
@@ -160,8 +160,8 @@ def _lowersurrogate(document: dict) -> None:
     if selected is not None:
         _lowersurrsub(document, selected)
     kind = surrogate.pop("kind", None)
-    if kind is not None and kind != "resident_enn":
-        raise ValueError("surrogate.kind must be 'resident_enn'")
+    if kind is not None and kind != "enn":
+        raise ValueError("surrogate.kind must be 'enn'")
     _movesurrmap(document, surrogate)
 
 

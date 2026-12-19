@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use baux_tooling::sac::{analyze, to_json};
 use clap::Parser;
+use tooling::sac::{analyze, to_json};
 
 #[derive(Parser)]
 struct Options {

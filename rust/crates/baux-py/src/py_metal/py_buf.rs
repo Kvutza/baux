@@ -1,14 +1,14 @@
 use super::super::py_ops;
-use super::PyMetalSearchState;
-use baux_resident::{MetalParamBlock, MetalProposals};
+use super::PyRegion;
 use metal::Buffer;
+use metalopt::{Block, Proposal};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 pub(super) fn err(message: String) -> PyErr {
-    let _ = py_ops::format_profile::<baux_resident::MetalProfileInfo>;
+    let _ = py_ops::format_profile::<metalopt::Profile>;
     PyValueError::new_err(message)
 }
 
@@ -25,14 +25,14 @@ impl PyMetalWeights {
     fn new(bits: PyReadonlyArray1<'_, u16>) -> PyResult<Self> {
         let values = bits.as_slice()?;
         Ok(Self {
-            buffer: baux_resident::metal_upload(values).map_err(err)?,
+            buffer: metalopt::upload(values).map_err(err)?,
             len: values.len(),
         })
     }
 
     #[staticmethod]
     pub(crate) fn device_info(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-        let device = baux_resident::metal_memory_info().map_err(err)?;
+        let device = metalopt::memory_info().map_err(err)?;
         if !device.has_unified_memory {
             return Err(PyValueError::new_err(
                 "Metal search requires unified memory",
@@ -73,29 +73,29 @@ impl PyMetalWeights {
 
 #[pyclass(name = "Span", module = "baux", frozen)]
 #[derive(Clone)]
-pub struct PyMetalParamBlock {
-    pub(crate) inner: MetalParamBlock,
+pub struct PyBlock {
+    pub(crate) inner: Block,
 }
 
 #[pymethods]
-impl PyMetalParamBlock {
+impl PyBlock {
     #[new]
     #[pyo3(signature=(key,offset,length,scale,weight=1.0))]
     fn new(key: u64, offset: usize, length: usize, scale: f32, weight: f32) -> PyResult<Self> {
         Ok(Self {
-            inner: MetalParamBlock::new(key, offset, length, scale, weight).map_err(err)?,
+            inner: Block::new(key, offset, length, scale, weight).map_err(err)?,
         })
     }
 }
 
 #[pyclass(name = "Trial", module = "baux", frozen)]
-pub struct PyMetalProposals {
-    pub(super) owner: Py<PyMetalSearchState>,
-    pub(super) inner: MetalProposals,
+pub struct PyProposal {
+    pub(super) owner: Py<PyRegion>,
+    pub(super) inner: Proposal,
 }
 
 #[pymethods]
-impl PyMetalProposals {
+impl PyProposal {
     fn weights(&self, py: Python<'_>) -> PyResult<PyMetalWeights> {
         let owner = self.owner.bind(py).try_borrow()?;
         let buffer = owner.inner.propose_buffer(&self.inner).map_err(err)?;

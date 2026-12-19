@@ -1,9 +1,9 @@
 use std::mem::size_of;
 use std::sync::OnceLock;
 
-use baux_cuda_device as dev;
 use cuda_core::{CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D};
 use cuda_host::kernel_family as kf;
+use cudadev as dev;
 
 use super::cuvs::CudaKnnMode;
 use super::{CudaIndex, CudaScratch};

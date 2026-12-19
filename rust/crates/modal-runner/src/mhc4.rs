@@ -93,9 +93,11 @@ fn apply_flag(config: &mut Config, flag: &str, val: &str) -> Result<()> {
 }
 
 fn validate_config(config: &Config) -> Result<()> {
-    let valid_window = config.window.map_or(config.generated % 64 == 0, |w| {
-        (64..=1_048_576).contains(&w) && config.generated == w && config.temperature == 0.0
-    });
+    let valid_window = config
+        .window
+        .map_or(config.generated.is_multiple_of(64), |w| {
+            (64..=1_048_576).contains(&w) && config.generated == w && config.temperature == 0.0
+        });
     let valid_radii = config.radius.is_finite()
         && config.radius_min.is_finite()
         && config.radius_max.is_finite()
@@ -104,7 +106,7 @@ fn validate_config(config: &Config) -> Result<()> {
         && config.radius <= config.radius_max;
     if config.prompt == 0
         || config.reps == 0
-        || config.prompt % 64 != 0
+        || !config.prompt.is_multiple_of(64)
         || config.generated == 0
         || !valid_window
         || (config.reference_seed.is_some() && config.window.is_none())

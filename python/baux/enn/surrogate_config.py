@@ -15,7 +15,13 @@ from .posterior_flags import MetricLearning
 
 @dataclass(frozen=True)
 class SurrogateFit:
-    """Hyperparameter search budget for fitting ENN variance scales."""
+    """Hyperparameter search budget for fitting ENN variance scales.
+
+    ``num_samples=None`` leaves the native engine's default budget unchanged
+    (10 samples). The pure-Python ``mk_enn`` proposal helper instead skips
+    fitting when ``num_samples`` is None; pass an explicit value to make the
+    two paths agree.
+    """
 
     num_samples: int | None = None
     num_candidates: int | None = None

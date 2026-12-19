@@ -26,29 +26,41 @@
 pub(crate) use baux::TRLengthConfig;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub(crate) use baux::apple_gpu;
+#[cfg(any(
+    test,
+    all(any(target_os = "macos", target_os = "ios"), feature = "metal")
+))]
 pub(crate) use baux::artifact::pretrain as pretrain_data;
 pub use baux::semantics::context;
+#[cfg(any(
+    test,
+    all(any(target_os = "macos", target_os = "ios"), feature = "metal")
+))]
 pub(crate) use baux::{
     ProposalDistribution, config, forward_program, hash, objective_observation,
     response_observation, tensor_store, traits, trust_region,
 };
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub(crate) use baux_resident::{self as resident_metal, search};
+pub(crate) use metalopt::{self, search};
 
-pub mod base_policy;
+#[cfg(any(
+    test,
+    all(any(target_os = "macos", target_os = "ios"), feature = "metal")
+))]
 pub(crate) use base_policy::BasePolicyManifest;
+pub use fbtcore::base_policy;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub use moe::bayes_op;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub use moe::serve;
 pub mod muon;
-pub mod recon_ref;
+pub use fbtcore::recon_ref;
 pub use recon_ref as reconstruction;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod hnet_metal;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod mps;
-pub mod text;
+pub use fbtcore::text;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub use mps as fbt_mps;
 
@@ -56,7 +68,7 @@ pub use mps as fbt_mps;
     test,
     all(any(target_os = "macos", target_os = "ios"), feature = "metal")
 ))]
-mod code_overlap;
+pub(crate) use fbtcore::code_overlap;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod context_metal;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]

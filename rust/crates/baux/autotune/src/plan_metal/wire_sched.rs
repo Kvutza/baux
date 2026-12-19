@@ -1,4 +1,31 @@
-use baux_ir::{DType, TileSchedule};
+use ::uop::uop::{DType, OpHint, TileSchedule};
+
+const fn hint_tag(h: OpHint) -> &'static str {
+    match h {
+        OpHint::None => "none",
+        OpHint::SplitK => "splitk",
+        OpHint::SplitKSum => "splitksum",
+        OpHint::CastTrans => "casttrans",
+        OpHint::CastVec => "castvec",
+        OpHint::GqaSum => "gqasum",
+        OpHint::MoeSum => "moesum",
+        OpHint::Symmetric => "symmetric",
+    }
+}
+
+fn parse_hint(raw: &str) -> Result<OpHint, String> {
+    match raw {
+        "none" => Ok(OpHint::None),
+        "splitk" => Ok(OpHint::SplitK),
+        "splitksum" => Ok(OpHint::SplitKSum),
+        "casttrans" => Ok(OpHint::CastTrans),
+        "castvec" => Ok(OpHint::CastVec),
+        "gqasum" => Ok(OpHint::GqaSum),
+        "moesum" => Ok(OpHint::MoeSum),
+        "symmetric" => Ok(OpHint::Symmetric),
+        other => Err(format!("unknown op hint '{other}'")),
+    }
+}
 
 pub(super) const fn dtype_tag(dt: DType) -> &'static str {
     match dt {
@@ -44,7 +71,7 @@ fn parse_bool(val: &str, field: &str) -> Result<bool, String> {
 /// stored inside [`ManifestEntry::winner`].
 pub fn encode_sched(s: TileSchedule) -> String {
     format!(
-        "bm={};bn={};bk={};sg={};sk={};th={};un={};vw={};to={};rf={};dt={};pd={};sw={};ll={};gf={};st={};em={};en={};cl={};mm={};wm={};dg={};sb={};cr={};bbm={};bbn={}",
+        "bm={};bn={};bk={};sg={};sk={};th={};un={};vw={};to={};rf={};dt={};pd={};sw={};ll={};gf={};st={};em={};en={};cl={};mm={};wm={};dg={};sb={};cr={};bbm={};bbn={};hi={}",
         s.bm,
         s.bn,
         s.bk,
@@ -71,6 +98,7 @@ pub fn encode_sched(s: TileSchedule) -> String {
         s.compute_regs,
         s.bwd_bm,
         s.bwd_bn,
+        hint_tag(s.hint),
     )
 }
 
@@ -116,13 +144,14 @@ fn apply_flags(s: &mut TileSchedule, k: &str, v: &str) -> Result<bool, String> {
         "cr" => s.compute_regs = parse_u32(v, k)?,
         "bbm" => s.bwd_bm = parse_u32(v, k)?,
         "bbn" => s.bwd_bn = parse_u32(v, k)?,
+        "hi" => s.hint = parse_hint(v)?,
         _ => return Ok(false),
     }
     Ok(true)
 }
 
 /// Parse a [`TileSchedule`] previously written by [`encode_sched`] (accepting
-/// both legacy 15-field and expanded 26-field Pallas/Mosaic records).
+/// legacy 15/26-field and full 27-field records including `OpHint`).
 pub fn parse_sched(raw: &str) -> Result<TileSchedule, String> {
     let mut s = TileSchedule::default();
     let mut seen = 0u32;
@@ -136,9 +165,9 @@ pub fn parse_sched(raw: &str) -> Result<TileSchedule, String> {
         }
         seen += 1;
     }
-    if seen != 15 && seen != 26 {
+    if seen != 15 && seen != 26 && seen != 27 {
         return Err(format!(
-            "incomplete schedule record ({seen} not in {{15, 26}} fields)"
+            "incomplete schedule record ({seen} not in {{15, 26, 27}} fields)"
         ));
     }
     Ok(s)

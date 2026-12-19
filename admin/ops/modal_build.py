@@ -58,7 +58,7 @@ cuda_image = verify_image = cuda_base
 # GPU parity runs only prebuilt `baux-tile` binaries: no rustc, LLVM, or Buck2.
 runtime_image = (
     modal.Image.from_registry(
-        "nvidia/cuda:13.3.0-runtime-ubuntu24.04", add_python="3.12"
+        "nvidia/cuda:13.3.0-runtime-ubuntu24.04", add_python="3.14"
     )
     .run_commands(
         "command -v tileiras || (apt-get update && "

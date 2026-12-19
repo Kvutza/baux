@@ -46,23 +46,57 @@ if [ "${1:-}" = "b" ] || [ "${1:-}" = "build" ]; then
     exec ./admin/tools/buck2w build --console auto "$@"
 fi
 
+run_py_file() {
+    py_file=$1
+    shift
+    site_out=$(./admin/tools/buck2w build --console auto --show-full-output //:python-site)
+    case "$site_out" in
+        *"root//:python-site "*)
+            site_line=${site_out##*root//:python-site }
+            site_dir=${site_line%%
+*}
+            ;;
+        *) echo "baux: could not resolve Buck2 //:python-site" >&2; exit 1 ;;
+    esac
+    plat=""
+    case "$(uname -s):$(uname -m)" in
+        Darwin:arm64) plat=osx-arm64 ;;
+        Linux:x86_64) plat=linux-x86_64 ;;
+        Linux:aarch64|Linux:arm64) plat=linux-aarch64 ;;
+    esac
+    py_bin=""
+    if [ -n "$plat" ]; then
+        env_out=$(./admin/tools/buck2w build --console auto --show-full-output "//admin/buck2/pythondeps:testenv-py314-$plat")
+        case "$env_out" in
+            *"testenv-py314-$plat "*)
+                env_line=${env_out##*"testenv-py314-$plat "}
+                env_dir=${env_line%%
+*}
+                if [ -x "$env_dir/bin/python3.14" ]; then
+                    py_bin="$env_dir/bin/python3.14"
+                fi
+                ;;
+        esac
+    fi
+    if [ -z "$py_bin" ]; then
+        for cand in .pixi/envs/baux/bin/python .pixi/envs/baux-py314/bin/python python3; do
+            if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
+                py_bin=$cand
+                break
+            fi
+        done
+    fi
+    export PYTHONPATH="${site_dir}:${repo_dir}/admin:${repo_dir}:${PYTHONPATH:-}"
+    exec "$py_bin" "$py_file" "$@"
+}
+
 # 5. Fast run dispatch (r / run / exec)
 if [ "${1:-}" = "r" ] || [ "${1:-}" = "run" ] || [ "${1:-}" = "exec" ]; then
     shift
     if [ $# -gt 0 ] && [ -f "$1" ]; then
         case "$1" in
             *.py)
-                py_file="$1"
-                shift
-                py_bin=""
-                for cand in .pixi/envs/baux-py314/bin/python python3; do
-                    if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
-                        py_bin="$cand"
-                        break
-                    fi
-                done
-                export PYTHONPATH="${repo_dir}/python:${PYTHONPATH:-}"
-                exec "$py_bin" "$py_file" "$@"
+                run_py_file "$@"
                 ;;
         esac
     fi
@@ -73,17 +107,7 @@ fi
 if [ -f "${1:-}" ]; then
     case "$1" in
         *.py)
-            py_file="$1"
-            shift
-            py_bin=""
-            for cand in .pixi/envs/baux-py314/bin/python python3; do
-                if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
-                    py_bin="$cand"
-                    break
-                fi
-            done
-            export PYTHONPATH="${repo_dir}/python:${PYTHONPATH:-}"
-            exec "$py_bin" "$py_file" "$@"
+            run_py_file "$@"
             ;;
         *.json|*.toml)
             set -- run "$@"
@@ -93,7 +117,7 @@ fi
 
 # 7. Backward-compatibility: direct target alias fast-path without 't'
 case "${1:-}" in
-    parity|resident|compiler|compiler-fbt|compiler-model|api|ops|core|flame|qwen|pretrain|tokagym|torax|all|baux-test|tooling-unit|fbt-unit|tokamak-unit|properties-unit|corpus-test|interop|//*:*|//...|:*|root//*)
+    parity|resident|compiler|compiler-fbt|compiler-model|api|ops|core|pretrain|tokagym|torax|all|baux-test|tooling-unit|fbt-unit|tokamak-unit|properties-unit|corpus-test|interop|//*:*|//...|:*|root//*)
         exec ./admin/tools/buck2w test --local-only --console auto "$@"
         ;;
 esac

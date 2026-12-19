@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Instant;
 
-use baux_ir::{schedule, tileir, uop};
+use ::schedule::schedule;
+use ::tileir::tileir;
+use ::uop::uop;
 use baux_opt::semantics::{plan, profile, target as sem_tgt};
 use cuda_core::{CudaContext, CudaEvent, CudaStream, DeviceBuffer};
 

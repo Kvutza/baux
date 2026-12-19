@@ -209,7 +209,6 @@ impl SignedCoreset {
     /// Online `normaIter` update with residual `e_t = f_t(x) - y`, followed by
     /// `O(t + r)` deterministic signed `L1` coreset compression (zero Gram
     /// matrix).
-    #[must_use]
     pub fn update_norma(mut self, x: &[f64], y: f64) -> Result<(Self, f64), &'static str> {
         if x.len() != self.dim || !y.is_finite() || x.iter().any(|v| !v.is_finite()) {
             return Err("invalid observation for normaIter update");
@@ -323,7 +322,6 @@ impl SignedCoreset {
     /// Lean-generated `kacz` kernel (`TensorIr.kaczKernel`, proved by
     /// `kacz_sound`). Updates the representation and shrinks `R_t^2` by
     /// `s^2` only when `s != 0`.
-    #[must_use]
     pub fn update_kaczmarz(mut self, x: &[f64], y: f64) -> Result<(Self, f64), &'static str> {
         if x.len() != self.dim || !y.is_finite() || x.iter().any(|v| !v.is_finite()) {
             return Err("invalid observation for dead-zone Kaczmarz update");
@@ -361,7 +359,6 @@ impl SignedCoreset {
 
     /// Combined online observation update for both `normaIter` coreset and
     /// dead-zone RKHS Kaczmarz.
-    #[must_use]
     pub fn observe(self, x: &[f64], y: f64) -> Result<(Self, (f64, f64)), &'static str> {
         let (next, norma_res) = self.update_norma(x, y)?;
         let (next, kacz_step) = next.update_kaczmarz(x, y)?;

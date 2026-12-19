@@ -10,8 +10,7 @@ from .._lazy import module_attr
 from ..index import DistanceMetric, NeighborIndex, Storage
 from ..pytree import Log, Periodic, Simplex, Space
 from .enn_normal import ENNNormal
-from .enn_params import ENNParams
-from .posterior_flags import DiagonalMetric, MetricLearning, PosteriorFlags
+from .posterior_flags import DiagonalMetric, ENNParams, MetricLearning, PosteriorFlags
 from .surrogate_config import ENNSurrogate, SurrogateFit
 
 if TYPE_CHECKING:

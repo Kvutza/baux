@@ -18,8 +18,8 @@ from .region import RegionalSearchPolicy
 from .surrogate import ENNSurrogate, ExternalSurrogate, GaussianProcess
 
 if TYPE_CHECKING:
-    from .baux_rust import BayesOptimizer as RustOptimizer
-    from .baux_rust import Key as RustKey
+    from .bx import BayesOptimizer as RustOptimizer
+    from .bx import Key as RustKey
 
     class FbtState(Protocol):
         def digest(self) -> str: ...
@@ -285,11 +285,19 @@ def _thawstate(
     )
 
 
+def _checkbounds(bounds: np.ndarray) -> np.ndarray:
+    if bounds.ndim != 2 or bounds.shape[1] != 2:
+        raise ValueError(f"bounds must have shape (d, 2), got {bounds.shape}")
+    if not np.isfinite(bounds).all() or np.any(bounds[:, 0] >= bounds[:, 1]):
+        raise ValueError("bounds must be finite and strictly increasing")
+    return bounds
+
+
 def _parsedomain(
     domain: object, low: object, high: object
 ) -> tuple[PyTreeSpec | None, np.ndarray]:
     if isinstance(domain, PyTreeSpec):
-        return domain, domain.bounds
+        return domain, _checkbounds(domain.bounds)
     if isinstance(domain, np.ndarray) or (
         isinstance(domain, (list, tuple))
         and len(domain) > 0
@@ -297,12 +305,9 @@ def _parsedomain(
         and len(domain[0]) == 2
         and not isinstance(domain[0], dict)
     ):
-        bounds = _readonly(domain)
-        if bounds.ndim != 2 or bounds.shape[1] != 2:
-            raise ValueError(f"bounds must have shape (d, 2), got {bounds.shape}")
-        return None, bounds
+        return None, _checkbounds(_readonly(domain))
     spec = pytree_bounds(domain, low=low, high=high)
-    return spec, spec.bounds
+    return spec, _checkbounds(spec.bounds)
 
 
 def _applytied(cfg: OptimizerConfig, spec: PyTreeSpec | None) -> OptimizerConfig:

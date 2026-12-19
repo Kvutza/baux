@@ -67,18 +67,19 @@ def _runcase(
 
 
 def _basiccases(exp: Any) -> list[ParityCase]:
-    model = exp.Mhc(
+    from baux import train as bt
+
+    model = bt.Transformer(
         layers=2,
-        d_model=64,
+        width=64,
         q_heads=4,
         kv_heads=2,
-        head_dim=16,
-        ffn_width=64,
-        experts=4,
-        top_k=2,
         vocab=128,
         context=64,
-        shortlist_k=0,
+        residual=bt.MhcResidual(),
+        attention=bt.LocalWindowAttn(),
+        ffn=bt.SharedMoe(experts=4, top_k=2, width=64),
+        readout=bt.FullSoftmax(),
     )
     modes = (
         "polar",
@@ -113,26 +114,54 @@ def _basiccases(exp: Any) -> list[ParityCase]:
 
 
 def _mhc5cases(exp: Any) -> list[ParityCase]:
-    base = {
-        "layers": 5,
-        "d_model": 64,
-        "q_heads": 4,
-        "kv_heads": 2,
-        "head_dim": 16,
-        "ffn_width": 64,
-        "vocab": 128,
-        "context": 64,
-        "shortlist_k": 0,
-    }
-    m5e1 = exp.Mhc(**base, experts=1, top_k=1)
-    m5 = exp.Mhc(**base, experts=4, top_k=2)
-    m5s = exp.Mhc(**base, experts=1, top_k=1, chunk_rows=16)
+    from baux import train as bt
+
+    order = (0, 1, 2, 1, 2, 3, 4)
+    m5e1 = bt.Transformer(
+        layers=5,
+        width=64,
+        q_heads=4,
+        kv_heads=2,
+        vocab=128,
+        context=64,
+        residual=bt.MhcResidual(),
+        attention=bt.LocalWindowAttn(),
+        ffn=bt.SharedMoe(experts=1, top_k=1, width=64),
+        layer_order=order,
+        readout=bt.FullSoftmax(),
+    )
+    m5 = bt.Transformer(
+        layers=5,
+        width=64,
+        q_heads=4,
+        kv_heads=2,
+        vocab=128,
+        context=64,
+        residual=bt.MhcResidual(),
+        attention=bt.LocalWindowAttn(),
+        ffn=bt.SharedMoe(experts=4, top_k=2, width=64),
+        layer_order=order,
+        readout=bt.FullSoftmax(),
+    )
+    m5s = bt.Transformer(
+        layers=5,
+        width=64,
+        q_heads=4,
+        kv_heads=2,
+        vocab=128,
+        context=64,
+        residual=bt.MhcResidual(),
+        attention=bt.QuestAttn(block_size=16, top_k=1, chunk_rows=16),
+        ffn=bt.SharedMoe(experts=1, top_k=1, width=64),
+        layer_order=order,
+        readout=bt.FullSoftmax(),
+    )
     specs = (
-        ("mhc5e1", m5e1, "expect", "bf16", 5e-3, 1e-2, "polar"),
-        ("mhc5s", m5s, "expect", "bf16", 5e-3, 1.5e-2, "polar"),
-        ("mhc5", m5, "expect", "f32", 1e-3, 1e-2, "polar"),
+        ("mhc5e1", m5e1, "backprop", "bf16", 5e-3, 1e-2, "polar"),
+        ("mhc5s", m5s, "backprop", "bf16", 5e-3, 1.5e-2, "polar"),
+        ("mhc5", m5, "backprop", "f32", 1e-3, 1e-2, "polar"),
         ("mhc5", m5, "kacz", "f32", 1e-3, 1.5e-2, "polar"),
-        ("mhc5", m5, "expect", "bf16", 1e-2, 2.5e-2, "polar"),
+        ("mhc5", m5, "backprop", "bf16", 1e-2, 2.5e-2, "polar"),
         ("mhc5", m5, "kacz", "bf16", 1e-2, 2.5e-2, "rel-faml"),
     )
     return [

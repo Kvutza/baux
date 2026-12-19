@@ -255,32 +255,6 @@ fn joint_regions(
     Ok((combined, winners, rng))
 }
 
-#[cfg(test)]
-fn exclude_pending(
-    candidates: Array2<f64>,
-    pending: &Array2<f64>,
-    arms: usize,
-) -> Result<Array2<f64>, ENNError> {
-    let keep = candidates
-        .rows()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(row, candidate)| {
-            pending
-                .rows()
-                .into_iter()
-                .all(|point| point != candidate)
-                .then_some(row)
-        })
-        .collect::<Vec<_>>();
-    if keep.len() < arms {
-        return Err(ENNError::InvalidParameter(
-            "candidate pool has too few points distinct from pending evaluations".into(),
-        ));
-    }
-    Ok(candidates.select(Axis(0), &keep))
-}
-
 fn append_pending(
     state: &MultiTrustRegionState,
     existing: &PendingProposal,
@@ -541,9 +515,34 @@ pub(in crate::strategy) fn ask_multi(
 
 #[cfg(test)]
 mod tests {
-    use ndarray::array;
+    use ndarray::{Array2, Axis, array};
 
-    use super::exclude_pending;
+    use crate::error::ENNError;
+
+    fn exclude_pending(
+        candidates: Array2<f64>,
+        pending: &Array2<f64>,
+        arms: usize,
+    ) -> Result<Array2<f64>, ENNError> {
+        let keep = candidates
+            .rows()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(row, candidate)| {
+                pending
+                    .rows()
+                    .into_iter()
+                    .all(|point| point != candidate)
+                    .then_some(row)
+            })
+            .collect::<Vec<_>>();
+        if keep.len() < arms {
+            return Err(ENNError::InvalidParameter(
+                "candidate pool has too few points distinct from pending evaluations".into(),
+            ));
+        }
+        Ok(candidates.select(Axis(0), &keep))
+    }
 
     #[test]
     fn pending_exclusion() {

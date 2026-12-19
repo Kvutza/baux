@@ -1,31 +1,17 @@
 //! baux's native Deser formats and dynamic values; no Serde compatibility
 //! layer.
 
-extern crate self as baux;
-
-pub use baux_semantics as semantics;
+pub use wire::wire_json;
 
 #[path = "."]
 pub mod artifact {
-    pub mod attestation;
-    pub mod autotune;
-    pub mod blake3;
-    pub mod boep;
-    pub mod cbor;
-    pub mod digest;
-    pub mod forward;
-    pub mod gpu;
+    pub use artcore::{
+        attestation, autotune, boep, forward, gpu, numerical, pretrain, study, terminal,
+    };
     #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
     pub mod inc;
-    pub mod json;
-    pub mod merkle;
-    pub mod numerical;
-    pub mod pretrain;
     pub mod runs;
-    pub mod study;
-    pub mod terminal;
-    pub mod toml;
-    pub use crate::wire_json;
+    pub use wire::{blake3, cbor, digest, json, merkle, toml, wire_json};
 }
 
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]

@@ -6,20 +6,11 @@ use baux::semantics::neighbor::{
 };
 use ndarray::ArrayView1;
 
+pub(crate) use super::tie_break::row_query;
 use super::tie_break::topk_dists;
 pub use crate::distance::{ScaleInfo, distance_matrix, squared_l2};
 use crate::error::ENNError;
 use crate::model::ENN;
-
-pub(crate) fn row_query(model: &ENN, x_row: ArrayView1<f64>) -> Vec<f64> {
-    let n_train = model.num_obs();
-    (0..n_train)
-        .map(|j| {
-            let t = model.rows().row_x(j).expect("row_x");
-            squared_l2(x_row, t.view(), model.scale_x, model.x_scale.view())
-        })
-        .collect()
-}
 
 pub(crate) fn train_scales(
     model: &ENN,

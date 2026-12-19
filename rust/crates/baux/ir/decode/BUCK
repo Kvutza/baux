@@ -1,0 +1,5 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    name = "decode",
+)

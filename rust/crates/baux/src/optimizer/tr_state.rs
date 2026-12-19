@@ -12,7 +12,7 @@ mod wire;
 #[allow(clippy::large_enum_variant)]
 pub enum TrustRegionState {
     Turbo(TurboTrustRegion),
-    Morbo(Box<MorboTrustRegion>),
+    Morbo(MorboTrustRegion),
     Multi {
         state: MultiTrustRegionState,
         pending: Option<PendingProposal>,
@@ -20,6 +20,17 @@ pub enum TrustRegionState {
 }
 
 impl TrustRegionState {
+    pub(crate) const fn sentinel() -> Self {
+        Self::Turbo(TurboTrustRegion::new(
+            0,
+            crate::trust_region::TRLengthConfig {
+                length_init: 0.0,
+                length_min: 0.0,
+                length_max: 0.0,
+            },
+        ))
+    }
+
     pub fn from_config(
         num_dim: usize,
         config: &TrustRegionConfig,
@@ -32,7 +43,7 @@ impl TrustRegionState {
             )),
             TrustRegionConfig::Morbo(settings) => {
                 let (morbo, rng) = MorboTrustRegion::new(num_dim, settings.clone(), rng)?;
-                Ok((TrustRegionState::Morbo(Box::new(morbo)), rng))
+                Ok((TrustRegionState::Morbo(morbo), rng))
             }
         }
     }
@@ -51,7 +62,7 @@ impl TrustRegionState {
 
     pub fn morbo(&self) -> Option<&MorboTrustRegion> {
         match self {
-            TrustRegionState::Morbo(m) => Some(m.as_ref()),
+            TrustRegionState::Morbo(m) => Some(m),
             _ => None,
         }
     }
@@ -59,7 +70,7 @@ impl TrustRegionState {
     pub fn length(&self) -> f64 {
         match self {
             TrustRegionState::Turbo(t) => t.length(),
-            TrustRegionState::Morbo(m) => m.as_ref().length(),
+            TrustRegionState::Morbo(m) => m.length(),
             TrustRegionState::Multi { state, .. } => state.lengths.get(0).copied().unwrap_or(0.0),
         }
     }
@@ -90,7 +101,7 @@ impl TrustRegionState {
     pub fn set_arms(self, num_arms: usize) -> Self {
         match self {
             TrustRegionState::Turbo(t) => TrustRegionState::Turbo(t.set_arms(num_arms)),
-            TrustRegionState::Morbo(m) => TrustRegionState::Morbo(Box::new(m.set_arms(num_arms))),
+            TrustRegionState::Morbo(m) => TrustRegionState::Morbo(m.set_arms(num_arms)),
             TrustRegionState::Multi { .. } => self,
         }
     }
@@ -102,7 +113,7 @@ impl TrustRegionState {
     ) -> (Array1<f64>, Array1<f64>) {
         match self {
             TrustRegionState::Turbo(t) => t.compute_bounds(x_center, lengthscales),
-            TrustRegionState::Morbo(m) => m.as_ref().compute_bounds(x_center, lengthscales),
+            TrustRegionState::Morbo(m) => m.compute_bounds(x_center, lengthscales),
             TrustRegionState::Multi { state, .. } => state.compute_bounds(0, lengthscales),
         }
     }
@@ -110,7 +121,7 @@ impl TrustRegionState {
     pub fn needs_restart(&self) -> bool {
         match self {
             TrustRegionState::Turbo(t) => t.needs_restart(),
-            TrustRegionState::Morbo(m) => m.as_ref().needs_restart(),
+            TrustRegionState::Morbo(m) => m.needs_restart(),
             TrustRegionState::Multi { .. } => false,
         }
     }
@@ -120,7 +131,7 @@ impl TrustRegionState {
             TrustRegionState::Turbo(t) => (TrustRegionState::Turbo(t.restart()), rng),
             TrustRegionState::Morbo(m) => {
                 let (next_m, rng) = m.restart(rng);
-                (TrustRegionState::Morbo(Box::new(next_m)), rng)
+                (TrustRegionState::Morbo(next_m), rng)
             }
             TrustRegionState::Multi { .. } => (self, rng),
         }
@@ -129,7 +140,7 @@ impl TrustRegionState {
     pub fn restart_local(self) -> Self {
         match self {
             TrustRegionState::Turbo(t) => TrustRegionState::Turbo(t.restart_local()),
-            TrustRegionState::Morbo(m) => TrustRegionState::Morbo(Box::new(m.restart(None).0)),
+            TrustRegionState::Morbo(m) => TrustRegionState::Morbo(m.restart(None).0),
             TrustRegionState::Multi { .. } => self,
         }
     }
@@ -139,7 +150,7 @@ impl TrustRegionState {
             TrustRegionState::Morbo(m) => {
                 if m.rescalarize() == Rescalarize::OnPropose {
                     let (next_m, rng) = m.resample_weights(rng);
-                    (TrustRegionState::Morbo(Box::new(next_m)), true, rng)
+                    (TrustRegionState::Morbo(next_m), true, rng)
                 } else {
                     (TrustRegionState::Morbo(m), false, rng)
                 }
@@ -151,7 +162,7 @@ impl TrustRegionState {
     pub fn num_metrics(&self) -> usize {
         match self {
             TrustRegionState::Turbo(_) | TrustRegionState::Multi { .. } => 1,
-            TrustRegionState::Morbo(m) => m.as_ref().num_metrics(),
+            TrustRegionState::Morbo(m) => m.num_metrics(),
         }
     }
 
@@ -161,7 +172,7 @@ impl TrustRegionState {
         clip: bool,
     ) -> Result<Array1<f64>, TrustRegionError> {
         match self {
-            TrustRegionState::Morbo(m) => m.as_ref().scalarize(y, clip),
+            TrustRegionState::Morbo(m) => m.scalarize(y, clip),
             _ => Err(TrustRegionError::InvalidState(
                 "scalarize requires Morbo trust region".to_string(),
             )),
@@ -170,10 +181,7 @@ impl TrustRegionState {
 
     pub fn morbo_only(self, y_new: &ArrayView2<f64>) -> Result<Self, ENNError> {
         match self {
-            TrustRegionState::Morbo(m) => {
-                let next_m = m.update_incremental(y_new);
-                Ok(TrustRegionState::Morbo(Box::new(next_m)))
-            }
+            TrustRegionState::Morbo(m) => Ok(TrustRegionState::Morbo(m.update_incremental(y_new))),
             _ => Err(ENNError::InvalidParameter(
                 "morbo_only requires Morbo".to_string(),
             )),
@@ -190,7 +198,7 @@ impl TrustRegionState {
                 let next_m = m
                     .update_only(y_incumbent, num_obs)
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(TrustRegionState::Morbo(Box::new(next_m)))
+                Ok(TrustRegionState::Morbo(next_m))
             }
             _ => Err(ENNError::InvalidParameter(
                 "update_morbo requires Morbo".to_string(),
@@ -208,7 +216,7 @@ impl TrustRegionState {
                 let next_m = m
                     .rescalarize_weights(num_obs, incumbent)
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(TrustRegionState::Morbo(Box::new(next_m)))
+                Ok(TrustRegionState::Morbo(next_m))
             }
             other => Ok(other),
         }
@@ -237,7 +245,7 @@ impl TrustRegionState {
                 let next_m = m
                     .update(&y_all.view(), y_incumbent)
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(TrustRegionState::Morbo(Box::new(next_m)))
+                Ok(TrustRegionState::Morbo(next_m))
             }
             TrustRegionState::Multi { .. } => Ok(self),
         }
@@ -268,7 +276,7 @@ impl TrustRegionState {
                 let next_m = m
                     .update(&y_new.view(), y_incumbent)
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                Ok(TrustRegionState::Morbo(Box::new(next_m)))
+                Ok(TrustRegionState::Morbo(next_m))
             }
             TrustRegionState::Multi { .. } => Ok(self),
         }

@@ -24,6 +24,36 @@ pub fn metal_caps(runtime: &Runtime) -> HardwareCaps {
     HardwareCaps::apple_gpu(cores, bw_gbs, smem)
 }
 
+fn build_source(source: &str, defines: &[(&str, u32)]) -> String {
+    if defines.is_empty() {
+        return source.to_owned();
+    }
+    let mut head = String::new();
+    for (k, v) in defines {
+        head.push_str(&format!("#define {k} {v}\n"));
+    }
+    head.push_str(source);
+    head
+}
+
+fn to_stats(
+    metrics: Option<crate::apple_gpu::archive::ArchiveMetrics>,
+    fp_atomics: u32,
+) -> AuditStats {
+    match metrics {
+        Some(m) => AuditStats {
+            regs: u32::from(m.gpr_count),
+            smem: u32::from(m.threadgroup_memory_bytes),
+            spill_bytes: u32::from(m.spill_bytes),
+            fp_atomics,
+        },
+        None => AuditStats {
+            fp_atomics,
+            ..AuditStats::default()
+        },
+    }
+}
+
 /// Compile a Metal 4 kernel with optional preprocessor defines and `PipeSpec`,
 /// returning both the compiled pipeline and its hardware `AuditStats`
 /// (`gpr_count`, `threadgroup_memory_bytes`, `spill_bytes`, `fp_atomics`).
@@ -35,33 +65,36 @@ pub fn compile_audited(
     name: &str,
     spec: PipeSpec,
 ) -> Result<(ComputePipelineState, AuditStats), RejectReason> {
-    let specialized = if defines.is_empty() {
-        source.to_owned()
-    } else {
-        let mut head = String::new();
-        for (k, v) in defines {
-            head.push_str(&format!("#define {k} {v}\n"));
-        }
-        head.push_str(source);
-        head
-    };
+    let specialized = build_source(source, defines);
     let fp_atomics = count_atomics(&specialized);
     let (pipe, metrics) = runtime
         .metal4_audited(&specialized, label, name, spec)
         .map_err(RejectReason::Build)?;
-    let stats = match metrics {
-        Some(m) => AuditStats {
-            regs: u32::from(m.gpr_count),
-            smem: u32::from(m.threadgroup_memory_bytes),
-            spill_bytes: u32::from(m.spill_bytes),
-            fp_atomics,
-        },
-        None => AuditStats {
-            fp_atomics,
-            ..AuditStats::default()
-        },
-    };
-    Ok((pipe, stats))
+    Ok((pipe, to_stats(metrics, fp_atomics)))
+}
+
+/// Compile a Metal 4 kernel honoring the schedule precision contract:
+/// `relax_fp == false` compiles with `MTLMathModeSafe` + precise
+/// transcendentals (`MathMode::Precise`), while `relax_fp == true` permits
+/// fast-math (`MathMode::Fast`).
+pub fn compile_contract(
+    runtime: &Runtime,
+    source: &str,
+    defines: &[(&str, u32)],
+    label: &str,
+    name: &str,
+    spec: PipeSpec,
+    relax_fp: bool,
+) -> Result<(ComputePipelineState, AuditStats), RejectReason> {
+    if relax_fp {
+        return compile_audited(runtime, source, defines, label, name, spec);
+    }
+    let specialized = build_source(source, defines);
+    let fp_atomics = count_atomics(&specialized);
+    let (pipe, metrics) = runtime
+        .metal4_exact(&specialized, label, name, spec)
+        .map_err(RejectReason::Build)?;
+    Ok((pipe, to_stats(metrics, fp_atomics)))
 }
 
 /// Compile a Metal 4 IEEE-safe (`MTLMathModeSafe`) kernel with optional
@@ -75,31 +108,10 @@ pub fn compile_safe(
     name: &str,
     spec: PipeSpec,
 ) -> Result<(ComputePipelineState, AuditStats), RejectReason> {
-    let specialized = if defines.is_empty() {
-        source.to_owned()
-    } else {
-        let mut head = String::new();
-        for (k, v) in defines {
-            head.push_str(&format!("#define {k} {v}\n"));
-        }
-        head.push_str(source);
-        head
-    };
+    let specialized = build_source(source, defines);
     let fp_atomics = count_atomics(&specialized);
     let (pipe, metrics) = runtime
         .metal4_safe(&specialized, label, name, spec)
         .map_err(RejectReason::Build)?;
-    let stats = match metrics {
-        Some(m) => AuditStats {
-            regs: u32::from(m.gpr_count),
-            smem: u32::from(m.threadgroup_memory_bytes),
-            spill_bytes: u32::from(m.spill_bytes),
-            fp_atomics,
-        },
-        None => AuditStats {
-            fp_atomics,
-            ..AuditStats::default()
-        },
-    };
-    Ok((pipe, stats))
+    Ok((pipe, to_stats(metrics, fp_atomics)))
 }

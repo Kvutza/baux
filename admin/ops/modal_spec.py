@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+MIN_CONTEXT = 32_768
 SUPPORTED_GPUS = (
     "A100-80GB",
     "H100",
@@ -22,10 +23,11 @@ SUPPORTED_GPUS = (
 CORPORA_SPEC: dict[str, tuple[str, float]] = {
     "fineweb": ("d12b11ba98d8ae0bdb20", 4.459247),
     "fineweb-slowrun-100m-v1": ("d12b11ba98d8ae0bdb20", 4.459247),
-    "slowrun_gpt2": ("slowrun_gpt2_100m", 4.30),
-    "slowrun-gpt2-100m-v1": ("slowrun_gpt2_100m", 4.30),
-    "slowrun_gpt2_1b": ("slowrun_gpt2_1b", 4.30),
-    "slowrun-gpt2-1b-v1": ("slowrun_gpt2_1b", 4.30),
+    # GPT-2 BPE (V=50,257) FineWeb corpus presets; matches corpus.rs fallback.
+    "slowrun_gpt2": ("slowrun_gpt2_100m", 4.440_516_257_215_304),
+    "slowrun-gpt2-100m-v1": ("slowrun_gpt2_100m", 4.440_516_257_215_304),
+    "slowrun_gpt2_1b": ("slowrun_gpt2_1b", 4.440_516_257_215_304),
+    "slowrun-gpt2-1b-v1": ("slowrun_gpt2_1b", 4.440_516_257_215_304),
     "code": ("e5affc7074473b693c70", 2.975771),
     "swe": ("898276905a68b27bd748", 2.829672),
 }
@@ -172,6 +174,8 @@ def resolve_cfg(
     gpu, corpus = str(cfg["gpu"]), str(cfg["corpus"])
     if gpu not in SUPPORTED_GPUS or corpus not in CORPORA_SPEC:
         raise ValueError(f"Unsupported gpu={gpu!r} or corpus={corpus!r}")
+    if int(cfg.get("tokens", MIN_CONTEXT)) < MIN_CONTEXT:
+        raise ValueError(f"tokens must be >= {MIN_CONTEXT}, got {cfg.get('tokens')!r}")
     corpus_key, default_bpt = CORPORA_SPEC[corpus]
     if not cfg.get("bpt") and corpus_key not in (
         "slowrun_gpt2_100m",

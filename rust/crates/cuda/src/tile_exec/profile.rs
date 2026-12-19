@@ -1,10 +1,10 @@
 use std::time::Instant;
 
-use baux_bayesop::OptMode;
-use baux_bayesop::lower::{MhcCfg, MhcPlan, lower_mhc};
-use baux_bayesop::model::{HeadKind, ModelConfig, YarnConfig};
-use baux_ir::target::State;
-use baux_ir::uop::{DType, TileSchedule};
+use ::executor::target::State;
+use ::uop::uop::{DType, TileSchedule};
+use bayesop::OptMode;
+use bayesop::lower::{MhcCfg, MhcPlan, lower_mhc};
+use bayesop::model::{HeadKind, ModelConfig, YarnConfig};
 use cuda_core::CudaContext;
 
 use super::dag::build_dag;
@@ -37,13 +37,13 @@ fn parse_profile(args: &[String]) -> CudaResult<ProfileArgs> {
     let mode = if args.iter().any(|a| a == "--polar") {
         OptMode::Polar
     } else if args.iter().any(|a| a == "--strip-polar") {
-        OptMode::StripPolar
+        OptMode::HadamardPolar
     } else if args.iter().any(|a| a == "--poly-polar") {
-        OptMode::PolyPolar
+        OptMode::BlockPolar
     } else if args.iter().any(|a| a == "--rel-faml") {
-        OptMode::RelFaml
+        OptMode::SecantSpiked
     } else {
-        OptMode::RmtPolar
+        OptMode::SpikedPolar
     };
     let ada_ns = args.iter().any(|a| a == "--ada-ns");
     let metric_gs = args.iter().any(|a| a == "--mgs");
@@ -85,7 +85,7 @@ fn parse_profile(args: &[String]) -> CudaResult<ProfileArgs> {
 }
 
 fn build_mhc(p: &ProfileArgs) -> (ModelConfig, MhcCfg, u32) {
-    let kron_rank = if matches!(p.mode, OptMode::RelFaml) {
+    let kron_rank = if matches!(p.mode, OptMode::SecantSpiked) {
         16
     } else {
         8
@@ -94,7 +94,7 @@ fn build_mhc(p: &ProfileArgs) -> (ModelConfig, MhcCfg, u32) {
     let head = if p.exact {
         HeadKind::ExactSoftmax { vocab }
     } else {
-        HeadKind::GumbelSoftmax { vocab, k: 8 }
+        HeadKind::UniformNegs { vocab, negs: 8 }
     };
     let model = ModelConfig {
         d_model: 512,
@@ -110,6 +110,7 @@ fn build_mhc(p: &ProfileArgs) -> (ModelConfig, MhcCfg, u32) {
         chunk_rows: p.chunk_rows,
         yarn: YarnConfig::for_context(4096, p.ctx_len, 10_000.0),
         head,
+        arch: Default::default(),
     };
     let cfg = MhcCfg {
         mode: p.mode,

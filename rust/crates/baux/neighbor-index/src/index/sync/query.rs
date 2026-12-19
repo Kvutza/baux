@@ -1,10 +1,10 @@
-use baux::neighbor_index::distance::l2_f32;
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::build::BpannIndex;
-use baux::neighbor_index::index::search::{
+use crate::neighbor_index::distance::l2_f32;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::build::BpannIndex;
+use crate::neighbor_index::index::search::{
     MmapSearchStore, refine_store, search_store, search_tree,
 };
-use baux::neighbor_index::tuning::BpannTuning;
+use crate::neighbor_index::tuning::BpannTuning;
 
 use super::IncrementalIndex;
 

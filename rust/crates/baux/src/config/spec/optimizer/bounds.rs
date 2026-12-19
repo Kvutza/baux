@@ -1,45 +1,6 @@
 use super::*;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[deser(default, deny_unknown_fields, rename_all = "kebab-case")]
-/// Dimensionless radius bounds.
-/// A radius multiplies block proposal scales; it is not a full-vector norm.
-pub struct TrustRegionBounds {
-    pub initial: f64,
-    pub min: f64,
-    pub max: f64,
-}
-
-impl Default for TrustRegionBounds {
-    fn default() -> Self {
-        let length = TRLengthConfig::default();
-        Self {
-            initial: length.length_init,
-            min: length.length_min,
-            max: length.length_max,
-        }
-    }
-}
-
-impl TrustRegionBounds {
-    /// Check finite ordered bounds `0 < min <= initial <= max` without
-    /// mutation. Valid bounds do not establish that a useful step fits
-    /// inside the region.
-    pub fn validate(&self) -> Result<(), String> {
-        if !self.initial.is_finite()
-            || !self.min.is_finite()
-            || !self.max.is_finite()
-            || self.min <= 0.0
-            || self.min > self.initial
-            || self.initial > self.max
-        {
-            return Err(
-                "trust region bounds must be finite and satisfy 0 < min <= initial <= max".into(),
-            );
-        }
-        Ok(())
-    }
-}
+pub use crate::trust_region::TrustRegionBounds;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[deser(default, deny_unknown_fields, rename_all = "kebab-case")]

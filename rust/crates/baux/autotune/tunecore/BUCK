@@ -1,0 +1,18 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    deps = [
+        "//rust/crates/baux:baux",
+        "//rust/crates/baux/artifact/artcore:artcore",
+        "//rust/crates/baux/engine:engine",
+        "//rust/crates/baux/semantics:semantics",
+        "//rust:deser",
+        "//rust:deser-json",
+        "//rust:ndarray",
+        "//rust:sha2",
+    ],
+    name = "tunecore",
+    test_deps = [
+        "//rust:tempfile",
+    ],
+)

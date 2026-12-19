@@ -46,7 +46,7 @@ class ArmSummary:
     loss_sem: float
     loss_median: float
     loss_iqr: float
-    best_seed: float
+    best_loss: float
     delta_mean: float
     delta_sem: float
     wins: int

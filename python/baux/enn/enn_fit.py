@@ -12,8 +12,8 @@ from baux._rust import subsample_loglik as _rust_subsample_loglik
 if TYPE_CHECKING:
     from numpy.random import Generator
 
-    from .enn_params import ENNParams
     from .enn_state import ENNState
+    from .posterior_flags import ENNParams
 
 
 def subsample_loglik(

@@ -1,8 +1,9 @@
 use std::time::Instant;
 
-use baux_ir::tile::{self, TileGraph, TileTarget};
-use baux_ir::uop::{DType, TileSchedule};
-use baux_ir::{cpu, ops};
+use ::cpu::cpu;
+use ::ops::ops;
+use ::tiles::tile::{self, TileGraph, TileTarget};
+use ::uop::uop::{DType, TileSchedule};
 use baux_opt::semantics::arena::{ARENA_ALIGN, ArenaPlan, LiveSpan};
 
 use super::arena::CudaArena;

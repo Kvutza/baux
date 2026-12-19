@@ -5,18 +5,19 @@ use super::super::ir_metal::IrMetalTarget;
 use super::super::manifest as manifest_m;
 use super::exec;
 use super::wire_sched;
+use ::implpool::implpool::ImplPool;
+use ::msl::metal::emit_metal;
+use ::plan::plan::PlanOp;
+use ::schedule::schedule::op_family;
+use ::uop::uop as ir_m;
+use ::uop::uop::Pattern;
+use ::uop::uop::Shape;
 use baux::apple_gpu::Runtime;
 use baux::config::turbo_enn;
 use baux::optimizer_config::CandidateSampler;
 use baux::semantics::arena;
 use baux::semantics::autotune::ShapeContext;
 use baux::strategy::Strategy;
-use baux_ir as ir_m;
-use baux_ir::ImplPool;
-use baux_ir::metal::emit_metal;
-use baux_ir::plan::PlanOp;
-use baux_ir::schedule::op_family;
-use baux_ir::{Pattern, Shape};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -396,12 +397,23 @@ impl ManifestTuner {
         let sig = cache_sig(&spec, &env);
         let (f32s, u32s) = exec::synth_bufs(&spec, &env)?;
         let target = IrMetalTarget::new(spec, env, scalars, f32s, u32s, self.batch_reps)?;
+        let bench = if target.is_heavy() {
+            BenchConfig {
+                warmup: 1,
+                pairs: 3,
+                iters: 1,
+                rel_margin: self.bench.rel_margin.max(0.05),
+                ..self.bench
+            }
+        } else {
+            self.bench
+        };
         let out = match self.mode {
             SearchMode::Morbo => exec::tune_morbo(
                 &target,
                 ctx,
                 self.trials,
-                self.bench,
+                bench,
                 self.roofline,
                 digest,
                 &mut self.pool,
@@ -414,7 +426,7 @@ impl ManifestTuner {
                     SearchMode::Raasp | SearchMode::Morbo => CandidateSampler::RAASP,
                 };
                 let cache = self.caches.remove(&sig).unwrap_or_else(TuneCache::memory);
-                let tuner = ContextTuner::new(target, cache, self.bench)
+                let tuner = ContextTuner::new(target, cache, bench)
                     .with_optimizer(opt_cfg, Strategy::turbo())
                     .roofline_stop(self.roofline)
                     .with_domain(digest.as_bytes());
@@ -519,10 +531,7 @@ impl ManifestTuner {
     /// Tune or resolve a multi-kernel pipeline locked under ONE combined
     /// [`ScheduleManifest`] code digest.
     #[must_use = "updated ManifestTuner carries contextual cache state"]
-    pub fn tune_all(
-        mut self,
-        specs: Vec<(ir_m::KernelSpec, Vec<(&'static str, u32)>, Vec<f32>)>,
-    ) -> Result<(Self, Vec<LockedSpec>), String> {
+    pub fn tune_all(mut self, specs: Vec<SpecItem>) -> Result<(Self, Vec<LockedSpec>), String> {
         let mut meta = Vec::with_capacity(specs.len());
         let mut sources = Vec::with_capacity(specs.len());
         for (spec, env, _) in &specs {
@@ -674,20 +683,23 @@ const MAX_WORK: u64 = 4_194_304;
 const MAX_OPS: u64 = 67_108_864;
 
 /// Tune every unique `Map` / `RowReduce` / `AxisReduce` / `Gemm` kernel in a
-/// live Metal 4 [`CompiledPlan`](baux_ir::plan::CompiledPlan) against
+/// live Metal 4 [`CompiledPlan`](::plan::plan::CompiledPlan) against
 /// ONE SHA-256 [`ScheduleManifest`](manifest_m::ScheduleManifest), locking the
 /// winning schedules back into `specs` before `State::new`. Kernels with fewer
 /// than `1024` work elements or above the live CPU-oracle cap (`4M` elements /
 /// `64M` MACs) are skipped, and an already-locked manifest hits without
 /// re-searching.
+pub type SpecItem = (ir_m::KernelSpec, Vec<(&'static str, u32)>, Vec<f32>);
+
 pub fn tune_plan(
     rt: Arc<Runtime>,
-    plan: &baux_ir::plan::CompiledPlan,
+    plan: &::plan::plan::CompiledPlan,
     specs: &mut [(ir_m::KernelSpec, ir_m::TileSchedule)],
     manifest: &Path,
     trials: usize,
 ) -> Result<usize, String> {
-    let mut best: Vec<Option<(u64, Vec<(&'static str, u32)>, Vec<f32>)>> = vec![None; specs.len()];
+    type BestSite = (u64, Vec<(&'static str, u32)>, Vec<f32>);
+    let mut best: Vec<Option<BestSite>> = vec![None; specs.len()];
     for step in &plan.steps {
         let PlanOp::Kernel {
             spec_idx,
@@ -736,9 +748,10 @@ pub fn tune_plan(
     let mut updated = 0usize;
     for (idx, win) in idxs.into_iter().zip(locked) {
         let prev = specs[idx].0.schedule;
-        specs[idx].0.schedule = win.schedule;
+        let next = win.schedule.keep_hint(prev.hint);
+        specs[idx].0.schedule = next;
         if specs[idx].0.validate().is_ok() {
-            specs[idx].1 = win.schedule;
+            specs[idx].1 = next;
             updated += 1;
         } else {
             specs[idx].0.schedule = prev;

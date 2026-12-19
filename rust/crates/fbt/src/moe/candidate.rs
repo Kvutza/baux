@@ -253,14 +253,14 @@ fn build_search(
     key: u64,
     base: Vec<u16>,
     expected: usize,
-    blocks: Vec<ParamBlock>,
+    blocks: Vec<Block>,
     length: crate::trust_region::TRLengthConfig,
     perturbation: crate::ProposalDistribution,
-) -> Result<SearchState, String> {
+) -> Result<Region, String> {
     let mapped = mapped_base.or_else(|| use_cache.then(|| save_base(key, &base)).flatten());
     let search = if let Some(base_buf) = mapped {
         drop(base);
-        SearchState::new_mapped(
+        Region::new_mapped(
             base_buf,
             expected,
             blocks,
@@ -269,7 +269,7 @@ fn build_search(
             perturbation,
         )?
     } else {
-        SearchState::new_implicit(&base, blocks, HISTORY_CAPACITY, length, perturbation)?
+        Region::new_implicit(&base, blocks, HISTORY_CAPACITY, length, perturbation)?
     };
     let search = search.set_tolerance(4)?;
     Ok(search)
@@ -354,7 +354,7 @@ impl CandidateWeights {
         &self,
         perturbation: crate::ProposalDistribution,
         length: crate::trust_region::TRLengthConfig,
-    ) -> Result<(SearchState, UpdateLog), String> {
+    ) -> Result<(Region, UpdateLog), String> {
         let expected_parameters = self.architecture.parameter_count();
         let use_cache = expected_parameters > 10_000_000;
         let key = if use_cache { self.cache_key() } else { 0 };
@@ -410,7 +410,7 @@ impl CandidateWeights {
                 )?;
                 let address = ProgramAddress::new(family_code, layer, expert)?;
                 blocks.push(
-                    ParamBlock::new_logical(
+                    Block::new_logical(
                         tensor_id,
                         logical_start as u64,
                         offset,

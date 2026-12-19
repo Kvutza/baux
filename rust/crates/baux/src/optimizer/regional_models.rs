@@ -21,6 +21,8 @@ mod wire;
 
 use slot::{DiskLease, RegionalSlot, SlotHistory};
 
+type SlotRoute = (Vec<usize>, u64);
+
 /// Construct an independent model for one region generation.
 pub type RegionalModelFactory =
     Box<dyn Fn(usize, u64) -> Result<BoxedSurrogate, ENNError> + Send + Sync>;
@@ -274,7 +276,7 @@ impl RegionalModels {
         origins: Option<&[usize]>,
         lengthscales: Option<&ArrayView1<f64>>,
         mut rng: Prng,
-    ) -> (Vec<Option<(Vec<usize>, u64)>>, Prng) {
+    ) -> (Vec<Option<SlotRoute>>, Prng) {
         let mut slot_plans = Vec::with_capacity(self.models.len());
         for slot in 0..self.models.len() {
             if !state.active_mask[slot] {

@@ -13,39 +13,39 @@ use super::ENNSurrogate;
 
 impl Surrogate for ENNSurrogate {
     fn with_fit(
-        self: Box<Self>,
+        mut self: Box<Self>,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(BoxedSurrogate, Prng), ENNError> {
-        let (fitted, rng) = (*self).fit(x, y, yvar, rng)?;
-        Ok((Box::new(fitted), rng))
+        let rng = self.fit_mut(x, y, yvar, rng)?;
+        Ok((self, rng))
     }
 
     fn with_append(
-        self: Box<Self>,
+        mut self: Box<Self>,
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         yvar_new: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(BoxedSurrogate, Prng), ENNError> {
-        let (updated, rng) = (*self).append(x_new, y_new, yvar_new, rng)?;
-        Ok((Box::new(updated), rng))
+        let rng = self.append_mut(x_new, y_new, yvar_new, rng)?;
+        Ok((self, rng))
     }
 
-    fn cleared(self: Box<Self>) -> Result<BoxedSurrogate, ENNError> {
-        let cleared = (*self).cleared()?;
-        Ok(Box::new(cleared))
+    fn cleared(mut self: Box<Self>) -> Result<BoxedSurrogate, ENNError> {
+        self.clear_mut()?;
+        Ok(self)
     }
 
     fn with_thawed(
-        self: Box<Self>,
+        mut self: Box<Self>,
         bytes: &[u8],
         pos: &mut usize,
     ) -> Result<BoxedSurrogate, ENNError> {
-        let thawed = (*self).with_thawed(bytes, pos)?;
-        Ok(Box::new(thawed))
+        self.thaw_mut(bytes, pos)?;
+        Ok(self)
     }
 
     fn fitted_metrics(&self) -> Option<usize> {
@@ -133,14 +133,18 @@ impl Surrogate for ENNSurrogate {
     }
 
     fn schedule_flush(&self) -> Result<(), ENNError> {
-        if let Some(model) = &self.model {
+        if let Some(model) = &self.model
+            && model.backend.is_disk()
+        {
             model.backend.clone().schedule_flush()?;
         }
         Ok(())
     }
 
     fn wait_flush(&self) -> Result<(), ENNError> {
-        if let Some(model) = &self.model {
+        if let Some(model) = &self.model
+            && model.backend.is_disk()
+        {
             model.backend.clone().wait_flush()?;
         }
         Ok(())

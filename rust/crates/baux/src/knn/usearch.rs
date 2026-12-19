@@ -256,8 +256,15 @@ impl USearchBackend {
             });
         }
 
+        if queries_scaled.nrows() == 0 || k_eff == 0 || self.len() == 0 {
+            return Ok((
+                Array2::from_elem((queries_scaled.nrows(), search_k), f64::INFINITY),
+                Array2::from_elem((queries_scaled.nrows(), search_k), -1i64),
+            ));
+        }
+
         let mut distances = Array2::from_elem((queries_scaled.nrows(), k_eff), f64::INFINITY);
-        let mut indices = Array2::zeros((queries_scaled.nrows(), k_eff));
+        let mut indices = Array2::from_elem((queries_scaled.nrows(), k_eff), -1i64);
         let shortlist_len = {
             let index = self
                 .inner

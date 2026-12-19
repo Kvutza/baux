@@ -64,7 +64,7 @@ impl ENN {
             self.backend = self.backend.mark_stale();
         }
         let shared = Arc::new(scale);
-        self.built_scale = shared.clone();
+        self.built_scale = self.backend.is_disk().then(|| shared.clone());
         self.x_scale = shared;
         self.scale_x = true;
         self.metric_fixed = true;
@@ -131,11 +131,15 @@ impl ENN {
     }
 
     pub(super) fn refresh_scale(mut self, n: usize) -> Result<Self, ENNError> {
-        let x_scale = self.data_scale(n);
         if disk_driver(self.backend.driver()) {
+            let x_scale = self.data_scale(n);
             self.incremental_scale(x_scale)
         } else {
-            self.x_scale = Arc::new(x_scale);
+            let dst = Arc::make_mut(&mut self.x_scale);
+            super::scale_into(dst, n, &self.x_sum, &self.x_sumsq, 1e-12);
+            for &j in self.unscaled_dims.iter() {
+                dst[j] = 1.0;
+            }
             self.backend = self.backend.mark_stale();
             self = self.refresh_scales();
             Ok(self)
@@ -146,11 +150,12 @@ impl ENN {
         if log_ratio(&x_scale, &self.x_scale) <= SCALE_TOL {
             return Ok(self);
         }
-        let rebuild = log_ratio(&x_scale, &self.built_scale) > SCALE_DRIFT;
+        let built = self.built_scale.as_deref().unwrap_or(&self.x_scale);
+        let rebuild = log_ratio(&x_scale, built) > SCALE_DRIFT;
         self.backend = self.backend.with_metric(&x_scale, rebuild)?;
         let shared = Arc::new(x_scale);
         if rebuild {
-            self.built_scale = shared.clone();
+            self.built_scale = Some(shared.clone());
         }
         self.x_scale = shared;
         self = self.refresh_scales();
@@ -229,7 +234,7 @@ impl ENN {
         }
         let shared = Arc::new(scale);
         if update.rebuild {
-            self.built_scale = shared.clone();
+            self.built_scale = self.backend.is_disk().then(|| shared.clone());
         }
         self.x_scale = shared;
         self = self.refresh_scales();

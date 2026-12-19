@@ -1,5 +1,6 @@
-extern crate baux_artifact as baux;
+extern crate artifact as baux;
 
+pub mod air;
 pub mod build;
 pub mod extract_ext;
 pub mod names;
@@ -7,7 +8,7 @@ pub mod numerical;
 pub mod radar;
 pub mod sac;
 pub mod tool_radar;
-pub use baux_artifact::terminal;
+pub use artifact::terminal;
 
 use std::io::Write;
 use std::process::Command;

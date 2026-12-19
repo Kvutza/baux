@@ -398,7 +398,7 @@ impl RoundPlan {
             acquisition: self.abi_acq(),
             tiles: tiles.max(1),
             mode: self.abi_mode(),
-            resident_history: num_obs,
+            live_history: num_obs,
             implicit_history: 0,
             forced_candidate: self.forced_code(),
             distance_metric: metric_code,

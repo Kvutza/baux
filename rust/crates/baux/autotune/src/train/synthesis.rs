@@ -5,11 +5,14 @@ use std::path::PathBuf;
 
 use crate::BenchConfig;
 use crate::synthesis as auto;
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
+use ::executor::target::State;
+use ::executor::target::Target;
+use ::plan::plan::CompiledPlan;
+use ::synth::synth;
+use ::uop::uop::TileSchedule;
 use baux::semantics::autotune::HardwareProfile;
-use baux_bayesop::{self as bayes_op, lower};
-use baux_ir::plan::CompiledPlan;
-use baux_ir::target::{State, Target};
-use baux_ir::{TileSchedule, synth};
+use bayesop::{self as bayes_op, lower};
 
 use super::session::{Trainer, init_dense, init_mhc};
 
@@ -248,7 +251,7 @@ fn head_vocab(head: bayes_op::HeadKind) -> u32 {
     match head {
         bayes_op::HeadKind::SampledSoftmax { vocab, .. }
         | bayes_op::HeadKind::ExactSoftmax { vocab }
-        | bayes_op::HeadKind::GumbelSoftmax { vocab, .. } => vocab.max(1),
+        | bayes_op::HeadKind::UniformNegs { vocab, .. } => vocab.max(1),
         _ => 1,
     }
 }
@@ -263,7 +266,7 @@ pub fn compile_mhc<T: Target<Err = String>>(
     ctx: &SynthCtx,
     factory: impl Fn() -> Result<T, String>,
 ) -> Result<(lower::MhcPlan, PlanStats), String> {
-    let src = lower::mhc::mhc_source(model, cfg, gsched, i32::MAX as u64)?;
+    let src = lower::mhc::mhc_source(model, cfg, gsched, lower::mhc::DEFAULT_ROLIM)?;
     if let Some(fixed) = recipe.fixed() {
         let plan = src.compile(fixed)?;
         let meta = PlanStats::fixed(fixed, &plan.plan);
@@ -366,8 +369,8 @@ impl Trainer<crate::plan_metal::Metal> {
         trials: usize,
     ) -> Result<Self, String> {
         let fixed = recipe.fixed().unwrap_or(synth::Recipe::Fuse);
-        let mut mp =
-            lower::mhc::mhc_source(&model, cfg, gsched, i32::MAX as u64)?.compile(fixed)?;
+        let mut mp = lower::mhc::mhc_source(&model, cfg, gsched, lower::mhc::DEFAULT_ROLIM)?
+            .compile(fixed)?;
         if trials > 0 {
             let mut tmp = State::new(target.clone(), mp.plan.clone(), &mp.specs, Vec::new())?;
             mp.init_mhc(&mut tmp, seed, 0.0, 0.0)?;

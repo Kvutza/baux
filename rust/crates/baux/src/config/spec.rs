@@ -43,6 +43,16 @@ impl ExperimentSpec {
         Ok(spec)
     }
 
+    pub fn from_json(text: &str) -> Result<Self, String> {
+        let spec: Self = baux::artifact::json::from_str(text)
+            .map_err(|error| format!("invalid experiment manifest: {error}"))?;
+        if spec.version != 4 {
+            return Err("typed experiment version must be 4".into());
+        }
+        spec.compile()?;
+        Ok(spec)
+    }
+
     pub fn to_toml(&self) -> Result<String, String> {
         self.compile()?;
         baux::artifact::toml::pretty_string(self).map_err(|error| error.to_string())

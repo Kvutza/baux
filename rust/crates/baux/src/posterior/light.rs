@@ -54,6 +54,7 @@ struct RowOutputs<'a> {
     ale: &'a mut [f64],
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fuse_row(
     model: &ENN,
     dist_row: ndarray::ArrayView1<'_, f64>,

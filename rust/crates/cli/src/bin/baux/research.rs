@@ -4,7 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use baux_tooling::build::BuildSystem;
+use tooling::build::BuildSystem;
 
 mod agy;
 mod cabi;
@@ -447,7 +447,7 @@ fn check(root: &Path, build_system: BuildSystem, via_build: bool) -> Result<(), 
             .map_err(|error| format!("Lean target output is not UTF-8: {error}"))?
     };
     println!("o|research [6/6]: verifying numerical C-ABI & research contract...");
-    baux_tooling::numerical::verify(root, build_system)?;
+    tooling::numerical::verify(root, build_system)?;
     if !via_build {
         check_site(root)?;
     }

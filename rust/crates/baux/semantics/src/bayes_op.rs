@@ -32,8 +32,8 @@ pub use boep_model as model;
 pub mod protocol;
 
 pub use boep_model::{
-    BlockOp, GraphSpec, HeadKind, LinearSpec, MemoryBudget, ModelConfig, PisaTree, RmsSpec,
-    YarnConfig,
+    AttnKind, BlockOp, FfnKind, GraphSpec, HeadKind, LinearSpec, MemoryBudget, ModelArch,
+    ModelConfig, PisaTree, ResidualKind, RmsSpec, YarnConfig,
 };
 pub use cell::{cell_gate2d, cell_slope1d};
 pub use charts::ChartSpec;
@@ -350,13 +350,13 @@ pub fn polya_readout(
     for t in 0..tokens {
         let mut logits = vec![0.0; vocab];
         let mut max_l = f64::NEG_INFINITY;
-        for v in 0..vocab {
+        for (v, slot) in logits.iter_mut().enumerate().take(vocab) {
             let mut acc = 0.0;
             let w_off = v * dim;
             for r in 0..dim {
                 acc += w_ro[w_off + r] * h[r * tokens + t];
             }
-            logits[v] = acc;
+            *slot = acc;
             if acc > max_l {
                 max_l = acc;
             }
@@ -390,8 +390,8 @@ pub fn polya_readout(
     }
 
     let mut delta_w = vec![0.0; vocab * dim];
-    for v in 0..vocab {
-        let inv_p = 1.0 / row_prec[v].max(1.0e-12);
+    for (v, &prec) in row_prec.iter().enumerate().take(vocab) {
+        let inv_p = 1.0 / prec.max(1.0e-12);
         let w_off = v * dim;
         for r in 0..dim {
             delta_w[w_off + r] = row_num[w_off + r] * inv_p;

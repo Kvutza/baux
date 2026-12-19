@@ -11,7 +11,7 @@ use super::super::real::Real;
 /// Maximum local neighborhood size supported on the stack.
 pub const MAX_K: usize = 32;
 
-const SQRT_5: f64 = 2.236_067_977_499_789_8;
+const SQRT_5: f64 = 2.236_067_977_499_79;
 const PIVOT_FLOOR: f64 = 1.0e-15;
 const JITTER_LADDER: [f64; 9] = [0.0, 1e-12, 1e-10, 1e-8, 1e-6, 1e-4, 1e-2, 1e-1, 1.0];
 

@@ -16,7 +16,7 @@ from .region_types import (
 )
 
 if TYPE_CHECKING:
-    from ..baux_rust import MultiTrustRegion
+    from ..bx import MultiTrustRegion
 
 type _BatchTuple = tuple[int, int, int]
 type _CandTuple = tuple[int, int, int, float]

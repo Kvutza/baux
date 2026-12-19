@@ -98,11 +98,11 @@ fn read_meta(canonical: &Path) -> (String, Value, Value, Value, Value, Value) {
     let config_val: Value = if config_text.is_empty() {
         Value::null()
     } else {
-        baux::artifact::toml::from_str(&config_text).unwrap_or_else(|_| Value::null())
+        crate::artifact::toml::from_str(&config_text).unwrap_or_else(|_| Value::null())
     };
     let result_toml: Value = fs::read_to_string(canonical.join("result.toml"))
         .ok()
-        .and_then(|t| baux::artifact::toml::from_str(&t).ok())
+        .and_then(|t| crate::artifact::toml::from_str(&t).ok())
         .unwrap_or_else(Value::null);
     let manifest_json = read_json(&canonical.join("manifest.json"));
     let result_json = read_json(&canonical.join("result.json"));
@@ -417,7 +417,7 @@ fn read_json(path: &Path) -> Value {
             if first == Some(&b'{') {
                 json::from_slice(&b).ok()
             } else {
-                baux::artifact::cbor::from_slice(&b).ok()
+                crate::artifact::cbor::from_slice(&b).ok()
             }
         })
         .unwrap_or_else(Value::null)

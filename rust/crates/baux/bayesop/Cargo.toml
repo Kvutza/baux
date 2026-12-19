@@ -12,12 +12,16 @@ description = "BO-EP SSA lowering and backend-agnostic linear-algebra execution 
 readme = false
 
 [lib]
-name = "baux_bayesop"
+name = "bayesop"
 path = "src/lib.rs"
 
 [lints]
 workspace = true
 
 [dependencies]
-baux-ir.workspace = true
 baux-semantics.workspace = true
+bodense.workspace = true
+boexec.workspace = true
+bolow.workspace = true
+bomhc.workspace = true
+bostream.workspace = true

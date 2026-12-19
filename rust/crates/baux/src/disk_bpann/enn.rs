@@ -232,6 +232,10 @@ impl DiskBpannEnnBackend {
         self
     }
 
+    pub(crate) fn flush_pending(&self) -> bool {
+        self.flush_scheduled.load(Ordering::Relaxed)
+    }
+
     pub fn wait_flush(mut self) -> Result<Self, ENNError> {
         if self.flush_scheduled.swap(false, Ordering::Relaxed) {
             self.inner = self.inner.wait_flush().map_err(bpann_err)?;
@@ -251,6 +255,10 @@ impl DiskBpannEnnBackend {
         self.inner = self.inner.persist_index().map_err(bpann_err)?;
         self.flush_scheduled.store(false, Ordering::Relaxed);
         Ok(self)
+    }
+
+    pub fn forget_pages(&self) {
+        self.inner.forget_pages();
     }
 
     pub fn release_pages(mut self) -> Result<Self, ENNError> {

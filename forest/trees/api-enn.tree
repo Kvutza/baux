@@ -180,7 +180,7 @@ baux.ENNParams(k_neighbors: int, epistemic_scale: float, aleatoric_scale: float)
   }
   \p{Parameters required for an ENN prediction.}
   \p{\code{k_neighbors}: neighbor count. \code{epistemic_scale} and \code{aleatoric_scale}: variance multipliers. Usually returned by \code{fit}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_params.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_params.py#L11)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/posterior_flags.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/posterior_flags.py#L105)}
 }
 
 \<section>[id]{baux.NeighborIndex}[class]{api-entry}[data-symbol]{baux.NeighborIndex}[data-kind]{class}[data-module]{baux.index}{
@@ -189,7 +189,7 @@ baux.ENNParams(k_neighbors: int, epistemic_scale: float, aleatoric_scale: float)
 class baux.NeighborIndex(enum.Enum)
   }
   \p{Select a nearest-neighbor backend.}
-  \p{Members: \code{FLAT}, \code{AUTO}, \code{USEARCH}, \code{BPANN_DISK}, \code{METAL}, \code{OPENCL}, \code{CUDA}. Supply a member as \code{index} to \code{baux.enn()}. Availability depends on the native build and hardware.}
+  \p{Members: \code{FLAT}, \code{AUTO}, \code{USEARCH}, \code{BPANN_DISK}, \code{METAL}, \code{CUDA}. Supply a member as \code{index} to \code{baux.enn()}. Availability depends on the native build and hardware.}
   \<p>[class]{api-source}{[Source in \code{python/baux/index.py}](https://github.com/Kvutza/baux/blob/main/python/baux/index.py#L16)}
 }
 
@@ -228,7 +228,7 @@ baux.ENNSurrogate(
   }
   \p{Configuration record for an Epistemic Nearest Neighbors surrogate.}
   \p{Available directly as \code{baux.ENNSurrogate}, \code{baux.enn.ENNSurrogate}, and \code{baux.surrogate.ENNSurrogate}. Use [\code{enn}](api-pipelines.html#baux.enn) in pipeline expressions or construct \code{ENNSurrogate} directly when assembling an [\code{OptimizerConfig}](api-configuration.html#baux.OptimizerConfig).}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/surrogate_config.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/surrogate_config.py#L34)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/surrogate_config.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/surrogate_config.py#L40)}
 }
 
 \<section>[id]{baux.SurrogateFit}[class]{api-entry}[data-symbol]{baux.SurrogateFit}[data-kind]{class}[data-module]{baux.enn.surrogate_config}{

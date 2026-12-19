@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use arrow_array::{Array, BooleanArray, ListArray, RecordBatch, StringArray, StructArray};
 use deser::{Deserialize, Serialize};
 use futures::{StreamExt, TryStreamExt};
-use opendal::{Operator, layers, services};
+use opendal::{Operator, layers};
 use parquet::arrow::ParquetRecordBatchStreamBuilder;
 use parquet_opendal::AsyncReader;
 
@@ -306,10 +306,11 @@ pub(super) async fn collect(job: Job) -> Result<Selection> {
     {
         return Err("invalid corpus language or split targets".into());
     }
+    opendal::install_default();
     let operator = if job.root.starts_with("https://") || job.root.starts_with("http://") {
-        Operator::new(services::Http::default().endpoint(&job.root))?.finish()
+        Operator::via_iter("http", [("endpoint".into(), job.root.clone())])?
     } else {
-        Operator::new(services::Fs::default().root(&job.root))?.finish()
+        Operator::via_iter("fs", [("root".into(), job.root.clone())])?
     }
     .layer(layers::TimeoutLayer::new().with_timeout(std::time::Duration::from_secs(60)))
     .layer(layers::RetryLayer::new().with_max_times(3));

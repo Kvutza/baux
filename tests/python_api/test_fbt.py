@@ -18,8 +18,8 @@ from baux import experimental as exp
 from tests.python_api.fbtcases import densemodel, denseone, pattern
 
 pytestmark = pytest.mark.skipif(
-    importlib.util.find_spec("baux.baux_rust") is None,
-    reason="baux_rust extension unavailable",
+    importlib.util.find_spec("baux.bx") is None,
+    reason="bx extension unavailable",
 )
 
 METAL_ONLY = pytest.mark.skipif(
@@ -110,7 +110,7 @@ def test_stepguard() -> None:
 def test_config() -> None:
     opt = (
         exp.boep(
-            mode="kron-polar",
+            mode="nystrom_polar",
             lr=0.003,
             ridge=0.04,
             kron_rank=16,
@@ -119,7 +119,7 @@ def test_config() -> None:
         )
         | exp.cosine_decay()
     )
-    assert opt.mode == "kron-polar"
+    assert opt.mode == "nystrom_polar"
     assert opt.kron_rank == 16
     assert opt.tied_cap == pytest.approx(3.0)
     assert opt.ada_ns is True
@@ -129,19 +129,20 @@ def test_config() -> None:
     assert m.qkv_width == 256
     assert m.param_count > 0
 
-    mhc = exp.Mhc(
+    mhc = baux.train.Transformer(
         layers=2,
-        d_model=64,
+        width=64,
         q_heads=4,
         kv_heads=2,
-        head_dim=16,
-        ffn_width=64,
-        experts=4,
-        top_k=2,
         vocab=128,
         context=64,
+        residual=baux.train.MhcResidual(),
+        attention=baux.train.LocalWindowAttn(),
+        ffn=baux.train.SharedMoe(experts=4, top_k=2, width=64),
+        readout=baux.train.SampledSoftmax(negatives=8),
     )
-    assert mhc.experts == 4 and mhc.top_k == 2
+    assert isinstance(mhc.ffn, baux.train.SharedMoe)
+    assert mhc.ffn.experts == 4 and mhc.ffn.top_k == 2
 
     with pytest.raises(ValueError, match="q_heads"):
         exp.Transformer(layers=2, width=128, q_heads=3, kv_heads=1)
@@ -150,9 +151,11 @@ def test_config() -> None:
 
 
 @pytest.mark.parametrize(
-    "mode", ["newton-polar", "kron-polar"], ids=["newton_polar", "kron_polar"]
+    "mode", ["nystrom_left", "nystrom_polar"], ids=["newton_polar", "kron_polar"]
 )
-def test_denseboep(mode: Literal["newton-polar", "kron-polar"], tmp_path: Path) -> None:
+def test_denseboep(
+    mode: Literal["nystrom_left", "nystrom_polar"], tmp_path: Path
+) -> None:
     if sys.platform != "darwin":
         pytest.skip("resident Metal 4 tests require macOS Apple Silicon")
     model = densemodel()
@@ -223,8 +226,13 @@ def test_densemuon() -> None:
 
 @METAL_ONLY
 def test_outerbo() -> None:
-    model = exp.Transformer(
-        layers=1, width=128, q_heads=2, kv_heads=1, ff_width=256, vocab=128
+    model = baux.train.Transformer(
+        layers=1,
+        width=128,
+        q_heads=2,
+        kv_heads=1,
+        ffn=baux.train.SwiGlu(width=256),
+        vocab=128,
     )
     toks, lbls = pattern(seq_len=128, vocab=128, period=6)
 
@@ -271,3 +279,38 @@ def test_cold() -> None:
         lbls,
     )
     assert exp.digest(s_a) == exp.digest(s_b)
+
+
+def test_rejectfbt() -> None:
+    """Passing experimental `Fbt` into `baux.train.init` must raise TypeError."""
+    from typing import Any
+
+    from baux.experimental.fbt import Fbt
+
+    legacy: Any = Fbt(context=128, batch=1)
+    with pytest.raises(TypeError, match="standalone JAX/StableHLO trace"):
+        baux.train.init(legacy)
+
+
+def test_transhd() -> None:
+    """`Transformer` accepts non-64 even head dimensions."""
+    m = baux.train.Transformer(
+        layers=1,
+        width=64,
+        q_heads=2,
+        kv_heads=1,
+        ffn=baux.train.SwiGlu(width=128),
+        vocab=64,
+    )
+    assert m.head_dim == 32
+    assert m.qkv_width == 128
+
+
+def test_badmodel(tmp_path: Path) -> None:
+    """`boep_run._runheader` rejects unknown pretrain model strings."""
+    from baux.experiment.boep_opts import BoepOpts
+    from baux.experiment.boep_run import _runheader
+
+    spec = baux.task.pretrain(model="fbt", recipe="slowrun", opt=baux.experiment.muon())
+    with pytest.raises(ValueError, match="unsupported pretrain model"):
+        _runheader(spec, BoepOpts(), {}, tmp_path)

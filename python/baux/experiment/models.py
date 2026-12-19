@@ -23,6 +23,9 @@ class _StudyBase:
     allow_duplicates: bool = False
 
 
+MIN_CONTEXT = 32_768
+
+
 @dataclass(frozen=True)
 class _PretrainBase:
     """Data layout for a native pretraining experiment."""
@@ -30,7 +33,7 @@ class _PretrainBase:
     model: str
     recipe: str
     opt: Recipe
-    window: int = 4096
+    window: int = MIN_CONTEXT
     rounds: int = 128
     reps: int = 1
     objective: str = "cross-entropy"
@@ -43,8 +46,10 @@ class _PretrainBase:
     def __post_init__(self) -> None:
         if not self.model.strip() or not self.recipe.strip():
             raise ValueError("pretrain model and recipe must be non-empty")
-        if self.window <= 0 or self.rounds <= 0 or self.reps <= 0:
-            raise ValueError("window, rounds, and reps must be positive")
+        if self.window < MIN_CONTEXT:
+            raise ValueError(f"window must be >= {MIN_CONTEXT}, got {self.window}")
+        if self.rounds <= 0 or self.reps <= 0:
+            raise ValueError("rounds and reps must be positive")
         if self.target_ms <= 0:
             raise ValueError("target_ms must be positive")
 

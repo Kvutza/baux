@@ -1,0 +1,22 @@
+[package]
+name = "fbtcore"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+deser.workspace = true
+rand.workspace = true
+sha2.workspace = true
+tokenizers = { version = "0.23.1", default-features = false, features = [
+  "fancy-regex",
+] }
+wire.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

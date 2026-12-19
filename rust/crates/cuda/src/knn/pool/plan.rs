@@ -2,7 +2,7 @@ use baux::semantics::abi::{self, ArmDecision, PoolDispatch, SelectHeader};
 use baux::semantics::neighbor::{MetricKind, TopK, ard_dist};
 use baux::semantics::optimizer::trust_region::{LifecyclePhase, RoundPlan, SurrogateMode};
 use baux::semantics::pool::DelayedPool;
-use baux_cuda_device as dev;
+use cudadev as dev;
 
 use super::family::{PoolKind, PoolProblem, select_pool};
 use super::mods::{self, PoolModifiers};

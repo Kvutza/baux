@@ -10,6 +10,16 @@ import click
 
 from ..experiment.boep_opts import BoepOpts, _defaults
 from .ffi import _ext
+from .optim import (
+    DTYPE_NAMES,
+    EMBED_OPTS,
+    EXPERT_OPTS,
+    NORM_OPTS,
+    OPT_MODES,
+    PULL_MODES,
+    RECIPE_NAMES,
+    SCHED_NAMES,
+)
 
 _BOEP = _defaults(BoepOpts)
 
@@ -20,15 +30,34 @@ _CLI_PARAMS: list[click.Parameter] = [
         type=click.Choice(["dense", "mhc4"]),
         default=_BOEP["arch"],
     ),
-    click.Option(["--mode"], default=_BOEP["mode"]),
+    click.Option(
+        ["--mode"],
+        type=click.Choice(OPT_MODES),
+        default=_BOEP["mode"],
+    ),
     click.Option(
         ["--pull"],
-        type=click.Choice(["expect", "kacz", "nat"]),
+        type=click.Choice(PULL_MODES),
         default=_BOEP["pull"],
     ),
     click.Option(
+        ["--expert-opt"],
+        type=click.Choice(EXPERT_OPTS),
+        default=_BOEP["expert_opt"],
+    ),
+    click.Option(
+        ["--embed-opt"],
+        type=click.Choice(EMBED_OPTS),
+        default=_BOEP["embed_opt"],
+    ),
+    click.Option(
+        ["--norm-opt"],
+        type=click.Choice(NORM_OPTS),
+        default=_BOEP["norm_opt"],
+    ),
+    click.Option(
         ["--dtype"],
-        type=click.Choice(["f32", "bf16", "f16"]),
+        type=click.Choice(DTYPE_NAMES),
         default=_BOEP["dtype"],
     ),
     click.Option(
@@ -38,12 +67,16 @@ _CLI_PARAMS: list[click.Parameter] = [
     ),
     click.Option(
         ["--recipe"],
-        type=click.Choice(["separate", "fuse", "sink", "auto"]),
+        type=click.Choice(RECIPE_NAMES),
         default=_BOEP["recipe"],
     ),
     click.Option(["--history-path"], default=None),
     click.Option(["--rounds"], type=int, default=48),
-    click.Option(["--seq-len", "--tokens", "seq_len"], type=int, default=4096),
+    click.Option(
+        ["--seq-len", "--tokens", "seq_len"],
+        type=click.IntRange(min=32_768),
+        default=32_768,
+    ),
     click.Option(
         ["--check-interval", "--val-interval", "check_interval"], type=int, default=48
     ),
@@ -54,7 +87,7 @@ _CLI_PARAMS: list[click.Parameter] = [
     click.Option(["--momentum"], type=float, default=_BOEP["momentum"]),
     click.Option(
         ["--schedule"],
-        type=click.Choice(["wsd", "cosine", "wsqd"]),
+        type=click.Choice(SCHED_NAMES),
         default=_BOEP["schedule"],
     ),
     click.Option(["--skip-batches"], type=int, default=_BOEP["skip_batches"]),

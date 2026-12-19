@@ -1,9 +1,9 @@
 //! The tensor graph adapter for target-independent whole-program selection.
 
 use super::{Experiment, Selection, Workload};
-use baux_ir::plan::CompiledPlan;
-use baux_ir::synth::{Algorithm, Choice, Executable, Graph, Kernels, Module, Policy, Tensor};
-use baux_ir::target::{State, Target};
+use ::executor::target::{State, Target};
+use ::plan::plan::CompiledPlan;
+use ::synth::synth::{Algorithm, Choice, Executable, Graph, Kernels, Module, Policy, Tensor};
 
 /// Ready to launch on fresh inputs. The certificate is the Lean source
 /// for the matrix-chain equalities, if any, used by this specific candidate.

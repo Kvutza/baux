@@ -73,8 +73,7 @@ fn run(options: Options) -> Result<(), String> {
         "cargo",
         &["metadata", "--no-deps", "--offline", "--format-version=1"],
     )?;
-    let mut metadata: Metadata =
-        baux_artifact::json::from_str(&output).map_err(|e| e.to_string())?;
+    let mut metadata: Metadata = artifact::json::from_str(&output).map_err(|e| e.to_string())?;
     metadata.packages.sort_by(|a, b| a.name.cmp(&b.name));
     let generated = render(&metadata)?;
     let path = metadata.workspace_root.join("admin/targets.bzl");
@@ -230,7 +229,7 @@ fn program(
     let local = package
         .dependencies
         .iter()
-        .filter(|dep| dep.kind.is_none() && dep_enabled(dep, &defaults))
+        .filter(|dep| dep.kind.is_none() && dep_enabled(dep, &defaults) && dep.target.is_none())
         .filter_map(|dep| {
             dep.path
                 .as_ref()?

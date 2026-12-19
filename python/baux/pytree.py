@@ -39,7 +39,7 @@ from ._embeddings import (
 from ._types import PathKey
 
 if TYPE_CHECKING:
-    from .baux_rust import Key as RustKey
+    from .bx import Key as RustKey
 
 _LEAFTYPES = (Categorical, Periodic, Simplex, Log)
 

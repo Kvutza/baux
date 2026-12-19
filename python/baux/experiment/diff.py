@@ -74,8 +74,8 @@ def _armir(spec: _StudyBase, arm_obj: Arm) -> dict[str, object]:
         if arm_obj.opt.manifold is not None:
             ir["manifold"] = dataclasses.asdict(arm_obj.opt.manifold)
         return ir
-    resident = spec.device.strip().lower() in ("metal", "resident-metal")
-    ir = {"optimizer": lower_opt(arm_obj.opt, resident_metal=resident)}
+    metal = spec.device.strip().lower() == "metal"
+    ir = {"optimizer": lower_opt(arm_obj.opt, metal=metal)}
     if arm_obj.opt.morbo is not None:
         ir["morbo"] = dataclasses.asdict(arm_obj.opt.morbo)
     if arm_obj.opt.manifold is not None:

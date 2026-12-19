@@ -8,22 +8,21 @@ use super::config::parse_dict;
 use super::regional;
 use super::{PyBayesOptimizer, wrap_opt};
 
-fn parse_backend(device: Option<&Bound<'_, PyAny>>) -> PyResult<baux_engine::AnyBackend> {
+fn parse_backend(device: Option<&Bound<'_, PyAny>>) -> PyResult<engine::AnyBackend> {
     let Some(obj) = device else {
-        return Ok(baux_engine::AnyBackend::Cpu);
+        return Ok(engine::AnyBackend::Cpu);
     };
     if obj.is_none() {
-        return Ok(baux_engine::AnyBackend::Cpu);
+        return Ok(engine::AnyBackend::Cpu);
     }
     if let Ok(dev) = obj.extract::<PyRef<'_, crate::py_device::PyDevice>>() {
-        return baux_engine::AnyBackend::parse(dev.kind)
+        return engine::AnyBackend::parse(dev.kind)
             .map_err(|e| PyValueError::new_err(e.to_string()));
     }
     if let Ok(name) = obj.extract::<&str>() {
         let trimmed = name.trim();
         let raw = if trimmed.is_empty() { "auto" } else { trimmed };
-        return baux_engine::AnyBackend::parse(raw)
-            .map_err(|e| PyValueError::new_err(e.to_string()));
+        return engine::AnyBackend::parse(raw).map_err(|e| PyValueError::new_err(e.to_string()));
     }
     Err(PyTypeError::new_err("device must be a str or Device"))
 }
@@ -126,7 +125,7 @@ fn build_noncpu(
     seed: u64,
     cfg: Option<&Bound<'_, pyo3::types::PyDict>>,
     runtime: Option<&baux::config::RunConfig>,
-    backend: baux_engine::AnyBackend,
+    backend: engine::AnyBackend,
     rng: baux::Prng,
 ) -> PyResult<PyClassInitializer<PyBayesOptimizer>> {
     let num_dim = bounds.nrows();
@@ -145,7 +144,7 @@ fn build_noncpu(
     } else {
         noncpu_spec(num_dim, kind, k, num_init, num_regions, runtime, rng)?
     };
-    let engine = baux_engine::UnifiedEngine::new_strategy(
+    let engine = engine::UnifiedEngine::new_strategy(
         bounds,
         config,
         strategy,
@@ -220,7 +219,7 @@ fn build_optimizer(
     gp: Option<Py<PyAny>>,
     gp_factory: Option<Py<PyAny>>,
     fit_steps: usize,
-    backend: baux_engine::AnyBackend,
+    backend: engine::AnyBackend,
 ) -> PyResult<PyClassInitializer<PyBayesOptimizer>> {
     let has_sharing = cfg.is_some_and(|dict| dict.contains("region_sharing").unwrap_or(false));
     if gp_factory.is_some() && (kind != "gp" || !has_sharing) {
@@ -231,7 +230,7 @@ fn build_optimizer(
     let runtime = cfg.map(parse_dict).transpose()?;
     let rng = baux::prng(seed);
 
-    if backend != baux_engine::AnyBackend::Cpu {
+    if backend != engine::AnyBackend::Cpu {
         if kind == "gp" || gp.is_some() || gp_factory.is_some() {
             return Err(PyValueError::new_err(format!(
                 "Python GP and custom surrogate callbacks require device='cpu', got {:?}",
@@ -282,7 +281,7 @@ fn build_optimizer(
     let (_, owned_rng) = rng.fork();
 
     Ok(wrap_opt(
-        baux_engine::UnifiedEngine::from_cpu(optimizer),
+        engine::UnifiedEngine::from_cpu(optimizer),
         owned_rng,
     ))
 }

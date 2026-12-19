@@ -128,7 +128,7 @@ def _tr(cfg: OptimizerConfig) -> dict[str, object]:
         case TurboTrustRegion():
             return _turbotr(tr)
         case NoTrustRegion():
-            return {}
+            return {"noise_aware": True} if tr.noise_aware else {}
         case _:
             assert_never(tr)
 
@@ -195,6 +195,8 @@ def _enn(cfg: OptimizerConfig) -> dict[str, object]:
     out: dict[str, object] = {"index_driver": _drivername(sur.index_driver)}
     if sur.fit.num_samples is not None:
         out["num_samples"] = int(sur.fit.num_samples)
+    if not sur.fit.infer_aleatoric_variance_scale:
+        out["infer_aleatoric"] = False
     if sur.fit.num_candidates is not None:
         out["num_candidates"] = int(sur.fit.num_candidates)
     if sur.scale_x:

@@ -1,10 +1,10 @@
 use std::sync::OnceLock;
 
-use baux_cuda_device::{KNN_K, KNN_THREADS, KNN_WARPS};
 use cuda_host::kernel_family::{
     KernelFamily, KernelFamilyId, KernelProblem, KernelSelector, KernelVariant,
     NoKernelSelectionCache, SelectionMode,
 };
+use cudadev::{KNN_K, KNN_THREADS, KNN_WARPS};
 
 use crate::capture::CudaResult;
 use crate::knn::WARP_DIM;

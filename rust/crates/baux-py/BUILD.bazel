@@ -24,11 +24,11 @@ PYO3_LINK_FLAGS = select({
 })
 
 rust_shared_library(
-    name = "baux_rust_cpu",
+    name = "bx_cpu",
     srcs = BAUX_PY_SRCS,
     aliases = aliases(),
     crate_features = ["usearch-native"],
-    crate_name = "baux_rust",
+    crate_name = "bx",
     crate_root = "src/lib.rs",
     edition = crate_edition(),
     rustc_env = {
@@ -41,14 +41,14 @@ rust_shared_library(
 )
 
 rust_shared_library(
-    name = "baux_rust_metal",
+    name = "bx_metal",
     srcs = BAUX_PY_SRCS,
     aliases = aliases(),
     crate_features = [
         "metal",
         "usearch-native",
     ],
-    crate_name = "baux_rust",
+    crate_name = "bx",
     crate_root = "src/lib.rs",
     edition = crate_edition(),
     rustc_env = {
@@ -62,37 +62,17 @@ rust_shared_library(
     ],
 )
 
-rust_shared_library(
-    name = "baux_rust_opencl",
-    srcs = BAUX_PY_SRCS,
-    aliases = aliases(),
-    crate_features = [
-        "opencl",
-        "usearch-native",
-    ],
-    crate_name = "baux_rust",
-    crate_root = "src/lib.rs",
-    edition = crate_edition(),
-    rustc_env = {
-        "CARGO_MANIFEST_DIR": "rust/crates/baux-py",
-    },
-    rustc_flags = PYO3_LINK_FLAGS,
-    deps = BAUX_PY_DEPS + [
-        "//rust/crates/baux:baux_opencl",
-    ],
-)
-
 alias(
-    name = "baux_rust",
+    name = "bx",
     actual = select({
-        "@platforms//os:linux": ":baux_rust_opencl",
-        "@platforms//os:macos": ":baux_rust_metal",
-        "//conditions:default": ":baux_rust_cpu",
+        "@platforms//os:linux": ":bx_cpu",
+        "@platforms//os:macos": ":bx_metal",
+        "//conditions:default": ":bx_cpu",
     }),
 )
 
 copy_extension(
     name = "python_extension",
-    src = ":baux_rust",
-    output = "baux_rust.so",
+    src = ":bx",
+    output = "bx.so",
 )

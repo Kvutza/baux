@@ -9,11 +9,11 @@
 
 #[cfg(feature = "simt")]
 use baux::artifact::gpu::{self, Backend, Kind, Recipe, Stage};
-#[cfg(feature = "simt")]
-use baux_cuda_device::{MODULE_NAME, fbt_model, trials};
 use cuda_core::{CudaContext, CudaEvent, CudaStream, DeviceBuffer, DeviceCopy};
 #[cfg(feature = "simt")]
 use cuda_host::embedded::{ArtifactPayloadKind, EmbeddedModuleError, OwnedArtifactBundle};
+#[cfg(feature = "simt")]
+use cudadev::{MODULE_NAME, fbt_model, trials};
 use std::sync::Arc;
 #[cfg(feature = "simt")]
 use std::{

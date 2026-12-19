@@ -10,7 +10,64 @@ use ndarray::{Array2, ArrayView2};
 
 use crate::Device;
 use crate::error::IndexError;
-use crate::knn::exact::{check_rows, flatten_f32, pad_k, unpack_search};
+
+fn check_rows(rows: &ArrayView2<f64>, expected_dim: usize) -> Result<(), IndexError> {
+    if rows.ncols() != expected_dim {
+        return Err(IndexError::InvalidShape {
+            expected: expected_dim,
+            got: rows.ncols(),
+        });
+    }
+    Ok(())
+}
+
+fn flatten_f32(a: &ArrayView2<f64>) -> Vec<f32> {
+    a.iter().map(|v| *v as f32).collect()
+}
+
+fn pad_k(dist2s: Array2<f64>, idx: Array2<i64>, search_k: usize) -> (Array2<f64>, Array2<i64>) {
+    use ndarray::{Axis, concatenate};
+    let k_eff = dist2s.ncols();
+    if k_eff >= search_k {
+        return (dist2s, idx);
+    }
+    let n_query = dist2s.nrows();
+    if k_eff == 0 {
+        return (
+            Array2::from_elem((n_query, search_k), f64::INFINITY),
+            Array2::from_elem((n_query, search_k), -1i64),
+        );
+    }
+    let pad_w = search_k - k_eff;
+    let pad_dist = Array2::from_elem((n_query, pad_w), f64::INFINITY);
+    let far = idx.slice(ndarray::s![.., k_eff - 1..k_eff]).to_owned();
+    let mut pad_idx = Array2::zeros((n_query, pad_w));
+    for j in 0..pad_w {
+        pad_idx.column_mut(j).assign(&far.column(0));
+    }
+    (
+        concatenate![Axis(1), dist2s.view(), pad_dist.view()],
+        concatenate![Axis(1), idx.view(), pad_idx.view()],
+    )
+}
+
+fn unpack_search(
+    n_query: usize,
+    k: usize,
+    distances: &[f32],
+    labels: &[i64],
+) -> (Array2<f64>, Array2<i64>) {
+    let mut dist2s = Array2::zeros((n_query, k));
+    let mut indices = Array2::zeros((n_query, k));
+    for i in 0..n_query {
+        for j in 0..k {
+            let o = i * k + j;
+            dist2s[[i, j]] = f64::from(distances[o]);
+            indices[[i, j]] = labels[o];
+        }
+    }
+    (dist2s, indices)
+}
 
 mod dense;
 mod layer;

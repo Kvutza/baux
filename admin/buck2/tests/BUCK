@@ -1,6 +1,6 @@
-load(":suite.bzl", "test_suite")
 load("//admin/buck2:python.bzl", "test_python")
 load("//admin/buck2:reindeer_rules.bzl", "app_rust_test")
+load(":suite.bzl", "test_suite")
 
 _COMPILER_RESOURCES = [
     "//admin/buck2/iree:build[library]",
@@ -16,31 +16,32 @@ _COMPILER_RESOURCES = [
 ]
 
 _COMPILER_ENV = {
-    "BAUX_MLIR_IMPORTER": "$(location //rust/crates/baux:hlo-import)",
     "BAUX_IREE_BRIDGE": "$(location //admin/buck2/iree:build[library])",
     "BAUX_IREE_COMPILER_LIB": "$(location //admin/buck2/iree:compiler-library)",
-    "BAUX_TVM_BRIDGE": "$(location //admin/buck2/tvm:build[bridge])",
-    "BAUX_TVM_FFI_LIB": "$(location //admin/buck2/tvm:ffi-library)",
-    "BAUX_TVM_RUNTIME_LIB": "$(location //admin/buck2/tvm:runtime-library)",
-    "BAUX_TVM_COMPILER_LIB": "$(location //admin/buck2/tvm:compiler-library)",
-    "BAUX_TVM_METAL_LIB": "$(location //admin/buck2/tvm:metal-library)",
+    "BAUX_MLIR_IMPORTER": "$(location //rust/crates/baux:hlo-import)",
     "BAUX_PJRT_BRIDGE": "$(location //admin/buck2/pjrt:bridge)",
     "BAUX_PJRT_LIBRARY": "$(location //admin/buck2/pjrt:build[library])",
+    "BAUX_TVM_BRIDGE": "$(location //admin/buck2/tvm:build[bridge])",
+    "BAUX_TVM_COMPILER_LIB": "$(location //admin/buck2/tvm:compiler-library)",
+    "BAUX_TVM_FFI_LIB": "$(location //admin/buck2/tvm:ffi-library)",
+    "BAUX_TVM_METAL_LIB": "$(location //admin/buck2/tvm:metal-library)",
+    "BAUX_TVM_RUNTIME_LIB": "$(location //admin/buck2/tvm:runtime-library)",
 }
 
 [
     sh_test(
-        name = compiler_name,
-        test = "compiler.sh",
         args = ["-k", read_config("baux", "compiler_filter", ""), "-o", "faulthandler_timeout=" + timeout_s],
-        labels = compiler_labels,
-        resources = ["//:compiler-source", "//:python-site"] + _COMPILER_RESOURCES,
         env = {
-            "BAUX_TEST_SUITE": suite_key,
             "BAUX_TEST_PYTHON": test_python(),
             "BAUX_TEST_SITE": "$(location //:python-site)",
-        } | _COMPILER_ENV,
+            "BAUX_TEST_SUITE": suite_key,
+        }
+        | _COMPILER_ENV,
+        labels = compiler_labels,
+        name = compiler_name,
+        resources = ["//:compiler-source", "//:python-site"] + _COMPILER_RESOURCES,
         target_compatible_with = ["prelude//os/constraints:macos"],
+        test = "compiler.sh",
     )
     for compiler_name, suite_key, timeout_s, compiler_labels in [
         ("compiler-python", "compiler", "30", []),
@@ -50,58 +51,67 @@ _COMPILER_ENV = {
 ]
 
 sh_test(
-    name = "fbt-research",
-    test = "compiler.sh",
     args = ["-s", "-k", read_config("baux", "fbt_filter", "")],
-    labels = ["research"],
-    resources = ["//:compiler-source", "//:python-site"] + _COMPILER_RESOURCES,
     env = {
-        "BAUX_TEST_SUITE": "fbt",
         "BAUX_TEST_PYTHON": test_python(),
         "BAUX_TEST_SITE": "$(location //:python-site)",
-    } | _COMPILER_ENV,
+        "BAUX_TEST_SUITE": "fbt",
+    }
+    | _COMPILER_ENV,
+    labels = ["research"],
+    name = "fbt-research",
+    resources = ["//:compiler-source", "//:python-site"] + _COMPILER_RESOURCES,
     target_compatible_with = ["prelude//os/constraints:macos"],
+    test = "compiler.sh",
 )
 
 sh_test(
-    name = "native-package",
-    test = "native.sh",
-    resources = ["//:wheel-compiler-macos-arm64", "//admin/buck2/iree:round-source"],
     env = {
+        "BAUX_STABLEHLO": "$(location //admin/buck2/iree:round-source)",
         "BAUX_TEST_PYTHON": test_python(),
         "BAUX_TEST_WHEEL": "$(location //:wheel-compiler-macos-arm64)",
-        "BAUX_STABLEHLO": "$(location //admin/buck2/iree:round-source)",
     },
+    name = "native-package",
+    resources = ["//:wheel-compiler-macos-arm64", "//admin/buck2/iree:round-source"],
     target_compatible_with = ["prelude//os/constraints:macos"],
+    test = "native.sh",
 )
 
 [
     sh_test(
-        name = shard_name,
-        test = "resident.sh",
+        env = {
+            "BAUX_PYTEST_SHARD": shard_key,
+            "BAUX_TEST_PYTHON": test_python(),
+            "BAUX_TEST_SITE": "$(location //:python-site)",
+        }
+        | (
+            {"BAUX_RUNNER_EXECUTABLE": "$(location //rust/crates/cli:baux)"}
+            if shard_name == "python-api-core"
+            else {"BAUX_CORPUS_EXECUTABLE": "$(location //rust/crates/corpus:corpus)"}
+            if shard_name == "python-ops"
+            else {}
+        ),
         labels = shard_labels,
+        name = shard_name,
         resources = [
             "//admin:pins.json",
             "//:python-test-support",
             shard_src,
             "//:python-site",
-            "//rust/crates/cli:baux",
-        ] + (["//:lean-source", "//:extraction-source"] if shard_name == "python-core" else []),
-        env = {
-            "BAUX_PYTEST_SHARD": shard_key,
-            "BAUX_TEST_PYTHON": test_python(),
-            "BAUX_TEST_SITE": "$(location //:python-site)",
-            "BAUX_RUNNER_EXECUTABLE": "$(location //rust/crates/cli:baux)",
-        },
+        ]
+        + (["//rust/crates/cli:baux"] if shard_name == "python-api-core" else [])
+        + (["//rust/crates/corpus:corpus"] if shard_name == "python-ops" else [])
+        + (["//:lean-source", "//:extraction-source"] if shard_name == "python-core" else []),
+        test = "resident.sh",
     )
     for shard_name, shard_key, shard_src, shard_labels in [
-        ("python-api", "api", "//:python-api-source", []),
+        ("python-api-core", "api-core", "//:python-api-core-source", []),
+        ("python-api-fbt", "api-fbt", "//:python-api-fbt-source", []),
+        ("python-api-metal", "api-metal", "//:python-api-metal-source", []),
         ("python-parity", "parity", "//:python-parity-source", []),
         ("python-interop", "interop", "//:python-interop-source", []),
         ("python-ops", "ops", "//:python-ops-source", []),
         ("python-core", "core", "//:python-core-source", []),
-        ("python-flame", "flame", "//:python-flame-source", []),
-        ("python-qwen", "qwen", "//:python-qwen-source", []),
         ("python-pretrain", "pretrain", "//:python-pretrain-source", []),
         ("python-tokagym", "tokagym", "//:resident-python-source", ["slow"]),
         ("python-torax", "torax", "//:resident-python-source", ["slow"]),
@@ -109,34 +119,41 @@ sh_test(
     ]
 ]
 
+test_suite(
+    name = "python-api",
+    tests = [
+        ":python-api-core",
+        ":python-api-fbt",
+        ":python-api-metal",
+    ],
+    visibility = ["PUBLIC"],
+)
+
 app_rust_test(
-    name = "resident-regions",
-    srcs = ["portfolio.rs"],
     crate_root = "portfolio.rs",
-    edition = "2024",
     deps = [
         "//rust/crates/baux:baux",
-        "//rust/crates/baux/resident:resident",
+        "//rust/crates/baux/metalopt:metalopt",
         "//admin/buck2/native:openmp-macos",
     ],
+    edition = "2024",
+    name = "resident-regions",
+    srcs = ["portfolio.rs"],
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
 sh_test(
-    name = "optimizer-python",
-    test = "submission.sh",
-    resources = ["//:optimizer-python-source", "//:wheel-dev"],
     env = {
         "BAUX_TEST_PYTHON": test_python(),
         "BAUX_TEST_WHEEL": "$(location //:wheel-dev)",
     },
+    name = "optimizer-python",
+    resources = ["//:optimizer-python-source", "//:wheel-dev"],
+    test = "submission.sh",
 )
 
 app_rust_test(
-    name = "optimizer-provenance",
-    srcs = ["provenance.rs", "provenance/overlap.rs"],
     crate_root = "provenance.rs",
-    edition = "2024",
     deps = [
         "//rust/crates/baux:baux",
         "//rust:ndarray",
@@ -144,24 +161,25 @@ app_rust_test(
         "//:macos-arm64": ["//admin/buck2/native:openmp-macos"],
         "DEFAULT": [],
     }),
+    edition = "2024",
+    name = "optimizer-provenance",
+    srcs = ["provenance.rs", "provenance/overlap.rs"],
 )
 
 app_rust_test(
-    name = "metal",
-    srcs = ["metal.rs"],
     crate_root = "metal.rs",
-    labels = ["gpu"],
     deps = [
         "//admin/buck2/native:openmp-macos",
         "//rust/crates/baux:baux",
         "//rust:ndarray",
     ],
+    labels = ["gpu"],
+    name = "metal",
+    srcs = ["metal.rs"],
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
 app_rust_test(
-    name = "neighbor-index",
-    srcs = ["neighbor_index.rs"],
     crate_root = "neighbor_index.rs",
     deps = ["//rust/crates/baux:baux"] + select({
         "//:macos-arm64": [
@@ -169,9 +187,32 @@ app_rust_test(
         ],
         "DEFAULT": [],
     }),
+    name = "neighbor-index",
+    srcs = ["neighbor_index.rs"],
 )
 
 _TESTS = [
+    "//rust/crates/baux/ir/synth:synth-unit",
+    "//rust/crates/baux/ir/fuse:fuse-unit",
+    "//rust/crates/baux/ir/belief:belief-unit",
+    "//rust/crates/baux/ir/krig:krig-unit",
+    "//rust/crates/baux/ir/implpool:implpool-unit",
+    "//rust/crates/baux/ir/schedule:schedule-unit",
+    "//rust/crates/baux/ir/tilebc:tilebc-unit",
+    "//rust/crates/baux/ir/tileir:tileir-unit",
+    "//rust/crates/baux/ir/tiles:tiles-unit",
+    "//rust/crates/baux/ir/msl:msl-unit",
+    "//rust/crates/baux/ir/egraph:egraph-unit",
+    "//rust/crates/baux/ir/executor:executor-unit",
+    "//rust/crates/baux/ir/cpu:cpu-unit",
+    "//rust/crates/baux/ir/bo:bo-unit",
+    "//rust/crates/baux/ir/plan:plan-unit",
+    "//rust/crates/baux/ir/hlo:hlo-unit",
+    "//rust/crates/baux/ir/decode:decode-unit",
+    "//rust/crates/baux/ir/layout:layout-unit",
+    "//rust/crates/baux/ir/ops:ops-unit",
+    "//rust/crates/baux/ir/hardcaml:hardcaml-unit",
+    "//rust/crates/baux/ir/uop:uop-unit",
     ":optimizer-python",
     ":optimizer-provenance",
     ":neighbor-index",
@@ -182,20 +223,30 @@ _TESTS = [
     "//rust/crates/baux/semantics:semantics-unit",
     "//rust/crates/baux/ir:ir-unit",
     "//rust/crates/baux/bayesop:bayesop-unit",
+    "//rust/crates/baux/bayesop/bodense:bodense-unit",
+    "//rust/crates/baux/bayesop/boexec:boexec-unit",
+    "//rust/crates/baux/bayesop/boops:boops-unit",
+    "//rust/crates/baux/bayesop/bolow:bolow-unit",
+    "//rust/crates/baux/bayesop/bomhc:bomhc-unit",
+    "//rust/crates/baux/bayesop/bostream:bostream-unit",
+    "//rust/crates/baux/artifact/wire:wire-unit",
+    "//rust/crates/baux/leaf:leaf-unit",
+    "//rust/crates/baux/optcore:optcore-unit",
+    "//rust/crates/fbt/fbtcore:fbtcore-unit",
+    "//rust/crates/fbt:fbt-cpu",
     "//rust/crates/baux/artifact:artifact-unit",
+    "//rust/crates/baux/artifact/artcore:artcore-unit",
     "//rust/crates/baux/autotune:autotune-unit",
+    "//rust/crates/baux/autotune/tunecore:tunecore-unit",
     "//rust/crates/baux/engine:engine-unit",
     "//rust/crates/baux/neighbor-index:neighbor-index-unit",
     "//rust/crates/baux:baux-unit",
-    "//rust/crates/baux:baux-tune-test",
     "//rust/crates/baux:integration",
     ":python-api",
     ":python-parity",
     ":python-interop",
     ":python-ops",
     ":python-core",
-    ":python-flame",
-    ":python-qwen",
     ":python-pretrain",
     ":python-tokagym",
     ":python-torax",
@@ -206,6 +257,7 @@ _TESTS = [
         ":metal",
         ":resident-regions",
         "//rust/crates/baux/autotune:autotune-metal",
+        "//rust/crates/baux/portable:portable-hlo",
         "//rust/crates/baux/portable:portable-unit",
         "//rust/crates/baux:region-metal",
         "//rust/crates/fbt:fbt-unit",
@@ -220,11 +272,10 @@ test_suite(
 )
 
 app_rust_test(
-    name = "program",
-    srcs = ["program.rs"],
     crate_root = "program.rs",
-    edition = "2024",
     deps = ["//rust/crates/baux:portable"],
+    edition = "2024",
+    name = "program",
     resources = ["//admin/buck2/iree:round-cpu", "//admin/buck2/iree:round-metal", "//admin/buck2/iree:round-source"],
     run_env = {
         "BAUX_STABLEHLO": "$(location //admin/buck2/iree:round-source)",
@@ -232,6 +283,7 @@ app_rust_test(
         "BAUX_VMFB_METAL": "$(location //admin/buck2/iree:round-metal)",
         "RUST_TEST_THREADS": "1",
     },
+    srcs = ["program.rs"],
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
@@ -250,9 +302,13 @@ test_suite(
 )
 
 sh_test(
-    name = "repl-python",
-    test = "repl.sh",
+    env = {
+        "BAUX_BIN": "$(location //rust/crates/cli:baux)",
+        "BAUX_TEST_PYTHON": test_python(),
+        "BAUX_WASM_SO": "$(location //:baux-py-wasm)",
+    },
     labels = ["pages"],
+    name = "repl-python",
     resources = [
         "//:baux-py-wasm",
         "//rust/crates/cli:baux",
@@ -260,17 +316,18 @@ sh_test(
         "//forest:sources",
         "//:cargo-workspace",
     ],
-    env = {
-        "BAUX_WASM_SO": "$(location //:baux-py-wasm)",
-        "BAUX_BIN": "$(location //rust/crates/cli:baux)",
-        "BAUX_TEST_PYTHON": test_python(),
-    },
+    test = "repl.sh",
 )
 
 sh_test(
-    name = "pages-python",
-    test = "pages.sh",
+    env = {
+        "BAUX_BIN": "$(location //rust/crates/cli:baux)",
+        "BAUX_TEST_PYTHON": test_python(),
+        "BAUX_TEST_WHEEL": "$(location //:wheel-dev)",
+        "BAUX_WASM_SO": "$(location //:baux-py-wasm)",
+    },
     labels = ["pages"],
+    name = "pages-python",
     resources = [
         "//:baux-py-wasm",
         "//:wheel-dev",
@@ -278,12 +335,7 @@ sh_test(
         "//admin/ui:sources",
         "//forest:sources",
     ],
-    env = {
-        "BAUX_BIN": "$(location //rust/crates/cli:baux)",
-        "BAUX_TEST_PYTHON": test_python(),
-        "BAUX_TEST_WHEEL": "$(location //:wheel-dev)",
-        "BAUX_WASM_SO": "$(location //:baux-py-wasm)",
-    },
+    test = "pages.sh",
 )
 
 test_suite(

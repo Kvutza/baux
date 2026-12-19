@@ -3,9 +3,9 @@ load("//admin:targets.bzl", "NEIGHBOR_INDEX_CRATES", "NEIGHBOR_INDEX_TEST_CRATES
 
 _SRCS = glob(["src/**/*.rs"])
 
-_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_CRATES]
-_WASM_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_CRATES if crate != "memmap2"]
-_TEST_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_TEST_CRATES]
+_DEPS = ["//rust/crates/baux/artifact/wire:wire"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_CRATES]
+_WASM_DEPS = ["//rust/crates/baux/artifact/wire:wire"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_CRATES if crate != "memmap2"]
+_TEST_DEPS = ["//rust/crates/baux/artifact/wire:wire"] + ["//rust:" + crate for crate in NEIGHBOR_INDEX_TEST_CRATES]
 
 filegroup(
     name = "source",
@@ -16,7 +16,7 @@ filegroup(
 app_rust_library(
     name = "neighbor-index",
     srcs = _SRCS,
-    crate = "baux_neighbor_index",
+    crate = "index",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -33,7 +33,7 @@ app_rust_library(
 app_rust_test(
     name = "neighbor-index-unit",
     srcs = _SRCS,
-    crate = "baux_neighbor_index",
+    crate = "index",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = ["disk-bpann"],

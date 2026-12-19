@@ -10,10 +10,11 @@ use metal::{MTLCommandBufferStatus, MTLSize};
 
 use super::cache::{ArenaStep, MetalArena, SlotRef};
 use super::metal::ManifestTuner;
+use ::msl::metal as metal_m;
+use ::plan::plan::{CompiledPlan, PlanOp, PlanStep};
+use ::uop::uop::Pattern;
 use baux::apple_gpu;
 use baux::semantics::profile::{KernelSpan, StepProfile};
-use baux_ir::plan::{CompiledPlan, PlanOp, PlanStep};
-use baux_ir::{self as ir_m, Pattern, metal as metal_m};
 
 fn span_label(name: &str, env: &[(&str, u32)]) -> String {
     if !name.starts_with("bgemm") {
@@ -62,7 +63,7 @@ pub(super) fn exec_spans(
                 SlotRef::Ext(ext, off) => bufs.push((ext, off)),
             }
         }
-        let work = baux_ir::schedule::workload(spec, step.env);
+        let work = ::schedule::schedule::workload(spec, step.env);
         let work = work.map_or((0, 0), |w| (w.flops, w.min_bytes));
         let stats = step.kernel.stats;
         prepped.push((
@@ -236,8 +237,8 @@ fn rewrite_site(
     n
 }
 
-fn site_work(spec: &ir_m::KernelSpec, dims: &[(&'static str, u32)]) -> u64 {
-    ir_m::schedule::workload(spec, dims).map_or(0, |w| w.flops.max(w.min_bytes))
+fn site_work(spec: &::uop::uop::KernelSpec, dims: &[(&'static str, u32)]) -> u64 {
+    ::schedule::schedule::workload(spec, dims).map_or(0, |w| w.flops.max(w.min_bytes))
 }
 
 /// Rank eligible `specs` by analytical roofline headroom from `profile`,
@@ -252,7 +253,7 @@ fn site_work(spec: &ir_m::KernelSpec, dims: &[(&'static str, u32)]) -> u64 {
 pub fn tune_profiled(
     rt: Arc<apple_gpu::Runtime>,
     plan: &mut CompiledPlan,
-    specs: &mut Vec<(ir_m::KernelSpec, ir_m::TileSchedule)>,
+    specs: &mut Vec<(::uop::uop::KernelSpec, ::uop::uop::TileSchedule)>,
     manifest: &Path,
     trials: usize,
     profile: &StepProfile,
@@ -285,6 +286,9 @@ pub fn tune_profiled(
                     | Pattern::RowReduce { .. }
                     | Pattern::AxisReduce { .. }
                     | Pattern::Gemm { .. }
+                    | Pattern::RaggedGemm { .. }
+                    | Pattern::FlashAttn { .. }
+                    | Pattern::TopK { .. }
             )
             || selected.contains(&idx)
         {
@@ -292,7 +296,7 @@ pub fn tune_profiled(
         }
         let mut best: Option<(&Site, (f64, u64))> = None;
         for site in all.iter().filter(|s| s.idx == idx) {
-            let label = span_label(&spec.name, &site.dims);
+            let label = span_label(spec.name, &site.dims);
             let ms = times.get(&(idx, label.clone())).copied().unwrap_or(0.0);
             let score = (ms, site_work(spec, &site.dims));
             if best.is_none_or(|(_, b)| score > b) {
@@ -318,14 +322,14 @@ pub fn tune_profiled(
             .max_by(|a, b| {
                 let sa = (
                     times
-                        .get(&(idx, span_label(&spec.name, &a.dims)))
+                        .get(&(idx, span_label(spec.name, &a.dims)))
                         .copied()
                         .unwrap_or(0.0),
                     site_work(&spec, &a.dims),
                 );
                 let sb = (
                     times
-                        .get(&(idx, span_label(&spec.name, &b.dims)))
+                        .get(&(idx, span_label(spec.name, &b.dims)))
                         .copied()
                         .unwrap_or(0.0),
                     site_work(&spec, &b.dims),
@@ -356,9 +360,10 @@ pub fn tune_profiled(
     let mut updated = 0usize;
     for (idx, win) in new_idxs.into_iter().zip(locked) {
         let prev = specs[idx].0.schedule;
-        specs[idx].0.schedule = win.schedule;
+        let next = win.schedule.keep_hint(prev.hint);
+        specs[idx].0.schedule = next;
         if specs[idx].0.validate().is_ok() {
-            specs[idx].1 = win.schedule;
+            specs[idx].1 = next;
             updated += 1;
         } else {
             specs[idx].0.schedule = prev;

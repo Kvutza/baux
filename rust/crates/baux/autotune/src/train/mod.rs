@@ -11,8 +11,8 @@ pub mod synthesis;
 
 pub use job_cfg::{ArchKind, TrainJob, build_mhc, build_spec, dense_cfg, mhc_cfg, pad_vocab};
 pub use session::{
-    AuditTuple, MetricsTuple, PlanKind, ProfileTuple, SpanTuple, StepMetrics, Trainer,
-    profile_tuple,
+    AuditTuple, CreditTuple, GroupRow, MetricsTuple, PlanKind, ProfileTuple, SpanTuple, StageTuple,
+    StepMetrics, Trainer, credit_tuple, profile_tuple,
 };
 pub use slots::{LayoutEntry, SlotMeta};
 pub use synthesis::{PlanRecipe, PlanStats, PlanTuple, SynthCtx, plan_tuple};
@@ -29,6 +29,16 @@ pub trait ExecArena: Sized {
         elr: f32,
         eta: f32,
     ) -> Result<(Self, StepMetrics), (Option<Self>, String)>;
+
+    fn step_lrs(
+        self,
+        tokens: &[u32],
+        labels: &[u32],
+        lrs: ::executor::target::GroupLrs,
+        eta: f32,
+    ) -> Result<(Self, StepMetrics), (Option<Self>, String)> {
+        self.step_run(tokens, labels, lrs.trunk, lrs.embed, eta)
+    }
 
     fn eval_nll(
         self,
@@ -48,7 +58,7 @@ pub trait ExecArena: Sized {
     fn plan_stats(&self) -> &PlanStats;
 }
 
-impl<T: baux_ir::target::Target<Err = String>> ExecArena for Trainer<T> {
+impl<T: ::executor::target::Target<Err = String>> ExecArena for Trainer<T> {
     fn step_run(
         self,
         tokens: &[u32],
@@ -58,6 +68,16 @@ impl<T: baux_ir::target::Target<Err = String>> ExecArena for Trainer<T> {
         eta: f32,
     ) -> Result<(Self, StepMetrics), (Option<Self>, String)> {
         Trainer::step_run(self, tokens, labels, lr, elr, eta)
+    }
+
+    fn step_lrs(
+        self,
+        tokens: &[u32],
+        labels: &[u32],
+        lrs: ::executor::target::GroupLrs,
+        eta: f32,
+    ) -> Result<(Self, StepMetrics), (Option<Self>, String)> {
+        Trainer::step_lrs(self, tokens, labels, lrs, eta)
     }
 
     fn eval_nll(

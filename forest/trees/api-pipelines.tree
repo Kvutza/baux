@@ -36,7 +36,7 @@ assert len(y) == 2
 print(f"Pipeline obs={state.num_observations} best_y={state.best_y:.5f}")
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L236)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L235)}
 }
 
 \<section>[id]{baux.gp}[class]{api-entry}[data-symbol]{baux.gp}[data-kind]{function}[data-module]{baux.transforms}{
@@ -46,7 +46,7 @@ baux.gp() -> Transform
   }
   \p{Configure the Gaussian-process surrogate.}
   \p{Returns a \code{Transform}. If the incoming acquisition is random, selects Thompson sampling. An existing non-random acquisition is preserved.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L288)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L287)}
 }
 
 \<section>[id]{baux.zero}[class]{api-entry}[data-symbol]{baux.zero}[data-kind]{function}[data-module]{baux.transforms}{
@@ -56,7 +56,7 @@ baux.zero() -> Transform
   }
   \p{Configure search without a surrogate.}
   \p{Returns a \code{Transform} that selects \code{NoSurrogate}, random acquisition and a TuRBO region if regions were disabled. Existing active trust-region settings are preserved.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L308)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L307)}
 }
 
 \<section>[id]{baux.ucb}[class]{api-entry}[data-symbol]{baux.ucb}[data-kind]{function}[data-module]{baux.transforms}{
@@ -66,7 +66,7 @@ baux.ucb(beta: float = 1.0) -> Transform
   }
   \p{Select candidates by mean plus uncertainty.}
   \p{Returns a \code{Transform} using \code{mu + beta * se}. \code{beta} must be finite and positive. Adds an ENN surrogate if none is configured, and enables ENN fitting when it was disabled.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L330)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L329)}
 }
 
 \<section>[id]{baux.lookahead}[class]{api-entry}[data-symbol]{baux.lookahead}[data-kind]{function}[data-module]{baux.transforms}{
@@ -91,7 +91,7 @@ baux.thompson() -> Transform
   }
   \p{Select candidates using posterior function draws.}
   \p{Returns a \code{Transform}. Adds an ENN surrogate if none is configured, and enables ENN fitting when it was disabled. Use [\code{sample}](api-enn.html#baux.sample) to query function draws directly.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L356)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L355)}
 }
 
 \<section>[id]{baux.pareto}[class]{api-entry}[data-symbol]{baux.pareto}[data-kind]{function}[data-module]{baux.transforms}{
@@ -101,7 +101,7 @@ baux.pareto() -> Transform
   }
   \p{Select from the mean–uncertainty frontier.}
   \p{Returns a \code{Transform} using non-dominated sorting over predicted mean and uncertainty, adding an ENN surrogate if none is configured.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L373)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L372)}
 }
 
 \<section>[id]{baux.random_acq}[class]{api-entry}[data-symbol]{baux.random_acq}[data-kind]{function}[data-module]{baux.transforms}{
@@ -111,7 +111,7 @@ baux.random_acq() -> Transform
   }
   \p{Select candidates without surrogate scores.}
   \p{Returns a \code{Transform} choosing random acquisition. It leaves the candidate sampler and surrogate configuration in place; use [\code{zero}](api-pipelines.html#baux.zero) to remove the surrogate.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L386)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L385)}
 }
 
 \<section>[id]{baux.lhd}[class]{api-entry}[data-symbol]{baux.lhd}[data-kind]{function}[data-module]{baux.transforms}{
@@ -121,7 +121,7 @@ baux.lhd(num_init: int = 10, *, only: bool = False) -> Transform
   }
   \p{Set Latin-hypercube initialization.}
   \p{\code{num_init}: initial evaluation budget. Returns a \code{Transform}. With \code{only=True}, also disables the surrogate and trust region for LHD-only exploration.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L115)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L114)}
 }
 
 \<section>[id]{baux.sobol}[class]{api-entry}[data-symbol]{baux.sobol}[data-kind]{function}[data-module]{baux.transforms}{
@@ -204,7 +204,7 @@ baux.tr_bounds(
   \p{Set trust-region length limits.}
   \p{Returns a \code{Transform}. Requires \code{0 < length_min <= length_init <= length_max}. Lengths are in normalized coordinates.}
   \p{Updates length bounds on a regional policy. For other policies, installs a \code{TurboTrustRegion} with these bounds.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L398)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L397)}
 }
 
 \<section>[id]{baux.with_geometry}[class]{api-entry}[data-symbol]{baux.with_geometry}[data-kind]{function}[data-module]{baux.enn.enn_geom}{
@@ -260,7 +260,7 @@ baux.Transform(name: str, fn: Callable[[OptimizerConfig], OptimizerConfig])
   }
   \p{A composable optimizer configuration update.}
   \p{\code{Transform(name, fn)} wraps \code{fn(config) -> OptimizerConfig}. Combine stages with \code{a | b}; the left stage runs first. Call \code{pipe()} to apply it to the default configuration, or \code{pipe(config)} to modify an existing one.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L78)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L77)}
 }
 
 \<section>[id]{baux.chain}[class]{api-entry}[data-symbol]{baux.chain}[data-kind]{function}[data-module]{baux.transforms}{
@@ -272,7 +272,7 @@ baux.chain(
   }
   \p{Apply configuration stages from left to right.}
   \p{Returns an \code{OptimizerConfig}. A configuration passed among the stages replaces the accumulated configuration; subsequent transforms modify it. Pass the result to \code{init}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L97)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/transforms.py}](https://github.com/Kvutza/baux/blob/main/python/baux/transforms.py#L96)}
 }
 
 \<section>[id]{baux.portfolio}[class]{api-entry}[data-symbol]{baux.portfolio}[data-kind]{function}[data-module]{baux._portfolio}{

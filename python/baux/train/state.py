@@ -5,12 +5,14 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from .inspect import StagePolicy, parse_stages
 from .profile import PlanInfo
 
 if TYPE_CHECKING:
-    from ..baux_rust import _Arena, _Pending
+    from ..bx import _Arena, _Pending
     from .model import Model, _LayoutEntry
     from .optim import Optimizer
+    from .tx import OptSpec
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,31 @@ class WeightStats:
 
 
 @dataclass(frozen=True)
+class CreditPolicy:
+    """Machine-computed credit-assignment summary from the lowered plan."""
+
+    pull: str
+    qkv: str
+    out: str
+    shared: str
+    router: str
+    routed_moe: str
+    readout: str
+    attention: str
+    swiglu: str
+    norms: str
+    mhc_site: str
+    total_params: int
+    matrix_params: int
+    zero_wt_params: int
+    zero_deriv_params: int
+    wt_gemms: int
+    deriv_kernels: int
+    zero_wt_coverage: float
+    zero_deriv_coverage: float
+
+
+@dataclass(frozen=True)
 class State:
     """Linearly-owned immutable token over a resident unified-IR parameter arena.
 
@@ -50,7 +77,7 @@ class State:
     """
 
     model: Model
-    optimizer: Optimizer
+    optimizer: OptSpec | Optimizer
     seq_len: int
     steps: int
     seed: int
@@ -88,6 +115,57 @@ class State:
             trials=int(trials),
             duplicates=int(dupes),
             hint=bool(hint),
+        )
+
+    @property
+    def group_policy(self) -> tuple[str, str, str, str]:
+        """Return resolved `(trunk, expert, embed, norm)` parameter-group policy."""
+        trunk, expert, embed, norm = self._arena.group_policy()
+        return (str(trunk), str(expert), str(embed), str(norm))
+
+    @property
+    def stage_policy(self) -> StagePolicy:
+        """Return structured per-group stage breakdown, guard, and prox policy."""
+        return parse_stages(self._arena.stage_policy())
+
+    @property
+    def credit_policy(self) -> CreditPolicy:
+        """Return machine-computed credit-assignment mechanisms and coverage."""
+        (
+            pull,
+            comps,
+            total_params,
+            matrix_params,
+            zero_wt_params,
+            zero_deriv_params,
+            wt_gemms,
+            deriv_kernels,
+        ) = self._arena.credit_policy()
+        cmap = {str(k): str(v) for k, v in comps}
+        tot = int(total_params)
+        mat = int(matrix_params)
+        zwt = int(zero_wt_params)
+        zdr = int(zero_deriv_params)
+        return CreditPolicy(
+            pull=str(pull),
+            qkv=cmap["qkv"],
+            out=cmap["out"],
+            shared=cmap["shared"],
+            router=cmap["router"],
+            routed_moe=cmap["routed_moe"],
+            readout=cmap["readout"],
+            attention=cmap["attention"],
+            swiglu=cmap["swiglu"],
+            norms=cmap["norms"],
+            mhc_site=cmap["mhc_site"],
+            total_params=tot,
+            matrix_params=mat,
+            zero_wt_params=zwt,
+            zero_deriv_params=zdr,
+            wt_gemms=int(wt_gemms),
+            deriv_kernels=int(deriv_kernels),
+            zero_wt_coverage=(1.0 if mat == 0 else zwt / mat),
+            zero_deriv_coverage=(1.0 if tot == 0 else zdr / tot),
         )
 
     @property

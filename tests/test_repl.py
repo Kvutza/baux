@@ -35,7 +35,7 @@ FORBIDDEN_WASM_SHIMS = (
     "rust_wasm.py",
     "oxcaml_wasm.py",
     "_oxcaml_wasm.py",
-    "baux_rust.py",
+    "bx.py",
 )
 
 _NODE_PYODIDE_HARNESS = r"""
@@ -137,7 +137,7 @@ async function main() {
   pyodide.unpackArchive(zipBuf, "zip", { extractDir: "/home/pyodide/baux_pkg" });
 
   const soPath =
-    "/home/pyodide/baux_pkg/baux/baux_rust.cpython-312-wasm32-emscripten.so";
+    "/home/pyodide/baux_pkg/baux/bx.cpython-312-wasm32-emscripten.so";
   if (pyodide.FS.analyzePath(soPath).exists) {
     if (pyodide._api && typeof pyodide._api.loadDynlib === "function") {
       await pyodide._api.loadDynlib(soPath, false);
@@ -257,7 +257,7 @@ def pyodide_session(tmp_path_factory: pytest.TempPathFactory):
 
 def test_ziphygiene(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError):
-        zip_bytes(tmp_path / "missing_baux_rust.so")
+        zip_bytes(tmp_path / "missing_bx.so")
     so_path = wasm_so()
     if so_path is None:
         pytest.skip(f"Compiled {WASM_SO_NAME} not found in buck-out or BAUX_WASM_SO")
@@ -301,14 +301,15 @@ def test_wasmapi(pyodide_session: PyodideSession) -> None:
 import sys
 import numpy as np
 import baux
-from baux import baux_rust
+from baux import bx
 from baux.benchmarks import synthetic
 
 assert sys.platform == "emscripten"
-assert not str(getattr(baux_rust, "__file__", "")).endswith(".py")
+assert not str(getattr(bx, "__file__", "")).endswith(".py")
 
 caps = baux.capabilities()
-assert [row.name for row in caps] == ["cpu", "cuda", "metal", "opencl", "webgpu"]
+assert [row.name for row in caps] == ["cpu", "cuda", "metal", "webgpu"]
+assert "opencl" not in [row.name for row in caps]
 assert caps[0].name == "cpu" and caps[0].available is True
 webgpu_row = next(row for row in caps if row.name == "webgpu")
 assert webgpu_row.compiled is True

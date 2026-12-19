@@ -1,0 +1,24 @@
+id: no-self-baux
+valid:
+  - 'use semantics::optimizer;'
+invalid:
+  - 'extern crate self as baux;'
+---
+id: no-lib-glob
+valid:
+  - 'pub use wire::wire_json;'
+invalid:
+  - 'pub use legacy_mod::*;'
+---
+id: no-mod-bauxir
+valid:
+  - 'pub(crate) mod ir_ops;'
+invalid:
+  - 'pub(crate) mod baux_ir { pub use ::uop::uop; }'
+---
+id: no-core-dyn
+valid:
+  - 'pub fn run<S: Surrogate + ?Sized>(s: &S) {}'
+  - '#[cfg(test)] fn helper(s: &dyn Surrogate) {}'
+invalid:
+  - 'pub type Boxed = Box<dyn Surrogate + Send + Sync>;'

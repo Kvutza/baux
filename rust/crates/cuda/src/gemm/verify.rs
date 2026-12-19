@@ -1,6 +1,6 @@
 use baux::artifact::json::{Value, json};
-use baux_cuda_device::{MatmulShape, fbt_model};
 use cuda_core::{CudaContext, CudaStream, DeviceBuffer, simt::LaunchConfig2D};
+use cudadev::{MatmulShape, fbt_model};
 use half::f16;
 
 use super::{matmul, matmul_f16};

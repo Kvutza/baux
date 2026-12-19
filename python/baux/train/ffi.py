@@ -1,4 +1,4 @@
-"""Low-level `baux_rust.fbt` FFI accessors and array normalization."""
+"""Low-level `bx.train` FFI accessors and array normalization."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 if TYPE_CHECKING:
-    from ..baux_rust import _Arena, _FbtModule
+    from ..bx import _Arena, _FbtModule
 
 
 class StepGuardProto(Protocol):
@@ -35,18 +35,18 @@ class StepGuardProto(Protocol):
 
 
 def _ext() -> _FbtModule:
-    from .. import baux_rust
+    from .. import bx
 
-    mod = getattr(baux_rust, "fbt", None)
+    mod = getattr(bx, "train", None) or getattr(bx, "fbt", None)
     if mod is None:
-        raise RuntimeError("baux_rust.fbt submodule is unavailable")
+        raise RuntimeError("bx.train submodule is unavailable")
     return cast("_FbtModule", mod)
 
 
 def _arenacls() -> type[_Arena]:
     cls = getattr(_ext(), "Arena", None)
     if cls is None:
-        raise RuntimeError("baux_rust.fbt.Arena is unavailable")
+        raise RuntimeError("bx.train.Arena is unavailable")
     return cast("type[_Arena]", cls)
 
 

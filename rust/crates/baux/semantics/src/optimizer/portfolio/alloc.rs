@@ -95,6 +95,10 @@ impl RegionalLedger {
         self.allocate_with(budget, eligible, &utility)
     }
 
+    /// Allocate a positive candidate budget across eligible regions.
+    ///
+    /// Requires `budget > 0`, one `eligible` and `utility` entry per region,
+    /// and finite utilities; otherwise returns `InvalidAllocation`.
     pub fn allocate_with(
         &self,
         budget: usize,

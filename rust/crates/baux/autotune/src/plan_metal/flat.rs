@@ -4,10 +4,10 @@
 use metal::{Buffer, BufferRef, MTLCommandBufferStatus, MTLSize};
 
 use super::cache::{CompiledKernel, MetalArena};
+use ::executor::target::{self as target_m, BoundStep};
+use ::msl::metal as metal_m;
+use ::plan::plan::{PlanOp, PlanStep};
 use baux::apple_gpu;
-use baux_ir::metal as metal_m;
-use baux_ir::plan::{PlanOp, PlanStep};
-use baux_ir::target::{self as target_m, BoundStep};
 
 #[derive(Clone, Copy)]
 enum BufLoc {

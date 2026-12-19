@@ -2,8 +2,8 @@
 //! `mma.sync.m16n8k16` with `cp.async` double-buffering) through the compiled
 //! CUDA-Oxide device module.
 use crate::capture::{CudaResult, cuda_error};
-use baux_cuda_device::{MatmulShape, fbt_model};
 use cuda_core::{CudaStream, DeviceBuffer, simt::LaunchConfig2D};
+use cudadev::{MatmulShape, fbt_model};
 
 mod verify;
 

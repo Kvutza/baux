@@ -30,13 +30,21 @@ alias(
 
 filegroup(
     name = "python_sources",
-    srcs = glob(["python/baux/**/*.py"]),
+    srcs = glob([
+        "python/baux/**/*.py",
+        "python/baux/**/*.pyi",
+        "python/baux/py.typed",
+    ]),
 )
 
 copy_extension(
     name = "wheel_extension",
     src = "//rust/crates/baux-py:python_extension",
-    output = "baux/baux_rust.so",
+    output = select({
+        "@platforms//os:macos": "baux/bx.cpython-314-darwin.so",
+        "@platforms//os:linux": "baux/bx.cpython-314-x86_64-linux-gnu.so",
+        "//conditions:default": "baux/bx.so",
+    }),
 )
 
 py_wheel(
@@ -89,7 +97,7 @@ py_wheel(
     },
     strip_path_prefixes = ["python"],
     summary = "Black-box optimization library",
-    version = "0.0.6",
+    version = "0.0.8",
     deps = [
         ":python_sources",
         ":wheel_extension",

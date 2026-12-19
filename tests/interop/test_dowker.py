@@ -33,7 +33,7 @@ jax = pytest.importorskip("jax")
 
 import baux
 from baux import capabilities
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 from baux.surrogate import NeighborIndex
 
 from evals.torax.tcv_coupling import eval_wpo_table6

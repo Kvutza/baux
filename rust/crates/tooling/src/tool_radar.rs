@@ -213,10 +213,7 @@ fn parseghurl(url: &str) -> Option<(String, String)> {
 fn pinnedversion(toml: &str, crate_name: &str) -> Option<String> {
     let line = toml.lines().find(|l| {
         let t = l.trim_start();
-        t.starts_with(crate_name)
-            && t[crate_name.len()..]
-                .trim_start()
-                .starts_with(|c| c == '=' || c == '.')
+        t.starts_with(crate_name) && t[crate_name.len()..].trim_start().starts_with(['=', '.'])
     })?;
     let mut rest = line;
     while let Some(start) = rest.find('"') {
@@ -290,10 +287,12 @@ fn categorize(name: &str, pinned: &str, latest: Option<&str>, notes: &str) -> Ve
         push("performance", &mut tags);
     }
     let (p, l) = (nums3(pinned), nums3(latest));
-    if let (Some(p), Some(l)) = (p, l) {
-        if p.0 == l.0 && p.1 == l.1 && p.2 != l.2 {
-            push("compat-patch", &mut tags);
-        }
+    if let (Some(p), Some(l)) = (p, l)
+        && p.0 == l.0
+        && p.1 == l.1
+        && p.2 != l.2
+    {
+        push("compat-patch", &mut tags);
     }
     if name == "buck2" || name == "reindeer" {
         push("aligned-pair", &mut tags);

@@ -25,7 +25,7 @@ pub use types::{
     StepReport,
 };
 
-/// Serialize any SAC report or plan to JSON using `baux_artifact::json`.
+/// Serialize any SAC report or plan to JSON using `artifact::json`.
 pub fn to_json<T: deser::Serialize>(value: &T) -> Result<String, String> {
-    baux_artifact::json::to_string(value).map_err(|e| e.to_string())
+    artifact::json::to_string(value).map_err(|e| e.to_string())
 }

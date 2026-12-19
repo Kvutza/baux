@@ -18,7 +18,7 @@ use super::cuvs_ffi::{
 use super::dlpack::{DLDataType, DlMatrix2D};
 use super::{CudaIndex, CudaResult, cuda_error, next_capacity, zeros};
 
-pub const CUVS_MAX_K: usize = baux_cuda_device::POST_MAX_K;
+pub const CUVS_MAX_K: usize = cudadev::POST_MAX_K;
 const CAGRA_MIN_ROWS: usize = 128;
 
 pub fn is_available() -> bool {

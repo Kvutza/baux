@@ -34,6 +34,7 @@ fn apply_scalars(
     config.length_min = opt_val(dict, "length_min")?;
     config.length_max = opt_val(dict, "length_max")?;
     config.num_samples = opt_val(dict, "num_samples")?;
+    config.infer_aleatoric = opt_val(dict, "infer_aleatoric")?;
     config.num_candidates = opt_val(dict, "num_candidates")?;
     config.noise_aware = opt_val(dict, "noise_aware")?;
     config.scale_x = opt_val(dict, "scale_x")?;
@@ -202,8 +203,6 @@ pub fn parse_dict(dict: &Bound<'_, pyo3::types::PyDict>) -> PyResult<baux::confi
             ("hnsw_usearch", IndexDriver::USearch),
             ("bpann_disk", IndexDriver::BpAnnDisk),
             ("metal", IndexDriver::Metal),
-            ("opencl", IndexDriver::OpenCl),
-            ("ocl", IndexDriver::OpenCl),
             ("webgpu", IndexDriver::WebGpu),
             ("wgpu", IndexDriver::WebGpu),
             ("cuda", IndexDriver::Cuda),

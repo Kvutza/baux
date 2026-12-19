@@ -1,0 +1,25 @@
+load("//admin/buck2:component.bzl", "component")
+
+_DEV_OPT = select({
+    "root//:release-mode": [],
+    "DEFAULT": ["-Copt-level=2"],
+})
+
+component(
+    deps = [
+        "//rust/crates/baux/artifact/artcore:artcore",
+        "//rust/crates/baux/leaf:leaf",
+        "//rust/crates/baux/neighbor-index:neighbor-index",
+        "//rust/crates/baux/semantics:semantics",
+        "//rust:deser",
+        "//rust:ndarray",
+        "//rust:rayon",
+        "//rust:sha2",
+        "//rust:thiserror",
+    ],
+    name = "optcore",
+    rustc_flags = _DEV_OPT,
+    test_deps = [
+        "//rust:tempfile",
+    ],
+)

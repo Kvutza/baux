@@ -6,7 +6,7 @@ pytest.importorskip("botorch")
 
 import baux
 from baux.botorch import Model, Sampler
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 from botorch.acquisition.logei import (
     qLogExpectedImprovement,
     qLogNoisyExpectedImprovement,

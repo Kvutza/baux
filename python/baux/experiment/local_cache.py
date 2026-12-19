@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import time
@@ -72,40 +73,105 @@ CREATE TABLE IF NOT EXISTS py_traj_v2 (
 """
 
 
-def _hashclosure(h: _Hasher, closure: tuple[types.CellType, ...]) -> None:
+def _hashclosure(
+    h: _Hasher,
+    closure: tuple[types.CellType, ...],
+    seen: set[int] | None = None,
+) -> None:
+    seen = set() if seen is None else seen
     for cell in closure:
         try:
             val = cell.cell_contents
         except ValueError:
             continue
         if isinstance(val, np.ndarray):
-            h.update(np.ascontiguousarray(val).tobytes())
+            arr = np.ascontiguousarray(val)
+            h.update(f"ndarray:{arr.dtype.str}:{arr.shape}:".encode() + arr.tobytes())
+        elif isinstance(
+            val, (type(None), bool, int, float, complex, str, bytes, np.generic)
+        ):
+            h.update(f"scalar:{type(val).__qualname__}:{val!r}".encode())
+        elif isinstance(val, types.ModuleType):
+            h.update(f"module:{val.__name__}".encode())
+        elif isinstance(val, functools.partial) and id(val) not in seen:
+            seen.add(id(val))
+            h.update(b"partial\0")
+            for bound in (val.func, val.args, val.keywords or {}):
+                _hashclosure(h, (types.CellType(bound),), seen)
+            seen.discard(id(val))
         elif callable(val) and isinstance(
             getattr(val, "__code__", None), types.CodeType
         ):
             h.update(b"callable\0")
-            _hashcode(h, val.__code__, val)
-        else:
-            h.update(
-                f"callable:{type(val).__module__}.{type(val).__qualname__}".encode()
+            _hashcode(h, val.__code__, val, seen)
+        elif callable(val):
+            label = getattr(val, "__qualname__", None) or getattr(val, "__name__", None)
+            if label:
+                module = getattr(val, "__module__", "") or ""
+                h.update(f"callable:{module}.{label}".encode())
+            else:
+                h.update(
+                    f"obj:{type(val).__module__}.{type(val).__qualname__}".encode()
+                )
+        elif (
+            isinstance(val, (tuple, list, dict, set, frozenset)) and id(val) not in seen
+        ):
+            seen.add(id(val))
+            items = (
+                sorted((f"{type(k).__qualname__}:{k!r}", v) for k, v in val.items())
+                if isinstance(val, dict)
+                else sorted(val, key=lambda x: f"{type(x).__qualname__}:{x!r}")
+                if isinstance(val, (set, frozenset))
+                else val
             )
+            h.update(f"col:{type(val).__qualname__}:{len(items)}\0".encode())
+            _hashclosure(h, tuple(types.CellType(x) for x in items), seen)
+            seen.discard(id(val))
+        else:
+            h.update(f"obj:{type(val).__module__}.{type(val).__qualname__}".encode())
         h.update(b"\0")
 
 
-def _hashcode(h: _Hasher, code: types.CodeType, target: object) -> None:
-    h.update(code.co_code)
-    h.update(b"\0")
+def _hashcode(
+    h: _Hasher,
+    code: types.CodeType,
+    target: object,
+    seen: set[int] | None = None,
+    globs: dict[str, object] | None = None,
+) -> None:
+    seen = set() if seen is None else seen
+    if target is not None:
+        if id(target) in seen:
+            h.update(b"cycle\0")
+            return
+        seen.add(id(target))
+    raw_g = getattr(target, "__globals__", None)
+    globs = raw_g if isinstance(raw_g, dict) else globs
+    h.update(code.co_code + b"\0")
     for const in code.co_consts:
         if isinstance(const, types.CodeType):
             h.update(b"code\0")
-            _hashcode(h, const, None)
+            _hashcode(h, const, None, seen, globs)
         else:
             h.update(repr(const).encode("utf-8"))
         h.update(b"\0")
-    h.update(repr(code.co_names).encode("utf-8"))
+    h.update(repr(code.co_names).encode("utf-8") + b"\0")
+    if globs is not None:
+        for name in sorted(set(code.co_names)):
+            if name in globs:
+                h.update(f"global:{name}=".encode())
+                _hashclosure(h, (types.CellType(globs[name]),), seen)
     closure = getattr(target, "__closure__", None)
     if isinstance(closure, tuple):
-        _hashclosure(h, closure)
+        _hashclosure(h, closure, seen)
+    if target is not None:
+        for label in ("__defaults__", "__kwdefaults__"):
+            h.update(label.encode() + b"\0")
+            _hashclosure(h, (types.CellType(getattr(target, label, None)),), seen)
+        state = getattr(target, "__dict__", None)
+        if isinstance(state, dict):
+            h.update(b"funcdict\0")
+            _hashclosure(h, (types.CellType(state),), seen)
 
 
 def fn_fingerprint(fn: Callable[..., object]) -> bytes:
@@ -114,6 +180,17 @@ def fn_fingerprint(fn: Callable[..., object]) -> bytes:
     ver = getattr(fn, "__baux_version__", None)
     if ver is not None:
         h.update(f"ver:{ver!r}\0".encode())
+    if isinstance(fn, functools.partial):
+        h.update(b"partial\0")
+        _hashclosure(
+            h,
+            (
+                types.CellType(fn.func),
+                types.CellType(fn.args),
+                types.CellType(fn.keywords or {}),
+            ),
+        )
+        return h.digest()
     code = getattr(fn, "__code__", None)
     target: object = fn
     if code is None and callable(fn):
@@ -275,7 +352,7 @@ def rust_report(report: PairedReport) -> dict[str, object]:
                 "loss_sem": a.loss_sem,
                 "loss_median": a.loss_median,
                 "loss_iqr": a.loss_iqr,
-                "best_seed_loss": a.best_seed,
+                "best_seed_loss": a.best_loss,
                 "delta_vs_base_mean": a.delta_mean,
                 "delta_vs_base_sem": a.delta_sem,
                 "wins": a.wins,

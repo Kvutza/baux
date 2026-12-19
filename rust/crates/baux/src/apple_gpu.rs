@@ -12,12 +12,16 @@ use metal::{Buffer, CommandQueue, ComputePipelineState, Device, Function, Functi
 
 mod archive;
 pub mod audit;
-mod direct;
 mod encode;
-pub use archive::*;
+pub use archive::{
+    ArchiveMetrics, PipeSpec, archive_key, archive_metrics, load_pipelines, load_spec,
+    serialize_cached,
+};
 pub use audit::{compile_audited, compile_safe, metal_caps};
-pub use direct::compile_direct;
-pub use encode::*;
+pub use encode::{
+    barrier_buffers, bind_buffers, buffer_slice, concurrent_encoder, encode_value, gpu_interval,
+    gpu_seconds, power_mode, require_power, slice_mut, thread_group, trace,
+};
 
 static RUNTIME: OnceLock<Result<Arc<Runtime>, String>> = OnceLock::new();
 
@@ -93,6 +97,7 @@ pub struct Runtime {
     info: DeviceInfo,
     libraries: Mutex<HashMap<LibraryKey, Library>>,
     pipelines: Mutex<HashMap<ShaderKey, (ComputePipelineState, Function)>>,
+    metrics: Mutex<HashMap<ShaderKey, Option<ArchiveMetrics>>>,
     archives: Mutex<HashMap<ShaderKey, ArchiveBytes>>,
     captured: Mutex<HashSet<(PathBuf, String, String)>>,
     schedules: Mutex<HashMap<u64, usize>>,
@@ -133,6 +138,7 @@ impl Runtime {
             info,
             libraries: Mutex::new(HashMap::new()),
             pipelines: Mutex::new(HashMap::new()),
+            metrics: Mutex::new(HashMap::new()),
             archives: Mutex::new(HashMap::new()),
             captured: Mutex::new(HashSet::new()),
             schedules: Mutex::new(HashMap::new()),
@@ -260,6 +266,32 @@ impl Runtime {
         )
     }
 
+    fn read_metrics(
+        &self,
+        source: &str,
+        name: &str,
+        tag: &str,
+        spec: PipeSpec,
+    ) -> Option<ArchiveMetrics> {
+        let digest = baux::artifact::runs::digest(source.as_bytes());
+        let func_tag = format!("{name}:{tag}:Some(262144):{}", spec.tag());
+        let key = (digest, func_tag);
+        if let Ok(cache) = self.metrics.lock()
+            && let Some(cached) = cache.get(&key)
+        {
+            return *cached;
+        }
+        let cache_id = archive_key(&self.info.name, &key.0, &[&key.1]);
+        let path = Path::new(".cache/baux/metal-archives").join(format!("{cache_id}.bin"));
+        let metrics = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| archive_metrics(&bytes));
+        if let Ok(mut cache) = self.metrics.lock() {
+            cache.insert(key, metrics);
+        }
+        metrics
+    }
+
     /// Compile a Metal 4 fast-math pipeline and read its compiled binary
     /// archive register/spill metrics (`gpr_count`, `threadgroup_memory_bytes`,
     /// `spill_bytes`) in-process.
@@ -271,13 +303,7 @@ impl Runtime {
         spec: PipeSpec,
     ) -> Result<(ComputePipelineState, Option<ArchiveMetrics>), String> {
         let pipe = self.metal4_fast(source, label, name, spec)?;
-        let digest = baux::artifact::runs::digest(source.as_bytes());
-        let func_tag = format!("{name}:true:Some(262144):{}", spec.tag());
-        let cache_id = archive_key(&self.info.name, &digest, &[&func_tag]);
-        let path = Path::new(".cache/baux/metal-archives").join(format!("{cache_id}.bin"));
-        let metrics = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| archive_metrics(&bytes));
+        let metrics = self.read_metrics(source, name, "true", spec);
         Ok((pipe, metrics))
     }
 
@@ -292,13 +318,30 @@ impl Runtime {
         spec: PipeSpec,
     ) -> Result<(ComputePipelineState, Option<ArchiveMetrics>), String> {
         let pipe = self.metal4_spec(source, label, name, &[], spec)?;
-        let digest = baux::artifact::runs::digest(source.as_bytes());
-        let func_tag = format!("{name}:safe:Some(262144):{}", spec.tag());
-        let cache_id = archive_key(&self.info.name, &digest, &[&func_tag]);
-        let path = Path::new(".cache/baux/metal-archives").join(format!("{cache_id}.bin"));
-        let metrics = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| archive_metrics(&bytes));
+        let metrics = self.read_metrics(source, name, "safe", spec);
+        Ok((pipe, metrics))
+    }
+
+    /// Compile a Metal 4 IEEE-exact (`MTLMathModeSafe` +
+    /// `MTLMathFloatingPointFunctionsPrecise`) pipeline and read its compiled
+    /// binary archive metrics in-process, honoring `PrecisionContract::EXACT`.
+    pub fn metal4_exact(
+        &self,
+        source: &str,
+        label: &str,
+        name: &str,
+        spec: PipeSpec,
+    ) -> Result<(ComputePipelineState, Option<ArchiveMetrics>), String> {
+        let pipe = self.compile(
+            source,
+            label,
+            name,
+            MathMode::Precise,
+            Some(4 << 16),
+            &[],
+            spec,
+        )?;
+        let metrics = self.read_metrics(source, name, "false", spec);
         Ok((pipe, metrics))
     }
 

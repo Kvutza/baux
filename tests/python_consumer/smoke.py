@@ -9,9 +9,9 @@ assert baux.experimental.__file__
 assert baux.experimental.multi_region.__file__
 
 try:
-    import baux.baux_rust
+    import baux.bx
 except ImportError:
-    print("baux wheel consumer: skipped (baux_rust unavailable)")
+    print("baux wheel consumer: skipped (bx unavailable)")
 else:
-    assert baux.baux_rust.__file__
+    assert baux.bx.__file__
     print("baux wheel consumer: ok")

@@ -56,8 +56,8 @@ fn morbo_preferences() {
             .validate()
             .is_ok()
     );
-    let first = config.resident_objectives(0).unwrap().unwrap();
-    let next = config.resident_objectives(1).unwrap().unwrap();
+    let first = config.device_objectives(0).unwrap().unwrap();
+    let next = config.device_objectives(1).unwrap().unwrap();
     let ObjectiveAcquisition::Morbo { seed: a, .. } = first.acquisition else {
         panic!()
     };
@@ -85,6 +85,6 @@ fn morbo_preferences() {
             .validate()
             .is_ok()
     );
-    let policy = many_regions.resident_objectives(0).unwrap().unwrap();
+    let policy = many_regions.device_objectives(0).unwrap().unwrap();
     assert!(policy.validate().is_ok());
 }

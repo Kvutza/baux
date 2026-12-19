@@ -32,7 +32,7 @@ pub fn kacz_scratch(n: usize) -> usize {
     n + n + n + n + n + n + n + n + n + n + n + n + n
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn kacz(
     n: usize,
     y: &[f32],
@@ -113,7 +113,7 @@ pub fn cone_scratch(q: usize, k: usize) -> usize {
     (q * k) + (q * k) + (q * k) + (q * k) + (q * k) + (q * k) + (q * k) + q + q
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn cone(
     q: usize,
     k: usize,
@@ -172,7 +172,7 @@ pub fn kron_scratch(d: usize, o: usize, t: usize) -> usize {
     (d * d) + (d * d) + (d * d) + (d * d) + (d * d) + (d * d) + (d * d) + (o * d)
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn kron(
     d: usize,
     o: usize,
@@ -192,8 +192,8 @@ pub fn kron(
             && act_x.len() >= (d * t)
             && res_r.len() >= (o * t)
             && eye.len() >= (d * d)
-            && rho.len() >= 1
-            && lam.len() >= 1
+            && !rho.is_empty()
+            && !lam.is_empty()
             && prec.len() >= (d * d)
             && grad.len() >= (o * d)
             && scratch.len() >= kron_scratch(d, o, t)
@@ -229,7 +229,7 @@ pub fn precema_scratch(n: usize) -> usize {
     n + n + n + n + n + n
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn precema(
     n: usize,
     batch_p: &[f32],
@@ -241,7 +241,7 @@ pub fn precema(
     assert!(
         batch_p.len() >= n
             && ema_in.len() >= n
-            && beta.len() >= 1
+            && !beta.is_empty()
             && ema_out.len() >= n
             && scratch.len() >= precema_scratch(n)
     );

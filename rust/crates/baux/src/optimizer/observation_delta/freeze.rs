@@ -110,6 +110,14 @@ fn write_posterior(opt: &BayesOptimizer, buf: &mut Vec<u8>) -> Result<(), ENNErr
             write_byte(buf, 2);
             <ENNSurrogate as Surrogate>::freeze_surrogate(enn.as_ref(), buf)?;
         }
+        PosteriorBackend::Krig(krig) => {
+            write_byte(buf, 2);
+            krig.freeze_surrogate(buf)?;
+        }
+        PosteriorBackend::Coreset(coreset) => {
+            write_byte(buf, 2);
+            coreset.freeze_surrogate(buf)?;
+        }
         PosteriorBackend::External(surrogate) => {
             write_byte(buf, 2);
             surrogate.freeze_surrogate(buf)?;

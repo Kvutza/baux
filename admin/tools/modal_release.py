@@ -10,8 +10,20 @@ from pathlib import Path
 import modal
 
 app = modal.App("baux-release-linux")
-image = modal.Image.debian_slim(python_version="3.12").apt_install(
-    "binutils", "bzip2", "ca-certificates", "curl", "git", "gzip", "unzip", "xz-utils"
+image = (
+    modal.Image.debian_slim(python_version="3.14")
+    .apt_install(
+        "binutils",
+        "bzip2",
+        "ca-certificates",
+        "curl",
+        "git",
+        "gzip",
+        "patchelf",
+        "unzip",
+        "xz-utils",
+    )
+    .uv_pip_install("auditwheel")
 )
 
 

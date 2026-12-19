@@ -31,8 +31,8 @@ impl TrustRegionState {
                 Ok(TrustRegionState::Turbo(next_t))
             }
             (1, TrustRegionState::Morbo(m)) => {
-                let next_m = (*m).thaw_morbo(reader)?;
-                Ok(TrustRegionState::Morbo(Box::new(next_m)))
+                let next_m = m.thaw_morbo(reader)?;
+                Ok(TrustRegionState::Morbo(next_m))
             }
             (2, TrustRegionState::Multi { state, .. }) => {
                 let (next_state, pending) = state.thaw_multi(reader)?;

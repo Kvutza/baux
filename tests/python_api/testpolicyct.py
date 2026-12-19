@@ -152,6 +152,7 @@ def test_diskbranching(tmp_path):
     assert np.all(np.isfinite(res)) and s4.num_observations == 4
 
 
+@pytest.mark.gp
 def test_gpregions():
     pytest.importorskip("gpytorch")
     cfg = turbo_one(num_init=2, trust_region=RegionalSearchPolicy(count=2))

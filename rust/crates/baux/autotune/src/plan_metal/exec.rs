@@ -4,6 +4,7 @@ use super::super::ir_metal::{IrMetalHandle, IrMetalTarget};
 use super::super::manifest::seed_key;
 use super::cache;
 use crate::engine::Tunable;
+use ::uop::uop as ir;
 use baux::apple_gpu::{Runtime, Target};
 use baux::config::{InitStrategy, turbo_enn};
 use baux::morbo::{MorboTRSettings, Rescalarize};
@@ -13,21 +14,22 @@ use baux::semantics::autotune as sa;
 use baux::sense::Minimize;
 use baux::strategy::Strategy;
 use baux::trust_region;
-use baux_engine::typestate::TypedOptimizer;
-use baux_ir as ir;
+use engine::typestate::TypedOptimizer;
 use ndarray::Array2;
 use std::collections::HashMap;
+
+pub type ChainStep<'a> = (
+    &'a cache::CompiledKernel,
+    &'a [(&'a str, u32)],
+    &'a [f32],
+    &'a [cache::SlotRef<'a>],
+);
 
 /// Tuple-slice convenience entry point delegating to [`exec_arena`].
 pub fn run_chain(
     rt: &Runtime,
     arena: &cache::MetalArena,
-    steps: &[(
-        &cache::CompiledKernel,
-        &[(&str, u32)],
-        &[f32],
-        &[cache::SlotRef<'_>],
-    )],
+    steps: &[ChainStep<'_>],
 ) -> Result<(), String> {
     let mapped: Vec<cache::ArenaStep<'_>> = steps
         .iter()
@@ -52,137 +54,9 @@ pub(crate) const fn arch_tag(target: Target) -> &'static str {
     }
 }
 
-pub(crate) fn fill_f32(n: usize, seed: u64, positive: bool) -> Vec<f32> {
-    let mut s = seed
-        .wrapping_mul(6364136223846793005)
-        .wrapping_add(1442695040888963407);
-    (0..n)
-        .map(|_| {
-            s = s
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
-            let u = (s >> 40) as f32 / (1u64 << 24) as f32;
-            if positive { 0.1 + 0.8 * u } else { u - 0.5 }
-        })
-        .collect()
-}
-
-fn synth_pattern(
-    spec: &ir::KernelSpec,
-    env: &[(&str, u32)],
-    u32s: &mut [Vec<u32>],
-) -> Result<(), String> {
-    match &spec.pattern {
-        ir::Pattern::RaggedGemm {
-            experts,
-            tokens,
-            off_buf,
-            tok_buf,
-            ..
-        } => {
-            let ne = experts.resolve_in(&spec.dims, env)?.max(1) as usize;
-            let nt = tokens.resolve_in(&spec.dims, env)? as usize;
-            let rows = ir::Dim::Sym("rows")
-                .resolve_in(&spec.dims, env)
-                .unwrap_or(1)
-                .max(1) as usize;
-            if let Some(off) = u32s.get_mut(*off_buf) {
-                for (e, slot) in off.iter_mut().enumerate().take(ne + 1) {
-                    *slot = ((e * nt) / ne) as u32;
-                }
-            }
-            if let Some(tok) = u32s.get_mut(*tok_buf) {
-                for (p, slot) in tok.iter_mut().enumerate() {
-                    *slot = (p % rows) as u32;
-                }
-            }
-        }
-        ir::Pattern::CsrAccum {
-            vocab,
-            uniq_buf,
-            off_buf,
-            cnt_buf,
-            rows_buf,
-            ..
-        } => {
-            let v = vocab.resolve_in(&spec.dims, env)?.max(1) as usize;
-            let toks = ir::Dim::Sym("tokens")
-                .resolve_in(&spec.dims, env)
-                .unwrap_or(1)
-                .max(1) as usize;
-            let pairs = ir::Dim::Sym("pairs")
-                .resolve_in(&spec.dims, env)
-                .unwrap_or(0);
-            if let Some(uniq) = u32s.get_mut(*uniq_buf) {
-                for (s, slot) in uniq.iter_mut().enumerate() {
-                    *slot = (s % v) as u32;
-                }
-            }
-            if let Some(off) = u32s.get_mut(*off_buf) {
-                off.fill(0);
-            }
-            if let Some(cnt) = u32s.get_mut(*cnt_buf) {
-                cnt.fill(pairs.min(1));
-            }
-            if let Some(rows) = u32s.get_mut(*rows_buf) {
-                for (q, slot) in rows.iter_mut().enumerate() {
-                    *slot = (q % toks) as u32;
-                }
-            }
-        }
-        ir::Pattern::BlockSparseAttn {
-            sel_k,
-            sel_buf,
-            cnt_buf,
-            ..
-        } => {
-            let sk = sel_k.resolve_in(&spec.dims, env)?.min(1);
-            if let Some(sel) = u32s.get_mut(*sel_buf) {
-                sel.fill(0);
-            }
-            if let Some(cnt) = u32s.get_mut(*cnt_buf) {
-                cnt.fill(sk);
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-pub(crate) fn synth_bufs(
-    spec: &ir::KernelSpec,
-    env: &[(&str, u32)],
-) -> Result<(Vec<Vec<f32>>, Vec<Vec<u32>>), String> {
-    let mut f32s = Vec::with_capacity(spec.bufs.len());
-    let mut u32s = Vec::with_capacity(spec.bufs.len());
-    for (idx, b) in spec.bufs.iter().enumerate() {
-        let elems = b.shape.elems_in(&spec.dims, env)?;
-        match b.dtype {
-            ir::DType::U32 | ir::DType::I32 => {
-                f32s.push(Vec::new());
-                u32s.push(vec![0u32; elems]);
-            }
-            ir::DType::F32
-            | ir::DType::F16
-            | ir::DType::Bf16
-            | ir::DType::Fp8E4M3
-            | ir::DType::Fp8E5M2
-            | ir::DType::Fp4E2M1 => {
-                let data = if b.access == ir::Access::Write {
-                    vec![0.0f32; elems]
-                } else {
-                    let positive = matches!(b.shape, ir::Shape::Vec(_))
-                        || matches!(b.name, "w" | "quantile" | "prec_ema");
-                    fill_f32(elems, 0x9e37_79b9u64.wrapping_add(idx as u64), positive)
-                };
-                f32s.push(data);
-                u32s.push(Vec::new());
-            }
-        }
-    }
-    synth_pattern(spec, env, &mut u32s)?;
-    Ok((f32s, u32s))
-}
+#[cfg(test)]
+pub(crate) use super::super::ir_metal::fill_f32;
+pub(crate) use super::super::ir_metal::synth_bufs;
 
 pub(crate) struct SearchOut {
     pub(crate) schedule: ir::TileSchedule,
@@ -227,6 +101,7 @@ fn reject_ns(best: Option<&MorboBest>, reason: &RejectReason) -> [f64; 2] {
     [pen, pen]
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_morbo(
     target: &IrMetalTarget,
     spec: ir::TileSchedule,
@@ -235,7 +110,7 @@ fn eval_morbo(
     bench: ab::BenchConfig,
     best: &mut Option<MorboBest>,
     seen: &mut HashMap<String, [f64; 2]>,
-    pool: &mut baux_ir::ImplPool,
+    pool: &mut ::implpool::implpool::ImplPool,
 ) -> [f64; 2] {
     let tag = target.tag(spec);
     if let Some(&cached) = seen.get(&tag) {
@@ -351,7 +226,7 @@ fn morbo_cfg() -> baux::optimizer_config::OptimizerConfig {
 fn seed_design(
     target: &IrMetalTarget,
     ctx: sa::ShapeContext,
-    pool: &baux_ir::ImplPool,
+    pool: &::implpool::implpool::ImplPool,
     x_init: &mut Array2<f64>,
 ) {
     let (init_n, dim) = (x_init.nrows(), x_init.ncols());
@@ -382,7 +257,7 @@ fn eval_warmup(
     bench: ab::BenchConfig,
     best: &mut Option<MorboBest>,
     seen: &mut HashMap<String, [f64; 2]>,
-    pool: &mut baux_ir::ImplPool,
+    pool: &mut ::implpool::implpool::ImplPool,
 ) -> Array2<f64> {
     let init_n = x_init.nrows();
     let mut y_init = Array2::<f64>::zeros((init_n, 2));
@@ -414,7 +289,7 @@ pub(crate) fn tune_morbo(
     bench: ab::BenchConfig,
     roofline: f64,
     digest: &str,
-    pool: &mut baux_ir::ImplPool,
+    pool: &mut ::implpool::implpool::ImplPool,
 ) -> Result<SearchOut, String> {
     let dim = target.action_dim().max(1);
     let total = trials.max(4);

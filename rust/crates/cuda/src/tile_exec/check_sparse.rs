@@ -1,5 +1,6 @@
-use baux_ir::uop::{DType, TileSchedule};
-use baux_ir::{cpu, ops};
+use ::cpu::cpu;
+use ::ops::ops;
+use ::uop::uop::{DType, TileSchedule};
 
 use super::bits::fill_vec;
 use super::parity_ctx::ParityCtx;

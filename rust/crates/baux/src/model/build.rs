@@ -28,8 +28,17 @@ fn resolve_bounds(
     work_dir: Option<&PathBuf>,
     num_metrics: usize,
 ) -> Result<(Array2<f64>, bool), ENNError> {
-    let persisted =
-        work_dir.and_then(|dir| crate::backend::load_bounds(dir, num_metrics).ok().flatten());
+    #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+    let persisted = work_dir.and_then(|dir| {
+        crate::disk_bpann::load_bounds(dir, num_metrics)
+            .ok()
+            .flatten()
+    });
+    #[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
+    let persisted: Option<Array2<f64>> = {
+        let _ = work_dir;
+        None
+    };
     let y_bounds = match (requested, persisted) {
         (Some(req), Some(stored)) if req != stored => {
             return Err(ENNError::InvalidParameter(
@@ -45,6 +54,7 @@ fn resolve_bounds(
     Ok((y_bounds, bounded_outputs))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn open_storage(
     storage: EnnStorage,
     driver: IndexDriver,
@@ -134,8 +144,8 @@ fn sync_backend(mut model: ENN) -> Result<ENN, ENNError> {
         model.x_sum = Arc::new(x_sum);
         model.x_sumsq = Arc::new(x_sumsq);
         let shared = Arc::new(model.data_scale(n));
-        model.x_scale = shared.clone();
-        model.built_scale = shared;
+        model.built_scale = model.backend.is_disk().then(|| shared.clone());
+        model.x_scale = shared;
     }
     model.backend = model.backend.ensure_sync(model.scale_x, &model.x_scale)?;
     model = model.refresh_scales();
@@ -289,10 +299,11 @@ impl ENN {
         )?;
         let initial_scale_info = Arc::new((Arc::from([]), 0, 1.0, 1.0));
         let shared_x_scale = Arc::new(x_scale);
+        let built_scale = backend.is_disk().then(|| shared_x_scale.clone());
         let mut model = Self {
             metric: None,
             metric_fixed: false,
-            built_scale: shared_x_scale.clone(),
+            built_scale,
             unscaled_dims: Arc::new(Vec::new()),
             tied_groups: Arc::new(Vec::new()),
             backend,
@@ -350,20 +361,25 @@ impl ENN {
             work_dir,
             soft_threshold,
         )?;
+        #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
         let y_bounds = stored_work_dir
             .as_ref()
-            .map(|dir| crate::backend::load_bounds(dir, num_metrics))
+            .map(|dir| crate::disk_bpann::load_bounds(dir, num_metrics))
             .transpose()?
             .flatten()
             .unwrap_or_else(|| crate::y_bounds::unbounded_bounds(num_metrics));
+        #[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
+        let y_bounds = {
+            let _ = stored_work_dir;
+            crate::y_bounds::unbounded_bounds(num_metrics)
+        };
         let initial_scale_info = Arc::new((Arc::from([]), 0, 1.0, 1.0));
         let unit_x_scale = Arc::new(Array1::ones(num_dim));
-        let zero_x = Arc::new(Array1::zeros(num_dim));
-        let zero_y = Arc::new(Array1::zeros(num_metrics));
+        let built_scale = backend.is_disk().then(|| unit_x_scale.clone());
         let mut model = Self {
             metric: None,
             metric_fixed: false,
-            built_scale: unit_x_scale.clone(),
+            built_scale,
             unscaled_dims: Arc::new(Vec::new()),
             tied_groups: Arc::new(Vec::new()),
             backend,
@@ -377,10 +393,10 @@ impl ENN {
             y_bounds: Arc::new(y_bounds),
             stiefel: None,
             affine: None,
-            y_sum: zero_y.clone(),
-            y_sumsq: zero_y,
-            x_sum: zero_x.clone(),
-            x_sumsq: zero_x,
+            y_sum: Arc::new(Array1::zeros(num_metrics)),
+            y_sumsq: Arc::new(Array1::zeros(num_metrics)),
+            x_sum: Arc::new(Array1::zeros(num_dim)),
+            x_sumsq: Arc::new(Array1::zeros(num_dim)),
             work_dir: stored_work_dir.map(Arc::new),
             dist_metric: baux::semantics::neighbor::DistanceMetric::Euclidean,
             uncertainty_law: baux::semantics::neighbor::UncertaintyLaw::InversePrecision,

@@ -12,7 +12,7 @@ description = "Core mathematical semantics and multi-target kernel IR for baux"
 readme = false
 
 [lib]
-name = "baux_semantics"
+name = "semantics"
 path = "src/lib.rs"
 
 [lints]
@@ -23,7 +23,6 @@ cuda-core = { workspace = true, optional = true }
 deser.workspace = true
 deser-json = { version = "=0.9.1", features = ["speedups"] }
 rand = "0.8"
-sha2 = "0.10"
 sobol = "1.0.2"
 
 [features]

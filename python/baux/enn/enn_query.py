@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
@@ -12,17 +13,40 @@ from numpy.typing import ArrayLike
 
 from .._seed import DeviceLike
 from ..index import INDEX_NAMES, NeighborIndex, Storage
-from .draw_internals import DrawInternals
 from .enn_normal import ENNNormal
-from .enn_params import ENNParams
 from .neighbors import NeighborData
-from .posterior_flags import PosteriorFlags
+from .posterior_flags import ENNParams, PosteriorFlags
 
 if TYPE_CHECKING:
-    from ..baux_rust import ENN as RustENN
-    from ..baux_rust import Posterior as RustPosterior
+    from ..bx import ENN as RustENN
+    from ..bx import Posterior as RustPosterior
 
 type SeedSeq = int | np.integer | Sequence[int | np.integer] | np.ndarray
+
+
+@dataclass(frozen=True)
+class DrawInternals:
+    """Intermediate neighbor weights and moments for an ENN draw."""
+
+    idx: np.ndarray
+    w_normalized: np.ndarray
+    l2: np.ndarray
+    mu: np.ndarray
+    se: np.ndarray
+    se_epi: np.ndarray
+    se_ale: np.ndarray
+
+
+@dataclass(frozen=True)
+class WeightedStats:
+    """Normalized neighbor weights and predictive moments for ENN queries."""
+
+    w_normalized: np.ndarray
+    l2: np.ndarray
+    mu: np.ndarray
+    se: np.ndarray
+    se_epi: np.ndarray
+    se_ale: np.ndarray
 
 
 class _DLPackInput(Protocol):
@@ -33,7 +57,6 @@ _DEVICE_DRIVERS = {
     "cpu": NeighborIndex.FLAT,
     "metal": NeighborIndex.METAL,
     "cuda": NeighborIndex.CUDA,
-    "opencl": NeighborIndex.OPENCL,
     "webgpu": NeighborIndex.WEBGPU,
 }
 _INDEX_ALIASES = {
@@ -46,7 +69,6 @@ _INDEX_ALIASES = {
     "bpann_disk": NeighborIndex.BPANN_DISK,
     "metal": NeighborIndex.METAL,
     "cuda": NeighborIndex.CUDA,
-    "opencl": NeighborIndex.OPENCL,
     "webgpu": NeighborIndex.WEBGPU,
     "auto": NeighborIndex.AUTO,
 }

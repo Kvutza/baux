@@ -76,9 +76,7 @@ def _studycell(
         "backend": device_mode,
         "rounds": spec.rounds,
         "repetitions": spec.reps,
-        "optimizer": lower_opt(
-            arm_spec.opt, resident_metal=device_mode == "resident-metal"
-        ),
+        "optimizer": lower_opt(arm_spec.opt, metal=device_mode == "metal"),
     }
     if isinstance(task_spec.payload, OceanTask):
         leaf["ocean"] = ocean_ir(task_spec.payload)
@@ -149,7 +147,7 @@ def lower_pretrain(
         doc["trace"] = True
     if spec.stage_samples is not None:
         doc["stage-samples"] = spec.stage_samples
-    doc["optimizer"] = lower_opt(spec.opt, resident_metal=True)
+    doc["optimizer"] = lower_opt(spec.opt, metal=True)
     return _seal(
         {
             "kind": "pretrain",

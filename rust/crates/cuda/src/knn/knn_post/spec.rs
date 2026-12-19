@@ -1,5 +1,5 @@
-use baux_cuda_device::BatchValue;
 use cuda_core::{CudaStream, DeviceBuffer};
+use cudadev::BatchValue;
 
 use crate::capture::{CudaResult, copy_prefix, cuda_error};
 use crate::knn::next_capacity;

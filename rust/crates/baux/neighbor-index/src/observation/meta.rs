@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use baux::neighbor_index::error::BpannError;
+use crate::neighbor_index::error::BpannError;
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const MAX_DIM: usize = 2_097_152;
@@ -191,7 +191,7 @@ pub fn write_metadata(
         indexed_rows: usize,
     }
 
-    let json = baux::artifact::json::to_vec(&Metadata {
+    let json = wire::json::to_vec(&Metadata {
         format_version: FORMAT_VERSION,
         num_obs,
         num_dim,
@@ -205,8 +205,8 @@ pub fn write_metadata(
         .map_err(|e| BpannError::InvalidParameter(e.to_string()))
 }
 
-fn value_of(text: &str, field: &str) -> Option<baux::artifact::json::Value> {
-    let value: baux::artifact::json::Value = baux::artifact::json::from_str(text).ok()?;
+fn value_of(text: &str, field: &str) -> Option<wire::json::Value> {
+    let value: wire::json::Value = wire::json::from_str(text).ok()?;
     value.get(field).cloned()
 }
 

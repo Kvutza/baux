@@ -103,7 +103,9 @@ impl StepProfile {
         let caps = self.caps_or(caps);
         let peak_f = f64::from(caps.peak_gflops.max(1)) * 1.0e6;
         let peak_b = f64::from(caps.bw_gbs.max(1)) * 1.0e6;
-        let mut agg: BTreeMap<(u32, u64, u64), (String, u32, f64, f64, f64, u32)> = BTreeMap::new();
+        type AggKey = (u32, u64, u64);
+        type AggVal = (String, u32, f64, f64, f64, u32);
+        let mut agg: BTreeMap<AggKey, AggVal> = BTreeMap::new();
         for s in &self.spans {
             let ms = s.dur_us / 1.0e3;
             let cf = (s.flops as f64) / peak_f;

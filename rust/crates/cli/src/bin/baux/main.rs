@@ -1,8 +1,8 @@
-use baux_tooling::build::BuildSystem;
 use clap::{Parser, Subcommand};
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use tooling::build::BuildSystem;
 
 mod check;
 mod cli_radar;
@@ -97,10 +97,10 @@ enum Action {
     /// Self-adjusting incremental verification (Acar RSP change propagation).
     Sac {
         #[command(subcommand)]
-        command: baux_tooling::sac::SacAction,
+        command: tooling::sac::SacAction,
     },
 
-    /// Execute an experiment manifest or spec (*.json, *.toml, *.py).
+    /// Execute an experiment manifest (*.json, *.py).
     #[command(visible_alias = "r", alias = "exec")]
     Run(exec::ExecArgs),
 
@@ -136,7 +136,7 @@ enum Action {
     #[command(hide = true)]
     Perf {
         #[command(subcommand)]
-        command: baux_tooling::radar::PerformanceAction,
+        command: tooling::radar::PerformanceAction,
     },
     /// Work on the checked optimizer theory.
     #[command(hide = true)]
@@ -163,7 +163,7 @@ enum Action {
 }
 
 fn main() -> ExitCode {
-    baux_tooling::terminal::finish(run())
+    tooling::terminal::finish(run())
 }
 
 fn run_release(root: &Path, publish: bool) -> Result<(), String> {
@@ -174,7 +174,7 @@ fn run_release(root: &Path, publish: bool) -> Result<(), String> {
         "--with",
         "click",
         "--python",
-        "3.12",
+        "3.14",
         "python",
         "-m",
         "admin.tools.release",
@@ -182,23 +182,73 @@ fn run_release(root: &Path, publish: bool) -> Result<(), String> {
     if publish {
         cmd.arg("--publish");
     }
-    baux_tooling::execute(cmd)
+    tooling::execute(cmd)
+}
+
+fn buck_out(root: &Path, target: &str) -> Option<PathBuf> {
+    let buck = root.join("admin/tools/buck2w");
+    if !buck.is_file() {
+        return None;
+    }
+    let out = Command::new(&buck)
+        .current_dir(root)
+        .args(["build", "--show-full-output", target])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let key = target.trim_start_matches("//");
+    let needle = format!("{key} ");
+    let text = String::from_utf8(out.stdout).ok()?;
+    for line in text.lines() {
+        if let Some((_, dir)) = line.split_once(&needle) {
+            return Some(PathBuf::from(dir.trim()));
+        }
+    }
+    None
 }
 
 fn run_train(root: &Path, args: &[String], engine: BuildSystem) -> Result<(), String> {
     let _ = engine;
-    let mut cmd = Command::new("uv");
-    cmd.current_dir(root)
-        .args([
+    let site = buck_out(root, "//:python-site");
+    let plat = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("osx-arm64"),
+        ("linux", "x86_64") => Some("linux-x86_64"),
+        ("linux", "aarch64") => Some("linux-aarch64"),
+        _ => None,
+    };
+    let testenv_py = plat
+        .and_then(|p| buck_out(root, &format!("//admin/buck2/pythondeps:testenv-py314-{p}")))
+        .map(|d| d.join("bin/python3.14"))
+        .filter(|p| p.is_file());
+    let mut cmd = if let Some(py) = testenv_py {
+        let mut c = Command::new(py);
+        c.current_dir(root).args(["-m", "baux.experimental.train"]);
+        c
+    } else {
+        let mut c = Command::new("uv");
+        c.current_dir(root).args([
             "run",
             "--python",
-            "3.12",
+            "3.14",
             "python",
             "-m",
             "baux.experimental.train",
-        ])
-        .args(args);
-    baux_tooling::execute(cmd)
+        ]);
+        c
+    };
+    if let Some(site_dir) = site {
+        let mut paths = vec![site_dir, root.join("admin"), root.to_path_buf()];
+        if let Some(existing) = std::env::var_os("PYTHONPATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PYTHONPATH", joined);
+        }
+    }
+    cmd.args(args);
+    tooling::execute(cmd)
 }
 
 fn run_tests(root: &Path, args: &TestArgs, engine: BuildSystem) -> Result<(), String> {
@@ -215,14 +265,14 @@ fn dispatch_tool(root: &Path, action: Action, engine: BuildSystem) -> Result<(),
     match action {
         Action::Context(args) => work::context(root, args),
         Action::Feedback(args) => work::feedback(root, args),
-        Action::Names => baux_tooling::names::cli(root, &[], false),
+        Action::Names => tooling::names::cli(root, &[], false),
         Action::Runs(args) => run_log::run(root, args),
         Action::Radar { command } => cli_radar::run(root, command),
         Action::Perf { command } => performance::run(root, command),
         Action::Research { command } => research::run(root, command, engine),
         Action::Tex(args) => research::tex::run(root, &args),
         Action::Pages { command } => pages::run(root, command),
-        Action::Sac { command } => baux_tooling::sac::run_cli(root, command),
+        Action::Sac { command } => tooling::sac::run_cli(root, command),
         Action::CudaTuneT4 { config, out } => cuda_tune::run(root, &config, &out),
         _ => unreachable!("handled in run"),
     }
@@ -262,7 +312,7 @@ fn run() -> Result<(), String> {
     }
 }
 
-pub(crate) use baux_tooling::execute;
+pub(crate) use tooling::execute;
 
 fn build(root: &Path, args: &BuildArgs, engine: BuildSystem) -> Result<(), String> {
     if args.distribution {
@@ -274,7 +324,7 @@ fn build(root: &Path, args: &BuildArgs, engine: BuildSystem) -> Result<(), Strin
             .arg("admin/tools/build-wheels")
             .arg(&args.out)
             .arg(if args.tests { "full" } else { "smoke" });
-        return baux_tooling::execute(cmd);
+        return tooling::execute(cmd);
     }
     if args.tests {
         return Err("--tests requires --distribution".into());
@@ -292,12 +342,12 @@ fn build(root: &Path, args: &BuildArgs, engine: BuildSystem) -> Result<(), Strin
                 .arg("--console")
                 .arg("auto")
                 .args(targets);
-            baux_tooling::execute(cmd)
+            tooling::execute(cmd)
         }
         BuildSystem::Bazel => {
             let mut cmd = Command::new("bazel");
             cmd.current_dir(root).arg("build").args(targets);
-            baux_tooling::execute(cmd)
+            tooling::execute(cmd)
         }
     }
 }

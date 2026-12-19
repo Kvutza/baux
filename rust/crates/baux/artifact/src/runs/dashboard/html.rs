@@ -1,5 +1,5 @@
-use baux::artifact::json::{self, Value};
-use baux::artifact::runs::{Record, field};
+use crate::artifact::json::{self, Value};
+use crate::artifact::runs::{Record, field};
 
 pub(super) struct RunView {
     pub(super) idx: usize,
@@ -98,7 +98,7 @@ fn sidebar_item(html: &mut String, i: usize, v: &RunView) {
          class=\"wb-diff-link\">diff</a></div><div \
          class=\"wb-run-metrics\"><span>{nll_str}</span> {delta_str} \
          <span>{ms_str}</span></div></div></div>\n",
-        escape(&v.color),
+        escape(v.color),
         escape(&v.label),
         v.idx,
         v.idx,

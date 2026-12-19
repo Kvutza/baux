@@ -1,6 +1,6 @@
 use super::FbtModel;
 use super::bo_geom::{SKETCH_DIM, SeedGeometry};
-use super::bo_report;
+use super::bo_report::{self, BoLoop, configure_task};
 use super::bo_task::{self, BoConfig, Mhc4Task};
 use super::readout::Mhc4Evaluation;
 use super::weights::WeightBackup;
@@ -8,17 +8,9 @@ use crate::capture::CudaResult;
 use baux::artifact::json::{Value, json};
 use baux::semantics::optimizer::surrogate::{AcquisitionRule, PoolSelection};
 use baux::semantics::optimizer::{NeighborValueEstimator, RadiusController, splitmix64};
-use baux_cuda_device::ScoreStats;
+use cudadev::ScoreStats;
 use std::fs;
 use std::io::{BufWriter, Write};
-
-pub(super) fn configure_task(task: &Mhc4Task, model: &mut FbtModel) -> CudaResult<()> {
-    if let Some(corpus) = &task.corpus {
-        model.configure_causal(&corpus.batch)
-    } else {
-        model.configure_mhc4(&task.prompt, task.targets.len(), Some(&task.targets))
-    }
-}
 
 struct RoundProposal {
     round_radius: f32,
@@ -35,30 +27,6 @@ struct RoundProposal {
     incumbent_se: f32,
     initializing: bool,
     proposal_ms: f32,
-}
-
-pub(super) struct BoLoop {
-    pub(super) controller: RadiusController,
-    pub(super) history: NeighborValueEstimator,
-    geometry: SeedGeometry,
-    current_stats: ScoreStats,
-    current_nlls: Vec<f32>,
-    pub(super) best_reward: f32,
-    pub(super) accepted_rounds: usize,
-    pub(super) round_wall: f64,
-    pub(super) proposal_ms: f32,
-    pub(super) eval_ms: f32,
-    pub(super) incumbent_ms: f32,
-    pub(super) restore_ms: f32,
-    pub(super) candidate_tokens: usize,
-    pub(super) incumbent_tokens: usize,
-    pub(super) committed_tokens: usize,
-    pub(super) total_observations: usize,
-    pub(super) observations: Vec<Value>,
-    pub(super) stage_profiles: Vec<Value>,
-    pub(super) validation_records: Vec<Value>,
-    pub(super) candidate: Option<Mhc4Evaluation>,
-    pub(super) stats: Option<ScoreStats>,
 }
 
 fn pair_response(

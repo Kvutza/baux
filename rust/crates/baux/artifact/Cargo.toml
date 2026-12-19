@@ -12,14 +12,16 @@ description = "Native serialization and artifact storage for baux"
 readme = false
 
 [lib]
-name = "baux_artifact"
+name = "artifact"
 path = "src/lib.rs"
 
 [lints]
 workspace = true
 
 [dependencies]
+artcore.workspace = true
 baux-semantics.workspace = true
+wire.workspace = true
 charming = { version = "=0.6.0", default-features = false, optional = true }
 deser.workspace = true
 deser-cbor = "=0.9.1"

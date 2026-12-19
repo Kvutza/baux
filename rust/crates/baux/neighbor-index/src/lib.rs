@@ -1,6 +1,4 @@
-extern crate self as baux;
-
-pub use baux_artifact as artifact;
+pub use wire as artifact;
 
 #[path = "."]
 pub mod neighbor_index {
@@ -68,4 +66,16 @@ pub mod neighbor_index {
     mod acceptance_tests;
 }
 
-pub use neighbor_index::*;
+#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+pub use neighbor_index::{
+    BpannBackend, BpannIndex, IncrementalIndex, MAX_DIM, MAX_STRIDE, N_LIMIT, OrderedF32,
+    PAPER_URL, RankL2Args, ScoreQueriesFlat, SearchPendingArgs, TreeBackend, TreeIndex, distance,
+    index, lgnsrch, load_cache, merge, mmap_store, observation, rank_l2, resident_cache,
+    score_flat, score_queries, search_indexed, search_pending, smnsrch, soft_build, soft_publish,
+    store, topk_l2,
+};
+pub use neighbor_index::{
+    BpannError, BpannTuning, EXHAUSTIVE_LIMIT, INDEX_MIN, PENDING_HARD, PENDING_SOFT, Residency,
+    ResidencyPolicy, SKIP_LIMIT, STRUCTURED_LIMIT, TreeError, TreeTuning, error, parallel,
+    remove_store, residency, tuning,
+};

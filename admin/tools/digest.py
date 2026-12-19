@@ -2,7 +2,7 @@
 
 Single representation for content identity across Baux tooling. Bare hex
 is never a digest: the algorithm travels with the value. Mirror of the
-Rust ``baux_artifact::digest`` module; shared test vectors below must
+Rust ``artifact::digest`` module; shared test vectors below must
 agree with the Rust unit test.
 """
 

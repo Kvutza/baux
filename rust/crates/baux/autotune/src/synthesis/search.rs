@@ -2,7 +2,7 @@
 
 use super::super::{AbVerdict, BenchConfig};
 use super::{Workload, compare, history};
-use baux_ir::synth::{Choice, ErrorStats, Interface, Policy, Tolerance};
+use ::synth::synth::{Choice, ErrorStats, Interface, Policy, Tolerance};
 use std::collections::HashSet;
 use std::path::PathBuf;
 
@@ -50,7 +50,6 @@ struct Race<'a, W: Workload> {
 }
 
 impl<W: Workload> Race<'_, W> {
-    #[must_use]
     fn attempt(mut self, trial: &mut Trial) -> (Self, Result<bool, String>) {
         let res = (|| -> Result<bool, String> {
             let cfg = self.cfg;

@@ -4,7 +4,7 @@ import baux
 import numpy as np
 import pytest
 from baux.config import ENNSurrogate
-from baux.enn.enn_params import ENNParams
+from baux.enn.posterior_flags import ENNParams
 from enn_fixtures import enn_rows
 
 

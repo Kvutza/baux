@@ -3,13 +3,13 @@
 use ndarray::Array2;
 use rayon::prelude::*;
 
-use baux::neighbor_index::distance::bpann_f32;
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::{IncrementalIndex, MmapSearchStore, bpann_mmap};
-use baux::neighbor_index::merge::{merge_candidates, merge_dist};
-use baux::neighbor_index::mmap_store::MmapColumnStore;
-use baux::neighbor_index::parallel::use_rayon;
-use baux::neighbor_index::tuning::BpannTuning;
+use crate::neighbor_index::distance::bpann_f32;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::{IncrementalIndex, MmapSearchStore, bpann_mmap};
+use crate::neighbor_index::merge::{merge_candidates, merge_dist};
+use crate::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::parallel::use_rayon;
+use crate::neighbor_index::tuning::BpannTuning;
 
 pub struct SearchPendingArgs<'a> {
     pub total: usize,

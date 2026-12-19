@@ -1,6 +1,6 @@
 //! Device parity and latency for the bounded FP32 neighbour geometry.
 use super::*;
-use baux_cuda_device::NeighborShape;
+use cudadev::NeighborShape;
 
 pub fn parity() -> CudaResult<()> {
     let context = CudaContext::new(0).map_err(cuda_error)?;

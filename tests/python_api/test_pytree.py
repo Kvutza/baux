@@ -99,3 +99,33 @@ def test_spaceflatcoercion():
     pred_flat = baux.posterior_mu(s_flat, batch.points)
     pred_tree = baux.posterior_mu(s_flat, batch.params)
     assert pred_flat.shape == pred_tree.shape == (3, 1)
+
+
+def test_manifoldextremes():
+    wide = baux.Log(1e-300, 1e300)
+    for val in (1e-300, 1e-15, 1.0, 1e15, 1e300):
+        enc = wide.encode(val)
+        dec = wide.decode(enc)
+        assert np.all(np.isfinite(enc)) and np.isfinite(dec)
+        assert abs(np.log(dec / val)) < 1e-10
+    batch = np.array([1e-300, 1.0, 1e300])
+    assert np.all(np.isfinite(wide.decode(wide.encode(batch))))
+
+    simp = baux.Simplex(2)
+    for vec, want in (
+        ([1e200, 1e200], [0.5, 0.5]),
+        ([1e308, 1e308], [0.5, 0.5]),
+        ([1e-300, 2e-300], [0.2, 0.8]),
+        ([np.inf, 1.0], [1.0, 0.0]),
+        ([np.nan, 1.0], [0.5, 0.5]),
+    ):
+        dec = simp.decode(np.array(vec, dtype=float))
+        assert np.all(np.isfinite(dec)) and np.allclose(dec, want, atol=1e-12)
+
+    per = baux.Periodic(0.0, 2.0 * np.pi)
+    for theta in (1e308, -1e308):
+        enc = per.encode(theta)
+        dec = per.decode(enc)
+        assert np.all(np.isfinite(enc)) and np.isfinite(dec)
+        err = abs(np.angle(np.exp(1j * (dec - (theta % (2.0 * np.pi))))))
+        assert err < 1e-8

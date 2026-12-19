@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from baux._rust import ENN as _RustENN
 from baux.enn.enn_fit import subsample_loglik
-from baux.enn.enn_params import ENNParams
+from baux.enn.posterior_flags import ENNParams
 from testefit import _fitmodel, _makedata
 
 if not hasattr(_RustENN, "x_obs"):

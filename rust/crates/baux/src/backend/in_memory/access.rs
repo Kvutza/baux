@@ -9,7 +9,7 @@ use crate::scratch::ImLog;
 
 impl InMemoryEnnBackend {
     pub fn len(&self) -> usize {
-        self.train_x_rows.nrows()
+        self.x_log().nrows()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -33,7 +33,10 @@ impl InMemoryEnnBackend {
     }
 
     pub fn x_log(&self) -> &ImLog {
-        &self.train_x_rows
+        self.train_x_rows
+            .as_ref()
+            .or_else(|| self.index.shared_log())
+            .expect("in-memory backend always owns x_log")
     }
 
     pub fn y_log(&self) -> &ImLog {
@@ -45,7 +48,7 @@ impl InMemoryEnnBackend {
     }
 
     pub fn slice_x(&self, i: usize) -> Result<&[f64], ENNError> {
-        self.train_x_rows.checked_slice(i)
+        self.x_log().checked_slice(i)
     }
 
     pub fn slice_y(&self, i: usize) -> Result<&[f64], ENNError> {
@@ -68,7 +71,7 @@ impl InMemoryEnnBackend {
     }
 
     pub fn x_view(&self) -> Option<ArrayView2<'_, f64>> {
-        self.train_x_rows.view()
+        self.x_log().view()
     }
 
     pub fn y_view(&self) -> Option<ArrayView2<'_, f64>> {
@@ -80,7 +83,7 @@ impl InMemoryEnnBackend {
     }
 
     pub fn memory_x(&self) -> Array2<f64> {
-        self.train_x_rows.to_array()
+        self.x_log().to_array()
     }
 
     pub fn memory_y(&self) -> Array2<f64> {
@@ -106,7 +109,7 @@ impl InMemoryEnnBackend {
                 self.len()
             )));
         }
-        Ok(self.train_x_rows.row_vec(i))
+        Ok(self.x_log().row_vec(i))
     }
 
     pub fn row_y(&self, i: usize) -> Result<Array1<f64>, ENNError> {

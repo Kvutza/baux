@@ -1,10 +1,10 @@
 use super::{Experiment, Workload};
 use crate::BenchConfig;
+use ::executor::target::{Cpu, State};
+use ::plan::plan::CompiledPlan;
+use ::synth::synth::{Algorithm, Choice, Executable, Graph, Kernels, Module, Policy, Recipe};
+use ::uop::uop::BinOp;
 use baux::semantics::autotune::HardwareProfile;
-use baux_ir::BinOp;
-use baux_ir::plan::CompiledPlan;
-use baux_ir::synth::{Algorithm, Choice, Executable, Graph, Kernels, Module, Policy, Recipe};
-use baux_ir::target::{Cpu, State};
 use std::time::Duration;
 
 fn fast_bench() -> BenchConfig {
@@ -187,7 +187,9 @@ fn test_mockrace() -> Result<(), String> {
 #[test]
 fn test_metalchain() -> Result<(), String> {
     use crate::plan_metal::Metal;
-    use baux_ir::{FpMode, GemmOp, UnOp};
+    use ::uop::uop::FpMode;
+    use ::uop::uop::GemmOp;
+    use ::uop::uop::UnOp;
     let Ok(metal) = Metal::shared() else {
         return Ok(());
     };
@@ -238,9 +240,9 @@ fn test_metalchain() -> Result<(), String> {
 fn test_metaldense() -> Result<(), String> {
     use super::DenseCfg;
     use crate::plan_metal::Metal;
-    use baux_bayesop::lower::{OptMode, TrainCfg, dense::train_source};
-    use baux_bayesop::model::GraphSpec;
-    use baux_ir::TileSchedule;
+    use ::uop::uop::TileSchedule;
+    use bayesop::lower::{OptMode, TrainCfg, dense::train_source};
+    use bayesop::model::GraphSpec;
 
     let Ok(metal) = Metal::shared() else {
         return Ok(());
@@ -251,7 +253,7 @@ fn test_metaldense() -> Result<(), String> {
     let l0: Vec<u32> = (0..seq).map(|i| (i * 5 + 2) % 48).collect();
     let t1: Vec<u32> = (0..seq).map(|i| (i * 7 + 3) % 48).collect();
     let l1: Vec<u32> = (0..seq).map(|i| (i * 7 + 4) % 48).collect();
-    let cfg = TrainCfg::for_seq(seq, OptMode::MndDiag);
+    let cfg = TrainCfg::for_seq(seq, OptMode::EquilDiag);
     let sched = TileSchedule::metal4_tops(32, 32, 4, false);
     let src = train_source(&g, cfg, sched)?;
     let policy = Policy::new(HardwareProfile::Metal4);
@@ -287,10 +289,10 @@ fn test_metaldense() -> Result<(), String> {
 fn test_metalmhc() -> Result<(), String> {
     use super::MhcJobCfg;
     use crate::plan_metal::Metal;
-    use baux_bayesop::lower::{MhcCfg, mhc::mhc_source};
-    use baux_bayesop::model::{HeadKind, ModelConfig, YarnConfig};
-    use baux_ir::TileSchedule;
-    use baux_ir::belief::ProxKind;
+    use ::belief::belief::ProxKind;
+    use ::uop::uop::TileSchedule;
+    use bayesop::lower::{MhcCfg, mhc::mhc_source};
+    use bayesop::model::{HeadKind, ModelConfig, YarnConfig};
 
     let Ok(metal) = Metal::shared() else {
         return Ok(());
@@ -308,7 +310,11 @@ fn test_metalmhc() -> Result<(), String> {
         context: 16,
         chunk_rows: 16,
         yarn: YarnConfig::default(),
-        head: HeadKind::GumbelSoftmax { vocab: 256, k: 8 },
+        head: HeadKind::UniformNegs {
+            vocab: 256,
+            negs: 8,
+        },
+        arch: Default::default(),
     };
     let cfg = MhcCfg::default().with_prox(ProxKind::Clamp);
     let sched = TileSchedule::metal4_tops(32, 32, 4, false);
@@ -351,11 +357,11 @@ fn test_metalmhc() -> Result<(), String> {
 /// common-prefix lengths; asserts only that candidates were built.
 #[test]
 fn test_reuse() -> Result<(), String> {
-    use baux_bayesop::lower::{OptMode, TrainCfg, dense::train_source};
-    use baux_bayesop::model::GraphSpec;
-    use baux_ir::FpMode;
-    use baux_ir::TileSchedule;
-    use baux_ir::plan::{CompiledPlan, PlanOp, PlanStep};
+    use ::plan::plan::{CompiledPlan, PlanOp, PlanStep};
+    use ::uop::uop::FpMode;
+    use ::uop::uop::TileSchedule;
+    use bayesop::lower::{OptMode, TrainCfg, dense::train_source};
+    use bayesop::model::GraphSpec;
     use std::collections::{BTreeSet, HashMap};
 
     fn h64(bytes: &[u8]) -> u64 {
@@ -471,7 +477,7 @@ fn test_reuse() -> Result<(), String> {
     }
 
     let g = GraphSpec::dense_transformer(32, 2, 4, 2, 64, 48);
-    let cfg = TrainCfg::for_seq(32, OptMode::MndDiag);
+    let cfg = TrainCfg::for_seq(32, OptMode::EquilDiag);
     let sched = TileSchedule::metal4_tops(32, 32, 4, false);
     let src = train_source(&g, cfg, sched)?;
     let mut crelaxed = Policy::new(HardwareProfile::CpuNeon);

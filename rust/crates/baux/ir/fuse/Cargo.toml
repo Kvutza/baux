@@ -1,0 +1,28 @@
+[package]
+name = "fuse"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Kernel fusion and rewriting"
+readme = false
+
+[lints]
+workspace = true
+
+[dependencies]
+egraph.workspace = true
+plan.workspace = true
+baux-semantics.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+cpu.workspace = true
+executor.workspace = true
+ops.workspace = true
+tileir.workspace = true
+msl.workspace = true

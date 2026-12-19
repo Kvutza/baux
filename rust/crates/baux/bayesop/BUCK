@@ -6,7 +6,11 @@ _SRCS = glob([
 ])
 
 _DEPS = [
-    "//rust/crates/baux/ir:ir",
+    "//rust/crates/baux/bayesop/bodense:bodense",
+    "//rust/crates/baux/bayesop/boexec:boexec",
+    "//rust/crates/baux/bayesop/bolow:bolow",
+    "//rust/crates/baux/bayesop/bomhc:bomhc",
+    "//rust/crates/baux/bayesop/bostream:bostream",
     "//rust/crates/baux/semantics:semantics",
 ]
 
@@ -19,7 +23,7 @@ filegroup(
 app_rust_library(
     name = "bayesop",
     srcs = _SRCS,
-    crate = "baux_bayesop",
+    crate = "bayesop",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["PUBLIC"],
@@ -29,7 +33,7 @@ app_rust_library(
 app_rust_test(
     name = "bayesop-unit",
     srcs = _SRCS,
-    crate = "baux_bayesop",
+    crate = "bayesop",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["PUBLIC"],

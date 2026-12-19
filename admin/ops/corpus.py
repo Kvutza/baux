@@ -70,13 +70,17 @@ def _drainerr(process) -> str:
 
 def read_native(job):
     root = Path(__file__).resolve().parents[2]
-    cmd = [
-        "./admin/tools/buck2w",
-        "--isolation-dir",
-        "dev",
-        "run",
-        "//rust/crates/corpus:corpus",
-    ]
+    executable = os.environ.get("BAUX_CORPUS_EXECUTABLE")
+    if executable:
+        cmd = [executable]
+    else:
+        cmd = [
+            "./admin/tools/buck2w",
+            "--isolation-dir",
+            "dev",
+            "run",
+            "//rust/crates/corpus:corpus",
+        ]
     with (
         tempfile.TemporaryFile(mode="w+") as request,
         tempfile.TemporaryFile(mode="w+") as result,

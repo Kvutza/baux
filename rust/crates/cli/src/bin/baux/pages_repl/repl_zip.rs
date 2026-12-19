@@ -4,7 +4,7 @@ use std::path::{Component, Path};
 
 use super::{check_noleak, walk_files};
 
-pub(super) const WASM_ARCNAME: &str = "baux/baux_rust.cpython-312-wasm32-emscripten.so";
+pub(super) const WASM_ARCNAME: &str = "baux/bx.cpython-312-wasm32-emscripten.so";
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0_u32;

@@ -3,7 +3,7 @@
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod auto;
 pub mod driver;
-pub mod exact;
+pub use optcore::exact;
 
 #[cfg(any(feature = "usearch", feature = "usearch-native"))]
 mod usearch;
@@ -55,7 +55,6 @@ impl Backend {
             Self::Cpu => IndexDriver::Exact,
             Self::Cuda => IndexDriver::Cuda,
             Self::Metal => IndexDriver::Metal,
-            Self::OpenCl => IndexDriver::OpenCl,
             Self::WebGpu => IndexDriver::WebGpu,
         };
         let rows = ndarray::array![[0.0]];
@@ -174,11 +173,11 @@ impl KnnBackend {
         matches!(self, Self::Exact(inner) if inner.unscaled)
     }
 
-    pub(crate) fn with_log(self, rows: crate::scratch::ImLog) -> Self {
+    pub(crate) fn shared_log(&self) -> Option<&crate::scratch::ImLog> {
         match self {
-            Self::Exact(inner) => Self::Exact(inner.with_log(rows)),
+            Self::Exact(inner) if inner.unscaled => Some(&inner.rows),
             #[allow(unreachable_patterns)]
-            other => other,
+            _ => None,
         }
     }
 
@@ -260,9 +259,6 @@ impl KnnBackend {
                     ))
                 }
             }
-            IndexDriver::OpenCl => Err(IndexError::InvalidParameter(
-                "OpenCL index is unsupported".to_string(),
-            )),
             IndexDriver::WebGpu => {
                 #[cfg(target_arch = "wasm32")]
                 {
@@ -297,13 +293,11 @@ impl KnnBackend {
         {
             let index = match driver {
                 IndexDriver::Cuda => CudaIndex::new(num_dim, train_scaled)?,
-                IndexDriver::Cuvs => CudaIndex::new_mode(
-                    num_dim,
-                    train_scaled,
-                    baux_cuda::CudaKnnMode::CuvsBruteForce,
-                )?,
+                IndexDriver::Cuvs => {
+                    CudaIndex::new_mode(num_dim, train_scaled, cuda::CudaKnnMode::CuvsBruteForce)?
+                }
                 IndexDriver::CuvsCagra => {
-                    CudaIndex::new_mode(num_dim, train_scaled, baux_cuda::CudaKnnMode::CuvsCagra)?
+                    CudaIndex::new_mode(num_dim, train_scaled, cuda::CudaKnnMode::CuvsCagra)?
                 }
                 _ => unreachable!(),
             };

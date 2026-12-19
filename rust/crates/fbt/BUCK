@@ -40,7 +40,7 @@ export_file(
 app_rust_library(
     name = "fbt",
     srcs = _FBT_RUST_SRCS,
-    crate = "baux_fbt",
+    crate = "fbt",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -51,11 +51,13 @@ app_rust_library(
     visibility = ["PUBLIC"],
     deps = FBT_BUCK_DEPS + [
         "//rust/crates/baux:baux",
-        "//rust/crates/baux/ir:ir",
+        "//rust/crates/baux/ir/msl:msl",
+        "//rust/crates/baux/ir/uop:uop",
+        "//rust/crates/fbt/fbtcore:fbtcore",
     ] + select({
         "//:linux-arm64": [],
         "//:linux-x86_64": [],
-        "//:macos-arm64": ["//rust/crates/baux/resident:resident", "//rust:metal"],
+        "//:macos-arm64": ["//rust/crates/baux/metalopt:metalopt", "//rust:metal"],
     }),
 )
 
@@ -63,7 +65,7 @@ genrule(
     name = "model-bundle",
     srcs = ["src/moe/program/bundle.sh"],
     out = "baux-model",
-    cmd = 'sh "$SRCDIR/src/moe/program/bundle.sh" "$(location :fbt[shared])" "$(location //admin/buck2/iree:build[library])" "$(location //rust/crates/baux:portable-header)" "$(location :model-header)" "$OUT" "$(location //admin/buck2/tvm:build[bridge])" "$(location //admin/buck2/tvm:ffi-library)" "$(location //admin/buck2/tvm:runtime-library)" "$(location //admin/buck2/tvm:compiler-library)" "$(location //admin/buck2/tvm:metal-library)" "$(location //admin/buck2/tvm:build[license])" "$(location //admin/buck2/tvm:build[ffi-license])" "$(location //admin/buck2/tvm:build[notice])" "$(location //admin/buck2/iree:compiler-library)" "$(location //rust/crates/baux:hlo-import)" "$(location //admin/buck2/pjrt:bridge)" "$(location //admin/buck2/pjrt:build[library])" "$(location //admin/buck2/pjrt:build[license])"',
+    cmd = 'sh "$SRCDIR/src/moe/program/bundle.sh" "$(location :fbt[shared])" "$(location //rust/crates/baux/portable:program[shared])" "$(location //admin/buck2/iree:build[library])" "$(location //rust/crates/baux:portable-header)" "$(location :model-header)" "$OUT" "$(location //admin/buck2/tvm:build[bridge])" "$(location //admin/buck2/tvm:ffi-library)" "$(location //admin/buck2/tvm:runtime-library)" "$(location //admin/buck2/tvm:compiler-library)" "$(location //admin/buck2/tvm:metal-library)" "$(location //admin/buck2/tvm:build[license])" "$(location //admin/buck2/tvm:build[ffi-license])" "$(location //admin/buck2/tvm:build[notice])" "$(location //admin/buck2/iree:compiler-library)" "$(location //rust/crates/baux:hlo-import)" "$(location //admin/buck2/pjrt:bridge)" "$(location //admin/buck2/pjrt:build[library])" "$(location //admin/buck2/pjrt:build[license])"',
     visibility = ["PUBLIC"],
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
@@ -71,7 +73,7 @@ genrule(
 app_rust_test(
     name = "fbt-unit",
     srcs = _FBT_RUST_SRCS,
-    crate = "baux_fbt",
+    crate = "fbt",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -81,16 +83,34 @@ app_rust_test(
     visibility = ["PUBLIC"],
     deps = FBT_BUCK_TEST_DEPS + [
         "//rust/crates/baux:baux",
-        "//rust/crates/baux/ir:ir",
+        "//rust/crates/baux/ir/msl:msl",
+        "//rust/crates/baux/ir/uop:uop",
+        "//rust/crates/fbt/fbtcore:fbtcore",
     ] + select({
         "//:linux-arm64": [],
         "//:linux-x86_64": [],
         "//:macos-arm64": [
-            "//rust/crates/baux/resident:resident",
+            "//rust/crates/baux/metalopt:metalopt",
             "//admin/buck2/native:openmp-macos",
             "//rust:metal",
         ],
     }),
+)
+
+app_rust_test(
+    name = "fbt-cpu",
+    srcs = _FBT_RUST_SRCS,
+    crate = "fbt",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    features = [],
+    visibility = ["PUBLIC"],
+    deps = FBT_BUCK_TEST_DEPS + [
+        "//rust/crates/baux:baux",
+        "//rust/crates/baux/ir/msl:msl",
+        "//rust/crates/baux/ir/uop:uop",
+        "//rust/crates/fbt/fbtcore:fbtcore",
+    ],
 )
 
 [

@@ -1,8 +1,8 @@
 """Modal NVIDIA CUDA Tile IR runner executing the `baux` Python library in-process.
 
-Builds a content-addressed `baux_rust` CUDA Tile IR extension (`baux-py` with
+Builds a content-addressed `bx` CUDA Tile IR extension (`baux-py` with
 `--features cuda`) plus PTX/TileIR spill audit on CPU, caches the Python package
-in Volumes v2, and runs identical `baux.baux_rust.fbt.train_boep` / `baux.experimental`
+in Volumes v2, and runs identical `baux.bx.fbt.train_boep` / `baux.experimental`
 calls on H100, H200, or B200 GPUs.
 """
 
@@ -220,7 +220,7 @@ def _auditpath(cuda_sha: str, sm: int) -> Path:
     volumes={str(CACHE): build_cache, str(BINS): bin_vol, str(CUBINS): cubin_vol},
 )
 def build_cuda(src_sha: str, cuda_sha: str, sm: int) -> str:
-    """CPU-only native Buck2 build of pure-TileIR `baux_rust` and `baux-tile`."""
+    """CPU-only native Buck2 build of pure-TileIR `bx` and `baux-tile`."""
     bin_vol.reload()
     pkg_dir = _bundle(src_sha)
     audit_file = _auditpath(cuda_sha, sm)
@@ -360,11 +360,11 @@ def main(
         "corpus": corpus,
         "arch": "mhc4",
         "mode": "newton-polar",
-        "pull": "expect",
+        "pull": "backprop",
         "dtype": "bf16",
         "rounds": rounds,
         "reps": reps,
-        "tokens": 4096,
+        "tokens": 32_768,
         "val_interval": 64,
         "lr": 0.0015,
         "lr_embed": 0.0005,

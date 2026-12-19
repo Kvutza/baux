@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 
 use baux::artifact::json::{self, Value, json};
 use baux::artifact::study::{CompiledStudy, MANIFEST_SCHEMA};
-use baux_tooling::build::BuildSystem;
 use clap::Args;
+use tooling::build::BuildSystem;
 
 use super::{cuda_tune, experiment, incremental};
 
 #[derive(Args, Clone, Debug, Default)]
 pub struct ExecArgs {
-    /// Path to a frozen JSON IR manifest (or '-' for stdin) or flat TOML spec.
+    /// Path to a frozen JSON IR manifest (or '-' for stdin).
     pub spec: PathBuf,
     #[arg(long)]
     pub rounds: Option<u32>,
@@ -37,29 +37,17 @@ pub struct ExecArgs {
     pub json_out: Option<PathBuf>,
 }
 
-struct StagedToml {
-    path: PathBuf,
-}
-
-impl Drop for StagedToml {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
 pub fn run(root: &Path, args: ExecArgs) -> Result<(), String> {
     let text = read_spec(&args.spec)?;
     let is_json = args.spec == Path::new("-")
         || args.spec.extension().and_then(|e| e.to_str()) == Some("json")
         || text.trim_start().starts_with('{');
-    let result = if is_json {
-        exec_json(root, &text, &args)?
-    } else if matches!(args.device.as_deref(), Some("cuda" | "modal")) {
-        exec_pretrain(root, &args.spec, &args, BuildSystem::from_env())?
-    } else {
-        experiment::run(root, &args.spec, args.rounds, BuildSystem::from_env())?;
-        json!({ "kind": "toml", "spec": args.spec.to_string_lossy() })
-    };
+    if !is_json {
+        return Err(
+            "legacy .toml experiment runner has been removed; pass a frozen JSON manifest from baux.run(...)".into(),
+        );
+    }
+    let result = exec_json(root, &text, &args)?;
     write_result(args.json_out.as_deref(), &result)
 }
 
@@ -85,45 +73,6 @@ pub(crate) fn write_result(path: Option<&Path>, value: &Value) -> Result<(), Str
     }
     let encoded = json::pretty_string(value).map_err(|e| e.to_string())?;
     fs::write(target, encoded).map_err(|e| e.to_string())
-}
-
-fn stage_toml(root: &Path, label: &str, toml_text: &str) -> Result<StagedToml, String> {
-    let dir = root.join(".cache/baux/exec");
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_nanos();
-    let path = dir.join(format!("{label}-{}-{nonce}.toml", std::process::id()));
-    fs::write(&path, toml_text).map_err(|e| e.to_string())?;
-    Ok(StagedToml { path })
-}
-
-fn exec_pretrain(
-    root: &Path,
-    toml_path: &Path,
-    args: &ExecArgs,
-    engine: BuildSystem,
-) -> Result<Value, String> {
-    if matches!(args.device.as_deref(), Some("cuda" | "modal")) {
-        let out = args.out.clone().unwrap_or_else(|| {
-            let nonce = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
-            root.join(".cache/baux/runs/cuda").join(nonce.to_string())
-        });
-        cuda_tune::run(root, toml_path, &out)?;
-        return Ok(json!({
-            "kind": "pretrain",
-            "device": args.device.as_deref().unwrap_or("cuda"),
-            "output": out.to_string_lossy(),
-        }));
-    }
-    experiment::run(root, toml_path, args.rounds, engine)?;
-    Ok(json!({
-        "kind": "pretrain",
-        "device": args.device.as_deref().unwrap_or("metal"),
-    }))
 }
 
 fn exec_json(root: &Path, text: &str, args: &ExecArgs) -> Result<Value, String> {
@@ -166,15 +115,12 @@ fn exec_json(root: &Path, text: &str, args: &ExecArgs) -> Result<Value, String> 
             incremental::execute_study(root, study, &opts)
         }
         "pretrain" => {
-            let toml_text = if let Some(s) = doc.get("toml").and_then(|v| v.as_str()) {
-                s.to_owned()
-            } else if let Some(spec) = doc.get("spec") {
-                baux::artifact::toml::pretty_string(spec).map_err(|e| e.to_string())?
-            } else {
-                return Err("pretrain manifest requires 'toml' or 'spec'".into());
-            };
+            let spec_val = doc
+                .get("spec")
+                .ok_or("pretrain manifest requires JSON 'spec'")?;
+            let spec_json = json::to_string(spec_val).map_err(|e| e.to_string())?;
+            let mut spec = baux::config::ExperimentSpec::from_json(&spec_json)?;
             if args.plan {
-                let spec = baux::config::ExperimentSpec::parse(&toml_text)?;
                 let compiled = spec.compile()?;
                 println!(
                     "Pretrain plan: model={:?} recipe={:?} rounds={} window={:?} device={}",
@@ -184,26 +130,49 @@ fn exec_json(root: &Path, text: &str, args: &ExecArgs) -> Result<Value, String> 
                     compiled.window_tokens,
                     args.device.as_deref().unwrap_or("metal"),
                 );
-                return Ok(json!({ "kind": "plan", "pretrain": toml_text }));
+                return Ok(json!({ "kind": "plan", "pretrain": spec_val }));
             }
-            let staged = stage_toml(root, "pretrain", &toml_text)?;
-            exec_pretrain(root, &staged.path, args, engine)
+            if matches!(args.device.as_deref(), Some("cuda" | "modal")) {
+                let out = args.out.clone().unwrap_or_else(|| {
+                    let nonce = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_nanos());
+                    root.join(".cache/baux/runs/cuda").join(nonce.to_string())
+                });
+                cuda_tune::run_spec(root, &mut spec, args.rounds, &out)?;
+                return Ok(json!({
+                    "kind": "pretrain",
+                    "device": args.device.as_deref().unwrap_or("cuda"),
+                    "output": out.to_string_lossy(),
+                }));
+            }
+            Err(
+                "legacy Metal pretraining TOML runner removed; run baux.experiment.boep / baux.train in Python"
+                    .into(),
+            )
         }
-        "hardcaml" | "ocaml" | "program" => {
-            let spec = doc
-                .get("spec")
-                .ok_or_else(|| format!("{kind} manifest requires 'spec'"))?;
-            let toml_text = baux::artifact::toml::pretty_string(spec).map_err(|e| e.to_string())?;
+        "hardcaml" => {
+            let spec = doc.get("spec").ok_or("hardcaml manifest requires 'spec'")?;
             if args.plan {
-                println!("{kind} plan:\n{toml_text}");
-                return Ok(json!({ "kind": "plan", "spec": toml_text }));
+                let pretty = json::pretty_string(spec).map_err(|e| e.to_string())?;
+                println!("hardcaml plan:\n{pretty}");
+                return Ok(json!({ "kind": "plan", "spec": spec }));
             }
-            let staged = stage_toml(root, kind, &toml_text)?;
-            experiment::run(root, &staged.path, args.rounds, engine)?;
-            Ok(json!({ "kind": kind }))
+            experiment::hardcaml::run_value(root, spec, args.rounds, engine)?;
+            Ok(json!({ "kind": "hardcaml" }))
+        }
+        "ocaml" => {
+            let spec = doc.get("spec").ok_or("ocaml manifest requires 'spec'")?;
+            if args.plan {
+                let pretty = json::pretty_string(spec).map_err(|e| e.to_string())?;
+                println!("ocaml plan:\n{pretty}");
+                return Ok(json!({ "kind": "plan", "spec": spec }));
+            }
+            experiment::ocaml::run_value(root, spec, args.rounds, engine)?;
+            Ok(json!({ "kind": "ocaml" }))
         }
         other => Err(format!(
-            "unknown manifest kind '{other}'; expected study/pretrain/hardcaml/ocaml/program"
+            "unknown manifest kind '{other}'; expected study/pretrain/hardcaml/ocaml"
         )),
     }
 }

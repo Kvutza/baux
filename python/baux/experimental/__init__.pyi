@@ -14,15 +14,6 @@ from .._rust import (
     Device as Device,
 )
 from .._rust import (
-    FlameEvaluator as FlameEvaluator,
-)
-from .._rust import (
-    MetalFlameEvaluator as MetalFlameEvaluator,
-)
-from .._rust import (
-    MetalQwenEvaluator as MetalQwenEvaluator,
-)
-from .._rust import (
     MultiTrustRegion as MultiTrustRegion,
 )
 from .._rust import (
@@ -124,9 +115,6 @@ from .train import (
     Metrics as Metrics,
 )
 from .train import (
-    Mhc as Mhc,
-)
-from .train import (
     Optimizer as Optimizer,
 )
 from .train import (
@@ -148,13 +136,13 @@ from .train import (
     boep as boep,
 )
 from .train import (
+    checkpoints as checkpoints,
+)
+from .train import (
     cosine_decay as cosine_decay,
 )
 from .train import (
     digest as digest,
-)
-from .train import (
-    checkpoints as checkpoints,
 )
 from .train import (
     dumps as dumps,

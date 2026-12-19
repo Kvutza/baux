@@ -57,6 +57,9 @@ pub(super) struct Params {
 pub(super) struct Scratch {
     pub(super) query: metal::Buffer,
     pub(super) query_norms: metal::Buffer,
+    pub(super) qids: metal::Buffer,
+    pub(super) tids: metal::Buffer,
+    pub(super) id_fill: metal::Buffer,
     pub(super) tile_distances: metal::Buffer,
     pub(super) local_distances: metal::Buffer,
     pub(super) local_indices: metal::Buffer,
@@ -80,6 +83,9 @@ impl Scratch {
         Self {
             query: empty(),
             query_norms: empty(),
+            qids: empty(),
+            tids: empty(),
+            id_fill: runtime.buffer_with(&[u32::MAX]),
             tile_distances: empty(),
             local_distances: empty(),
             local_indices: empty(),
@@ -106,7 +112,12 @@ impl Scratch {
         self.k_capacity = next_capacity(k);
         self.query = runtime.buffer::<f32>(self.query_capacity * dim);
         self.query_norms = runtime.buffer::<f32>(self.query_capacity);
-        self.tile_distances = runtime.buffer::<f32>(self.query_capacity * TILE_ROWS);
+        let pairs = self.query_capacity * TILE_ROWS;
+        let qids: Vec<u32> = (0..pairs).map(|i| (i / TILE_ROWS) as u32).collect();
+        let tids: Vec<u32> = (0..pairs).map(|i| (i % TILE_ROWS) as u32).collect();
+        self.qids = runtime.buffer_with(&qids);
+        self.tids = runtime.buffer_with(&tids);
+        self.tile_distances = runtime.buffer::<f32>(pairs);
         self.local_distances = runtime.buffer::<f32>(self.query_capacity * self.k_capacity);
         self.local_indices = runtime.buffer::<u32>(self.query_capacity * self.k_capacity);
         self.result_distances = runtime.buffer::<f32>(self.query_capacity * self.k_capacity);
@@ -144,30 +155,29 @@ impl Scratch {
     pub(super) fn encode_init(
         &self,
         command: &metal::CommandBufferRef,
-        init_results: &ComputePipelineState,
-        rows: usize,
-        dim: usize,
+        init_pipe: &ComputePipelineState,
+        init_spec: &::uop::uop::KernelSpec,
         queries: usize,
         k: usize,
     ) -> Result<(), String> {
-        let init = Params {
-            rows: to_u32(rows, "row count").map_err(|e| e.to_string())?,
-            dim: to_u32(dim, "dimension").map_err(|e| e.to_string())?,
-            queries: to_u32(queries, "query count").map_err(|e| e.to_string())?,
-            tile_start: 0,
-            tile_rows: 0,
-            k: to_u32(k, "neighbor count").map_err(|e| e.to_string())?,
-            lanes: 1,
-            tiles: 0,
-            lists: 0,
-            groups: 0,
-        };
+        let total = to_u32(queries * k, "init count").map_err(|e| e.to_string())?;
+        let env = [("total", total)];
+        let launch = ::msl::metal::launch(init_spec, &env)?;
+        let words = ::msl::metal::arg_words(init_spec, &env, &[f32::INFINITY])?;
         let encoder = command.new_compute_command_encoder();
-        encoder.set_compute_pipeline_state(init_results);
+        encoder.set_compute_pipeline_state(init_pipe);
         encoder.set_buffer(0, Some(&self.result_distances), 0);
         encoder.set_buffer(1, Some(&self.result_indices), 0);
-        set_params(encoder, 2, &init);
-        dispatch(encoder, queries * k);
+        encoder.set_buffer(2, Some(&self.id_fill), 0);
+        encoder.set_bytes(3, (words.len() * 4) as u64, words.as_ptr().cast());
+        encoder.dispatch_thread_groups(
+            MTLSize::new(
+                u64::from(launch.groups[0]),
+                u64::from(launch.groups[1]),
+                u64::from(launch.groups[2]),
+            ),
+            MTLSize::new(u64::from(launch.threads), 1, 1),
+        );
         encoder.end_encoding();
         Ok(())
     }
@@ -224,29 +234,6 @@ impl Scratch {
     }
 }
 
-pub(super) fn dispatch_distance(
-    encoder: &metal::ComputeCommandEncoderRef,
-    simd: bool,
-    queries: usize,
-) {
-    if simd {
-        encoder.dispatch_thread_groups(
-            MTLSize {
-                width: (queries * TILE_ROWS).div_ceil(8) as u64,
-                height: 1,
-                depth: 1,
-            },
-            MTLSize {
-                width: THREADS,
-                height: 1,
-                depth: 1,
-            },
-        );
-    } else {
-        dispatch(encoder, queries * TILE_ROWS);
-    }
-}
-
 pub(super) fn next_capacity(value: usize) -> usize {
     value
         .max(1)
@@ -281,21 +268,6 @@ pub(super) fn set_params(encoder: &metal::ComputeCommandEncoderRef, slot: u64, p
         slot,
         std::mem::size_of::<Params>() as u64,
         (params as *const Params).cast::<c_void>(),
-    );
-}
-
-pub(super) fn dispatch(encoder: &metal::ComputeCommandEncoderRef, count: usize) {
-    encoder.dispatch_thread_groups(
-        MTLSize {
-            width: count.div_ceil(THREADS as usize) as u64,
-            height: 1,
-            depth: 1,
-        },
-        MTLSize {
-            width: THREADS,
-            height: 1,
-            depth: 1,
-        },
     );
 }
 

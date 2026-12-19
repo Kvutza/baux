@@ -193,7 +193,7 @@ record! {
         acquisition: u32,
         tiles: u32,
         mode: u32,
-        resident_history: u32,
+        live_history: u32,
         implicit_history: u32,
         forced_candidate: u32,
         distance_metric: u32,

@@ -12,9 +12,9 @@ pub use runner::{DenseCfg, MhcJobCfg};
 pub use search::{Experiment, Selection, Trial};
 pub use tensors::Compiled;
 
-use baux_ir::plan::CompiledPlan;
-use baux_ir::synth::{Choice, Kernels, Policy, Recipe};
-use baux_ir::target::{State, Target};
+use ::executor::target::{State, Target};
+use ::plan::plan::CompiledPlan;
+use ::synth::synth::{Choice, Kernels, Policy, Recipe};
 
 /// A complete program with reproducible resident state. `load` must not
 /// mutate the user's live state. A held-out run uses independent input data.

@@ -8,7 +8,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from baux import append, capabilities, enn_init
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 from baux.surrogate import NeighborIndex
 
 

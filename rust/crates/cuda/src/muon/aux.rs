@@ -1,6 +1,6 @@
 use crate::{CudaResult, cuda_error};
-use baux_cuda_device::muon::{Shape, Step, updates};
 use cuda_core::{CudaStream, DeviceBuffer};
+use cudadev::muon::{Shape, Step, updates};
 
 use super::polar::{blocks_cfg, run, vec_cfg};
 

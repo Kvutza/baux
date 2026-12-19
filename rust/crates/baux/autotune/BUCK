@@ -6,9 +6,23 @@ _SRCS = glob(["src/**/*.rs"])
 _LOCAL_DEPS = [
     "//rust/crates/baux:baux",
     "//rust/crates/baux/artifact:artifact",
+    "//rust/crates/baux/autotune/tunecore:tunecore",
     "//rust/crates/baux/bayesop:bayesop",
     "//rust/crates/baux/engine:engine",
-    "//rust/crates/baux/ir:ir",
+    "//rust/crates/baux/ir/belief:belief",
+    "//rust/crates/baux/ir/bo:bo",
+    "//rust/crates/baux/ir/cpu:cpu",
+    "//rust/crates/baux/ir/executor:executor",
+    "//rust/crates/baux/ir/implpool:implpool",
+    "//rust/crates/baux/ir/krig:krig",
+    "//rust/crates/baux/ir/msl:msl",
+    "//rust/crates/baux/ir/ops:ops",
+    "//rust/crates/baux/ir/plan:plan",
+    "//rust/crates/baux/ir/schedule:schedule",
+    "//rust/crates/baux/ir/synth:synth",
+    "//rust/crates/baux/ir/tileir:tileir",
+    "//rust/crates/baux/ir/tiles:tiles",
+    "//rust/crates/baux/ir/uop:uop",
     "//rust/crates/baux/neighbor-index:neighbor-index",
     "//rust/crates/baux/semantics:semantics",
 ]
@@ -25,7 +39,7 @@ filegroup(
 app_rust_library(
     name = "autotune",
     srcs = _SRCS,
-    crate = "baux_autotune",
+    crate = "autotune",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -42,7 +56,7 @@ app_rust_library(
 app_rust_test(
     name = "autotune-unit",
     srcs = _SRCS,
-    crate = "baux_autotune",
+    crate = "autotune",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["PUBLIC"],
@@ -60,7 +74,7 @@ app_rust_test(
 app_rust_test(
     name = "autotune-metal",
     srcs = _SRCS,
-    crate = "baux_autotune",
+    crate = "autotune",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     labels = ["gpu"],

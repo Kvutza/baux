@@ -4,8 +4,15 @@ mod api_pisa;
 mod core;
 mod tail;
 
-pub use crate::fbt_math::{GaussianShape, NeighborPoint, reduce_max, reduce_sum};
-pub use crate::fbt_types::*;
+pub use crate::fbt_math::{
+    GaussianShape, Mhc4Point, NeighborPoint, block_flags, half, half_bits, reduce_max, reduce_sum,
+};
+pub use crate::fbt_types::{
+    FBT_THREADS, FbtShape, FeedbackShape, MatmulShape, Mhc4EncodeShape, MoeShape, ObjectiveShape,
+    ObjectiveStats, PISA_CANDIDATES, PISA_GROUP_HEADS, PISA_HEAD_SCORES, PISA_QUERIES,
+    PISA_ROUTING_QUERIES, PISA_SCORES, PISA_SELECTED, PISA_VALUES, PISA_WIDTH, PairShape,
+    PisaShape, RouteShape, RoutedTile, ScoreStats, ShardStats, TILE, VOCAB, WaveShape,
+};
 
 pub mod fbt_model {
     use std::ops::Deref;

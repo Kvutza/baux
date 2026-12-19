@@ -61,6 +61,7 @@ fn sparse_alpha(
     sum_alpha as f32
 }
 
+#[allow(clippy::too_many_arguments)]
 fn center_dense(
     q_all: &[f64],
     tile_len: usize,
@@ -179,6 +180,7 @@ impl<P: PullPool + ?Sized> StreamCtx<'_, P> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn score_sparse(
         &self,
         geom: &SlabGeometry,

@@ -2,7 +2,11 @@
 name = "baux-cuda-device"
 version = "0.0.8"
 edition = "2024"
+license.workspace = true
 publish = false
+
+[lib]
+name = "cudadev"
 
 [lints]
 workspace = true

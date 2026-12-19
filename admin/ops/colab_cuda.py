@@ -359,7 +359,7 @@ def run_python(project: Path) -> dict[str, object]:
         "--arch",
         "sm_75",
         "--device-codegen-crate",
-        "baux_cuda_device",
+        "cudadev",
         "--",
         "-p",
         "baux-py",
@@ -368,7 +368,7 @@ def run_python(project: Path) -> dict[str, object]:
         "--release",
     ]
     build_seconds = run(build, cwd=repo, env=env)
-    extension = repo / "target/release/libbaux_rust.so"
+    extension = repo / "target/release/libbx.so"
     check_command = [sys.executable, str(check), str(extension)]
     check_seconds = run(check_command, cwd=repo, env=env)
     return {

@@ -52,7 +52,7 @@ pub struct ENN {
     pub(super) work_dir: Option<Arc<PathBuf>>,
     pub(super) metric: Option<crate::metric_auto::AutoMetric>,
     pub(super) metric_fixed: bool,
-    pub(super) built_scale: Arc<Array1<f64>>,
+    pub(super) built_scale: Option<Arc<Array1<f64>>>,
     pub(super) unscaled_dims: Arc<Vec<usize>>,
     pub(super) tied_groups: Arc<Vec<Vec<usize>>>,
     pub(crate) dist_metric: baux::semantics::neighbor::DistanceMetric,

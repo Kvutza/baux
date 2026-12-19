@@ -7,9 +7,23 @@ use super::super::manifest::{
     ManifestEntry, ScheduleManifest, code_digest, load_manifest, save_manifest, seed_key,
 };
 use super::super::metal::{compile_audited, compile_safe};
+use ::executor::target::{
+    BoundStep, PersistentMap, StorageRef, Target as PlanTarget, resolve_plan,
+};
+use ::implpool::implpool::ImplPool;
 use ::metal::{
     Buffer, BufferRef, ComputePipelineState, MTLCommandBufferStatus, MTLResourceOptions, MTLSize,
 };
+use ::msl::metal::{Launch, arg_words, emit_metal, launch};
+use ::plan::plan::{CompiledPlan, PlanOp};
+use ::schedule::schedule::op_family;
+use ::uop::uop::Access;
+use ::uop::uop::DType;
+use ::uop::uop::Dim;
+use ::uop::uop::KernelSpec;
+use ::uop::uop::Pattern;
+use ::uop::uop::Shape;
+use ::uop::uop::TileSchedule;
 use baux::apple_gpu::{
     PipeSpec, Runtime, Target, barrier_buffers, bind_buffers, buffer_slice, concurrent_encoder,
     gpu_seconds, slice_mut,
@@ -23,22 +37,16 @@ use baux::semantics::autotune::{self as sa, ShapeContext};
 use baux::sense::Minimize;
 use baux::strategy::Strategy;
 use baux::trust_region::{TRLengthConfig, TrustRegionConfig};
-use baux_engine::typestate::TypedOptimizer;
-use baux_ir::ImplPool;
-use baux_ir::metal::{Launch, arg_words, emit_metal, launch};
-use baux_ir::plan::{CompiledPlan, PlanOp};
-use baux_ir::schedule::op_family;
-use baux_ir::target::{BoundStep, PersistentMap, StorageRef, Target as PlanTarget, resolve_plan};
-use baux_ir::{Access, DType, Dim, KernelSpec, Pattern, Shape, TileSchedule};
+use engine::typestate::TypedOptimizer;
 use ndarray::Array2;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::*;
+use ::cpu::cpu::eval_kernel;
+use ::ops::ops;
 use baux::semantics::arena::LiveSpan;
-use baux_ir::cpu::eval_kernel;
-use baux_ir::ops;
 
 struct TempGuard(PathBuf);
 
@@ -66,7 +74,7 @@ fn spec_bucket() {
 
 #[test]
 fn sched_roundtrip() {
-    let sched = TileSchedule::metal4_tops(64, 64, 8, true);
+    let sched = TileSchedule::metal4_tops(64, 64, 8, true).with_hint(::uop::uop::OpHint::SplitK);
     let raw = encode_sched(sched);
     assert_eq!(parse_sched(&raw).unwrap(), sched);
 }
@@ -248,8 +256,8 @@ fn manifest_lock() {
 
 #[test]
 fn metal_parity() {
-    use baux_ir::plan::{PlanBuilder, PlanStep, Sharding};
-    use baux_ir::target::{Cpu, State};
+    use ::executor::target::{Cpu, State};
+    use ::plan::plan::{PlanBuilder, PlanStep, Sharding};
 
     let Ok(metal) = Metal::shared() else { return };
     let (m, k, n) = (64u32, 64u32, 64u32);
@@ -401,9 +409,9 @@ fn metal_parity() {
 
 #[test]
 fn boep_parity() {
+    use ::executor::target::{Cpu, State};
+    use ::plan::plan::{PlanBuilder, PlanStep, Sharding};
     use baux::semantics::arena::BlockLayout;
-    use baux_ir::plan::{PlanBuilder, PlanStep, Sharding};
-    use baux_ir::target::{Cpu, State};
 
     let Ok(metal) = Metal::shared() else { return };
     let (rows, dim, cells) = (16u32, 32u32, 4u32);
@@ -606,7 +614,7 @@ fn boep_parity() {
     let cpu_s = cpu_s.run().unwrap();
     let met_s = met_s.run().unwrap();
 
-    let check = |label: &str, id: baux_ir::plan::ValId, len: usize| -> Vec<f32> {
+    let check = |label: &str, id: ::plan::plan::ValId, len: usize| -> Vec<f32> {
         let mut cr = vec![0u8; len * 4];
         let mut mr = vec![0u8; len * 4];
         cpu_s.read_val(id, &mut cr).unwrap();
@@ -654,8 +662,8 @@ fn boep_parity() {
 
 #[test]
 fn boep_train() {
-    use baux_bayesop::{StepShape, lower_boep};
-    use baux_ir::target::{Cpu, State};
+    use ::executor::target::{Cpu, State};
+    use bayesop::{StepShape, lower_boep};
 
     let Ok(metal) = Metal::shared() else { return };
     let shape = StepShape {
@@ -751,8 +759,8 @@ fn boep_train() {
 
 #[test]
 fn muon_train() {
-    use baux_bayesop::{StepShape, lower_muon};
-    use baux_ir::target::{Cpu, State};
+    use ::executor::target::{Cpu, State};
+    use bayesop::{StepShape, lower_muon};
 
     let Ok(metal) = Metal::shared() else { return };
     let shape = StepShape {
@@ -840,8 +848,8 @@ fn muon_train() {
 
 #[test]
 fn train_metal() {
-    use baux_bayesop::{GraphSpec, OptMode, PullMode, TrainCfg, lower_eval, lower_train};
-    use baux_ir::target::{Cpu, State};
+    use ::executor::target::{Cpu, State};
+    use bayesop::{GraphSpec, OptMode, PullMode, TrainCfg, lower_eval, lower_train};
 
     let Ok(metal) = Metal::shared() else { return };
     let g = GraphSpec::dense_transformer(32, 2, 4, 2, 64, 48);
@@ -851,20 +859,41 @@ fn train_metal() {
     let gsched = TileSchedule::metal4_tops(32, 32, 4, false);
     for (mode, pull, mona, lr, tied_cap, ada_ns) in [
         (
-            OptMode::MndPolar,
-            PullMode::Expect,
+            OptMode::EquilPolar,
+            PullMode::Backprop,
             Some(0.8),
             0.04,
             0.0,
             false,
         ),
-        (OptMode::MndDiag, PullMode::Expect, None, 0.025, 0.0, false),
-        (OptMode::Polar, PullMode::Kacz, None, 0.04, 0.0, false),
-        (OptMode::KronPolar, PullMode::Expect, None, 0.04, 0.0, false),
-        (OptMode::KronDiag, PullMode::Expect, None, 0.025, 0.0, false),
         (
-            OptMode::NewtonPolar,
-            PullMode::Expect,
+            OptMode::EquilDiag,
+            PullMode::Backprop,
+            None,
+            0.025,
+            0.0,
+            false,
+        ),
+        (OptMode::Polar, PullMode::Kacz, None, 0.04, 0.0, false),
+        (
+            OptMode::NystromPolar,
+            PullMode::Backprop,
+            None,
+            0.04,
+            0.0,
+            false,
+        ),
+        (
+            OptMode::NystromDiag,
+            PullMode::Backprop,
+            None,
+            0.025,
+            0.0,
+            false,
+        ),
+        (
+            OptMode::NystromLeft,
+            PullMode::Backprop,
             None,
             0.04,
             3.0,
@@ -954,7 +983,8 @@ fn train_metal() {
     // Verify pre-commit ctrl_guard spike skip leaves weights AND all
     // persistent optimizer/dual states bit-identical, and `eval_loss`
     // mutates zero persistent state.
-    let mut gcfg = TrainCfg::for_seq(seq, OptMode::MndDiag);
+    let mut gcfg = TrainCfg::for_seq(seq, OptMode::EquilDiag);
+    gcfg.pull = PullMode::Kacz;
     gcfg.mona_beta = Some(0.8);
     gcfg.kacz_rows = 16;
     gcfg.kacz_iters = 1;
@@ -1024,9 +1054,9 @@ fn train_metal() {
 
 #[test]
 fn prox_metal() {
-    use baux_bayesop::{OptMode, ProxCfg, ProxShape, PullMode, lower_prox};
-    use baux_ir::belief::ProxKind;
-    use baux_ir::target::{Cpu, State};
+    use ::belief::belief::ProxKind;
+    use ::executor::target::{Cpu, State};
+    use bayesop::{OptMode, ProxCfg, ProxShape, PullMode, lower_prox};
 
     let Ok(metal) = Metal::shared() else { return };
     let shape = ProxShape {
@@ -1038,7 +1068,7 @@ fn prox_metal() {
     };
     let cfg = ProxCfg {
         kind: ProxKind::Sign,
-        mode: OptMode::MndPolar,
+        mode: OptMode::EquilPolar,
         pull: PullMode::Kacz,
         gamma: 1.0,
         gamma_p: 4.0,
@@ -1090,25 +1120,27 @@ fn prox_metal() {
         m1 < m0 - 0.15,
         "prox_metal Sign drop: m0={m0:.4} m1={m1:.4}"
     );
-    eprintln!("prox_metal Sign (0-BP, 0-W^T, 0-STE): {m0:.4} -> {m1:.4} max_dw={max_dw:.4}");
+    eprintln!(
+        "prox_metal Sign (0-BP, weight-transport-free, 0-STE): {m0:.4} -> {m1:.4} max_dw={max_dw:.4}"
+    );
 }
 
 #[test]
 fn mhc_metal() {
-    use baux_bayesop::lower::{MhcCfg, lower_mhc, lower_readout, lower_stream};
-    use baux_bayesop::model::{HeadKind, ModelConfig, YarnConfig};
-    use baux_ir::belief::ProxKind;
-    use baux_ir::target::{Cpu, State};
+    use ::belief::belief::ProxKind;
+    use ::executor::target::{Cpu, State};
+    use bayesop::lower::{MhcCfg, lower_mhc, lower_readout, lower_stream};
+    use bayesop::model::{HeadKind, ModelConfig, YarnConfig};
 
     let Ok(metal) = Metal::shared() else { return };
     let gsched = TileSchedule::metal4_tops(32, 32, 4, false);
 
-    // 1. GumbelSoftmax K=8 shortlist readout on Metal 4 vs Cpu.
+    // 1. UniformNegs K=8 shortlist readout on Metal 4 vs Cpu.
     let (rows, dim, vocab, k_top) = (16u32, 16u32, 256u32, 8u32);
     let rp = lower_readout(
         rows,
         dim,
-        HeadKind::GumbelSoftmax { vocab, k: k_top },
+        HeadKind::UniformNegs { vocab, negs: k_top },
         MhcCfg::default(),
         gsched,
     )
@@ -1162,7 +1194,11 @@ fn mhc_metal() {
         context: 16,
         chunk_rows: 16,
         yarn: YarnConfig::default(),
-        head: HeadKind::GumbelSoftmax { vocab: 256, k: 8 },
+        head: HeadKind::UniformNegs {
+            vocab: 256,
+            negs: 8,
+        },
+        arch: Default::default(),
     };
     let cfg = MhcCfg::default().with_prox(ProxKind::Clamp);
     let mp = lower_mhc(&model, cfg, gsched).expect("lower_mhc");
@@ -1199,7 +1235,7 @@ fn mhc_metal() {
     let muon = lower_mhc(
         &model,
         MhcCfg {
-            mode: baux_bayesop::lower::OptMode::Polar,
+            mode: bayesop::lower::OptMode::Polar,
             ..cfg
         },
         gsched,
@@ -1239,7 +1275,11 @@ fn mhc_metal() {
         context: 32,
         chunk_rows: 8,
         yarn: YarnConfig::for_context(8, 32, 10_000.0),
-        head: HeadKind::GumbelSoftmax { vocab: 128, k: 8 },
+        head: HeadKind::UniformNegs {
+            vocab: 128,
+            negs: 8,
+        },
+        arch: Default::default(),
     };
     let sp = lower_stream(&smodel, cfg, gsched).expect("lower_stream");
     let mut s_cpu = State::new(Cpu, sp.plan.clone(), &sp.specs, Vec::new()).unwrap();
@@ -1289,9 +1329,9 @@ fn mhc_metal() {
 
 #[test]
 fn krig_metal() {
+    use ::executor::target::{Cpu, State};
+    use ::krig::krig::{KrigCfg, KrigShape, krig_indices, lower_krig};
     use baux::semantics::optimizer::krig::{KrigKernel, LocalKrig};
-    use baux_ir::krig::{KrigCfg, KrigShape, krig_indices, lower_krig};
-    use baux_ir::target::{Cpu, State};
     use std::time::Instant;
 
     let Ok(metal) = Metal::shared() else { return };
@@ -1408,9 +1448,9 @@ fn krig_metal() {
 
 #[test]
 fn bo_metal() {
+    use ::bo::bo::{BoCfg, BoShape, bo_indices, lower_bo};
+    use ::executor::target::{Cpu, State};
     use baux::semantics::neighbor::UncertaintyLaw;
-    use baux_ir::bo::{BoCfg, BoShape, bo_indices, lower_bo};
-    use baux_ir::target::{Cpu, State};
 
     let Ok(metal) = Metal::shared() else { return };
     let shape = BoShape {
@@ -1518,10 +1558,10 @@ fn bo_metal() {
 
 #[test]
 fn nan_metal() {
-    use baux_bayesop::lower::dense::{gated_norm, gated_polya, gated_step};
-    use baux_ir::belief::ctrl_guard;
-    use baux_ir::plan::{PlanBuilder, PlanStep, Sharding};
-    use baux_ir::target::{CTRL_LEN, Cpu, State};
+    use ::belief::belief::ctrl_guard;
+    use ::executor::target::{CTRL_LEN, Cpu, State};
+    use ::plan::plan::{PlanBuilder, PlanStep, Sharding};
+    use bayesop::lower::dense::{gated_norm, gated_polya, gated_step};
 
     let Ok(metal) = Metal::shared() else { return };
 
@@ -1881,7 +1921,7 @@ fn nan_metal() {
     let mut nms = State::new(metal, nplan, &nspecs, Vec::new()).unwrap();
     let nw_init = [1.0f32, 1.5, 2.0, 1.0];
     let mut ncv = [0.0f32; CTRL_LEN];
-    ncv[baux_ir::target::CTRL_ELR] = 0.1;
+    ncv[::executor::target::CTRL_NLR] = 0.1;
     nms.write_f32(nw0, &nw_init).unwrap();
     nms.write_f32(ng0, &pg_bad).unwrap();
     nms.write_f32(nc0, &ncv).unwrap();
@@ -1904,10 +1944,11 @@ fn nan_metal() {
 
 #[test]
 fn lowprec_metal() {
+    use ::executor::target::{Cpu, State};
+    use ::ops::ops;
+    use ::plan::plan::{PlanBuilder, PlanOp, PlanStep, Sharding};
+    use ::uop::uop::DType;
     use baux::semantics::arena::{ArenaLane, BlockLayout};
-    use baux_ir::plan::{PlanBuilder, PlanOp, PlanStep, Sharding};
-    use baux_ir::target::{Cpu, State};
-    use baux_ir::{DType, ops};
 
     let Ok(metal) = Metal::shared() else { return };
     let (m, n, k) = (32u32, 32u32, 32u32);
@@ -2109,14 +2150,14 @@ fn lowprec_metal() {
 
 #[test]
 fn test_tunewire() {
-    use baux_bayesop::lower::OptMode;
-    use baux_bayesop::{GraphSpec, TrainCfg, lower_train};
-    use baux_ir::target::State;
+    use ::executor::target::State;
+    use bayesop::lower::OptMode;
+    use bayesop::{GraphSpec, TrainCfg, lower_train};
 
     let Ok(rt) = Runtime::shared() else { return };
     let Ok(target) = Metal::shared() else { return };
     let graph = GraphSpec::dense_transformer(32, 1, 4, 4, 32, 48);
-    let cfg = TrainCfg::for_seq(32, OptMode::PolyPolar);
+    let cfg = TrainCfg::for_seq(32, OptMode::BlockPolar);
     let gsched = TileSchedule::metal4_tops(32, 32, 4, false);
     let mut tp = lower_train(&graph, cfg, gsched).unwrap();
     let orig_specs = tp.specs.clone();
@@ -2177,14 +2218,14 @@ fn test_proxygemm() {
 #[test]
 fn test_profguide() {
     use super::tune_profiled;
-    use baux_bayesop::{GraphSpec, OptMode, TrainCfg, lower_train};
-    use baux_ir::target::State;
-    use baux_ir::uop::DType;
+    use ::executor::target::State;
+    use ::uop::uop::DType;
+    use bayesop::{GraphSpec, OptMode, TrainCfg, lower_train};
 
     let target = Metal::shared().unwrap();
     let rt = Arc::clone(target.runtime());
     let g = GraphSpec::dense_transformer(64, 2, 2, 1, 64, 64);
-    let mut cfg = TrainCfg::for_seq(32, OptMode::PolyPolar);
+    let mut cfg = TrainCfg::for_seq(32, OptMode::BlockPolar);
     cfg.gemm_dtype = Some(DType::F32);
     let mut tp = lower_train(&g, cfg, TileSchedule::metal4_tops(32, 32, 4, false)).unwrap();
     let mut st = State::new(target, tp.plan.clone(), &tp.specs, Vec::new()).unwrap();
@@ -2208,5 +2249,315 @@ fn test_profguide() {
         "test_profguide: spans={} gpu_ms={:.2} tuned_top={updated} ok",
         prof.spans.len(),
         prof.gpu_ms
+    );
+}
+
+#[test]
+#[ignore = "Real 32k mHC4 PolyPolar training 100% step breakdown & tune verification; run with -- --ignored --nocapture"]
+fn test_realtrain() {
+    use super::tune_profiled;
+    use ::executor::target::State;
+    use ::uop::uop::DType;
+    use bayesop::lower::{MhcCfg, OptMode, mhc::mhc_source};
+    use bayesop::{HeadKind, ModelConfig, YarnConfig};
+
+    let target = Metal::shared().unwrap();
+    let rt = Arc::clone(target.runtime());
+    let caps = baux::apple_gpu::metal_caps(&rt);
+
+    let print_full = |label: &str,
+                      prof: &baux::semantics::profile::StepProfile,
+                      seq: u32,
+                      plan: &CompiledPlan,
+                      fwd_cut: usize| {
+        let tps = f64::from(seq) / (prof.gpu_ms / 1.0e3);
+        let fwd_ms: f64 = prof
+            .spans
+            .iter()
+            .take(fwd_cut)
+            .map(|s| s.dur_us / 1.0e3)
+            .sum();
+        let rest_ms = (prof.gpu_ms - fwd_ms).max(0.0);
+        let scratch_mb = plan.scratch_bytes() as f64 / (1024.0 * 1024.0);
+        eprintln!(
+            "REAL_TRAIN {label}: gpu_ms={:.2} wall_prof_ms={:.2} tok/s={:.0} spans={} barriers={} scratch={:.1}MB | fwd({} spans)={:.2}ms ({:.1}%) bwd+opt({} spans)={:.2}ms ({:.1}%)",
+            prof.gpu_ms,
+            prof.wall_ms,
+            tps,
+            prof.spans.len(),
+            plan.barrier_count(),
+            scratch_mb,
+            fwd_cut,
+            fwd_ms,
+            100.0 * fwd_ms / prof.gpu_ms.max(1e-6),
+            prof.spans.len().saturating_sub(fwd_cut),
+            rest_ms,
+            100.0 * rest_ms / prof.gpu_ms.max(1e-6),
+        );
+        // Aggregate 100% of gpu_ms by kernel family name (base name before _dims).
+        let mut by_base: HashMap<String, (usize, f64)> = HashMap::new();
+        for s in &prof.spans {
+            let base = if s.name.starts_with("bgemm") {
+                s.name.split('_').take(3).collect::<Vec<_>>().join("_")
+            } else {
+                s.name.clone()
+            };
+            let e = by_base.entry(base).or_insert((0, 0.0));
+            e.0 += 1;
+            e.1 += s.dur_us / 1.0e3;
+        }
+        let mut fams: Vec<(String, usize, f64)> =
+            by_base.into_iter().map(|(k, (c, m))| (k, c, m)).collect();
+        fams.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let mut shown_ms = 0.0;
+        let mut shown_c = 0usize;
+        for (name, calls, ms) in fams.iter().take(18) {
+            shown_ms += *ms;
+            shown_c += *calls;
+            eprintln!(
+                "  FAM {:<26} calls={:<4} gpu_ms={:6.2} ({:4.1}%)",
+                name,
+                calls,
+                ms,
+                100.0 * ms / prof.gpu_ms.max(1e-6)
+            );
+        }
+        let tail_ms = (prof.gpu_ms - shown_ms).max(0.0);
+        let tail_c = prof.spans.len().saturating_sub(shown_c);
+        eprintln!(
+            "  FAM {:<26} calls={:<4} gpu_ms={:6.2} ({:4.1}%)",
+            "<other>",
+            tail_c,
+            tail_ms,
+            100.0 * tail_ms / prof.gpu_ms.max(1e-6)
+        );
+        for h in prof.headroom(caps).into_iter().take(10) {
+            eprintln!(
+                "  TOP {:<28} calls={:<3} gpu_ms={:6.2} headroom={:6.2} eff={:4.0}% tf={:4.2} gbs={:5.1} spills={}",
+                h.name,
+                h.calls,
+                h.gpu_ms,
+                h.headroom_ms,
+                h.eff * 100.0,
+                h.tflops,
+                h.gbs,
+                h.spills
+            );
+        }
+    };
+
+    // Real 32k mHC4 MoE (5L, d=512, 8H/1KVH, 64E, top_k=3, V=50304, PolyPolar,
+    // BF16) at T=32768. ONE live state at a time!
+    let seq = 32_768u32;
+    let vocab = 50_304u32;
+    let toks: Vec<u32> = (0..seq).map(|i| (i * 131 + 7) % vocab).collect();
+    let lbls: Vec<u32> = (0..seq).map(|i| ((i + 1) * 131 + 7) % vocab).collect();
+    let base_sched = TileSchedule::metal4_tops(64, 64, 8, false);
+    let skip_tune = std::env::var_os("BAUX_SKIP_TUNE").is_some();
+    let dir = tempfile::tempdir().unwrap();
+    let model = ModelConfig {
+        d_model: 512,
+        layers: 5,
+        kv_anchors: 3,
+        q_heads: 8,
+        kv_heads: 1,
+        head_dim: 64,
+        ffn_width: 256,
+        experts: 64,
+        top_k: 3,
+        context: seq,
+        chunk_rows: seq,
+        yarn: YarnConfig::for_context(4096, seq, 10_000.0),
+        head: HeadKind::UniformNegs { vocab, negs: 8 },
+        arch: Default::default(),
+    };
+    let mcfg = MhcCfg {
+        mode: OptMode::BlockPolar,
+        gemm_dtype: Some(DType::Bf16),
+        ..MhcCfg::default()
+    };
+    let mp_base = mhc_source(&model, mcfg, base_sched, i32::MAX as u64)
+        .unwrap()
+        .compile(::synth::synth::Recipe::Fuse)
+        .unwrap();
+    let mut mp_tuned = mhc_source(&model, mcfg, base_sched, i32::MAX as u64)
+        .unwrap()
+        .compile(::synth::synth::Recipe::Fuse)
+        .unwrap();
+
+    let run_mhc_solo = |mp: &bayesop::lower::MhcPlan,
+                        label: &str|
+     -> (f64, f64, baux::semantics::profile::StepProfile) {
+        let mut st = State::new(target.clone(), mp.plan.clone(), &mp.specs, Vec::new()).unwrap();
+        mp.init_mhc(&mut st, 42, 0.0, 0.0).unwrap();
+        let (mut st, loss) = mp.step_mhc(st, &toks, &lbls, 43).unwrap();
+        let mut step_ms = Vec::new();
+        for i in 0..4u64 {
+            let t0 = std::time::Instant::now();
+            let (s, _) = mp.step_mhc(st, &toks, &lbls, 44 + i).unwrap();
+            st = s;
+            step_ms.push(t0.elapsed().as_secs_f64() * 1.0e3);
+        }
+        let (_st, _, prof) = mp.profile_mhc(st, &toks, &lbls, 50).unwrap();
+        let mean_ms = step_ms.iter().sum::<f64>() / step_ms.len() as f64;
+        eprintln!(
+            "REAL_TRAIN_SOLO {label}: single_cb_ms={mean_ms:.2} ({step_ms:.1?}) tok/s={:.0} loss={loss:.5}",
+            f64::from(seq) / (mean_ms / 1.0e3)
+        );
+        print_full(label, &prof, seq, &mp.plan, mp.eval_steps);
+        let bwd_ms: f64 = prof
+            .spans
+            .iter()
+            .skip(mp.eval_steps)
+            .take(mp.bwd_steps.saturating_sub(mp.eval_steps))
+            .map(|s| s.dur_us / 1.0e3)
+            .sum();
+        let opt_ms: f64 = prof
+            .spans
+            .iter()
+            .skip(mp.bwd_steps)
+            .map(|s| s.dur_us / 1.0e3)
+            .sum();
+        eprintln!(
+            "  PHASES {label}: bwd({} spans)={bwd_ms:.2}ms ({:.1}%) opt({} spans)={opt_ms:.2}ms ({:.1}%)",
+            mp.bwd_steps.saturating_sub(mp.eval_steps),
+            100.0 * bwd_ms / prof.gpu_ms.max(1e-6),
+            prof.spans.len().saturating_sub(mp.bwd_steps),
+            100.0 * opt_ms / prof.gpu_ms.max(1e-6),
+        );
+        (mean_ms, loss, prof)
+    };
+
+    let (m_base_ms, ml_b1, mp_b0) = run_mhc_solo(&mp_base, "mhc4_100m_base");
+    if !skip_tune {
+        let m_man = dir.path().join("mhc4_100m.json");
+        let m_upd = tune_profiled(
+            Arc::clone(&rt),
+            &mut mp_tuned.plan,
+            &mut mp_tuned.specs,
+            &m_man,
+            10,
+            &mp_b0,
+            6,
+        )
+        .unwrap();
+        eprintln!("REAL_TRAIN mhc4_100m tune_profiled updated={m_upd}");
+        for (spec, _) in &mp_tuned.specs[mp_base.specs.len()..] {
+            eprintln!(
+                "  tuned {} -> {}",
+                spec.name,
+                ::schedule::schedule::schedule_tag(spec.schedule)
+            );
+        }
+        let (m_tuned_ms, ml_t1, _mp_t1) = run_mhc_solo(&mp_tuned, "mhc4_100m_tuned");
+        let m_diff = (ml_b1 - ml_t1).abs();
+        eprintln!(
+            "REAL_TRAIN_SUMMARY mhc4_100m: base={m_base_ms:.2}ms tuned={m_tuned_ms:.2}ms speedup={:.3}x loss_diff={m_diff:.2e}",
+            m_base_ms / m_tuned_ms.max(1e-6)
+        );
+        assert!(m_diff < 5.0e-2, "mhc4 loss mismatch: {m_diff}");
+    }
+}
+
+#[test]
+fn test_u32metal() {
+    use ::executor::target::State;
+    use ::plan::plan::{PlanBuilder, Sharding};
+    use ::uop::uop::{BufParam, Expr};
+    use baux::semantics::arena::BlockLayout;
+
+    let Ok(rt) = Runtime::shared() else { return };
+    let big = 16_777_217u32;
+    let cond = Expr::sub(Expr::Row, Expr::ConstF32(0.5));
+    let sel_u32 = Expr::sel(cond, Expr::load(0, Expr::Idx), Expr::ConstU32(big));
+    let let_u32 = Expr::let_in(
+        0,
+        Expr::load(0, Expr::Idx),
+        Expr::add(Expr::Var(0), Expr::ConstU32(2)),
+    );
+    let spec = KernelSpec {
+        name: "u32_live",
+        dims: vec!["m"],
+        bufs: vec![
+            BufParam {
+                name: "ids",
+                dtype: DType::U32,
+                shape: Shape::Vec(Dim::Sym("m")),
+                access: Access::Read,
+            },
+            BufParam {
+                name: "out_sel",
+                dtype: DType::U32,
+                shape: Shape::Vec(Dim::Sym("m")),
+                access: Access::Write,
+            },
+            BufParam {
+                name: "out_add",
+                dtype: DType::U32,
+                shape: Shape::Vec(Dim::Sym("m")),
+                access: Access::Write,
+            },
+        ],
+        scalars: vec![],
+        schedule: TileSchedule::default(),
+        pattern: Pattern::Map {
+            rows: Dim::Sym("m"),
+            cols: Dim::Lit(1),
+            stores: vec![(1, sel_u32), (2, let_u32)],
+        },
+    };
+    let view = ViewSpec::contiguous(&[4], 4).expect("view");
+    let (b, ids_v) = PlanBuilder::new("u32_live").persistent(
+        BlockLayout::f32(),
+        view.clone(),
+        Sharding::Replicated,
+    );
+    let (b, sel_v) = b.persistent(BlockLayout::f32(), view.clone(), Sharding::Replicated);
+    let (b, add_v) = b.persistent(BlockLayout::f32(), view, Sharding::Replicated);
+    let b = b.step(::plan::plan::PlanStep {
+        op: PlanOp::Kernel {
+            name: "u32_live",
+            spec_idx: 0,
+            dims: vec![("m", 4)],
+            scalars: vec![],
+        },
+        reads: vec![ids_v],
+        writes: vec![sel_v, add_v],
+        lane: ArenaLane::Compute,
+        barrier: true,
+    });
+    let plan = b.compile().expect("plan");
+    let target = Metal::new(Arc::clone(&rt));
+    let mut st =
+        State::new(target, plan, &[(spec, TileSchedule::default())], Vec::new()).expect("state");
+    st.write_u32(ids_v, &[16_777_215, 16_777_219, 16_777_221, 16_777_223])
+        .expect("write");
+    let st = st.run().expect("run");
+    assert_eq!(
+        st.read_u32(sel_v, 4).expect("read sel"),
+        vec![16_777_217, 16_777_219, 16_777_221, 16_777_223]
+    );
+    assert_eq!(
+        st.read_u32(add_v, 4).expect("read add"),
+        vec![16_777_217, 16_777_221, 16_777_223, 16_777_225]
+    );
+
+    // Live Metal execution of unfused Op::Pair (multi-row).
+    let mut g = ::synth::synth::Graph::default();
+    let a = g.input(3, 2).expect("a");
+    let b_in = g.input(3, 4).expect("b");
+    let p = g.pair(a, b_in).expect("pair");
+    let m = g.lower(&[p], TileSchedule::default()).expect("lower");
+    let av: Vec<f32> = (1..=6).map(|v| v as f32).collect();
+    let bv: Vec<f32> = (101..=112).map(|v| v as f32).collect();
+    let got = m
+        .run(Metal::new(rt), ::synth::synth::Recipe::Separate, &[av, bv])
+        .expect("metal pair");
+    assert_eq!(
+        got[0],
+        vec![
+            1.0, 2.0, 101.0, 102.0, 103.0, 104.0, 3.0, 4.0, 105.0, 106.0, 107.0, 108.0, 5.0, 6.0,
+            109.0, 110.0, 111.0, 112.0,
+        ]
     );
 }

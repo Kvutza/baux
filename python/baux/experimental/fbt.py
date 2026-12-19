@@ -26,19 +26,19 @@ type _FbtArgs = tuple[_FbtTensor, _FbtTensor, _FbtTensor, _FbtTensor]
 
 @cache
 def _fbtlayout() -> tuple[tuple[str, int, tuple[int, ...]], ...]:
-    from .. import baux_rust
+    from .. import bx
 
     return tuple(
         (name, offset, tuple(shape))
-        for name, offset, shape in baux_rust.ResidentModel.layout()
+        for name, offset, shape in bx.ResidentModel.layout()
     )
 
 
 @cache
 def _fbtvisits() -> tuple[int, ...]:
-    from .. import baux_rust
+    from .. import bx
 
-    return tuple(baux_rust.ResidentModel.visits())
+    return tuple(bx.ResidentModel.visits())
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class Fbt:
     Parameters
     ----------
     context : int, optional
-        Tokens per sequence, a power of two of at least 64. Default is 4096.
+        Tokens per sequence, a power of two of at least 64. Default is 32768.
     batch : int, optional
         Positive number of independent sequences. Default is 2.
 
@@ -87,7 +87,7 @@ class Fbt:
     baux.experimental.ResidentModel : Initialize the native Metal model.
     """
 
-    context: int = 4096
+    context: int = 32_768
     batch: int = 2
 
     def __post_init__(self):

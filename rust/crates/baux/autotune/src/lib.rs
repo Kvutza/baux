@@ -6,22 +6,22 @@
 //! promotion (`EnnCommit`) driven by `baux::TypedOptimizer<Minimize, ...>`.
 
 pub use baux::artifact::autotune::{ab, cache};
-pub mod engine;
+pub use tunecore::engine;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod ir_metal;
 #[cfg(all(test, any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 mod ir_tests;
-pub mod manifest;
+pub use tunecore::manifest;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod metal {
-    pub use baux::apple_gpu::audit::{compile_audited, compile_safe, metal_caps};
+    pub use baux::apple_gpu::audit::{compile_audited, compile_contract, compile_safe, metal_caps};
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub mod neighbor;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod plan_metal;
 pub mod synthesis;
-pub mod trace;
+pub use tunecore::trace;
 pub mod train;
 
 pub use ab::{AbVerdict, BenchConfig, BenchSample, compare_abba, measure_steady};
@@ -412,18 +412,15 @@ mod tests {
         fn verify(&self, _handle: &u32, _ctx: ShapeContext) -> Result<(), RejectReason> {
             Ok(())
         }
-        fn run(&self, handle: &u32, _ctx: ShapeContext) {
+        fn run(&self, _handle: &u32, _ctx: ShapeContext) {}
+        fn run_ns(&self, handle: &u32, _ctx: ShapeContext) -> f64 {
             let base_ns = match *handle {
                 0 => 200_000.0,
                 1 => 50_000.0,
                 2 => 100_000.0,
                 _ => 300_000.0,
             };
-            let target_ns = (base_ns * self.drift.get()) as u128;
-            let t0 = std::time::Instant::now();
-            while t0.elapsed().as_nanos() < target_ns {
-                std::hint::spin_loop();
-            }
+            base_ns * self.drift.get()
         }
     }
 
@@ -441,13 +438,13 @@ mod tests {
         let d_fast = logs[1] - logs[0];
         let d_mid = logs[2] - logs[0];
         assert!(
-            (d_fast - (0.25f64).ln()).abs() < 0.25,
-            "expected ~ln(0.25)={:.3}, got {d_fast:.3}",
+            (d_fast - (0.25f64).ln()).abs() < 1e-9,
+            "expected ln(0.25)={:.9}, got {d_fast:.9}",
             (0.25f64).ln()
         );
         assert!(
-            (d_mid - (0.50f64).ln()).abs() < 0.25,
-            "expected ~ln(0.50)={:.3}, got {d_mid:.3}",
+            (d_mid - (0.50f64).ln()).abs() < 1e-9,
+            "expected ln(0.50)={:.9}, got {d_mid:.9}",
             (0.50f64).ln()
         );
 

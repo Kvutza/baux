@@ -1,6 +1,5 @@
-use super::fbt::{FBT_THREADS, PisaShape};
 use super::fbt_math::{reduce_max, reduce_sum};
-use super::fbt_types::PISA_GROUP_HEADS;
+use super::fbt_types::{FBT_THREADS, PISA_GROUP_HEADS, PisaShape};
 use cuda_device::{DisjointSlice, warp};
 
 #[inline(always)]

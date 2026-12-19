@@ -5,14 +5,14 @@ from __future__ import annotations
 import inspect
 
 import pytest
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 
 
 class TestENNParamsContract:
     """API contract tests for ENNParams."""
 
     def test_existsandisclass3(self):
-        from baux.enn.enn_params import ENNParams
+        from baux.enn.posterior_flags import ENNParams
 
         assert inspect.isclass(ENNParams)
 
@@ -71,7 +71,7 @@ class Test_001:
     """API contract tests for PosteriorFlags."""
 
     def test_existsandisclass3(self):
-        from baux.enn.enn_params import PosteriorFlags
+        from baux.enn.posterior_flags import PosteriorFlags
 
         assert inspect.isclass(PosteriorFlags)
 

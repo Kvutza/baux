@@ -45,7 +45,7 @@ class BuildBootstrapTests(unittest.TestCase):
             """
 mode=smoke
 [ "$#" -eq 0 ] || mode=$1
-echo "verify:$BAUX_PYTHON_VERSION:$mode" >> events
+echo "verify:$BAUX_PYTHON_VERSION:$mode:$BAUX_PYTHON" >> events
 """,
         )
         # ./baux always runs the Buck2 wrapper before dispatching to the CLI.
@@ -147,9 +147,9 @@ done
     exit 2
 }
 case "$(uname -s):$(uname -m)" in
-    Darwin:arm64) tag=macosx_11_0_arm64;;
-    Linux:x86_64) tag=manylinux_2_28_x86_64;;
-    Linux:aarch64 | Linux:arm64) tag=manylinux_2_28_aarch64;;
+    Darwin:arm64) tag=macosx_11_0_arm64; plat=osx-arm64;;
+    Linux:x86_64) tag=manylinux_2_28_x86_64; plat=linux-x86_64;;
+    Linux:aarch64 | Linux:arm64) tag=manylinux_2_28_aarch64; plat=linux-aarch64;;
 esac
 w315="baux-0.0.0-cp315-cp315-$tag.whl"
 w314="baux-0.0.0-cp314-cp314-$tag.whl"
@@ -159,12 +159,25 @@ w312="baux-0.0.0-cp312-cp312-$tag.whl"
 : > "$w314"
 : > "$w313"
 : > "$w312"
+for pair in 3.15:315 3.14:314 3.13:313 3.12:312; do
+    ver=${pair%:*}
+    nodot=${pair#*:}
+    envdir="$PWD/buck-testenv/py$nodot-$plat"
+    mkdir -p "$envdir/bin"
+    if [ ! -f "$envdir/bin/python$ver" ]; then
+        cp python-stub "$envdir/bin/python$ver"
+    fi
+done
 cat > "$report" <<EOF
 {"results":{
   "root//:wheel-py315":{"outputs":{"DEFAULT":["$w315"]}},
   "root//:wheel-py314":{"outputs":{"DEFAULT":["$w314"]}},
   "root//:wheel-py313":{"outputs":{"DEFAULT":["$w313"]}},
-  "root//:wheel-py312":{"outputs":{"DEFAULT":["$w312"]}}
+  "root//:wheel-py312":{"outputs":{"DEFAULT":["$w312"]}},
+  "root//admin/buck2/pythondeps:testenv-py315-$plat":{"outputs":{"DEFAULT":["$PWD/buck-testenv/py315-$plat"]}},
+  "root//admin/buck2/pythondeps:testenv-py314-$plat":{"outputs":{"DEFAULT":["$PWD/buck-testenv/py314-$plat"]}},
+  "root//admin/buck2/pythondeps:testenv-py313-$plat":{"outputs":{"DEFAULT":["$PWD/buck-testenv/py313-$plat"]}},
+  "root//admin/buck2/pythondeps:testenv-py312-$plat":{"outputs":{"DEFAULT":["$PWD/buck-testenv/py312-$plat"]}}
 }}
 EOF
 """,
@@ -180,6 +193,10 @@ esac
 """,
         )
         self.script(
+            "tool-stub",
+            'echo "tool:$0:$1" >> events',
+        )
+        self.script(
             "fake-pixi",
             """
 echo "pixi:$*" >> events
@@ -187,8 +204,9 @@ echo "pixi:$*" >> events
 environment=$3
 bin=".pixi/envs/$environment/bin"
 mkdir -p "$bin"
-cp python-stub "$bin/python"
-rm -f "$bin/python.broken"
+for tool in auditwheel patchelf readelf; do
+    cp tool-stub "$bin/$tool"
+done
 """,
         )
         self.script(
@@ -210,8 +228,9 @@ cp dotslash-stub .buck2-tools/bin/dotslash
         path.chmod(0o755)
 
     def prepare_python(self):
-        for name in ("baux-py315", "baux-py314", "baux-py313", "baux-py312"):
-            directory = self.root / ".pixi/envs" / name / "bin"
+        for ver in ("3.15", "3.14", "3.13", "3.12"):
+            nodot = ver.replace(".", "")
+            directory = self.root / "overrides" / f"py{nodot}"
             directory.mkdir(parents=True, exist_ok=True)
             shutil.copy2(self.root / "python-stub", directory / "python")
 
@@ -237,24 +256,15 @@ cp dotslash-stub .buck2-tools/bin/dotslash
         first = self.run_build("--out", "output with spaces")
         self.assertEqual(first.returncode, 0, first.stderr)
         events = self.events()
-        installs = [line for line in events if line.startswith("pixi:")]
-        self.assertEqual(
-            installs,
-            [
-                f"pixi:install --environment {name}"
-                for name in (
-                    "baux-py315",
-                    "baux-py314",
-                    "baux-py313",
-                    "baux-py312",
-                )
-            ],
-        )
-        self.assertLess(events.index(installs[-1]), events.index("build"))
+        self.assertFalse(any("pixi" in line or "dotslash" in line for line in events))
         self.assertEqual(events.count("build"), 1)
-        assert_builds(self, self.buck_invocations())
+        assert_builds(self, self.buck_invocations(), include_testenvs=True)
         self.assertEqual(
-            [line for line in events if line.startswith("verify:")],
+            [
+                ":".join(line.split(":")[:3])
+                for line in events
+                if line.startswith("verify:")
+            ],
             [
                 "verify:3.15:smoke",
                 "verify:3.14:smoke",
@@ -262,27 +272,16 @@ cp dotslash-stub .buck2-tools/bin/dotslash
                 "verify:3.12:smoke",
             ],
         )
-        second = self.run_build()
-        self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertEqual(self.events()[len(events) :].count("build"), 1)
-        self.assertFalse(
-            any(
-                "pixi" in line or "dotslash" in line
-                for line in self.events()[len(events) :]
-            )
-        )
-
-    def test_pixi(self):
-        (self.bin / "pixi").symlink_to(self.root / "fake-pixi")
-        result = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("dotslash", self.events())
 
     def test_fullmatrix(self):
         result = self.run_build("--tests")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
-            [line for line in self.events() if line.startswith("verify:")],
+            [
+                ":".join(line.split(":")[:3])
+                for line in self.events()
+                if line.startswith("verify:")
+            ],
             [
                 "verify:3.15:--tests",
                 "verify:3.14:--tests",
@@ -291,24 +290,34 @@ cp dotslash-stub .buck2-tools/bin/dotslash
             ],
         )
 
+    def test_pixi(self):
+        self.script("bin/uname", 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac')
+        (self.bin / "pixi").symlink_to(self.root / "fake-pixi")
+        result = self.run_build()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("dotslash", self.events())
+        self.assertEqual(
+            [line for line in self.events() if line.startswith("pixi:")],
+            ["pixi:install --environment baux-py314"],
+        )
+
     def test_install(self):
+        self.script("bin/uname", 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac')
         self.env["FAIL_INSTALL"] = "1"
         result = self.run_build()
         self.assertEqual(result.returncode, 42, result.stderr)
         self.assertNotIn("build", self.events())
 
     def test_incompleteenv(self):
-        self.prepare_python()
-        (self.root / ".pixi/envs/baux-py314/bin/python.broken").touch()
+        env_dir = self.root / "buck-testenv/py314-osx-arm64/bin"
+        env_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(self.root / "python-stub", env_dir / "python3.14")
+        (env_dir / "python3.14.broken").touch()
         result = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            [x for x in self.events() if x.startswith("pixi:")],
-            ["pixi:install --environment baux-py314"],
-        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pyproject.toml", result.stderr)
 
     def test_badenv(self):
-        self.prepare_python()
         self.env["BAUX_PYTHON_315"] = "missing-python"
         result = self.run_build()
         self.assertNotEqual(result.returncode, 0)
@@ -316,10 +325,10 @@ cp dotslash-stub .buck2-tools/bin/dotslash
         self.assertEqual(self.events(), [])
 
     def test_missingdep(self):
-        self.prepare_python()
+        override = self.root / "bad-py314"
         # Execute the real readiness probe with only requests unavailable.
         self.script(
-            ".pixi/envs/baux-py314/bin/python",
+            "bad-py314",
             f"""
 case "$2" in
     3.*) exec "{sys.executable}" -c '
@@ -334,15 +343,13 @@ exec(sys.stdin.read())
 esac
 """,
         )
+        self.env["BAUX_PYTHON_314"] = str(override)
         result = self.run_build()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        events = self.events()
-        installs = [line for line in events if line.startswith("pixi:")]
-        self.assertEqual(installs, ["pixi:install --environment baux-py314"])
-        self.assertLess(events.index(installs[0]), events.index("build"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("BAUX_PYTHON_314", result.stderr)
+        self.assertEqual(self.events(), [])
 
     def test_wrongpython(self):
-        self.prepare_python()
         version = "315" if sys.version_info[:2] != (3, 15) else "314"
         self.env[f"BAUX_PYTHON_{version}"] = sys.executable
         self.env["PYTHONOPTIMIZE"] = "1"
@@ -353,8 +360,8 @@ esac
 
     def test_default(self):
         self.prepare_python()
-        self.env["BAUX_PYTHON_315"] = ".pixi/envs/baux-py315/bin/python"
-        marker = self.root / ".pixi/envs/baux-py315/bin/python.broken"
+        self.env["BAUX_PYTHON_315"] = "overrides/py315/python"
+        marker = self.root / "overrides/py315/python.broken"
         marker.touch()
         result = self.run_build()
         self.assertNotEqual(result.returncode, 0)
@@ -362,55 +369,54 @@ esac
         self.assertEqual(self.events(), [])
 
     def test_spaced(self):
-        self.prepare_python()
         override = self.root / "custom python"
         shutil.copy2(self.root / "python-stub", override)
         self.env["BAUX_PYTHON_315"] = str(override)
         result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(any(line.startswith("pixi:") for line in self.events()))
+        cmd = self.buck_invocations()[0]
+        self.assertNotIn("testenv-py315", cmd)
+        self.assertIn("testenv-py314-osx-arm64", cmd)
 
     def test_envpython(self):
         self.env["BAUX_PYTHON"] = str(self.root / "python-stub")
         result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.events().count("build"), 1)
+        assert_builds(self, self.buck_invocations(), include_testenvs=False)
+        self.assertNotIn("testenv-", self.buck_invocations()[0])
         self.assertFalse(any(line.startswith("pixi:") for line in self.events()))
 
     def test_linux(self):
-        self.prepare_python()
         self.script("bin/uname", 'case "$1" in -s) echo Linux;; -m) echo x86_64;; esac')
-        envs = ("baux-py315", "baux-py314", "baux-py313", "baux-py312")
-        for name in envs:
-            self.script(
-                f".pixi/envs/{name}/bin/auditwheel",
-                'echo "auditwheel:$0:$1" >> events',
-            )
+        for tool in ("auditwheel", "patchelf", "readelf"):
+            self.script(f"bin/{tool}", f'echo "{tool}:$0:$1" >> events')
         self.script(
             "admin/tools/buck2-wheel-verify",
             'echo "verifier-tool:$(command -v auditwheel)" >> events',
         )
         result = self.run_build()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("pixi" in line for line in self.events()))
         self.assertEqual(
             [
-                line.replace(str(self.root) + "/", "").replace("./.pixi", ".pixi")
+                line.replace(str(self.root) + "/", "")
                 for line in self.events()
                 if line != "build"
             ],
             [
                 event
-                for name in envs
+                for _ in range(4)
                 for event in (
-                    f"auditwheel:.pixi/envs/{name}/bin/auditwheel:repair",
-                    f"auditwheel:.pixi/envs/{name}/bin/auditwheel:show",
-                    f"verifier-tool:.pixi/envs/{name}/bin/auditwheel",
+                    "auditwheel:bin/auditwheel:repair",
+                    "auditwheel:bin/auditwheel:show",
+                    "verifier-tool:bin/auditwheel",
                 )
             ],
         )
 
     def test_version(self):
-        self.prepare_python()
         self.env["BAUX_PYTHON"] = str(self.root / "python-stub")
         self.env["BAUX_PYTHON_315"] = "missing-python"
         result = self.run_build()
@@ -446,7 +452,7 @@ esac
         self.assertIn("Usage: ./baux runs", result.stdout)
 
 
-def assert_builds(test, invocations):
+def assert_builds(test, invocations, *, include_testenvs=True):
     test.assertEqual(len(invocations), 1)
     command = invocations[0]
     for target in (
@@ -456,6 +462,11 @@ def assert_builds(test, invocations):
         "//:wheel-py312",
     ):
         test.assertIn(target, command)
+    if include_testenvs:
+        for short in ("315", "314", "313", "312"):
+            test.assertIn(
+                f"//admin/buck2/pythondeps:testenv-py{short}-osx-arm64", command
+            )
 
 
 if __name__ == "__main__":

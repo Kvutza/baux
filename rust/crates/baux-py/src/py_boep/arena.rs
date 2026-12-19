@@ -5,17 +5,22 @@ use std::sync::Mutex;
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use baux::semantics::bayes_op::{BoepConfig, GraphSpec, HeadKind, ModelConfig, YarnConfig};
+use autotune::train::{self, ExecArena};
+use baux::semantics::bayes_op::{
+    AttnKind, BoepConfig, FfnKind, GraphSpec, HeadKind, ModelArch, ModelConfig, YarnConfig,
+};
 use baux::semantics::key;
-use baux_autotune::train::{self, ExecArena};
 use numpy::PyReadonlyArray1;
 use pyo3::types::{PyBytes, PyDict};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 use super::parse::{self, OptArgs};
+use super::spec;
 use super::store;
 use super::target::{ArenaBox, BuildOpts};
 use crate::py_hash::PyKey;
+use bayesop::TrainCfg;
+use bayesop::lower::MhcCfg;
 
 const MHC_KEYS: &[&str] = &[
     "layers",
@@ -32,6 +37,11 @@ const MHC_KEYS: &[&str] = &[
     "seed",
     "key",
     "chunk_rows",
+    "attn",
+    "block_size",
+    "sel_k",
+    "capacity",
+    "layer_order",
 ];
 
 /// Pending asynchronous unified-IR training step returning `(Arena, metrics)`.
@@ -138,7 +148,7 @@ fn parse_mhcmodel(kw: Option<&Bound<'_, PyDict>>) -> PyResult<(ModelConfig, u64)
     let experts = parse::kw_get(kw, "experts", 64u32)?.max(1);
     let top_k = parse::kw_get(kw, "top_k", 3u32)?.clamp(1, experts);
     let vocab = parse::kw_get(kw, "vocab", 262_144u32)?.max(1);
-    let ctx = parse::kw_get(kw, "context", 4096u32)?.max(1);
+    let ctx = parse::kw_get(kw, "context", 32_768u32)?.max(1);
     let shortlist_k: u32 = parse::kw_get(kw, "shortlist_k", 8)?;
     let seed_opt: Option<u64> = parse::kw_get(kw, "seed", None)?;
     let key = match kw.and_then(|dict| dict.get_item("key").transpose()) {
@@ -174,10 +184,34 @@ fn parse_mhcmodel(kw: Option<&Bound<'_, PyDict>>) -> PyResult<(ModelConfig, u64)
     let head = if shortlist_k == 0 {
         HeadKind::ExactSoftmax { vocab }
     } else {
-        HeadKind::GumbelSoftmax {
+        HeadKind::UniformNegs {
             vocab,
-            k: shortlist_k,
+            negs: shortlist_k,
         }
+    };
+    let attn_name: String = parse::kw_get(kw, "attn", String::from("localwindow"))?;
+    let block_size = parse::kw_get(kw, "block_size", 64u32)?;
+    let sel_k = parse::kw_get(kw, "sel_k", 8u32)?;
+    let attn = match attn_name.as_str() {
+        "localwindow" => AttnKind::LocalWindow { block_size, sel_k },
+        "quest" => AttnKind::Quest { block_size, sel_k },
+        "pisa" => AttnKind::Pisa { block_size, sel_k },
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "unsupported attention {other:?}; expected 'localwindow', 'quest', or 'pisa'"
+            )));
+        }
+    };
+    let capacity = parse::kw_get(kw, "capacity", 1.5f32)?;
+    let layer_order: Option<Vec<u32>> = parse::kw_get(kw, "layer_order", None)?;
+    let arch = ModelArch {
+        attn,
+        ffn: FfnKind::SharedMoe {
+            shared: 1,
+            capacity,
+        },
+        layer_order: layer_order.unwrap_or_default(),
+        ..ModelArch::default()
     };
     let model = ModelConfig {
         d_model,
@@ -193,6 +227,7 @@ fn parse_mhcmodel(kw: Option<&Bound<'_, PyDict>>) -> PyResult<(ModelConfig, u64)
         chunk_rows: chunk,
         yarn: YarnConfig::for_context(4096, ctx, 10_000.0),
         head,
+        arch,
     };
     Ok((model, seed))
 }
@@ -215,11 +250,24 @@ impl PyArena {
         seed: u64,
         kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
-        parse::check_keys(kwargs, parse::OPT_KEYS, "Arena.dense")?;
-        let opt = OptArgs::parse(kwargs, "bf16", 0.05, 0.0, 0)?;
         let graph = GraphSpec::dense_transformer(width, layers, q_heads, kv_heads, ff_width, vocab);
-        let cfg = opt.into_traincfg(seq_len);
-        let opts = BuildOpts::from_opt(opt.dev, opt.recipe, opt.history, opt.manifest);
+        let (cfg, opts) = if let Some(plan) = spec::extract_optplan(kwargs)? {
+            parse::check_keys(kwargs, spec::EXEC_KEYS, "Arena.dense")?;
+            let comp = spec::parse_compile(kwargs, "bf16")?;
+            let cfg =
+                TrainCfg::from_plan(seq_len, plan, comp.compile).map_err(PyValueError::new_err)?;
+            (
+                cfg,
+                BuildOpts::from_opt(comp.dev, comp.recipe, comp.history, comp.manifest),
+            )
+        } else {
+            parse::check_keys(kwargs, parse::OPT_KEYS, "Arena.dense")?;
+            let opt = OptArgs::parse(kwargs, "bf16", 0.05, 0.0, 0)?;
+            (
+                opt.into_traincfg(seq_len),
+                BuildOpts::from_opt(opt.dev, opt.recipe, opt.history, opt.manifest),
+            )
+        };
         let arena = py
             .detach(move || ArenaBox::build_dense(graph, cfg, seed, opts))
             .map_err(PyValueError::new_err)?;
@@ -229,14 +277,29 @@ impl PyArena {
     #[staticmethod]
     #[pyo3(signature = (**kwargs))]
     fn mhc(py: Python<'_>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut allowed = Vec::with_capacity(MHC_KEYS.len() + parse::OPT_KEYS.len());
-        allowed.extend_from_slice(MHC_KEYS);
-        allowed.extend_from_slice(parse::OPT_KEYS);
-        parse::check_keys(kwargs, &allowed, "Arena.mhc")?;
+        let (cfg, opts) = if let Some(plan) = spec::extract_optplan(kwargs)? {
+            let mut allowed = Vec::with_capacity(MHC_KEYS.len() + spec::EXEC_KEYS.len());
+            allowed.extend_from_slice(MHC_KEYS);
+            allowed.extend_from_slice(spec::EXEC_KEYS);
+            parse::check_keys(kwargs, &allowed, "Arena.mhc")?;
+            let comp = spec::parse_compile(kwargs, "f32")?;
+            let cfg = MhcCfg::from_plan(plan, comp.compile).map_err(PyValueError::new_err)?;
+            (
+                cfg,
+                BuildOpts::from_opt(comp.dev, comp.recipe, comp.history, comp.manifest),
+            )
+        } else {
+            let mut allowed = Vec::with_capacity(MHC_KEYS.len() + parse::OPT_KEYS.len());
+            allowed.extend_from_slice(MHC_KEYS);
+            allowed.extend_from_slice(parse::OPT_KEYS);
+            parse::check_keys(kwargs, &allowed, "Arena.mhc")?;
+            let opt = OptArgs::parse(kwargs, "f32", 0.01, 0.0, 2)?;
+            (
+                opt.into_mhccfg(),
+                BuildOpts::from_opt(opt.dev, opt.recipe, opt.history, opt.manifest),
+            )
+        };
         let (model, seed) = parse_mhcmodel(kwargs)?;
-        let opt = OptArgs::parse(kwargs, "f32", 0.01, 0.0, 2)?;
-        let cfg = opt.into_mhccfg();
-        let opts = BuildOpts::from_opt(opt.dev, opt.recipe, opt.history, opt.manifest.clone());
         let arena = py
             .detach(move || {
                 #[cfg(all(target_os = "macos", feature = "metal"))]
@@ -249,7 +312,8 @@ impl PyArena {
         Ok(Self::wrap(arena))
     }
 
-    #[pyo3(signature = (tokens, labels, lr, lr_embed, eta=1.0))]
+    #[pyo3(signature = (tokens, labels, lr, lr_embed, eta=1.0, lr_experts=None, lr_norms=None))]
+    #[allow(clippy::too_many_arguments)]
     fn step(
         &self,
         py: Python<'_>,
@@ -258,18 +322,27 @@ impl PyArena {
         lr: f32,
         lr_embed: f32,
         eta: f32,
+        lr_experts: Option<f32>,
+        lr_norms: Option<f32>,
     ) -> PyResult<(Self, train::MetricsTuple)> {
         let toks = parse::to_u32vec(&tokens, "tokens")?;
         let lbls = parse::to_u32vec(&labels, "labels")?;
+        let lrs = executor::target::GroupLrs {
+            trunk: lr,
+            experts: lr_experts.unwrap_or(lr),
+            embed: lr_embed,
+            norms: lr_norms.unwrap_or(lr_embed),
+        };
         self.with_arena(|a| a.check_batch(&toks, &lbls))?;
         self.donate(py, move |a| {
             let t0 = Instant::now();
-            let (next, out) = a.step_run(&toks, &lbls, lr, lr_embed, eta)?;
+            let (next, out) = a.step_lrs(&toks, &lbls, lrs, eta)?;
             Ok((next, out.with_wall(t0.elapsed().as_secs_f64() * 1000.0)))
         })
     }
 
-    #[pyo3(signature = (tokens, labels, lr, lr_embed, eta=1.0))]
+    #[pyo3(signature = (tokens, labels, lr, lr_embed, eta=1.0, lr_experts=None, lr_norms=None))]
+    #[allow(clippy::too_many_arguments)]
     fn profile(
         &self,
         py: Python<'_>,
@@ -278,20 +351,29 @@ impl PyArena {
         lr: f32,
         lr_embed: f32,
         eta: f32,
+        lr_experts: Option<f32>,
+        lr_norms: Option<f32>,
     ) -> PyResult<(Self, train::MetricsTuple, train::ProfileTuple)> {
         let toks = parse::to_u32vec(&tokens, "tokens")?;
         let lbls = parse::to_u32vec(&labels, "labels")?;
+        let lrs = executor::target::GroupLrs {
+            trunk: lr,
+            experts: lr_experts.unwrap_or(lr),
+            embed: lr_embed,
+            norms: lr_norms.unwrap_or(lr_embed),
+        };
         self.with_arena(|a| a.check_batch(&toks, &lbls))?;
         let (next, (met, prof)) = self.donate(py, move |a| {
             let t0 = Instant::now();
-            let (next, (out, prof)) = a.profile_step(&toks, &lbls, lr, lr_embed, eta)?;
+            let (next, (out, prof)) = a.profile_lrs(&toks, &lbls, lrs, eta)?;
             let wall = t0.elapsed().as_secs_f64() * 1000.0;
             Ok((next, (out.with_wall(wall), train::profile_tuple(prof))))
         })?;
         Ok((next, met, prof))
     }
 
-    #[pyo3(signature = (tokens, labels, lr, lr_embed, eta=1.0))]
+    #[pyo3(signature = (tokens, labels, lr, lr_embed, eta=1.0, lr_experts=None, lr_norms=None))]
+    #[allow(clippy::too_many_arguments)]
     fn submit(
         &self,
         tokens: PyReadonlyArray1<'_, u32>,
@@ -299,16 +381,22 @@ impl PyArena {
         lr: f32,
         lr_embed: f32,
         eta: f32,
+        lr_experts: Option<f32>,
+        lr_norms: Option<f32>,
     ) -> PyResult<PyPending> {
         let toks = parse::to_u32vec(&tokens, "tokens")?;
         let lbls = parse::to_u32vec(&labels, "labels")?;
+        let lrs = executor::target::GroupLrs {
+            trunk: lr,
+            experts: lr_experts.unwrap_or(lr),
+            embed: lr_embed,
+            norms: lr_norms.unwrap_or(lr_embed),
+        };
         self.with_arena(|a| a.check_batch(&toks, &lbls))?;
         let arena = self.take_arena()?;
         let handle = std::thread::spawn(move || {
             let t0 = Instant::now();
-            let (next, out) = arena
-                .step_run(&toks, &lbls, lr, lr_embed, eta)
-                .map_err(|(_, e)| e)?;
+            let (next, out) = arena.step_lrs(&toks, &lbls, lrs, eta).map_err(|(_, e)| e)?;
             Ok((next, out.with_wall(t0.elapsed().as_secs_f64() * 1000.0)))
         });
         Ok(PyPending {
@@ -386,6 +474,26 @@ impl PyArena {
         self.with_arena(|arena| Ok(train::plan_tuple(arena.plan_stats())))
     }
 
+    fn group_policy(&self) -> PyResult<(String, String, String, String)> {
+        self.with_arena(|arena| {
+            let [trunk, expert, embed, norm] = arena.group_policy();
+            Ok((
+                String::from(trunk),
+                String::from(expert),
+                String::from(embed),
+                String::from(norm),
+            ))
+        })
+    }
+
+    fn stage_policy(&self) -> PyResult<train::StageTuple> {
+        self.with_arena(|arena| Ok(arena.stage_policy()))
+    }
+
+    fn credit_policy(&self) -> PyResult<train::CreditTuple> {
+        self.with_arena(|arena| Ok(train::credit_tuple(arena.credit_policy())))
+    }
+
     #[getter]
     fn param_count(&self) -> PyResult<usize> {
         self.with_arena(|arena| Ok(arena.param_count()))
@@ -404,5 +512,10 @@ impl PyArena {
     #[getter]
     fn consumed(&self) -> PyResult<bool> {
         parse::slot_empty(&self.inner)
+    }
+
+    #[getter]
+    fn device(&self) -> PyResult<&'static str> {
+        self.with_arena(|arena| Ok(arena.device()))
     }
 }

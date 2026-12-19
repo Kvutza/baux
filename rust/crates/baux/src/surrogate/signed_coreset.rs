@@ -7,12 +7,14 @@ use ndarray::{Array1, Array2, Array3, ArrayView2};
 use crate::error::ENNError;
 use crate::hash::Prng;
 use crate::optimizer_config::ENNSurrogateConfig;
+use crate::scratch::ImLog;
 use crate::semantics::optimizer::{ConeBound, KrigConfig, SignedCoreset, SignedCoresetConfig};
 use crate::surrogate::{ENNSurrogate, KrigSurrogate};
 use crate::surrogate_api::{BoxedSurrogate, Surrogate, SurrogatePrediction};
 
 /// Selectable black-box surrogate mode in `baux`.
 #[derive(Clone, Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum SurrogateKind {
     Enn(ENNSurrogateConfig),
     Krig(KrigConfig),
@@ -39,8 +41,8 @@ impl SurrogateKind {
 pub struct SignedCoresetSurrogate {
     config: SignedCoresetConfig,
     coresets: Vec<SignedCoreset>,
-    x_obs: Option<Array2<f64>>,
-    y_obs: Option<Array2<f64>>,
+    x_obs: Option<ImLog>,
+    y_obs: Option<ImLog>,
 }
 
 impl SignedCoresetSurrogate {
@@ -61,6 +63,14 @@ impl SignedCoresetSurrogate {
         &self.coresets
     }
 
+    pub(crate) fn shares_slabs(&self, other: &Self) -> bool {
+        match (&self.x_obs, &other.x_obs, &self.y_obs, &other.y_obs) {
+            (Some(x1), Some(x2), Some(y1), Some(y2)) => x1.shares_slabs(x2) && y1.shares_slabs(y2),
+            (None, None, None, None) => true,
+            _ => false,
+        }
+    }
+
     /// Computes multi-anchor dead-zone Kaczmarz tilted-cone bounds
     /// (`SecantOnline.cone_cert`) for each query row and each output metric
     /// `[query_idx][metric_idx]`.
@@ -78,18 +88,30 @@ impl SignedCoresetSurrogate {
             )));
         }
         let mut out = Vec::with_capacity(x.nrows());
+        let mut scratch = Vec::new();
         for row in x.rows() {
-            let q = row
-                .as_slice()
-                .map(|s| s.to_vec())
-                .unwrap_or_else(|| row.to_vec());
-            let bounds = self.coresets.iter().map(|c| c.cone_bounds(&q)).collect();
+            let q: &[f64] = if let Some(s) = row.as_slice() {
+                s
+            } else {
+                scratch.clear();
+                scratch.extend(row.iter().copied());
+                &scratch
+            };
+            let bounds = self.coresets.iter().map(|c| c.cone_bounds(q)).collect();
             out.push(bounds);
         }
         Ok(out)
     }
 
-    fn ingest(mut self, x: &ArrayView2<f64>, y: &ArrayView2<f64>) -> Result<Self, ENNError> {
+    fn validate_batch(
+        &self,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
+        check_existing: bool,
+    ) -> Result<(), ENNError> {
+        self.config
+            .validate()
+            .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
         if x.nrows() != y.nrows() {
             return Err(ENNError::InvalidParameter(format!(
                 "row count mismatch: x has {}, y has {}",
@@ -102,17 +124,7 @@ impl SignedCoresetSurrogate {
                 "observations must be non-empty".to_string(),
             ));
         }
-        if self.coresets.is_empty() {
-            let dim = x.ncols();
-            let mut coresets = Vec::with_capacity(y.ncols());
-            for _ in 0..y.ncols() {
-                coresets.push(
-                    SignedCoreset::new(dim, self.config)
-                        .map_err(|e| ENNError::InvalidParameter(e.to_string()))?,
-                );
-            }
-            self.coresets = coresets;
-        } else {
+        if check_existing && !self.coresets.is_empty() {
             let dim = self.coresets[0].dim();
             if x.ncols() != dim {
                 return Err(ENNError::InvalidParameter(format!(
@@ -128,13 +140,33 @@ impl SignedCoresetSurrogate {
                 )));
             }
         }
+        if x.iter().any(|v| !v.is_finite()) || y.iter().any(|v| !v.is_finite()) {
+            return Err(ENNError::InvalidParameter(
+                "observations must be finite".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn ingest_mut(&mut self, x: &ArrayView2<f64>, y: &ArrayView2<f64>) -> Result<(), ENNError> {
+        self.validate_batch(x, y, true)?;
+        if self.coresets.is_empty() {
+            let dim = x.ncols();
+            self.coresets.reserve(y.ncols());
+            for _ in 0..y.ncols() {
+                self.coresets.push(
+                    SignedCoreset::new(dim, self.config)
+                        .map_err(|e| ENNError::InvalidParameter(e.to_string()))?,
+                );
+            }
+        }
 
         let mut scratch = Vec::new();
-        self.coresets = self
-            .coresets
+        let mut m = 0usize;
+        let prev = std::mem::take(&mut self.coresets);
+        self.coresets = prev
             .into_iter()
-            .enumerate()
-            .map(|(m, mut coreset)| {
+            .map(|mut coreset| {
                 for row_idx in 0..x.nrows() {
                     let x_row = x.row(row_idx);
                     let q: &[f64] = if let Some(s) = x_row.as_slice() {
@@ -146,13 +178,80 @@ impl SignedCoresetSurrogate {
                     };
                     let (next, _) = coreset
                         .observe(q, y[[row_idx, m]])
-                        .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+                        .expect("prevalidated finite observation");
                     coreset = next;
                 }
-                Ok(coreset)
+                m += 1;
+                coreset
             })
-            .collect::<Result<Vec<_>, ENNError>>()?;
-        Ok(self)
+            .collect();
+        Ok(())
+    }
+}
+
+impl SignedCoresetSurrogate {
+    pub(crate) fn fit_mut(
+        &mut self,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
+    ) -> Result<(), ENNError> {
+        self.validate_batch(x, y, false)?;
+        self.coresets.clear();
+        self.ingest_mut(x, y)?;
+        self.x_obs = Some(ImLog::with_cols(x.ncols()).push_rows(x)?);
+        self.y_obs = Some(ImLog::with_cols(y.ncols()).push_rows(y)?);
+        Ok(())
+    }
+
+    pub(crate) fn append_mut(
+        &mut self,
+        x_new: &ArrayView2<f64>,
+        y_new: &ArrayView2<f64>,
+    ) -> Result<(), ENNError> {
+        self.validate_batch(x_new, y_new, true)?;
+        self.ingest_mut(x_new, y_new)?;
+        let next_x = match self.x_obs.take() {
+            Some(log) => log.push_rows(x_new)?,
+            None => ImLog::with_cols(x_new.ncols()).push_rows(x_new)?,
+        };
+        let next_y = match self.y_obs.take() {
+            Some(log) => log.push_rows(y_new)?,
+            None => ImLog::with_cols(y_new.ncols()).push_rows(y_new)?,
+        };
+        self.x_obs = Some(next_x);
+        self.y_obs = Some(next_y);
+        Ok(())
+    }
+
+    pub(crate) fn clear_mut(&mut self) {
+        self.coresets.clear();
+        self.x_obs = None;
+        self.y_obs = None;
+    }
+
+    pub(crate) fn thaw_mut(&mut self, bytes: &[u8], pos: &mut usize) -> Result<(), ENNError> {
+        use crate::snapshot_io::{MAX_DIM, MAX_METRICS, MAX_OBS, WireReader, bad_state};
+        let mut reader = WireReader::from_slice(bytes, *pos);
+        let has_obs = reader.read_bool()?;
+        if !has_obs {
+            *pos = reader.position();
+            self.clear_mut();
+            return Ok(());
+        }
+        let x = reader.read_mat(MAX_OBS, MAX_DIM, true)?;
+        let y = reader.read_mat(x.nrows(), MAX_METRICS, true)?;
+        if x.nrows() == 0 || x.ncols() == 0 || y.nrows() != x.nrows() || y.ncols() == 0 {
+            return Err(bad_state(
+                "invalid frozen SignedCoresetSurrogate matrix shape",
+            ));
+        }
+        self.validate_batch(&x.view(), &y.view(), false)?;
+        self.clear_mut();
+        self.ingest_mut(&x.view(), &y.view())?;
+        self.x_obs = Some(ImLog::from_array(x));
+        self.y_obs = Some(ImLog::from_array(y));
+        *pos = reader.position();
+        Ok(())
     }
 }
 
@@ -164,36 +263,19 @@ impl Surrogate for SignedCoresetSurrogate {
         _yvar: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(BoxedSurrogate, Prng), ENNError> {
-        self.coresets.clear();
-        let mut next = (*self).ingest(x, y)?;
-        next.x_obs = Some(x.to_owned());
-        next.y_obs = Some(y.to_owned());
-        Ok((Box::new(next), rng))
+        self.fit_mut(x, y)?;
+        Ok((self, rng))
     }
 
     fn with_append(
-        self: Box<Self>,
+        mut self: Box<Self>,
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         _yvar_new: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(BoxedSurrogate, Prng), ENNError> {
-        let mut next = (*self).ingest(x_new, y_new)?;
-        match (&mut next.x_obs, &mut next.y_obs) {
-            (Some(x_prev), Some(y_prev)) => {
-                let x_cat = ndarray::concatenate(ndarray::Axis(0), &[x_prev.view(), x_new.view()])
-                    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                let y_cat = ndarray::concatenate(ndarray::Axis(0), &[y_prev.view(), y_new.view()])
-                    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-                *x_prev = x_cat;
-                *y_prev = y_cat;
-            }
-            _ => {
-                next.x_obs = Some(x_new.to_owned());
-                next.y_obs = Some(y_new.to_owned());
-            }
-        }
-        Ok((Box::new(next), rng))
+        self.append_mut(x_new, y_new)?;
+        Ok((self, rng))
     }
 
     fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
@@ -213,15 +295,19 @@ impl Surrogate for SignedCoresetSurrogate {
         let m = self.coresets.len();
         let mut mu = Array2::zeros((n, m));
         let mut se = Array2::zeros((n, m));
+        let mut scratch = Vec::new();
         for i in 0..n {
             let row = x.row(i);
-            let q = row
-                .as_slice()
-                .map(|s| s.to_vec())
-                .unwrap_or_else(|| row.to_vec());
+            let q: &[f64] = if let Some(s) = row.as_slice() {
+                s
+            } else {
+                scratch.clear();
+                scratch.extend(row.iter().copied());
+                &scratch
+            };
             for (j, coreset) in self.coresets.iter().enumerate() {
-                mu[[i, j]] = coreset.predict_coreset(&q);
-                se[[i, j]] = coreset.cone_bounds(&q).radius;
+                mu[[i, j]] = coreset.predict_coreset(q);
+                se[[i, j]] = coreset.cone_bounds(q).radius;
             }
         }
         Ok(SurrogatePrediction { mu, se })
@@ -260,7 +346,10 @@ impl Surrogate for SignedCoresetSurrogate {
     }
 
     fn observation_count(&self) -> Option<usize> {
-        self.x_obs.as_ref().map(|x| x.nrows())
+        self.x_obs
+            .as_ref()
+            .filter(|x| !x.is_empty())
+            .map(|x| x.nrows())
     }
 
     fn x_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
@@ -268,12 +357,7 @@ impl Surrogate for SignedCoresetSurrogate {
             .x_obs
             .as_ref()
             .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        if idx >= x.nrows() {
-            return Err(ENNError::InvalidParameter(
-                "row index out of bounds".to_string(),
-            ));
-        }
-        Ok(x.row(idx).to_owned())
+        x.checked_row(idx)
     }
 
     fn y_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
@@ -281,12 +365,7 @@ impl Surrogate for SignedCoresetSurrogate {
             .y_obs
             .as_ref()
             .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        if idx >= y.nrows() {
-            return Err(ENNError::InvalidParameter(
-                "row index out of bounds".to_string(),
-            ));
-        }
-        Ok(y.row(idx).to_owned())
+        y.checked_row(idx)
     }
 
     fn x_slice(&self, idx: usize) -> Result<std::borrow::Cow<'_, [f64]>, ENNError> {
@@ -294,16 +373,7 @@ impl Surrogate for SignedCoresetSurrogate {
             .x_obs
             .as_ref()
             .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        if idx >= x.nrows() {
-            return Err(ENNError::InvalidParameter(
-                "row index out of bounds".to_string(),
-            ));
-        }
-        let row = x.row(idx);
-        match row.to_slice() {
-            Some(s) => Ok(std::borrow::Cow::Borrowed(s)),
-            None => Ok(std::borrow::Cow::Owned(row.to_vec())),
-        }
+        x.checked_slice(idx).map(std::borrow::Cow::Borrowed)
     }
 
     fn y_slice(&self, idx: usize) -> Result<std::borrow::Cow<'_, [f64]>, ENNError> {
@@ -311,30 +381,27 @@ impl Surrogate for SignedCoresetSurrogate {
             .y_obs
             .as_ref()
             .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        if idx >= y.nrows() {
-            return Err(ENNError::InvalidParameter(
-                "row index out of bounds".to_string(),
-            ));
-        }
-        let row = y.row(idx);
-        match row.to_slice() {
-            Some(s) => Ok(std::borrow::Cow::Borrowed(s)),
-            None => Ok(std::borrow::Cow::Owned(row.to_vec())),
-        }
+        y.checked_slice(idx).map(std::borrow::Cow::Borrowed)
     }
 
     fn observations_x(&self) -> Result<Option<Array2<f64>>, ENNError> {
-        Ok(self.x_obs.clone())
+        Ok(self
+            .x_obs
+            .as_ref()
+            .filter(|x| !x.is_empty())
+            .map(ImLog::to_array))
     }
 
     fn observations_y(&self) -> Result<Option<Array2<f64>>, ENNError> {
-        Ok(self.y_obs.clone())
+        Ok(self
+            .y_obs
+            .as_ref()
+            .filter(|y| !y.is_empty())
+            .map(ImLog::to_array))
     }
 
     fn cleared(mut self: Box<Self>) -> Result<BoxedSurrogate, ENNError> {
-        self.coresets.clear();
-        self.x_obs = None;
-        self.y_obs = None;
+        self.clear_mut();
         Ok(self)
     }
 
@@ -345,10 +412,10 @@ impl Surrogate for SignedCoresetSurrogate {
     fn freeze_surrogate(&self, buf: &mut Vec<u8>) -> Result<(), ENNError> {
         use crate::snapshot_io::{write_bool, write_mat};
         match (&self.x_obs, &self.y_obs) {
-            (Some(x), Some(y)) => {
+            (Some(x), Some(y)) if !x.is_empty() => {
                 write_bool(buf, true);
-                write_mat(buf, x);
-                write_mat(buf, y);
+                write_mat(buf, &x.to_array());
+                write_mat(buf, &y.to_array());
             }
             _ => write_bool(buf, false),
         }
@@ -356,27 +423,12 @@ impl Surrogate for SignedCoresetSurrogate {
     }
 
     fn with_thawed(
-        self: Box<Self>,
+        mut self: Box<Self>,
         bytes: &[u8],
         pos: &mut usize,
     ) -> Result<BoxedSurrogate, ENNError> {
-        use crate::snapshot_io::{MAX_DIM, MAX_METRICS, MAX_OBS, WireReader, bad_state};
-        let mut reader = WireReader::from_slice(bytes, *pos);
-        let has_obs = reader.read_bool()?;
-        if !has_obs {
-            *pos = reader.position();
-            return self.cleared();
-        }
-        let x = reader.read_mat(MAX_OBS, MAX_DIM, true)?;
-        let y = reader.read_mat(x.nrows(), MAX_METRICS, true)?;
-        if x.nrows() == 0 || x.ncols() == 0 || y.nrows() != x.nrows() || y.ncols() == 0 {
-            return Err(bad_state(
-                "invalid frozen SignedCoresetSurrogate matrix shape",
-            ));
-        }
-        let (fitted, _) = self.with_fit(&x.view(), &y.view(), None, Prng::from_seed(0))?;
-        *pos = reader.position();
-        Ok(fitted)
+        self.thaw_mut(bytes, pos)?;
+        Ok(self)
     }
 
     fn hash_surrogate(&self, buf: &mut Vec<u8>) {

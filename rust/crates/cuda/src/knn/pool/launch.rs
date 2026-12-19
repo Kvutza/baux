@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use baux::semantics::abi::ArmDecision;
 use baux::semantics::optimizer::trust_region::RoundPlan;
-use baux_cuda_device as dev;
 use cuda_core::{CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D, PinnedHostBuffer};
+use cudadev as dev;
 
 use super::family::PoolKind;
 use super::mods::{self, PoolModifiers};

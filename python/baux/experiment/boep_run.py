@@ -7,7 +7,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TypedDict
 
-from .. import baux_rust
+from .. import bx
+from ..train.encode import ArchName, encode_opt
 from .boep_opts import (
     BoepArch,
     BoepDtype,
@@ -23,8 +24,8 @@ from .models import _PretrainBase
 from .results import RunResult
 
 
-class BoepCall(TypedDict):
-    """Typed keyword arguments forwarded directly into `baux_rust.fbt.train_boep`."""
+class BoepCall(TypedDict, total=False):
+    """Typed keyword arguments forwarded into `bx.train.train_boep`."""
 
     preset: str
     arch: str
@@ -49,6 +50,9 @@ class BoepCall(TypedDict):
     mode: str
     dtype: str
     pull: str
+    expert_opt: str
+    embed_opt: str
+    norm_opt: str
     skip_batches: int
     kron_rank: int
     strip_width: int
@@ -58,8 +62,10 @@ class BoepCall(TypedDict):
     kacz_iters: int
     kacz_vel: float
     metric_gs: bool
+    secant: float
     shortlist_k: int
     keep_checkpoints: int
+    opt_spec: Mapping[str, object]
 
 
 def _savepath(out: object, root: Path) -> Path | None:
@@ -99,6 +105,7 @@ class _OptExtra(TypedDict):
     kacz_iters: int
     kacz_vel: float
     metric_gs: bool
+    secant: float
     shortlist_k: int
     keep_checkpoints: int
 
@@ -121,9 +128,16 @@ def _runheader(
         if ("/" in spec.recipe or os.sep in spec.recipe or Path(spec.recipe).exists())
         else spec.recipe.replace("-", "_")
     )
-    arch = (
-        "dense" if spec.model.strip().lower() in ("dense", "transformer") else opts.arch
-    )
+    model_key = spec.model.strip().lower()
+    if model_key in ("dense", "transformer"):
+        arch = "dense"
+    elif model_key in ("mhc", "mhc4"):
+        arch = "mhc4"
+    else:
+        raise ValueError(
+            f"unsupported pretrain model {spec.model!r}; expected 'dense', "
+            "'transformer', 'mhc', or 'mhc4'"
+        )
     return {
         "preset": preset,
         "arch": arch,
@@ -154,6 +168,7 @@ def _optextra(opts: BoepOpts) -> _OptExtra:
         "kacz_iters": int(opts.kacz_iters),
         "kacz_vel": float(opts.kacz_vel),
         "metric_gs": bool(opts.metric_gs),
+        "secant": float(opts.secant),
         "shortlist_k": int(opts.shortlist_k),
         "keep_checkpoints": int(opts.keep_checkpoints),
     }
@@ -165,10 +180,9 @@ def _trainkwargs(
     eff: Mapping[str, object],
     root: Path,
 ) -> BoepCall:
-    return {
-        **_runheader(spec, opts, eff, root),
-        **_optstep(opts),
-        **_optextra(opts),
+    head = _runheader(spec, opts, eff, root)
+    common: BoepCall = {
+        **head,
         "rounds": int(spec.rounds),
         "seq_len": int(spec.window),
         "check_interval": int(spec.check_every or 64),
@@ -179,9 +193,25 @@ def _trainkwargs(
         "history_path": opts.history_path or None,
         "recipe": opts.recipe,
         "skip_preflight": bool(opts.skip_checks),
-        "mode": opts.mode,
         "dtype": opts.dtype,
+    }
+    if opts.opt_spec is not None:
+        arch: ArchName = "dense" if head["arch"] == "dense" else "moe"
+        common["opt_spec"] = encode_opt(opts.opt_spec, arch=arch)
+        common["schedule"] = opts.opt_spec.schedule.kind
+        common["skip_batches"] = int(opts.skip_batches)
+        common["shortlist_k"] = int(opts.shortlist_k)
+        common["keep_checkpoints"] = int(opts.keep_checkpoints)
+        return common
+    return {
+        **common,
+        **_optstep(opts),
+        **_optextra(opts),
+        "mode": opts.mode,
         "pull": opts.pull,
+        "expert_opt": opts.expert_opt,
+        "embed_opt": opts.embed_opt,
+        "norm_opt": opts.norm_opt,
     }
 
 
@@ -199,7 +229,8 @@ def run_boep(
             print(dump_json(dict(frozen)))
         return RunResult(kind="plan", frozen=dict(frozen))
     kwargs = _trainkwargs(spec, opts, eff, root)
-    report = baux_rust.fbt.train_boep(**kwargs)
+    train_mod = getattr(bx, "train", None) or bx.fbt
+    report = train_mod.train_boep(**kwargs)
     out = eff.get("out")
     run_dirs = (str(out),) if isinstance(out, Path) else ()
     payload = dict(frozen)

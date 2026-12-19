@@ -12,35 +12,11 @@ pub use in_memory::InMemoryEnnBackend;
 pub(crate) use row_storage::TrainRows;
 
 use ndarray::{Array1, Array2, ArrayView2};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::error::ENNError;
 use crate::knn::driver::IndexDriver;
-
-pub(crate) fn persist_bounds(work_dir: &Path, bounds: &Array2<f64>) -> Result<(), ENNError> {
-    let path = work_dir.join("metadata.json");
-    if !path.exists() {
-        return Ok(());
-    }
-    let text =
-        std::fs::read_to_string(&path).map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-    let updated = crate::y_bounds::patch_metadata(&text, bounds)?;
-    std::fs::write(path, updated).map_err(|e| ENNError::InvalidParameter(e.to_string()))
-}
-
-pub(crate) fn load_bounds(
-    work_dir: &Path,
-    metrics: usize,
-) -> Result<Option<Array2<f64>>, ENNError> {
-    let path = work_dir.join("metadata.json");
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text =
-        std::fs::read_to_string(path).map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-    crate::y_bounds::parse_metadata(&text, metrics)
-}
 
 #[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
 #[inline]
@@ -66,19 +42,12 @@ pub enum EnnBackend {
     Disk(Arc<DiskBpannEnnBackend>),
 }
 
-pub type Storage = EnnStorage;
-pub type Store = EnnBackend;
-pub type MemoryStore = InMemoryEnnBackend;
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-pub type DiskStore = DiskBpannEnnBackend;
-
 pub(crate) fn enn_pages(backend: &EnnBackend) -> Result<(), ENNError> {
     match backend {
         EnnBackend::InMemory(_) => Ok(()),
         #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
         EnnBackend::Disk(b) => {
-            let inner = Arc::try_unwrap(Arc::clone(b)).unwrap_or_else(|arc| (*arc).clone());
-            let _ = inner.release_pages()?;
+            b.forget_pages();
             Ok(())
         }
     }
@@ -208,14 +177,17 @@ impl EnnBackend {
         }
     }
 
-    pub fn mark_stale(self) -> Self {
-        match self {
+    pub fn mark_stale(mut self) -> Self {
+        match &mut self {
             Self::InMemory(b) => {
-                let inner = Arc::try_unwrap(b).unwrap_or_else(|arc| (*arc).clone());
-                Self::InMemory(Arc::new(inner.mark_stale()))
+                if !b.index_stale() {
+                    Arc::make_mut(b).mark_mut();
+                }
+                self
             }
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            Self::Disk(b) => {
+            Self::Disk(_) => {
+                let Self::Disk(b) = self else { unreachable!() };
                 let inner = Arc::try_unwrap(b).unwrap_or_else(|arc| (*arc).clone());
                 Self::Disk(Arc::new(inner.mark_stale()))
             }
@@ -239,19 +211,21 @@ impl EnnBackend {
     }
 
     pub fn append_rows(
-        self,
+        mut self,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
     ) -> Result<Self, ENNError> {
-        match self {
+        match &mut self {
             Self::InMemory(b) => {
-                let inner = Arc::try_unwrap(b).unwrap_or_else(|arc| (*arc).clone());
-                let updated = inner.append_rows(x, y, yvar)?;
-                Ok(Self::InMemory(Arc::new(updated)))
+                if x.nrows() > 0 {
+                    Arc::make_mut(b).append_mut(x, y, yvar)?;
+                }
+                Ok(self)
             }
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            Self::Disk(b) => {
+            Self::Disk(_) => {
+                let Self::Disk(b) = self else { unreachable!() };
                 let inner = Arc::try_unwrap(b).unwrap_or_else(|arc| (*arc).clone());
                 let updated = inner.append_rows(x, y, yvar)?;
                 Ok(Self::Disk(Arc::new(updated)))
@@ -268,15 +242,19 @@ impl EnnBackend {
     }
 
     pub fn ensure_sync(self, scale_x: bool, x_scale: &Array1<f64>) -> Result<Self, ENNError> {
-        let backend = self.wait_flush()?;
-        match backend {
+        let mut backend = self.wait_flush()?;
+        match &mut backend {
             Self::InMemory(b) => {
-                let inner = Arc::try_unwrap(b).unwrap_or_else(|arc| (*arc).clone());
-                let updated = inner.ensure_sync(scale_x, x_scale)?;
-                Ok(Self::InMemory(Arc::new(updated)))
+                if b.needs_sync(scale_x, x_scale) {
+                    Arc::make_mut(b).sync_mut(scale_x, x_scale)?;
+                }
+                Ok(backend)
             }
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            Self::Disk(b) => {
+            Self::Disk(_) => {
+                let Self::Disk(b) = backend else {
+                    unreachable!()
+                };
                 let inner = Arc::try_unwrap(b).unwrap_or_else(|arc| (*arc).clone());
                 let updated = inner.ensure_sync(scale_x, x_scale)?;
                 Ok(Self::Disk(Arc::new(updated)))

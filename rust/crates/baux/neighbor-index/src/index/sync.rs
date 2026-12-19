@@ -1,14 +1,14 @@
 use std::fs;
 use std::path::PathBuf;
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::LEAF_CAPACITY;
-use baux::neighbor_index::index::build::{BpannIndex, IndexHeader};
-use baux::neighbor_index::mmap_store::MmapColumnStore;
-use baux::neighbor_index::observation as obs;
-use baux::neighbor_index::tuning::BpannTuning;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::LEAF_CAPACITY;
+use crate::neighbor_index::index::build::{BpannIndex, IndexHeader};
+use crate::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::observation as obs;
+use crate::neighbor_index::tuning::BpannTuning;
 
-use baux::neighbor_index::index::sync_forest::{
+use crate::neighbor_index::index::sync_forest::{
     IndexBuildContext, centroid_rows, load_mmap, range_index, vector_index,
 };
 
@@ -500,15 +500,15 @@ fn disk_rows(index_dir: &std::path::Path) -> Result<usize, BpannError> {
     }
     let text = fs::read_to_string(&header_path)
         .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-    let header: IndexHeader = baux::artifact::json::from_str(&text)
-        .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
+    let header: IndexHeader =
+        wire::json::from_str(&text).map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
     Ok(header.indexed_rows)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use baux::neighbor_index::mmap_store::MmapColumnStore;
+    use crate::neighbor_index::mmap_store::MmapColumnStore;
     use ndarray::array;
     use tempfile::TempDir;
 
@@ -731,7 +731,7 @@ mod tests {
         );
         assert_eq!(idx.indices[0].header.leaf_capacity, MID_CAPACITY);
         let has_vectors = idx.indices[0].pages.iter().any(
-            |p| matches!(p, baux::neighbor_index::index::page::Page::Leaf { vectors, .. } if !vectors.is_empty()),
+            |p| matches!(p, crate::neighbor_index::index::page::Page::Leaf { vectors, .. } if !vectors.is_empty()),
         );
         assert!(has_vectors);
         assert!(

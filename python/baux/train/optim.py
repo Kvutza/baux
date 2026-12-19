@@ -7,46 +7,81 @@ from typing import Literal, TypedDict, Unpack
 
 import numpy as np
 
-from ..experiment.boep_opts import BoepOpts, _defaults
 from .ffi import _ext
 
 ScheduleKind = Literal["wsd", "cosine", "wsqd"]
 OptModeName = Literal[
     "polar",
-    "strip-polar",
-    "poly-polar",
-    "rmt-polar",
-    "rel-faml",
-    "newton-polar",
-    "kron-polar",
-    "mnd-polar",
-    "mnd-diag",
-    "kron-diag",
-    "polya",
+    "hadamard_polar",
+    "block_polar",
+    "spiked_polar",
+    "secant_spiked",
+    "nystrom_left",
+    "nystrom_polar",
+    "equil_polar",
+    "equil_diag",
+    "nystrom_diag",
+    "col_scale",
 ]
-PullModeName = Literal["expect", "kacz", "nat"]
+PullModeName = Literal["backprop", "kacz", "eki"]
+ExpertOptName = Literal["auto", "match", "col_scale", "polar"]
+EmbedOptName = Literal["auto", "adam", "col_scale", "row_norm", "tied_lmo"]
+NormOptName = Literal["auto", "adam", "gated", "vec_norm"]
 DTypeName = Literal["f32", "bf16", "f16"]
 DeviceName = Literal["auto", "metal", "cuda", "cpu"]
 RecipeName = Literal["separate", "fuse", "sink", "auto"]
 
-_OPT_MODES = frozenset(
-    (
-        "polar",
-        "strip-polar",
-        "poly-polar",
-        "rmt-polar",
-        "rel-faml",
-        "newton-polar",
-        "kron-polar",
-        "mnd-polar",
-        "mnd-diag",
-        "kron-diag",
-        "polya",
-    )
+OPT_MODES: tuple[str, ...] = (
+    "polar",
+    "hadamard_polar",
+    "block_polar",
+    "spiked_polar",
+    "secant_spiked",
+    "nystrom_left",
+    "nystrom_polar",
+    "equil_polar",
+    "equil_diag",
+    "nystrom_diag",
+    "col_scale",
 )
-_PULL_MODES = frozenset(("expect", "kacz", "nat"))
-_DTYPES = frozenset(("f32", "bf16", "f16"))
-_RECIPES = frozenset(("separate", "fuse", "sink", "auto"))
+PULL_MODES: tuple[str, ...] = ("backprop", "kacz", "eki")
+EXPERT_OPTS: tuple[str, ...] = ("auto", "match", "col_scale", "polar")
+EMBED_OPTS: tuple[str, ...] = ("auto", "adam", "col_scale", "row_norm", "tied_lmo")
+NORM_OPTS: tuple[str, ...] = ("auto", "adam", "gated", "vec_norm")
+DTYPE_NAMES: tuple[str, ...] = ("f32", "bf16", "f16")
+RECIPE_NAMES: tuple[str, ...] = ("separate", "fuse", "sink", "auto")
+SCHED_NAMES: tuple[str, ...] = ("wsd", "cosine", "wsqd")
+
+_OPT_MODES = frozenset(OPT_MODES)
+_PULL_MODES = frozenset(PULL_MODES)
+_EXPERT_OPTS = frozenset(EXPERT_OPTS)
+_EMBED_OPTS = frozenset(EMBED_OPTS)
+_NORM_OPTS = frozenset(NORM_OPTS)
+_DTYPES = frozenset(DTYPE_NAMES)
+_RECIPES = frozenset(RECIPE_NAMES)
+
+
+def _checkgroup(
+    expert_opt: str, embed_opt: str, norm_opt: str
+) -> tuple[ExpertOptName, EmbedOptName, NormOptName]:
+    ex = str(expert_opt).strip().lower()
+    if ex not in _EXPERT_OPTS:
+        raise ValueError(
+            f"unsupported expert_opt {expert_opt!r}; "
+            f"expected one of {sorted(_EXPERT_OPTS)}"
+        )
+    em = str(embed_opt).strip().lower()
+    if em not in _EMBED_OPTS:
+        raise ValueError(
+            f"unsupported embed_opt {embed_opt!r}; "
+            f"expected one of {sorted(_EMBED_OPTS)}"
+        )
+    nm = str(norm_opt).strip().lower()
+    if nm not in _NORM_OPTS:
+        raise ValueError(
+            f"unsupported norm_opt {norm_opt!r}; expected one of {sorted(_NORM_OPTS)}"
+        )
+    return ex, em, nm  # type: ignore[return-value]
 
 
 def _checkrecipe(recipe: str) -> RecipeName:
@@ -73,21 +108,27 @@ def _nonneg(val: float, label: str) -> float:
     return f
 
 
+def _normpull(pull: str) -> PullModeName:
+    val = str(pull).strip().lower()
+    if val not in ("backprop", "kacz", "eki"):
+        raise ValueError(
+            f"unsupported pull {pull!r}; expected 'backprop', 'kacz', or 'eki'"
+        )
+    return val  # type: ignore[return-value]
+
+
 def _checkopt(
     mode: str,
     pull: str,
     dtype: str,
     momentum: float,
     bounds: tuple[int, int, int, int, int],
-) -> float:
+) -> tuple[PullModeName, float]:
     if mode not in _OPT_MODES:
         raise ValueError(
             f"unsupported mode {mode!r}; expected one of {sorted(_OPT_MODES)}"
         )
-    if pull not in _PULL_MODES:
-        raise ValueError(
-            f"unsupported pull {pull!r}; expected 'expect', 'kacz', or 'nat'"
-        )
+    norm_pull = _normpull(pull)
     if dtype not in _DTYPES:
         raise ValueError(
             f"unsupported dtype {dtype!r}; expected 'f32', 'bf16', or 'f16'"
@@ -108,7 +149,7 @@ def _checkopt(
         raise ValueError(
             f"kacz_rows must be >= 1 and kacz_iters >= 0, got {kacz_rows}, {kacz_iters}"
         )
-    return m
+    return norm_pull, m
 
 
 @dataclass(frozen=True)
@@ -178,7 +219,7 @@ class Optimizer:
     momentum: float
     schedule: Schedule
     ridge: float = 0.05
-    pull: PullModeName = "expect"
+    pull: PullModeName = "backprop"
     dtype: DTypeName = "bf16"
     kron_rank: int = 8
     strip_width: int = 16
@@ -190,6 +231,9 @@ class Optimizer:
     kacz_vel: float = 0.0
     metric_gs: bool = False
     secant: float = 0.0
+    expert_opt: ExpertOptName = "auto"
+    embed_opt: EmbedOptName = "auto"
+    norm_opt: NormOptName = "auto"
     recipe: RecipeName = "fuse"
 
     def __or__(self, other: Schedule) -> Optimizer:
@@ -206,6 +250,9 @@ class _BoepKw(TypedDict, total=False):
     decay: float
     momentum: float
     pull: PullModeName
+    expert_opt: ExpertOptName
+    embed_opt: EmbedOptName
+    norm_opt: NormOptName
     dtype: DTypeName
     kron_rank: int
     strip_width: int
@@ -246,23 +293,31 @@ def _bsched(kw: _BoepKw) -> Schedule:
     return sched
 
 
-_DEF = _defaults(BoepOpts)
+_DEF_LR = 0.0025
+_DEF_ELR = 0.008
+_DEF_RIDGE = 0.05
+_DEF_DECAY = 0.01
+_DEF_MOM = 0.9
+_DEF_MODE: OptModeName = "nystrom_left"
+_DEF_PULL: PullModeName = "backprop"
+_DEF_DTYPE: DTypeName = "bf16"
+_DEF_RECIPE: RecipeName = "fuse"
 
 
 def _bvals(kw: _BoepKw) -> tuple[float, float, float, float]:
     return (
-        _posfloat(kw.get("lr", _DEF["lr"]), "lr"),
-        _posfloat(kw.get("lr_embed", _DEF["lr_embed"]), "lr_embed"),
-        _posfloat(kw.get("ridge", _DEF["ridge"]), "ridge"),
-        _nonneg(kw.get("decay", _DEF["decay"]), "decay"),
+        _posfloat(kw.get("lr", _DEF_LR), "lr"),
+        _posfloat(kw.get("lr_embed", _DEF_ELR), "lr_embed"),
+        _posfloat(kw.get("ridge", _DEF_RIDGE), "ridge"),
+        _nonneg(kw.get("decay", _DEF_DECAY), "decay"),
     )
 
 
 def _btail(kw: _BoepKw) -> tuple[float, float, float]:
     return (
-        _nonneg(kw.get("tied_cap", _DEF["tied_cap"]), "tied_cap"),
-        _nonneg(kw.get("kacz_vel", _DEF["kacz_vel"]), "kacz_vel"),
-        _nonneg(kw.get("secant", _DEF["secant"]), "secant"),
+        _nonneg(kw.get("tied_cap", 0.0), "tied_cap"),
+        _nonneg(kw.get("kacz_vel", 0.0), "kacz_vel"),
+        _nonneg(kw.get("secant", 0.0), "secant"),
     )
 
 
@@ -271,18 +326,23 @@ def boep(**kw: Unpack[_BoepKw]) -> Optimizer:
     bad = set(kw) - _BOEP_KEYS
     if bad:
         raise TypeError(f"boep() got unexpected keyword arguments: {sorted(bad)}")
-    mode: OptModeName = kw.get("mode", _DEF["mode"])
-    pull: PullModeName = kw.get("pull", _DEF["pull"])
-    dtype: DTypeName = kw.get("dtype", _DEF["dtype"])
-    b = (
-        int(kw.get("kron_rank", _DEF["kron_rank"])),
-        int(kw.get("strip_width", _DEF["strip_width"])),
-        int(kw.get("polar_steps", _DEF["polar_steps"])),
-        int(kw.get("kacz_rows", 16)),
-        int(kw.get("kacz_iters", _DEF["kacz_iters"])),
+    mode: OptModeName = kw.get("mode", _DEF_MODE)
+    pull: PullModeName = kw.get("pull", _DEF_PULL)
+    dtype: DTypeName = kw.get("dtype", _DEF_DTYPE)
+    ex, em, nm = _checkgroup(
+        kw.get("expert_opt", "auto"),
+        kw.get("embed_opt", "auto"),
+        kw.get("norm_opt", "auto"),
     )
-    m = _checkopt(mode, pull, dtype, kw.get("momentum", _DEF["momentum"]), b)
-    recipe = _checkrecipe(kw.get("recipe", _DEF["recipe"]))
+    b = (
+        int(kw.get("kron_rank", 8)),
+        int(kw.get("strip_width", 16)),
+        int(kw.get("polar_steps", 5)),
+        int(kw.get("kacz_rows", 16)),
+        int(kw.get("kacz_iters", 0)),
+    )
+    norm_pull, m = _checkopt(mode, pull, dtype, kw.get("momentum", _DEF_MOM), b)
+    recipe = _checkrecipe(kw.get("recipe", _DEF_RECIPE))
     v = _bvals(kw)
     t = _btail(kw)
     return Optimizer(
@@ -293,18 +353,21 @@ def boep(**kw: Unpack[_BoepKw]) -> Optimizer:
         decay=v[3],
         momentum=m,
         schedule=_bsched(kw),
-        pull=pull,
+        pull=norm_pull,
         dtype=dtype,
         kron_rank=b[0],
         strip_width=b[1],
         polar_steps=b[2],
         tied_cap=t[0],
-        ada_ns=bool(kw.get("ada_ns", _DEF["ada_ns"])),
+        ada_ns=bool(kw.get("ada_ns", False)),
         kacz_rows=b[3],
         kacz_iters=b[4],
         kacz_vel=t[1],
-        metric_gs=bool(kw.get("metric_gs", _DEF["metric_gs"])),
+        metric_gs=bool(kw.get("metric_gs", False)),
         secant=t[2],
+        expert_opt=ex,
+        embed_opt=em,
+        norm_opt=nm,
         recipe=recipe,
     )
 
@@ -321,7 +384,7 @@ def muon(**kw: Unpack[_MuonKw]) -> Optimizer:
         ridge=0.05,
         decay=kw.get("decay", 0.01),
         momentum=kw.get("momentum", 0.95),
-        pull="expect",
+        pull="backprop",
         dtype=kw.get("dtype", "bf16"),
         polar_steps=kw.get("polar_steps", 5),
         tied_cap=kw.get("tied_cap", 0.0),

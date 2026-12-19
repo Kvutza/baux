@@ -1,6 +1,6 @@
 use crate::capture::{CudaResult, copy_prefix, cuda_error, read_prefix, timing_event};
-use baux_cuda_device::fbt_model;
 use cuda_core::{CudaStream, DeviceBuffer, LaunchConfig1D};
+use cudadev::fbt_model;
 
 pub(super) struct ProposalSpec {
     pub elements: usize,
@@ -119,7 +119,7 @@ impl GaussianRandom {
                     &self.densities,
                     candidate,
                     &mut status.partials,
-                    baux_cuda_device::GaussianShape {
+                    cudadev::GaussianShape {
                         elements,
                         tensor_id: spec.tensor_id,
                         logical_start: spec.logical_start,

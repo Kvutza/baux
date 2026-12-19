@@ -24,14 +24,15 @@ _LIB_SRCS = glob(
 )
 
 _DEPS = [
-    "//rust/crates/baux/ir:ir",
+    "//rust/crates/baux/ir/executor:executor",
+    "//rust/crates/baux/ir/hlo:hlo",
+    "//rust/crates/baux/ir/plan:plan",
+    "//rust/crates/baux/ir/synth:synth",
+    "//rust/crates/baux/ir/uop:uop",
     "//rust/crates/baux/semantics:semantics",
 ] + ["//rust:" + crate for crate in PORTABLE_CRATES]
 
-_TEST_DEPS = [
-    "//rust/crates/baux/ir:ir",
-    "//rust/crates/baux/semantics:semantics",
-] + ["//rust:" + crate for crate in PORTABLE_TEST_CRATES] + _PROGRAM_DEPS
+_TEST_DEPS = _DEPS + ["//rust:" + crate for crate in PORTABLE_TEST_CRATES if crate not in PORTABLE_CRATES] + _PROGRAM_DEPS
 
 filegroup(
     name = "source",
@@ -39,6 +40,7 @@ filegroup(
         "src/**/*.h",
         "src/**/*.rs",
         "src/**/*.sh",
+        "tests/**/*.rs",
     ]) + ["Cargo.toml"],
     visibility = ["PUBLIC"],
 )
@@ -52,7 +54,7 @@ export_file(
 app_rust_library(
     name = "portable",
     srcs = _LIB_SRCS,
-    crate = "baux_portable",
+    crate = "portable",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["PUBLIC"],
@@ -79,7 +81,7 @@ app_rust_binary(
 app_rust_library(
     name = "program",
     srcs = ["src/exports.rs"],
-    crate = "baux_program",
+    crate = "program",
     crate_root = "src/exports.rs",
     edition = RUST_EDITION,
     dlopen_enable = True,
@@ -101,10 +103,33 @@ genrule(
 app_rust_test(
     name = "portable-unit",
     srcs = _LIB_SRCS,
-    crate = "baux_portable",
+    crate = "portable",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     deps = _TEST_DEPS,
+    resources = select({
+        "//:macos-arm64": [":hlo-import"],
+        "DEFAULT": [],
+    }),
+    run_env = select({
+        "//:macos-arm64": {"BAUX_MLIR_IMPORTER": "$(location :hlo-import)"},
+        "DEFAULT": {},
+    }),
+    visibility = ["PUBLIC"],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+app_rust_test(
+    name = "portable-hlo",
+    srcs = ["tests/ir_hlo.rs"],
+    crate_root = "tests/ir_hlo.rs",
+    edition = RUST_EDITION,
+    deps = [
+        ":portable",
+        "//rust/crates/baux/ir/hlo:hlo",
+        "//rust/crates/baux/ir/uop:uop",
+        "//rust:tempfile",
+    ] + _PROGRAM_DEPS,
     resources = select({
         "//:macos-arm64": [":hlo-import"],
         "DEFAULT": [],

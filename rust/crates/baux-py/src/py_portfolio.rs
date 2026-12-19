@@ -1,10 +1,10 @@
 //! Python orchestration of resident regional transactions. Parameter views
 //! retain immutable snapshots; state transitions return functional copies.
 #![allow(clippy::too_many_arguments)]
-use crate::py_metal::{PyMetalParamBlock, PyMetalWeights};
+use crate::py_metal::{PyBlock, PyMetalWeights};
 use baux::semantics::optimizer::portfolio::Allocation;
 use baux::{TRLengthConfig, experimental::RoundConfig, optimizer::multi_tr::SharingPolicy};
-use baux_resident::{MetalParamBlock, MetalSearchState, RegionalProposal, RegionalSearch};
+use metalopt::{Block, Portfolio, Region, Trial};
 use numpy::{PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -14,21 +14,21 @@ fn error(message: String) -> PyErr {
 
 #[pyclass(name = "Portfolio", module = "baux", frozen)]
 #[derive(Clone)]
-pub struct PyRegionalSearch {
-    inner: RegionalSearch,
-    blocks: Vec<MetalParamBlock>,
+pub struct PyPortfolio {
+    inner: Portfolio,
+    blocks: Vec<Block>,
     capacity: usize,
     length: TRLengthConfig,
 }
 
 #[pymethods]
-impl PyRegionalSearch {
+impl PyPortfolio {
     #[new]
     #[pyo3(signature=(starts,values,blocks,capacity=8,length_init=0.1,length_min=0.001,length_max=0.8,allocation="least_trials",exploration=1.0,sharing="origin_only"))]
     fn new(
         starts: PyReadonlyArray2<u16>,
         values: PyReadonlyArray1<f32>,
-        blocks: Vec<PyRef<PyMetalParamBlock>>,
+        blocks: Vec<PyRef<PyBlock>>,
         capacity: Option<usize>,
         length_init: f64,
         length_min: f64,
@@ -72,7 +72,7 @@ impl PyRegionalSearch {
             .into_iter()
             .zip(values)
             .map(|(row, &value)| {
-                MetalSearchState::new(
+                Region::new(
                     &row.to_vec(),
                     value,
                     0.0,
@@ -85,7 +85,7 @@ impl PyRegionalSearch {
             .collect::<Result<Vec<_>, _>>()
             .map_err(error)?;
         Ok(Self {
-            inner: RegionalSearch::with_sharing(states, policy, sharing).map_err(error)?,
+            inner: Portfolio::with_sharing(states, policy, sharing).map_err(error)?,
             blocks,
             capacity,
             length,
@@ -100,7 +100,7 @@ impl PyRegionalSearch {
         neighbors: usize,
         region: Option<usize>,
         acquisition: &str,
-    ) -> PyResult<(Py<Self>, PyRegionalProposal)> {
+    ) -> PyResult<(Py<Self>, PyTrial)> {
         let seed = baux::resolve_seed(seed);
         let mut config = RoundConfig::default();
         config.surrogate.neighbors = neighbors;
@@ -131,7 +131,7 @@ impl PyRegionalSearch {
         )?;
         Ok((
             next_py.clone_ref(py),
-            PyRegionalProposal {
+            PyTrial {
                 owner: next_py,
                 inner,
             },
@@ -139,12 +139,7 @@ impl PyRegionalSearch {
     }
 
     #[pyo3(signature=(proposal,value,variance=0.0))]
-    fn tell(
-        &self,
-        proposal: PyRef<PyRegionalProposal>,
-        value: f32,
-        variance: f32,
-    ) -> PyResult<(Self, bool)> {
+    fn tell(&self, proposal: PyRef<PyTrial>, value: f32, variance: f32) -> PyResult<(Self, bool)> {
         let (next_inner, decision) = self
             .inner
             .clone()
@@ -161,7 +156,7 @@ impl PyRegionalSearch {
         ))
     }
 
-    fn cancel(&self, proposal: PyRef<PyRegionalProposal>) -> PyResult<Self> {
+    fn cancel(&self, proposal: PyRef<PyTrial>) -> PyResult<Self> {
         let next_inner = self.inner.clone().cancel(&proposal.inner).map_err(error)?;
         Ok(Self {
             inner: next_inner,
@@ -218,7 +213,7 @@ impl PyRegionalSearch {
     fn restart(&self, region: usize, base: PyRef<PyMetalWeights>, value: f32) -> PyResult<Self> {
         let values =
             unsafe { std::slice::from_raw_parts(base.buffer.contents().cast::<u16>(), base.len) };
-        let state = MetalSearchState::new(
+        let state = Region::new(
             values,
             value,
             0.0,
@@ -276,19 +271,19 @@ impl PyRegionalSearch {
         self.inner.trials()
     }
     #[getter]
-    fn resident_bytes(&self) -> u64 {
+    fn device_bytes(&self) -> u64 {
         self.inner.memory_bytes()
     }
 }
 
 #[pyclass(name = "RegionTrial", module = "baux", frozen)]
-pub struct PyRegionalProposal {
-    owner: Py<PyRegionalSearch>,
-    inner: RegionalProposal,
+pub struct PyTrial {
+    owner: Py<PyPortfolio>,
+    inner: Trial,
 }
 
 #[pymethods]
-impl PyRegionalProposal {
+impl PyTrial {
     #[getter]
     fn region(&self) -> usize {
         self.inner.ticket().region.slot

@@ -110,7 +110,7 @@ impl KrigSurrogate {
 
     /// Tunes `(lengthscale, nugget)` per output metric via closed-form Dubrule
     /// LOO across local calibration neighborhoods.
-    pub(super) fn tune_metrics(mut self) -> Self {
+    pub(super) fn tune_mut(&mut self) {
         self.tuned.resize(
             self.num_metrics,
             (self.config.lengthscale, self.config.nugget),
@@ -118,11 +118,11 @@ impl KrigSurrogate {
         if !self.config.auto_tune || self.n < 3 {
             self.tuned
                 .fill((self.config.lengthscale, self.config.nugget));
-            return self;
+            return;
         }
         let k_eff = self.config.k.min(self.n).min(MAX_K);
         if k_eff < 3 {
-            return self;
+            return;
         }
         let num_anchors = if self.n <= k_eff { 1 } else { self.n.min(16) };
         let anchors: Vec<usize> = (0..num_anchors)
@@ -133,31 +133,60 @@ impl KrigSurrogate {
         for m in 0..self.num_metrics {
             self.tuned[m] = self.tune_one(&hoods, k_eff, base_ell, m);
         }
-        self
+    }
+}
+
+impl KrigSurrogate {
+    pub(crate) fn clear_mut(&mut self) {
+        self.x_obs.clear();
+        self.y_obs.clear();
+        self.n = 0;
+        self.dim = 0;
+        self.num_metrics = 0;
+        self.tuned.clear();
+    }
+
+    pub(crate) fn thaw_mut(&mut self, bytes: &[u8], pos: &mut usize) -> Result<(), ENNError> {
+        use crate::snapshot_io::{MAX_DIM, MAX_METRICS, MAX_OBS, WireReader, bad_state};
+        let mut reader = WireReader::from_slice(bytes, *pos);
+        let has_obs = reader.read_bool()?;
+        if !has_obs {
+            *pos = reader.position();
+            self.clear_mut();
+            return Ok(());
+        }
+        let x = reader.read_mat(MAX_OBS, MAX_DIM, true)?;
+        let y = reader.read_mat(x.nrows(), MAX_METRICS, true)?;
+        if x.nrows() == 0 || x.ncols() == 0 || y.nrows() != x.nrows() || y.ncols() == 0 {
+            return Err(bad_state("invalid frozen KrigSurrogate matrix shape"));
+        }
+        self.fit_mut(&x.view(), &y.view())?;
+        *pos = reader.position();
+        Ok(())
     }
 }
 
 impl Surrogate for KrigSurrogate {
     fn with_fit(
-        self: Box<Self>,
+        mut self: Box<Self>,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         _yvar: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(BoxedSurrogate, Prng), ENNError> {
-        let fitted = (*self).fit(x, y)?;
-        Ok((Box::new(fitted), rng))
+        self.fit_mut(x, y)?;
+        Ok((self, rng))
     }
 
     fn with_append(
-        self: Box<Self>,
+        mut self: Box<Self>,
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         _yvar_new: Option<&ArrayView2<f64>>,
         rng: Prng,
     ) -> Result<(BoxedSurrogate, Prng), ENNError> {
-        let updated = (*self).append(x_new, y_new)?;
-        Ok((Box::new(updated), rng))
+        self.append_mut(x_new, y_new)?;
+        Ok((self, rng))
     }
 
     fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
@@ -271,12 +300,7 @@ impl Surrogate for KrigSurrogate {
     }
 
     fn cleared(mut self: Box<Self>) -> Result<BoxedSurrogate, ENNError> {
-        self.x_obs.clear();
-        self.y_obs.clear();
-        self.n = 0;
-        self.dim = 0;
-        self.num_metrics = 0;
-        self.tuned.clear();
+        self.clear_mut();
         Ok(self)
     }
 
@@ -298,25 +322,12 @@ impl Surrogate for KrigSurrogate {
     }
 
     fn with_thawed(
-        self: Box<Self>,
+        mut self: Box<Self>,
         bytes: &[u8],
         pos: &mut usize,
     ) -> Result<BoxedSurrogate, ENNError> {
-        use crate::snapshot_io::{MAX_DIM, MAX_METRICS, MAX_OBS, WireReader, bad_state};
-        let mut reader = WireReader::from_slice(bytes, *pos);
-        let has_obs = reader.read_bool()?;
-        if !has_obs {
-            *pos = reader.position();
-            return self.cleared();
-        }
-        let x = reader.read_mat(MAX_OBS, MAX_DIM, true)?;
-        let y = reader.read_mat(x.nrows(), MAX_METRICS, true)?;
-        if x.nrows() == 0 || x.ncols() == 0 || y.nrows() != x.nrows() || y.ncols() == 0 {
-            return Err(bad_state("invalid frozen KrigSurrogate matrix shape"));
-        }
-        let fitted = (*self).fit(&x.view(), &y.view())?;
-        *pos = reader.position();
-        Ok(Box::new(fitted))
+        self.thaw_mut(bytes, pos)?;
+        Ok(self)
     }
 
     fn hash_surrogate(&self, buf: &mut Vec<u8>) {

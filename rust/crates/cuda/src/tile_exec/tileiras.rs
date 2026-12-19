@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use baux_ir::tileir::{TileIrVersion, supports_tileir};
+use ::tileir::tileir::{TileIrVersion, supports_tileir};
 use sha2::{Digest, Sha256};
 
 use crate::capture::CudaResult;

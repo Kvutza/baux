@@ -68,3 +68,35 @@ def test_python():
         "//:linux-x86_64": "$(location //admin/buck2/pythondeps:testenv-py" + short + "-linux-x86_64)/bin/python" + PYTHON_VERSION,
         "//:macos-arm64": "$(location //admin/buck2/pythondeps:testenv-py" + short + "-osx-arm64)/bin/python" + PYTHON_VERSION,
     })
+
+def pick_wheel(by_abi):
+    arms = {
+        "//:py" + abi.replace(".", ""): select(plats)
+        for abi, plats in by_abi.items()
+    }
+    if PYTHON_VERSION in by_abi:
+        arms["DEFAULT"] = select(by_abi[PYTHON_VERSION])
+    return select(arms)
+
+def wheel_compat(by_abi):
+    arms = {}
+    for abi in PYTHON_VERSIONS:
+        plats = by_abi.get(abi)
+        if not plats:
+            arms["//:py" + abi.replace(".", "")] = [":unsupported"]
+        elif len(plats) < 3:
+            p_arms = {plat: [] for plat in plats}
+            p_arms["DEFAULT"] = [":unsupported"]
+            arms["//:py" + abi.replace(".", "")] = select(p_arms)
+        else:
+            arms["//:py" + abi.replace(".", "")] = []
+    default_plats = by_abi.get(PYTHON_VERSION)
+    if not default_plats:
+        arms["DEFAULT"] = [":unsupported"]
+    elif len(default_plats) < 3:
+        p_arms = {plat: [] for plat in default_plats}
+        p_arms["DEFAULT"] = [":unsupported"]
+        arms["DEFAULT"] = select(p_arms)
+    else:
+        arms["DEFAULT"] = []
+    return select(arms)

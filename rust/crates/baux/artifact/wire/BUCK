@@ -1,0 +1,16 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    "wire",
+    deps = [
+        "//rust:deser",
+        "//rust:deser-cbor",
+        "//rust:deser-json",
+        "//rust:deser-toml",
+        "//rust:deser-value",
+        "//rust:sha2",
+    ],
+    test_deps = [
+        "//rust:tempfile",
+    ],
+)

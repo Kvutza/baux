@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use baux_bayesop::{OptMode, ProxCfg, ProxShape, PullMode, StepShape, lower_boep, lower_prox};
-use baux_ir::target::{Cpu, State};
-use baux_ir::uop::{Access, DType, Dim, KernelSpec, TileSchedule};
-use baux_ir::{self as ir, belief};
+use ::belief::belief;
+use ::executor::target::{Cpu, State};
+use ::uop::uop::{Access, DType, Dim, KernelSpec, TileSchedule};
+use bayesop::{OptMode, ProxCfg, ProxShape, PullMode, StepShape, lower_boep, lower_prox};
 
 use super::bits::{fill_vec, max_diff};
 use super::parity_ctx::ParityCtx;
@@ -212,7 +212,7 @@ pub(super) fn check_prox(p: &mut ParityCtx<'_>) -> CudaResult<()> {
     };
     let cfg = ProxCfg {
         kind: belief::ProxKind::Sign,
-        mode: OptMode::MndPolar,
+        mode: OptMode::EquilPolar,
         pull: PullMode::Kacz,
         gamma: 1.0,
         gamma_p: 4.0,

@@ -82,26 +82,20 @@ def _applycap(caps, row):
     elif name == "cuda":
         caps["cuda_compiled"] = compiled
         caps["cuda"] = bool(compiled and is_active)
-    elif name == "opencl":
-        caps["opencl"] = bool(compiled and is_active)
 
 
 def probe_caps():
     """Probe available local Python packages and baux hardware backends."""
-    native_baux = (
-        baux is not None and importlib.util.find_spec("baux.baux_rust") is not None
-    )
+    native_baux = baux is not None and importlib.util.find_spec("baux.bx") is not None
     caps = {
         "native_baux": bool(native_baux),
         "cpu": False,
         "metal": False,
         "cuda": False,
-        "opencl": False,
         "metal_compiled": False,
         "cuda_compiled": False,
         "torch": importlib.util.find_spec("torch") is not None,
         "jax": importlib.util.find_spec("jax") is not None,
-        "flame": importlib.util.find_spec("flame") is not None,
         "baux_tune": os.environ.get("BAUX_HAS_TUNE") == "1",
     }
     for row in _fetchcaps():

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use baux_ir::cpu;
-use baux_ir::tileir::TileIrVersion;
-use baux_ir::uop::{Access, DType, KernelSpec};
+use ::cpu::cpu;
+use ::tileir::tileir::TileIrVersion;
+use ::uop::uop::{Access, DType, KernelSpec};
 use cuda_core::{CudaContext, CudaStream, DeviceBuffer};
 use half::f16;
 

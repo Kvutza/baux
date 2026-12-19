@@ -144,6 +144,38 @@ theorem broadcast (v : Fin m → ℝ) (g : Mat m n) :
     (∑ i, ∑ j, v i * g i j) = ∑ i, v i * ∑ j, g i j := by
   simp only [Finset.mul_sum]
 
+/-- When a `0-W^T` Kaczmarz dual operator `v` satisfies `v = wᵀ`, the dual
+transport `g * v` reproduces the exact adjoint pullback of `x * w`. -/
+theorem pullbackDual (x dx : Mat m k) (w dw : Mat k n) (v : Mat n k) (g : Mat m n)
+    (hv : v = wᵀ) :
+    Matrix.trace (gᵀ * (dx * w + x * dw)) =
+      Matrix.trace ((g * v)ᵀ * dx) + Matrix.trace ((xᵀ * g)ᵀ * dw) := by
+  rw [hv]
+  exact pullback x dx w dw g
+
+/-- Composing two custom-VJP primitives with adjoint pullbacks yields an
+exact adjoint pullback for their sequential composition. -/
+theorem customComp
+    (jf : Mat m k → Mat m n) (pf : Mat m n → Mat m k)
+    (jg : Mat m n → Mat m p) (pg : Mat m p → Mat m n)
+    (hf : ∀ (dx : Mat m k) (gy : Mat m n),
+      Matrix.trace (gyᵀ * jf dx) = Matrix.trace ((pf gy)ᵀ * dx))
+    (hg : ∀ (dy : Mat m n) (gz : Mat m p),
+      Matrix.trace (gzᵀ * jg dy) = Matrix.trace ((pg gz)ᵀ * dy))
+    (dx : Mat m k) (gz : Mat m p) :
+    Matrix.trace (gzᵀ * jg (jf dx)) = Matrix.trace ((pf (pg gz))ᵀ * dx) := by
+  rw [hg (jf dx) gz, hf dx (pg gz)]
+
+/-- Residual skip fan-out `y = x + f(x)` pulls back as `g + pull_f(g)`. -/
+theorem residualPull
+    (jf : Mat m n → Mat m n) (pf : Mat m n → Mat m n)
+    (hf : ∀ (dx g : Mat m n),
+      Matrix.trace (gᵀ * jf dx) = Matrix.trace ((pf g)ᵀ * dx))
+    (dx g : Mat m n) :
+    Matrix.trace (gᵀ * (dx + jf dx)) = Matrix.trace ((g + pf g)ᵀ * dx) := by
+  rw [Matrix.mul_add, Matrix.trace_add, hf dx g, Matrix.transpose_add, Matrix.add_mul,
+    Matrix.trace_add]
+
 #print axioms commute
 #print axioms sink
 #print axioms contract
@@ -153,5 +185,8 @@ theorem broadcast (v : Fin m → ℝ) (g : Mat m n) :
 #print axioms pullbackTn
 #print axioms pullbackTt
 #print axioms broadcast
+#print axioms pullbackDual
+#print axioms customComp
+#print axioms residualPull
 
 end BauxResearch.Semantics.Synthesis

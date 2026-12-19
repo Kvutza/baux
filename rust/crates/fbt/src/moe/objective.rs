@@ -151,8 +151,8 @@ mod objective_tests {
 pub(super) fn optimization_record(
     round: u32,
     initializing: bool,
-    proposal: &Proposals,
-    decision: NoisyDecision,
+    proposal: &Proposal,
+    decision: Outcome,
     trust_region: ControllerInfo,
     wall_seconds: f64,
     optimizer_seconds: f64,

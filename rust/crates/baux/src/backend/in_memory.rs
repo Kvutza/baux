@@ -10,7 +10,7 @@ mod access;
 
 #[derive(Clone)]
 pub struct InMemoryEnnBackend {
-    pub(super) train_x_rows: ImLog,
+    pub(super) train_x_rows: Option<ImLog>,
     pub(super) train_y_rows: ImLog,
     pub(super) train_yvar_rows: Option<ImLog>,
     pub(super) num_dim: usize,
@@ -33,24 +33,34 @@ impl InMemoryEnnBackend {
         let num_dim = train_x.ncols();
         let num_metrics = train_y.ncols();
 
-        let train_x_rows = ImLog::from_array(train_x);
-        let index = if driver == IndexDriver::Exact {
-            ENNIndex::from_log(train_x_rows.clone(), num_dim, x_scale, scale_x)
+        let x_log = if num_obs == 0 {
+            ImLog::with_cols(num_dim)
         } else {
-            let train_x = train_x_rows.to_array();
+            ImLog::from_array(train_x)
+        };
+        let (train_x_rows, index) = if driver == IndexDriver::Exact {
+            (None, ENNIndex::from_log(x_log, num_dim, x_scale, scale_x))
+        } else {
+            let train_x = x_log.to_array();
             let train_x_scaled = if scale_x {
                 (&train_x / &x_scale.view().insert_axis(Axis(0))).to_owned()
             } else {
                 train_x
             };
-            ENNIndex::new(train_x_scaled, num_dim, x_scale, scale_x, driver)
-                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?
+            let idx = ENNIndex::new(train_x_scaled, num_dim, x_scale, scale_x, driver)
+                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+            (Some(x_log), idx)
         };
         let index_synced_obs = index.len().min(num_obs);
+        let y_log = if num_obs == 0 {
+            ImLog::with_cols(num_metrics)
+        } else {
+            ImLog::from_array(train_y)
+        };
 
         Ok(Self {
             train_x_rows,
-            train_y_rows: ImLog::from_array(train_y),
+            train_y_rows: y_log,
             train_yvar_rows: train_yvar.map(ImLog::from_array),
             num_dim,
             num_metrics,
@@ -70,19 +80,67 @@ impl InMemoryEnnBackend {
         Self::new(empty_x, empty_y, None, false, Array1::ones(num_dim), driver)
     }
 
-    pub fn append_rows(
-        mut self,
+    pub(crate) fn append_mut(
+        &mut self,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-    ) -> Result<Self, ENNError> {
+    ) -> Result<(), ENNError> {
         if x.nrows() == 0 {
-            return Ok(self);
+            return Ok(());
         }
-        let prev_rows = self.train_x_rows.nrows();
-        self.train_x_rows = self.train_x_rows.push_rows(x)?;
-        self.train_y_rows = self.train_y_rows.push_rows(y)?;
-        self.train_yvar_rows = match (self.train_yvar_rows, yvar) {
+        if x.ncols() != self.num_dim {
+            return Err(ENNError::InvalidShape {
+                expected: vec![x.nrows(), self.num_dim],
+                got: vec![x.nrows(), x.ncols()],
+            });
+        }
+        if y.nrows() != x.nrows() || y.ncols() != self.num_metrics {
+            return Err(ENNError::InvalidShape {
+                expected: vec![x.nrows(), self.num_metrics],
+                got: vec![y.nrows(), y.ncols()],
+            });
+        }
+        if let Some(yv) = yvar
+            && (yv.nrows() != x.nrows() || yv.ncols() != self.num_metrics)
+        {
+            return Err(ENNError::InvalidShape {
+                expected: vec![x.nrows(), self.num_metrics],
+                got: vec![yv.nrows(), yv.ncols()],
+            });
+        }
+
+        let prev_rows = self.len();
+        let new_rows = if self.index.is_shared() {
+            let n = self.index.push_shared(x)?;
+            self.index_synced_obs = n;
+            n
+        } else {
+            let x_log = self
+                .train_x_rows
+                .take()
+                .expect("non-shared backend owns train_x_rows");
+            let updated = x_log.push_rows(x)?;
+            let n = updated.nrows();
+            self.train_x_rows = Some(updated);
+            if !self.index_stale && !self.index.scales_x() && self.index_synced_obs == prev_rows {
+                let idx = std::mem::replace(
+                    &mut self.index,
+                    ENNIndex::from_log(ImLog::empty(), self.num_dim, Array1::zeros(0), false),
+                );
+                self.index = idx
+                    .add(x)
+                    .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
+                self.index_synced_obs = n;
+            } else {
+                self.index_stale = true;
+            }
+            n
+        };
+
+        let y_log = std::mem::take(&mut self.train_y_rows);
+        self.train_y_rows = y_log.push_rows(y)?;
+        self.train_yvar_rows = match (self.train_yvar_rows.take(), yvar) {
             (Some(yvar_rows), Some(yv)) => Some(yvar_rows.push_rows(yv)?),
             (None, Some(yv)) => {
                 let storage = ImLog::from_array(Array2::zeros((prev_rows, self.num_metrics)));
@@ -94,55 +152,53 @@ impl InMemoryEnnBackend {
             }
             (None, None) => None,
         };
+        debug_assert_eq!(self.train_y_rows.nrows(), new_rows);
+        Ok(())
+    }
 
-        if self.index.is_shared() {
-            let scale_x = self.index.scales_x();
-            let scale_vec = self.index.scale_vec();
-            self.index = self
-                .index
-                .sync_log(self.train_x_rows.clone(), scale_x, scale_vec);
-            self.index_synced_obs = self.train_x_rows.nrows();
-        } else if !self.index_stale && !self.index.scales_x() && self.index_synced_obs == prev_rows
-        {
-            self.index = self
-                .index
-                .add(x)
-                .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
-            self.index_synced_obs = self.train_x_rows.nrows();
-        } else {
-            self.index_stale = true;
-        }
-
+    pub fn append_rows(
+        mut self,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
+        yvar: Option<&ArrayView2<f64>>,
+    ) -> Result<Self, ENNError> {
+        self.append_mut(x, y, yvar)?;
         Ok(self)
     }
 
     pub fn needs_sync(&self, scale_x: bool, x_scale: &Array1<f64>) -> bool {
         let num_obs = self.len();
         let scale_mismatch =
-            self.index.scales_x() != scale_x || (scale_x && self.index.scale_vec() != *x_scale);
+            self.index.scales_x() != scale_x || (scale_x && self.index.scale_ref() != x_scale);
         self.index_stale
             || scale_mismatch
             || self.index.len() != num_obs
             || self.index_synced_obs != num_obs
     }
 
-    pub fn mark_stale(mut self) -> Self {
+    pub(crate) fn mark_mut(&mut self) {
         self.index_stale = true;
+    }
+
+    pub fn mark_stale(mut self) -> Self {
+        self.mark_mut();
         self
     }
 
-    pub fn ensure_sync(mut self, scale_x: bool, x_scale: &Array1<f64>) -> Result<Self, ENNError> {
+    pub(crate) fn sync_mut(
+        &mut self,
+        scale_x: bool,
+        x_scale: &Array1<f64>,
+    ) -> Result<(), ENNError> {
         let num_obs = self.len();
         if self.index.is_shared() {
-            self.index = self
-                .index
-                .sync_log(self.train_x_rows.clone(), scale_x, x_scale.clone());
+            self.index.sync_scale(scale_x, x_scale);
             self.index_stale = false;
             self.index_synced_obs = num_obs;
-            return Ok(self);
+            return Ok(());
         }
         let scale_mismatch =
-            self.index.scales_x() != scale_x || (scale_x && self.index.scale_vec() != *x_scale);
+            self.index.scales_x() != scale_x || (scale_x && self.index.scale_ref() != x_scale);
 
         if !self.index_stale
             && !scale_mismatch
@@ -150,15 +206,18 @@ impl InMemoryEnnBackend {
             && self.index.len() < num_obs
         {
             let pending_indices: Vec<usize> = (self.index_synced_obs..num_obs).collect();
-            let pending = self.train_x_rows.gather_rows(&pending_indices);
+            let pending = self.x_log().gather_rows(&pending_indices);
             if pending.nrows() > 0 {
-                self.index = self
-                    .index
+                let idx = std::mem::replace(
+                    &mut self.index,
+                    ENNIndex::from_log(ImLog::empty(), self.num_dim, Array1::zeros(0), false),
+                );
+                self.index = idx
                     .add(&pending.view())
                     .map_err(|e| ENNError::InvalidParameter(e.to_string()))?;
             }
             self.index_synced_obs = num_obs;
-            return Ok(self);
+            return Ok(());
         }
 
         if self.index_stale
@@ -166,17 +225,27 @@ impl InMemoryEnnBackend {
             || self.index.len() != num_obs
             || self.index_synced_obs != num_obs
         {
-            let x_array = self.train_x_rows.to_array();
+            let x_array = self.x_log().to_array();
             let scaled_x = if scale_x {
                 (&x_array / &x_scale.view().insert_axis(Axis(0))).to_owned()
             } else {
                 x_array
             };
-            self.index = self.index.with_scaling(scale_x);
-            self.index = self.index.rebuild_scaled(scaled_x, x_scale.clone())?;
+            let idx = std::mem::replace(
+                &mut self.index,
+                ENNIndex::from_log(ImLog::empty(), self.num_dim, Array1::zeros(0), false),
+            );
+            self.index = idx
+                .with_scaling(scale_x)
+                .rebuild_scaled(scaled_x, x_scale.clone())?;
             self.index_stale = false;
             self.index_synced_obs = num_obs;
         }
+        Ok(())
+    }
+
+    pub fn ensure_sync(mut self, scale_x: bool, x_scale: &Array1<f64>) -> Result<Self, ENNError> {
+        self.sync_mut(scale_x, x_scale)?;
         Ok(self)
     }
 
@@ -189,7 +258,7 @@ impl InMemoryEnnBackend {
                 )));
             }
         }
-        let x = self.train_x_rows.gather_rows(indices);
+        let x = self.x_log().gather_rows(indices);
         let y = self.train_y_rows.gather_rows(indices);
         let yvar = self
             .train_yvar_rows

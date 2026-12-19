@@ -15,6 +15,7 @@
 //!   and Differentiable Tokamak Transport Simulator in JAX"*, arXiv:2406.06718,
 //!   <https://github.com/google-deepmind/torax> (`v2.0.0`).
 
+pub mod policy;
 pub mod ppo;
 
 pub const OBS_DIM: usize = 93;
@@ -303,48 +304,7 @@ pub fn eval_metal(
     weights_batch: &[f32],
     count: usize,
 ) -> Result<Vec<f32>, String> {
-    assert_eq!(weights_batch.len(), count * TOTAL_PARAMS);
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-
-    let shader_source = include_str!("tokamak_policy.metal");
-    let pipeline = runtime
-        .precise(shader_source, "tokamak-eval", "tokamak_eval_policy")
-        .map_err(|e| format!("tokamak shader compilation error: {:?}", e))?;
-
-    let weights_buf = runtime.buffer_with(weights_batch);
-    let rewards_buf = runtime.buffer::<f32>(count);
-    let batch_buf = runtime.buffer_with(&[count as u32]);
-
-    let command = runtime.queue.new_command_buffer();
-    let encoder = command.new_compute_command_encoder();
-    encoder.set_compute_pipeline_state(&pipeline);
-    encoder.set_buffer(0, Some(&weights_buf), 0);
-    encoder.set_buffer(1, Some(&rewards_buf), 0);
-    encoder.set_buffer(2, Some(&batch_buf), 0);
-
-    let threadgroup_width = count.min(32);
-    encoder.dispatch_threads(
-        metal::MTLSize::new(count as u64, 1, 1),
-        metal::MTLSize::new(threadgroup_width as u64, 1, 1),
-    );
-    encoder.end_encoding();
-    command.commit();
-    command.wait_until_completed();
-    if command.status() != metal::MTLCommandBufferStatus::Completed {
-        return Err(format!(
-            "tokamak Metal command failed with status {:?}",
-            command.status()
-        ));
-    }
-
-    let mut out = vec![0.0f32; count];
-    unsafe {
-        let ptr = rewards_buf.contents() as *const f32;
-        std::ptr::copy_nonoverlapping(ptr, out.as_mut_ptr(), count);
-    }
-    Ok(out)
+    policy::eval_ir(runtime, weights_batch, count)
 }
 
 #[cfg(test)]

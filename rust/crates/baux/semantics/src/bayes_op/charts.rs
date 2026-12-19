@@ -103,7 +103,6 @@ impl ChartSpec {
         self.gamma
     }
 
-    #[must_use]
     pub fn with_charts(self, charts: u32) -> Result<Self, String> {
         Self::new(
             charts,
@@ -121,7 +120,6 @@ impl ChartSpec {
         self
     }
 
-    #[must_use]
     pub fn with_metric(self, metric: Dissimilarity) -> Result<Self, String> {
         Self::new(
             self.charts,
@@ -133,7 +131,6 @@ impl ChartSpec {
         )
     }
 
-    #[must_use]
     pub fn with_gamma(self, gamma: f32) -> Result<Self, String> {
         Self::new(
             self.charts,

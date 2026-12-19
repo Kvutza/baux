@@ -1,7 +1,7 @@
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::build::BpannIndex;
-use baux::neighbor_index::index::page::Page;
-use baux::neighbor_index::index::sync::IncrementalIndex;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::build::BpannIndex;
+use crate::neighbor_index::index::page::Page;
+use crate::neighbor_index::index::sync::IncrementalIndex;
 #[cfg(test)]
 #[path = "metric_tests.rs"]
 mod tests;

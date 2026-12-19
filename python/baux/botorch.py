@@ -27,8 +27,8 @@ except ModuleNotFoundError as exc:
         name=exc.name,
     ) from exc
 
-from .enn.enn_params import ENNParams, PosteriorFlags
 from .enn.enn_state import ENNState, enn_init
+from .enn.posterior_flags import ENNParams, PosteriorFlags
 
 
 class Model(BaseModel):

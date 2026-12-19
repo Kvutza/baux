@@ -67,11 +67,11 @@ pub fn sq_f32(query: &[f32], rows: &[Vec<f32>]) -> Vec<f32> {
 
 pub fn sq_rows(
     query: &[f64],
-    train_x: &baux::neighbor_index::mmap_store::MmapColumnStore,
+    train_x: &crate::neighbor_index::mmap_store::MmapColumnStore,
     row_ids: &[u32],
     scale_x: bool,
     x_scale: &[f64],
-) -> Result<Vec<f64>, baux::neighbor_index::error::BpannError> {
+) -> Result<Vec<f64>, crate::neighbor_index::error::BpannError> {
     let mut out = Vec::with_capacity(row_ids.len());
     for &id in row_ids {
         let row = train_x.row_slice(id as usize)?;
@@ -87,29 +87,29 @@ pub fn sq_rows(
 
 #[cfg(test)]
 mod tests {
-    use baux::neighbor_index::mmap_store::MmapColumnStore;
+    use crate::neighbor_index::mmap_store::MmapColumnStore;
     use ndarray::array;
     use tempfile::TempDir;
 
     #[test]
     fn distance_agrees() {
         let mut buf = Vec::new();
-        baux::neighbor_index::distance::bpann_f32(&[1.0, 2.0], false, &[1.0, 1.0], &mut buf);
+        crate::neighbor_index::distance::bpann_f32(&[1.0, 2.0], false, &[1.0, 1.0], &mut buf);
         assert_eq!(buf, vec![1.0, 2.0]);
         assert!(
-            (baux::neighbor_index::distance::l2_f32(&[0.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-6
+            (crate::neighbor_index::distance::l2_f32(&[0.0, 0.0], &[1.0, 0.0]) - 1.0).abs() < 1e-6
         );
         let a = array![0.0, 0.0];
         let b = array![1.0, 0.0];
         let s = array![1.0, 1.0];
-        let _ = baux::neighbor_index::distance::sq_l2(a.view(), b.view(), false, s.view());
+        let _ = crate::neighbor_index::distance::sq_l2(a.view(), b.view(), false, s.view());
         let dir = TempDir::new().unwrap();
         let mut store = MmapColumnStore::open_mmap(dir.path().join("x.bin"), 2, None).unwrap();
         store = store
             .mmap_append(&array![[0.0, 0.0], [1.0, 0.0]].view())
             .unwrap();
-        let _ = baux::neighbor_index::distance::sq_f32(&[0.0, 0.0], &[vec![1.0, 0.0]]);
-        let _ = baux::neighbor_index::distance::sq_rows(
+        let _ = crate::neighbor_index::distance::sq_f32(&[0.0, 0.0], &[vec![1.0, 0.0]]);
+        let _ = crate::neighbor_index::distance::sq_rows(
             &[0.0, 0.0],
             &store,
             &[0, 1],

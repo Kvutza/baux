@@ -66,3 +66,25 @@ rule:
       - has:
           field: arguments
           regex: '\bdead_code\b'
+---
+id: no-cfg-test-field
+language: Rust
+severity: error
+files:
+  - rust/crates/**/*.rs
+message: Do not gate struct fields or field initializers with `#[cfg(test)]`; remove dead fields or separate test-only state cleanly.
+rule:
+  kind: attribute_item
+  inside:
+    any:
+      - kind: field_declaration_list
+      - kind: field_initializer_list
+  has:
+    kind: attribute
+    all:
+      - has:
+          kind: identifier
+          regex: '^cfg$'
+      - has:
+          field: arguments
+          regex: '\btest\b'

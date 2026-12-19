@@ -72,7 +72,7 @@ baux.Log(low: float, high: float)
   }
   \p{A positive parameter represented on a logarithmic scale.}
   \p{Requires finite \code{0 < low < high}. \code{encode(x)} maps values to normalized log coordinates; \code{decode(u)} clamps unit coordinates and maps them back. Uses one solver coordinate with bounds \code{(0, 1)}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L330)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L337)}
 }
 
 \<section>[id]{baux.Periodic}[class]{api-entry}[data-symbol]{baux.Periodic}[data-kind]{class}[data-module]{baux.pytree}{
@@ -82,7 +82,7 @@ baux.Periodic(low: float = 0.0, high: float = 6.283185307179586)
   }
   \p{A periodic parameter represented by two coordinates.}
   \p{Requires finite \code{low < high}. \code{encode(theta)} maps a phase to a circle; \code{decode(u)} returns a phase with \code{low <= theta < high}. Uses two tied solver coordinates. The default period is \code{2*pi}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L239)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/_embeddings.py}](https://github.com/Kvutza/baux/blob/main/python/baux/_embeddings.py#L231)}
 }
 
 \<section>[id]{baux.Simplex}[class]{api-entry}[data-symbol]{baux.Simplex}[data-kind]{class}[data-module]{baux.pytree}{

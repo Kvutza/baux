@@ -4,15 +4,15 @@ use std::sync::Arc;
 
 use ndarray::{Array1, Array2, ArrayView2};
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::{BpannIndex, IncrementalIndex};
-use baux::neighbor_index::lgnsrch::{SearchPendingArgs, search_indexed};
-use baux::neighbor_index::mmap_store::MmapColumnStore;
-use baux::neighbor_index::observation::{
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::{BpannIndex, IncrementalIndex};
+use crate::neighbor_index::lgnsrch::{SearchPendingArgs, search_indexed};
+use crate::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::observation::{
     self as obs, INDEX_BACKEND, MAX_DIM, MAX_STRIDE, TrainRows,
 };
-use baux::neighbor_index::smnsrch::{N_LIMIT, ScoreQueriesFlat, score_flat};
-pub use baux::neighbor_index::tuning::{BpannTuning, PENDING_HARD, PENDING_SOFT};
+use crate::neighbor_index::smnsrch::{N_LIMIT, ScoreQueriesFlat, score_flat};
+pub use crate::neighbor_index::tuning::{BpannTuning, PENDING_HARD, PENDING_SOFT};
 
 pub const PAPER_URL: &str = "https://arxiv.org/abs/2511.15557";
 
@@ -84,10 +84,10 @@ impl BpannBackend {
             // Pre-grow and pre-touch fresh stores so the first append pays no
             // file-resize, page-fault, or block-allocation cost.
             train_x_store = train_x_store
-                .ensure_capacity(baux::neighbor_index::mmap_store::GROW_ROWS)?
+                .ensure_capacity(crate::neighbor_index::mmap_store::GROW_ROWS)?
                 .pretouch();
             train_y_store = train_y_store
-                .ensure_capacity(baux::neighbor_index::mmap_store::GROW_ROWS)?
+                .ensure_capacity(crate::neighbor_index::mmap_store::GROW_ROWS)?
                 .pretouch();
         }
         let train_yvar_store = obs::open_yvar(&work_dir, num_metrics, train_yvar.as_ref())?;
@@ -117,7 +117,7 @@ impl BpannBackend {
                 .expect("x_scale is a contiguous Array1 by construction");
             for i in 0..n {
                 let row = train_x_store.row_slice(i)?;
-                baux::neighbor_index::distance::bpann_f32(row, scale_x, x_scale_slice, &mut buf);
+                crate::neighbor_index::distance::bpann_f32(row, scale_x, x_scale_slice, &mut buf);
                 flat.extend_from_slice(&buf);
             }
             Some((n, Arc::from(flat.into_boxed_slice())))
@@ -266,7 +266,7 @@ impl BpannBackend {
                 .expect("x_scale is a contiguous Array1 by construction");
             for i in 0..n {
                 let row = self.train_x.row_slice(i)?;
-                baux::neighbor_index::distance::bpann_f32(row, self.scale_x, x_scale, &mut buf);
+                crate::neighbor_index::distance::bpann_f32(row, self.scale_x, x_scale, &mut buf);
                 flat.extend_from_slice(&buf);
             }
             self.small_n_x_cache = Some((n, Arc::from(flat.into_boxed_slice())));
@@ -319,6 +319,14 @@ impl BpannBackend {
     }
 
     /// Remap observation mmaps so faulted/dirty pages leave process RSS.
+    pub fn forget_pages(&self) {
+        self.train_x.forget_pages();
+        self.train_y.forget_pages();
+        if let Some(store) = self.train_yvar.as_ref() {
+            store.forget_pages();
+        }
+    }
+
     pub fn release_pages(mut self) -> Result<Self, BpannError> {
         self.train_x = self.train_x.release_pages()?;
         self.train_y = self.train_y.release_pages()?;
@@ -473,7 +481,7 @@ impl BpannBackend {
 }
 
 pub fn resident_cache(store: &BpannBackend, n: usize) -> Result<std::sync::Arc<[f32]>, BpannError> {
-    baux::neighbor_index::smnsrch::load_cache(
+    crate::neighbor_index::smnsrch::load_cache(
         store.small_n_x_cache.as_ref(),
         &store.train_x,
         store.num_dim,

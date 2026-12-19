@@ -181,6 +181,12 @@ pub fn arms_py<'py>(
     if mu_arr.iter().any(|v| !v.is_finite()) || se_arr.iter().any(|v| !v.is_finite()) {
         return Err(PyValueError::new_err("mu and se must be finite"));
     }
+    if se_arr.iter().any(|&v| v < 0.0) {
+        return Err(PyValueError::new_err("se must be non-negative"));
+    }
+    if x_arr.iter().any(|v| !v.is_finite()) {
+        return Err(PyValueError::new_err("x_cand must be finite"));
+    }
 
     let indices =
         py.detach(|| baux::enn_math::pareto_arms(&x_arr, &mu_arr, &se_arr, num_arms, seed));
@@ -242,7 +248,7 @@ pub(crate) trait ProfileLike {
 }
 
 #[cfg(all(target_os = "macos", feature = "metal"))]
-impl ProfileLike for baux_resident::MetalProfileInfo {
+impl ProfileLike for metalopt::Profile {
     fn score_ms(&self) -> f32 {
         self.score_ms
     }

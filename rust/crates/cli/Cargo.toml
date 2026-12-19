@@ -15,7 +15,7 @@ clap.workspace = true
 deser.workspace = true
 libloading.workspace = true
 miniz_oxide.workspace = true
-baux.workspace = true
+baux = { workspace = true, features = ["disk-bpann", "host-db"] }
 baux-engine.workspace = true
 baux-tokamak.workspace = true
 baux-tooling.workspace = true
@@ -24,4 +24,5 @@ rand.workspace = true
 sha2.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-baux-resident = { workspace = true, features = ["metal"] }
+baux = { workspace = true, features = ["metal"] }
+metalopt = { workspace = true, features = ["metal", "disk-bpann"] }

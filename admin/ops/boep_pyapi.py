@@ -29,7 +29,7 @@ _OPT_FIELDS: tuple[tuple[str, type, Any], ...] = (
     ("ridge", float, 0.05),
     ("decay", float, 0.01),
     ("momentum", float, 0.95),
-    ("pull", str, "expect"),
+    ("pull", str, "backprop"),
     ("dtype", str, "bf16"),
     ("kron_rank", int, 0),
     ("strip_width", int, 0),
@@ -128,7 +128,7 @@ def _makesched(bt: Any, name: str) -> Any:
 def _makeopt(bt: Any, cfg: dict[str, Any]) -> Any:
     sched = _makesched(bt, str(cfg.get("schedule", "wsd")))
     kw = {k: cast(cfg.get(k, d)) for k, cast, d in _OPT_FIELDS}
-    if kw["mode"] == "polar" and kw["pull"] == "expect":
+    if kw["mode"] == "polar" and kw["pull"] in ("backprop", "expect"):
         muon_keys = (
             "lr",
             "lr_embed",
@@ -153,7 +153,7 @@ def _makemodel(bt: Any, cfg: dict[str, Any], raw_vocab: int, seq: int) -> Any:
             width=width,
             q_heads=int(cfg.get("heads") or max(width // 64, 1)),
             kv_heads=int(cfg.get("kv_heads") or 1),
-            ff_width=int(cfg.get("ff") or width),
+            ffn=bt.SwiGlu(width=int(cfg.get("ff") or width)),
             vocab=vocab,
         )
     kw = {
@@ -166,7 +166,34 @@ def _makemodel(bt: Any, cfg: dict[str, Any], raw_vocab: int, seq: int) -> Any:
         if chunk is not None
         else (32_768 if seq > 65_536 and seq % 32_768 == 0 else seq)
     )
-    return bt.Mhc(vocab=vocab, context=seq, chunk_rows=chunk_rows, **kw)
+    layers = kw["layers"]
+    attn = (
+        bt.QuestAttn(chunk_rows=chunk_rows)
+        if chunk_rows < seq
+        else bt.LocalWindowAttn(chunk_rows=chunk_rows)
+    )
+    readout = (
+        bt.SampledSoftmax(negatives=kw["shortlist_k"])
+        if kw["shortlist_k"] > 0
+        else bt.FullSoftmax()
+    )
+    return bt.Transformer(
+        layers=layers,
+        width=kw["d_model"],
+        q_heads=kw["q_heads"],
+        kv_heads=kw["kv_heads"],
+        vocab=vocab,
+        context=seq,
+        residual=bt.MhcResidual(),
+        attention=attn,
+        ffn=bt.SharedMoe(
+            experts=kw["experts"],
+            top_k=kw["top_k"],
+            width=kw["ffn_width"],
+        ),
+        layer_order=(0, 1, 2, 1, 2, 3, 4) if layers == 5 else None,
+        readout=readout,
+    )
 
 
 def _batches(

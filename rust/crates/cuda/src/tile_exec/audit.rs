@@ -1,11 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
-use baux_bayesop::lower::{MhcCfg, lower_mhc};
-use baux_bayesop::{HeadKind, ModelConfig, OptMode, PullMode, canonical_train};
-use baux_ir::tileir::{self, TileIrVersion};
-use baux_ir::uop::{self, DType, KernelSpec, Pattern, TileSchedule};
-use baux_ir::{belief, krig, ops, tile};
+use ::belief::belief;
+use ::krig::krig;
+use ::ops::ops;
+use ::tileir::tileir::{self, TileIrVersion};
+use ::tiles::tile;
+use ::uop::uop::{self, DType, KernelSpec, Pattern, TileSchedule};
+use bayesop::lower::{MhcCfg, lower_mhc};
+use bayesop::{HeadKind, ModelConfig, OptMode, PullMode, canonical_train};
 
 use super::tileiras;
 use crate::capture::CudaResult;
@@ -132,25 +135,28 @@ fn mhc_specs() -> Vec<KernelSpec> {
     model.top_k = 2;
     model.context = 64;
     model.chunk_rows = 64;
-    model.head = HeadKind::GumbelSoftmax { vocab: 128, k: 8 };
+    model.head = HeadKind::UniformNegs {
+        vocab: 128,
+        negs: 8,
+    };
     let mut out = Vec::new();
     let mut seen: HashSet<(&'static str, String)> = HashSet::new();
     for mode in [
         OptMode::Polar,
-        OptMode::StripPolar,
-        OptMode::PolyPolar,
-        OptMode::NewtonPolar,
-        OptMode::KronPolar,
-        OptMode::RmtPolar,
-        OptMode::RelFaml,
+        OptMode::HadamardPolar,
+        OptMode::BlockPolar,
+        OptMode::NystromLeft,
+        OptMode::NystromPolar,
+        OptMode::SpikedPolar,
+        OptMode::SecantSpiked,
     ] {
-        let is_kacz = matches!(mode, OptMode::RelFaml | OptMode::StripPolar);
+        let is_kacz = matches!(mode, OptMode::SecantSpiked | OptMode::HadamardPolar);
         let cfg = MhcCfg {
             mode,
             pull: if is_kacz {
                 PullMode::Kacz
             } else {
-                PullMode::Expect
+                PullMode::Backprop
             },
             metric_gs: is_kacz,
             tied_cap: if is_kacz { 3.0 } else { 0.0 },

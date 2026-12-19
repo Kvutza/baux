@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Static AST/PyO3 documentation, anchor, and snippet contract verifier.
 
-Verifies `forest/trees/*.tree` without requiring the native `baux.baux_rust`
+Verifies `forest/trees/*.tree` without requiring the native `baux.bx`
 shared library or building the HTML bundle.
 """
 

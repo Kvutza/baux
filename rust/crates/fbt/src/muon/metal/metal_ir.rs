@@ -6,8 +6,8 @@ mod updates;
 use super::metal_crate::{BufferRef, ComputeCommandEncoderRef, ComputePipelineState};
 use super::size3;
 use baux::apple_gpu::{PipeSpec, Runtime, compile_audited};
-use baux_ir::metal::{arg_words, emit_program, launch};
-use baux_ir::{
+use msl::metal::{arg_words, emit_program, launch};
+use uop::uop::{
     Access, DType, Dim, Expr, KernelSpec, Pattern, Program, ReduceOp, Shape, TileSchedule, UnOp,
     buf, sp,
 };
@@ -107,6 +107,13 @@ pub(in crate::muon) struct IrKernels {
     pub(super) meq_aux_apply: IrKernel,
     pub(super) meq_vec_step: IrKernel,
     pub(super) adam: IrKernel,
+    pub(super) f16_trans: IrKernel,
+    pub(super) scale_f16: IrKernel,
+    pub(super) col_sum: IrKernel,
+    pub(super) vs_tall: IrKernel,
+    pub(super) aux_mom: IrKernel,
+    pub(super) aux_sum: IrKernel,
+    pub(super) aux_inv: IrKernel,
 }
 
 fn muon_init() -> KernelSpec {
@@ -477,6 +484,13 @@ impl IrKernels {
             meq_aux_apply: next(),
             meq_vec_step: next(),
             adam: next(),
+            f16_trans: next(),
+            scale_f16: next(),
+            col_sum: next(),
+            vs_tall: next(),
+            aux_mom: next(),
+            aux_sum: next(),
+            aux_inv: next(),
         }
     }
 

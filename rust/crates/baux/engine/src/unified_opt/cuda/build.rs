@@ -51,15 +51,15 @@ fn base_spec(
     cfg: &config::OptimizerConfig,
     num_dim: usize,
     seed: u64,
-) -> Result<(baux_cuda::TurboSpec, bool, Option<MorboTRSettings>), ENNError> {
-    let mut tspec = baux_cuda::TurboSpec::for_dims(seed, num_dim);
+) -> Result<(cuda::TurboSpec, bool, Option<MorboTRSettings>), ENNError> {
+    let mut tspec = cuda::TurboSpec::for_dims(seed, num_dim);
     tspec.num_candidates = cfg.candidates.num_candidates(num_dim, 1).max(1);
     tspec.noise_aware = cfg.noise_aware;
     tspec.sampler = map_sampler(cfg.candidates.candidate_rv, num_dim);
     tspec.acquisition = map_acq(cfg.acquisition, seed);
     let has_surr = match &cfg.surrogate {
         config::SurrogateConfig::ENN(enn) => {
-            tspec.mode = baux_cuda::TurboMode::TurboEnn;
+            tspec.mode = cuda::TurboMode::TurboEnn;
             tspec.neighbors = enn.k.max(1) as usize;
             tspec.epistemic = enn.epistemic_scale as f32;
             tspec.aleatoric = enn.aleatoric_scale as f32;
@@ -75,7 +75,7 @@ fn base_spec(
             ));
         }
         config::SurrogateConfig::None => {
-            tspec.mode = baux_cuda::TurboMode::TurboZero;
+            tspec.mode = cuda::TurboMode::TurboZero;
             false
         }
     };
@@ -90,7 +90,7 @@ fn base_spec(
 }
 
 fn build_single_or_morbo(
-    tspec: baux_cuda::TurboSpec,
+    tspec: cuda::TurboSpec,
     morbo_opt: Option<MorboTRSettings>,
 ) -> Result<CudaDriver, ENNError> {
     if let Some(m) = morbo_opt {
@@ -98,13 +98,13 @@ fn build_single_or_morbo(
             Rescalarize::OnRestart => RescalarizeMode::OnRestart,
             Rescalarize::OnPropose => RescalarizeMode::OnPropose,
         };
-        let mc = baux_cuda::MorboCuda::with_gpu(
+        let mc = cuda::MorboCuda::with_gpu(
             tspec,
             m.num_metrics.max(2),
             4,
             resc,
             m.alpha as f32,
-            baux_cuda::CudaKnnMode::Kernel,
+            cuda::CudaKnnMode::Kernel,
         )
         .map_err(ENNError::InvalidParameter)?;
         return Ok(CudaDriver::Morbo {
@@ -112,7 +112,7 @@ fn build_single_or_morbo(
             last_reg: None,
         });
     }
-    let tc = baux_cuda::TurboCuda::with_gpu(tspec, baux_cuda::CudaKnnMode::Kernel)
+    let tc = cuda::TurboCuda::with_gpu(tspec, cuda::CudaKnnMode::Kernel)
         .map_err(ENNError::InvalidParameter)?;
     Ok(CudaDriver::Single(tc))
 }
@@ -127,10 +127,10 @@ fn map_port_sharing(sharing: host_tr::SharingPolicy) -> port::SharingPolicy {
 }
 
 fn regional_spec(
-    base: baux_cuda::TurboSpec,
+    base: cuda::TurboSpec,
     num_regions: usize,
     cfg: &host_tr::MultiTrustRegionConfig,
-) -> baux_cuda::RegionalSpec {
+) -> cuda::RegionalSpec {
     let allocation = match cfg.allocation_policy {
         host_tr::AllocationPolicy::IncumbentUcb1 => {
             port::Allocation::IncumbentUcb1 { exploration: 1.0 }
@@ -150,7 +150,7 @@ fn regional_spec(
         host_tr::RegionController::Turbo => port::RegionController::Turbo,
         host_tr::RegionController::FixedRadius => port::RegionController::FixedRadius,
     };
-    baux_cuda::RegionalSpec {
+    cuda::RegionalSpec {
         base,
         num_regions,
         allocation,
@@ -165,16 +165,16 @@ fn regional_spec(
 }
 
 fn build_driver(
-    mut tspec: baux_cuda::TurboSpec,
+    mut tspec: cuda::TurboSpec,
     morbo_opt: Option<MorboTRSettings>,
     strategy: &Strategy,
 ) -> Result<(bool, bool, usize, usize, CudaDriver), ENNError> {
     match strategy {
         Strategy::Init(s) => {
-            tspec.mode = baux_cuda::TurboMode::LhdOnly;
+            tspec.mode = cuda::TurboMode::LhdOnly;
             tspec.warmup_obs = s.num_init;
             tspec.warmup_kind = map_warmup(s.strategy_type);
-            let tc = baux_cuda::TurboCuda::with_gpu(tspec, baux_cuda::CudaKnnMode::Kernel)
+            let tc = cuda::TurboCuda::with_gpu(tspec, cuda::CudaKnnMode::Kernel)
                 .map_err(ENNError::InvalidParameter)?;
             Ok((true, false, s.num_init, 1, CudaDriver::Single(tc)))
         }
@@ -199,7 +199,7 @@ fn build_driver(
             tspec.warmup_obs = goal;
             let n_reg = s.multi_tr.num_regions().max(1);
             let rspec = regional_spec(tspec, n_reg, &s.multi_tr.config);
-            let rc = baux_cuda::RegionalCuda::with_gpu(rspec, baux_cuda::CudaKnnMode::Kernel)
+            let rc = cuda::RegionalCuda::with_gpu(rspec, cuda::CudaKnnMode::Kernel)
                 .map_err(ENNError::InvalidParameter)?;
             Ok((false, true, goal, n_reg, CudaDriver::Regional(rc)))
         }

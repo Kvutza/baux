@@ -4,8 +4,8 @@ use std::sync::Mutex;
 
 use ndarray::{Array2, ArrayView2};
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::mmap_store::MmapColumnStore;
 
 #[path = "observation/meta.rs"]
 mod meta;
@@ -250,7 +250,7 @@ impl ObservationStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use baux::neighbor_index::mmap_store::MmapColumnStore;
+    use crate::neighbor_index::mmap_store::MmapColumnStore;
     use ndarray::array;
     use std::sync::Mutex;
     use tempfile::TempDir;

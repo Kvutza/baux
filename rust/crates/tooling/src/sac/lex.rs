@@ -125,11 +125,11 @@ fn scan_quote(bytes: &[u8], i: usize) -> (TokKind, usize) {
 fn scan_number(bytes: &[u8], mut i: usize) -> usize {
     while i < bytes.len() {
         let b = bytes[i];
-        if b.is_ascii_alphanumeric() || b == b'_' {
-            i += 1;
-        } else if b == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
-            i += 1;
-        } else if (b == b'+' || b == b'-') && i > 0 && matches!(bytes[i - 1], b'e' | b'E') {
+        if b.is_ascii_alphanumeric()
+            || b == b'_'
+            || (b == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
+            || ((b == b'+' || b == b'-') && i > 0 && matches!(bytes[i - 1], b'e' | b'E'))
+        {
             i += 1;
         } else {
             break;

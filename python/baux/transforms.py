@@ -56,7 +56,6 @@ _DRIVER_MAP: dict[str, NeighborIndex] = {
     "bpann_disk": NeighborIndex.BPANN_DISK,
     "metal": NeighborIndex.METAL,
     "cuda": NeighborIndex.CUDA,
-    "opencl": NeighborIndex.OPENCL,
     "webgpu": NeighborIndex.WEBGPU,
     "auto": NeighborIndex.AUTO,
 }

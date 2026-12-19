@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 use super::{Executable, Tensor, TvmExecutable, TvmTensor};
-use baux_semantics::optimizer::lean_kernels::{
+use semantics::optimizer::lean_kernels::{
     AXPBY_DST, AXPBY_HLO, AXPBY_SCRATCH, CONE_HIGH, CONE_HLO, CONE_LOW, CONE_SCRATCH, DIAGINV_EMA,
     DIAGINV_HLO, DIAGINV_INV, DIAGINV_SCRATCH, KACZ_HLO, KACZ_RAD, KACZ_SCRATCH, KACZ_STEP,
     KRON_GRAD, KRON_HLO, KRON_PREC, KRON_SCRATCH, LSE_HLO, LSE_MAX, LSE_OUT, LSE_SCRATCH,

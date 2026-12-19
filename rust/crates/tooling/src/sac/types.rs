@@ -199,7 +199,7 @@ pub struct RunReport {
 
 /// Compute lowercase hex BLAKE3 digest of `bytes`.
 pub fn hash_bytes(bytes: &[u8]) -> Digest {
-    let raw = baux_artifact::blake3::hash(bytes);
+    let raw = artifact::blake3::hash(bytes);
     let mut out = String::with_capacity(64);
     for b in raw {
         use std::fmt::Write;
@@ -208,62 +208,224 @@ pub fn hash_bytes(bytes: &[u8]) -> Digest {
     out
 }
 
+// Component labels follow the same naming convention as component.bzl.
+macro_rules! component {
+    ($root:literal, $name:literal, $deps:expr) => {
+        CrateSpec {
+            name: $name,
+            ident: $name,
+            src_dir: concat!("rust/crates/", $root, "/", $name, "/src"),
+            lib_target: concat!("//rust/crates/", $root, "/", $name, ":", $name),
+            test_target: concat!("//rust/crates/", $root, "/", $name, ":", $name, "-unit"),
+            macos_only: false,
+            deps: $deps,
+        }
+    };
+}
+
 /// Canonical shallow workspace crate registry (ordered topologically).
 pub const CRATES: &[CrateSpec] = &[
     CrateSpec {
         name: "baux-semantics",
-        ident: "baux_semantics",
+        ident: "semantics",
         src_dir: "rust/crates/baux/semantics/src",
         lib_target: "//rust/crates/baux/semantics:semantics",
         test_target: "//rust/crates/baux/semantics:semantics-unit",
         macos_only: false,
         deps: &[],
     },
+    component!("baux/ir", "decode", &[]),
+    component!("baux/ir", "uop", &["baux-semantics"]),
+    component!("baux/ir", "belief", &["uop"]),
+    component!("baux/ir", "cpu", &["baux-semantics", "uop"]),
+    component!("baux/ir", "egraph", &["uop"]),
+    component!("baux/ir", "hardcaml", &["uop"]),
+    component!("baux/ir", "hlo", &["uop"]),
+    component!("baux/ir", "implpool", &["baux-semantics", "uop"]),
+    component!("baux/ir", "layout", &["uop"]),
+    component!("baux/ir", "ops", &["uop"]),
+    component!("baux/ir", "plan", &["baux-semantics", "uop"]),
+    component!(
+        "baux/ir",
+        "tiles",
+        &["egraph", "layout", "baux-semantics", "uop"]
+    ),
+    component!("baux/ir", "bo", &["plan", "baux-semantics", "uop"]),
+    component!(
+        "baux/ir",
+        "executor",
+        &["cpu", "plan", "baux-semantics", "uop"]
+    ),
+    component!(
+        "baux/ir",
+        "fuse",
+        &["egraph", "plan", "baux-semantics", "uop"]
+    ),
+    component!("baux/ir", "krig", &["ops", "plan", "baux-semantics", "uop"]),
+    component!("baux/ir", "schedule", &["baux-semantics", "tiles", "uop"]),
+    component!("baux/ir", "tilebc", &["tiles", "uop"]),
+    component!("baux/ir", "tileir", &["layout", "tilebc", "tiles", "uop"]),
+    component!(
+        "baux/ir",
+        "synth",
+        &[
+            "executor",
+            "fuse",
+            "ops",
+            "plan",
+            "schedule",
+            "baux-semantics",
+            "uop"
+        ]
+    ),
     CrateSpec {
         name: "baux-ir",
-        ident: "baux_ir",
+        ident: "ir",
         src_dir: "rust/crates/baux/ir/src",
         lib_target: "//rust/crates/baux/ir:ir",
         test_target: "//rust/crates/baux/ir:ir-unit",
         macos_only: false,
-        deps: &["baux-semantics"],
+        deps: &[
+            "belief",
+            "bo",
+            "cpu",
+            "decode",
+            "egraph",
+            "executor",
+            "fuse",
+            "hardcaml",
+            "hlo",
+            "implpool",
+            "krig",
+            "layout",
+            "ops",
+            "plan",
+            "schedule",
+            "baux-semantics",
+            "synth",
+            "tileir",
+            "tiles",
+            "uop",
+        ],
     },
+    component!("baux/bayesop", "boexec", &["baux-semantics"]),
+    component!(
+        "baux/bayesop",
+        "boops",
+        &["boexec", "executor", "ops", "plan", "uop", "baux-semantics"]
+    ),
+    component!(
+        "baux/bayesop",
+        "bolow",
+        &[
+            "baux-semantics",
+            "belief",
+            "boexec",
+            "executor",
+            "ops",
+            "plan",
+            "uop"
+        ]
+    ),
+    component!(
+        "baux/bayesop",
+        "bodense",
+        &[
+            "baux-semantics",
+            "belief",
+            "boexec",
+            "bolow",
+            "executor",
+            "fuse",
+            "ops",
+            "plan",
+            "synth",
+            "uop"
+        ]
+    ),
+    component!(
+        "baux/bayesop",
+        "bostream",
+        &[
+            "baux-semantics",
+            "belief",
+            "bodense",
+            "boexec",
+            "bolow",
+            "executor",
+            "ops",
+            "plan",
+            "uop"
+        ]
+    ),
+    component!(
+        "baux/bayesop",
+        "bomhc",
+        &[
+            "baux-semantics",
+            "belief",
+            "bo",
+            "bodense",
+            "boexec",
+            "bolow",
+            "executor",
+            "ops",
+            "plan",
+            "synth",
+            "uop"
+        ]
+    ),
     CrateSpec {
         name: "baux-bayesop",
-        ident: "baux_bayesop",
+        ident: "bayesop",
         src_dir: "rust/crates/baux/bayesop/src",
         lib_target: "//rust/crates/baux/bayesop:bayesop",
         test_target: "//rust/crates/baux/bayesop:bayesop-unit",
         macos_only: false,
-        deps: &["baux-semantics", "baux-ir"],
+        deps: &[
+            "baux-semantics",
+            "bodense",
+            "boexec",
+            "bolow",
+            "bomhc",
+            "bostream",
+        ],
     },
+    component!("baux/artifact", "wire", &[]),
+    component!("baux/artifact", "artcore", &["baux-semantics", "wire"]),
     CrateSpec {
         name: "baux-artifact",
-        ident: "baux_artifact",
+        ident: "artifact",
         src_dir: "rust/crates/baux/artifact/src",
         lib_target: "//rust/crates/baux/artifact:artifact",
         test_target: "//rust/crates/baux/artifact:artifact-unit",
         macos_only: false,
-        deps: &["baux-semantics"],
+        deps: &["artcore", "baux-semantics", "wire"],
     },
     CrateSpec {
         name: "baux-neighbor-index",
-        ident: "baux_neighbor_index",
+        ident: "index",
         src_dir: "rust/crates/baux/neighbor-index/src",
         lib_target: "//rust/crates/baux/neighbor-index:neighbor-index",
         test_target: "//rust/crates/baux/neighbor-index:neighbor-index-unit",
         macos_only: false,
-        deps: &["baux-artifact"],
+        deps: &["wire"],
     },
     CrateSpec {
         name: "baux-portable",
-        ident: "baux_portable",
+        ident: "portable",
         src_dir: "rust/crates/baux/portable/src",
         lib_target: "//rust/crates/baux/portable:portable",
         test_target: "//rust/crates/baux/portable:portable-unit",
         macos_only: true,
-        deps: &["baux-semantics", "baux-ir"],
+        deps: &["baux-semantics", "executor", "hlo", "plan", "synth", "uop"],
     },
+    component!("baux", "leaf", &["baux-semantics"]),
+    component!(
+        "baux",
+        "optcore",
+        &["artcore", "baux-neighbor-index", "baux-semantics", "leaf"]
+    ),
     CrateSpec {
         name: "baux",
         ident: "baux",
@@ -274,38 +436,39 @@ pub const CRATES: &[CrateSpec] = &[
         deps: &[
             "baux-semantics",
             "baux-ir",
+            "leaf",
+            "optcore",
             "baux-artifact",
             "baux-neighbor-index",
             "baux-portable",
         ],
     },
     CrateSpec {
-        name: "baux-resident",
-        ident: "baux_resident",
-        src_dir: "rust/crates/baux/resident/src",
-        lib_target: "//rust/crates/baux/resident:resident",
-        test_target: "//rust/crates/baux/resident:resident-metal",
+        name: "metalopt",
+        ident: "metalopt",
+        src_dir: "rust/crates/baux/metalopt/src",
+        lib_target: "//rust/crates/baux/metalopt:metalopt",
+        test_target: "//rust/crates/baux/metalopt:metalopt-metal",
         macos_only: true,
-        deps: &[
-            "baux",
-            "baux-artifact",
-            "baux-ir",
-            "baux-portable",
-            "baux-semantics",
-        ],
+        deps: &["baux", "baux-semantics", "bo", "tiles"],
     },
     CrateSpec {
         name: "baux-engine",
-        ident: "baux_engine",
+        ident: "engine",
         src_dir: "rust/crates/baux/engine/src",
         lib_target: "//rust/crates/baux/engine:engine",
         test_target: "//rust/crates/baux/engine:engine-unit",
         macos_only: false,
-        deps: &["baux", "baux-artifact", "baux-resident", "baux-semantics"],
+        deps: &["baux", "baux-artifact", "metalopt", "baux-semantics"],
     },
+    component!(
+        "baux/autotune",
+        "tunecore",
+        &["artcore", "baux", "baux-engine", "baux-semantics"]
+    ),
     CrateSpec {
         name: "baux-autotune",
-        ident: "baux_autotune",
+        ident: "autotune",
         src_dir: "rust/crates/baux/autotune/src",
         lib_target: "//rust/crates/baux/autotune:autotune",
         test_target: "//rust/crates/baux/autotune:autotune-unit",
@@ -318,11 +481,12 @@ pub const CRATES: &[CrateSpec] = &[
             "baux-ir",
             "baux-neighbor-index",
             "baux-semantics",
+            "tunecore",
         ],
     },
     CrateSpec {
         name: "baux-tooling",
-        ident: "baux_tooling",
+        ident: "tooling",
         src_dir: "rust/crates/tooling/src",
         lib_target: "//rust/crates/tooling:tooling",
         test_target: "//rust/crates/tooling:tooling-unit",
@@ -331,25 +495,26 @@ pub const CRATES: &[CrateSpec] = &[
     },
     CrateSpec {
         name: "baux-tokamak",
-        ident: "baux_tokamak",
+        ident: "tokamak",
         src_dir: "rust/crates/tokamak/src",
         lib_target: "//rust/crates/tokamak:tokamak",
         test_target: "//rust/crates/tokamak:tokamak-unit",
         macos_only: false,
         deps: &["baux"],
     },
+    component!("fbt", "fbtcore", &["wire"]),
     CrateSpec {
         name: "baux-fbt",
-        ident: "baux_fbt",
+        ident: "fbt",
         src_dir: "rust/crates/fbt/src",
         lib_target: "//rust/crates/fbt:fbt",
         test_target: "//rust/crates/fbt:fbt-unit",
         macos_only: false,
-        deps: &["baux", "baux-ir", "baux-resident"],
+        deps: &["baux", "baux-ir", "metalopt", "fbtcore"],
     },
     CrateSpec {
         name: "baux-properties",
-        ident: "baux_properties",
+        ident: "properties",
         src_dir: "rust/crates/properties/src",
         lib_target: "//rust/crates/properties:properties-unit",
         test_target: "//rust/crates/properties:properties-unit",
@@ -358,7 +523,7 @@ pub const CRATES: &[CrateSpec] = &[
     },
     CrateSpec {
         name: "baux-corpus",
-        ident: "baux_corpus",
+        ident: "corpus",
         src_dir: "rust/crates/corpus/src",
         lib_target: "//rust/crates/corpus:corpus",
         test_target: "//rust/crates/corpus:corpus-test",
@@ -367,7 +532,7 @@ pub const CRATES: &[CrateSpec] = &[
     },
     CrateSpec {
         name: "baux-cuda-device",
-        ident: "baux_cuda_device",
+        ident: "cudadev",
         src_dir: "rust/crates/cuda/device/src",
         lib_target: "//rust/crates/cuda:baux-cuda-device",
         test_target: "//rust/crates/cuda:baux-cuda-device",
@@ -376,7 +541,7 @@ pub const CRATES: &[CrateSpec] = &[
     },
     CrateSpec {
         name: "baux-cuda",
-        ident: "baux_cuda",
+        ident: "cuda",
         src_dir: "rust/crates/cuda/src",
         lib_target: "//rust/crates/cuda:baux-cuda",
         test_target: "//rust/crates/cuda:baux-cuda",
@@ -392,7 +557,7 @@ pub const CRATES: &[CrateSpec] = &[
     },
     CrateSpec {
         name: "baux-py",
-        ident: "baux_rust",
+        ident: "bx",
         src_dir: "rust/crates/baux-py/src",
         lib_target: "//rust/crates/baux-py:baux-py",
         test_target: "//rust/crates/baux-py:baux-py",
@@ -405,12 +570,12 @@ pub const CRATES: &[CrateSpec] = &[
             "baux-engine",
             "baux-fbt",
             "baux-ir",
-            "baux-resident",
+            "metalopt",
         ],
     },
     CrateSpec {
         name: "baux-modal",
-        ident: "baux_modal",
+        ident: "modal",
         src_dir: "rust/crates/modal-runner/src",
         lib_target: "//rust/crates/modal-runner:baux-modal",
         test_target: "//rust/crates/modal-runner:baux-modal",
@@ -419,7 +584,7 @@ pub const CRATES: &[CrateSpec] = &[
     },
     CrateSpec {
         name: "baux-cli",
-        ident: "baux_cli",
+        ident: "cli",
         src_dir: "rust/crates/cli/src",
         lib_target: "//rust/crates/cli:baux",
         test_target: "//rust/crates/cli:baux-test",
@@ -427,7 +592,7 @@ pub const CRATES: &[CrateSpec] = &[
         deps: &[
             "baux",
             "baux-engine",
-            "baux-resident",
+            "metalopt",
             "baux-tokamak",
             "baux-tooling",
         ],

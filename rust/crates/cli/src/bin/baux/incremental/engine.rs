@@ -9,16 +9,17 @@ use baux::artifact::study;
 use baux::artifact::toml;
 use baux::config::OptimizerSpec;
 use baux::optimizer::DomainFrame;
-use baux_engine::AnyBackend;
+use engine::AnyBackend;
 
 use super::broker::EvalBroker;
 use super::digest;
 pub use super::fiber::{RunnerFiber, score_loss};
 use super::observer;
-use crate::experiment::julia::config::{Backend, Config as JuliaConfig, is_ocean};
+use crate::experiment::julia::config::{
+    Backend, Config as JuliaConfig, is_ocean, metal_ok, opt_cfg,
+};
 use crate::experiment::julia::metal;
 use crate::experiment::julia::metal_step;
-use crate::experiment::julia::mode::metal_ok;
 
 pub(super) fn resolve_backend(
     root: &Path,
@@ -33,7 +34,7 @@ pub(super) fn resolve_backend(
         );
     }
     match cfg.backend {
-        Backend::ResidentMetal => AnyBackend::Metal,
+        Backend::Metal => AnyBackend::Metal,
         Backend::HostRam => AnyBackend::Cpu,
         Backend::HostDisk => AnyBackend::disk(
             root.join(".cache/baux/incremental/bpann")
@@ -66,9 +67,9 @@ fn resolve_domain(
 ) -> Result<(DomainFrame, usize), String> {
     if experiment.starts_with("tokamak") {
         let dom = if experiment == "tokamak-tokagym" {
-            baux_tokamak::tokagym_domain()
+            tokamak::tokagym_domain()
         } else {
-            baux_tokamak::domain_frame()
+            tokamak::domain_frame()
         };
         Ok((dom, 1))
     } else {
@@ -81,7 +82,6 @@ pub(super) fn cell_spec(
     root: &Path,
     cell: &study::StudyCell,
     rep: u32,
-    target_rounds: usize,
     study_seed: u64,
 ) -> Result<metal_step::MetalJobSpec, String> {
     let cfg: JuliaConfig = toml::from_str(&cell.canonical_toml).map_err(|e| e.to_string())?;
@@ -93,14 +93,12 @@ pub(super) fn cell_spec(
         baux::tune_seed(&cell.experiment, "proposal", rep, 0),
         study_seed,
     );
-    let cfg_opt = crate::experiment::julia::driver::opt_cfg(&cfg, n_obj)?;
+    let cfg_opt = opt_cfg(&cfg, n_obj)?;
     let backend = resolve_backend(root, &cfg, &cell.cell_id, rep);
     metal_step::MetalJobSpec::with_backend(
-        rep,
         seed,
         domain,
         n_obj,
-        target_rounds,
         &cfg.optimizer,
         cfg_opt,
         metal::objective_policy(&cfg, n_obj, seed),
@@ -139,7 +137,7 @@ pub(super) fn create_fiber(
         let (domain, n_obj) = resolve_domain(root, &cell.experiment, &cfg)?;
         let dim = domain.num_dim();
         let batch_cap = (target_rounds / 2).clamp(2, 16);
-        let ppo = baux_tokamak::ppo::FlatPpo::new(dim, batch_cap)?;
+        let ppo = tokamak::ppo::FlatPpo::new(dim, batch_cap)?;
         let ppo_seed = mix_seed(baux::tune_seed(&cell.experiment, "ppo", rep, 0), study_seed);
         return Ok((
             RunnerFiber::Ppo {
@@ -156,7 +154,7 @@ pub(super) fn create_fiber(
             dim,
         ));
     }
-    let spec = cell_spec(root, cell, rep, target_rounds, study_seed)?;
+    let spec = cell_spec(root, cell, rep, study_seed)?;
     let dim = spec.num_dim;
     Ok((
         RunnerFiber::Unified(metal_step::MetalFiber::new(spec)),

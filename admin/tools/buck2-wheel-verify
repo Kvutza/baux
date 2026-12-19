@@ -83,6 +83,29 @@ case "$python_version" in
 esac
 
 python_bin=${BAUX_PYTHON:-}
+if [ -z "$python_bin" ] && [ -x "$repo_dir/admin/tools/buck2w" ]; then
+    host_plat=
+    case "$(uname -s):$(uname -m)" in
+        Darwin:arm64) host_plat=osx-arm64 ;;
+        Linux:x86_64) host_plat=linux-x86_64 ;;
+        Linux:aarch64 | Linux:arm64) host_plat=linux-aarch64 ;;
+    esac
+    ver_nodot=$(printf '%s' "$python_version" | tr -d '.')
+    if [ -n "$host_plat" ]; then
+        env_out=$("$repo_dir/admin/tools/buck2w" build --show-full-output \
+            "//admin/buck2/pythondeps:testenv-py${ver_nodot}-${host_plat}" 2>/dev/null || true)
+        case "$env_out" in
+            *"testenv-py${ver_nodot}-${host_plat} "*)
+                env_line=${env_out##*"testenv-py${ver_nodot}-${host_plat} "}
+                env_dir=${env_line%%
+*}
+                if [ -x "$env_dir/bin/python$python_version" ]; then
+                    python_bin="$env_dir/bin/python$python_version"
+                fi
+                ;;
+        esac
+    fi
+fi
 if [ -z "$python_bin" ] && [ -n "$python_environment" ]; then
     python_bin="$repo_dir/.pixi/envs/$python_environment/bin/python"
 fi
@@ -127,12 +150,15 @@ esac
 verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/baux-buck2-wheel.XXXXXX")
 "$python_bin" -m zipfile -e "$wheel_path" "$verify_dir"
 
-extension=$(find "$verify_dir/baux" -maxdepth 1 -name 'baux_rust*.so' -print)
+extension=$(find "$verify_dir/baux" -maxdepth 1 -name 'bx*.so' -print)
 dist_info=$(find "$verify_dir" -maxdepth 1 -type d -name 'baux-*.dist-info' -print)
 test -n "$extension"
 test -n "$dist_info"
 test -f "$dist_info/licenses/LICENSE"
 test -f "$dist_info/licenses/NOTICE"
+test -f "$verify_dir/baux/py.typed"
+test -f "$verify_dir/baux/__init__.pyi"
+test -f "$verify_dir/baux/bx.pyi"
 grep -Fqx 'Requires-Dist: numpy>=2.1' "$dist_info/METADATA"
 if grep -Fqx 'Requires-Dist: scipy>=1.11' "$dist_info/METADATA" \
     || grep -Fqx 'Requires-Dist: botorch>=0.18.1,<0.19' "$dist_info/METADATA" \
@@ -251,7 +277,7 @@ else
             "$repo_dir/tests/python_api/test_adapter.py" \
             "$repo_dir/tests/python_api/test_experiment.py" \
             "$repo_dir/tests/python_api/testpubapict.py" \
-            "$repo_dir/tests/python_api/testresidentregion.py" \
+            "$repo_dir/tests/python_api/testmetalopt.py" \
             "$repo_dir/tests/testeidx.py" \
             "$repo_dir/tests/testeidxdrv.py" \
             "$repo_dir/tests/testenbr.py"

@@ -16,8 +16,6 @@
 extern crate alloc;
 extern crate self as baux;
 
-pub use baux_semantics as semantics;
-
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_contract, thread};
 
 mod neighbor_shape;

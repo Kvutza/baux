@@ -26,7 +26,7 @@ pub struct IncumbentPoint {
 /// structural `Clone`.
 #[derive(Debug, Clone)]
 pub struct IncumbentLedger {
-    pub(crate) tracker: Arc<IncumbentTracker>,
+    pub(crate) tracker: IncumbentTracker,
     current: Option<Arc<IncumbentPoint>>,
 }
 
@@ -90,7 +90,7 @@ impl IncumbentLedger {
         let tracker =
             IncumbentTracker::with_sense(tracker_m, config.noise_aware, num_metrics, sense);
         Self {
-            tracker: Arc::new(tracker),
+            tracker,
             current: None,
         }
     }
@@ -101,27 +101,23 @@ impl IncumbentLedger {
     }
 
     pub fn reset(mut self) -> Self {
-        let inner = Arc::try_unwrap(self.tracker).unwrap_or_else(|arc| (*arc).clone());
-        self.tracker = Arc::new(inner.reset());
+        self.tracker = self.tracker.reset();
         self.current = None;
         self
     }
 
     pub fn rebuild(mut self, y_obs: &ndarray::ArrayView2<f64>) -> Self {
-        let inner = Arc::try_unwrap(self.tracker).unwrap_or_else(|arc| (*arc).clone());
-        self.tracker = Arc::new(inner.rebuild(y_obs));
+        self.tracker = self.tracker.rebuild(y_obs);
         self
     }
 
     pub fn tell_row(mut self, index: usize, y_row: &Array1<f64>) -> Self {
-        let inner = Arc::try_unwrap(self.tracker).unwrap_or_else(|arc| (*arc).clone());
-        self.tracker = Arc::new(inner.tell(index, y_row));
+        self.tracker = self.tracker.tell(index, y_row);
         self
     }
 
     pub fn tell_view(mut self, index: usize, y_view: ndarray::ArrayView1<'_, f64>) -> Self {
-        let inner = Arc::try_unwrap(self.tracker).unwrap_or_else(|arc| (*arc).clone());
-        self.tracker = Arc::new(inner.tell_view(index, y_view));
+        self.tracker = self.tracker.tell_view(index, y_view);
         self
     }
 
@@ -162,6 +158,37 @@ impl IncumbentLedger {
         }
     }
 
+    fn store_current(
+        &mut self,
+        best_idx: usize,
+        posterior: &PosteriorStore,
+    ) -> Result<(), ENNError> {
+        let x_slice = posterior.x_slice(best_idx)?;
+        let y_slice = posterior.y_slice(best_idx)?;
+        if let Some(cur) = self.current.as_mut()
+            && cur.unit_x.len() == x_slice.len()
+            && cur.y_scalar.len() == y_slice.len()
+        {
+            let pt = Arc::make_mut(cur);
+            pt.index = best_idx;
+            pt.unit_x
+                .as_slice_mut()
+                .expect("contiguous unit_x")
+                .copy_from_slice(x_slice.as_ref());
+            pt.y_scalar
+                .as_slice_mut()
+                .expect("contiguous y_scalar")
+                .copy_from_slice(y_slice.as_ref());
+            return Ok(());
+        }
+        self.current = Some(Arc::new(IncumbentPoint {
+            index: best_idx,
+            unit_x: Array1::from_vec(x_slice.into_owned()),
+            y_scalar: Array1::from_vec(y_slice.into_owned()),
+        }));
+        Ok(())
+    }
+
     pub fn update(
         mut self,
         posterior: &PosteriorStore,
@@ -180,6 +207,20 @@ impl IncumbentLedger {
         {
             self = self.rebuild(&y_obs.view());
         }
+        let sense = self.tracker.sense();
+        if !regions.is_morbo() && !noise_aware {
+            let Some(best_idx) = self
+                .tracker
+                .best_candidate(|idx| raw_score(posterior, idx, sense))
+            else {
+                self.current = None;
+                return Ok((self, rng));
+            };
+            if self.current.as_ref().is_none_or(|c| c.index != best_idx) {
+                self.store_current(best_idx, posterior)?;
+            }
+            return Ok((self, rng));
+        }
         let candidates = self.tracker.ask();
         if candidates.is_empty() {
             self.current = None;
@@ -188,7 +229,6 @@ impl IncumbentLedger {
         if regions.is_morbo() {
             return self.pick_morbo(&candidates, posterior, regions, num_dim, noise_aware, rng);
         }
-        let sense = self.tracker.sense();
         if noise_aware {
             let (predicted, next_rng) = predict_noisy(&candidates, posterior, num_dim, sense, rng)?;
             rng = next_rng;
@@ -204,11 +244,7 @@ impl IncumbentLedger {
             })
             .ok_or_else(|| ENNError::InvalidParameter("No incumbent candidates".to_string()))?;
         if self.current.as_ref().is_none_or(|c| c.index != best_idx) {
-            self.current = Some(Arc::new(IncumbentPoint {
-                index: best_idx,
-                unit_x: posterior.x_row(best_idx)?,
-                y_scalar: posterior.y_row(best_idx)?,
-            }));
+            self.store_current(best_idx, posterior)?;
         }
         Ok((self, rng))
     }

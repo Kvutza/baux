@@ -175,29 +175,33 @@ impl Hnet2Scratch {
     pub(super) fn reset_seq(&self) -> Result<(), String> {
         let d = WIDTH as usize;
         let v = 256usize;
-        for buf in [
-            &self.h0_state,
-            &self.q0_state,
-            &self.k0_state,
-            &self.q1s_state,
-            &self.k1s_state,
-            &self.h1_state,
-            &self.q1_state,
-            &self.k1_state,
-        ] {
-            slice_mut::<f32>(buf, d)?.fill(0.0);
-        }
-        slice_mut::<f32>(&self.r_logit_state, v)?.fill(0.0);
-        slice_mut::<f32>(&self.y0_logit_state, v)?.fill(0.0);
-        for buf in [
-            &self.count0,
-            &self.count1,
-            &self.tile_m0,
-            &self.tile_m1,
-            &self.seen0,
-            &self.seen1,
-        ] {
-            slice_mut::<u32>(buf, 1)?[0] = 0;
+        // SAFETY: Resetting state buffers while no GPU work is active on
+        // `Hnet2Scratch`.
+        unsafe {
+            for buf in [
+                &self.h0_state,
+                &self.q0_state,
+                &self.k0_state,
+                &self.q1s_state,
+                &self.k1s_state,
+                &self.h1_state,
+                &self.q1_state,
+                &self.k1_state,
+            ] {
+                slice_mut::<f32>(buf, d)?.fill(0.0);
+            }
+            slice_mut::<f32>(&self.r_logit_state, v)?.fill(0.0);
+            slice_mut::<f32>(&self.y0_logit_state, v)?.fill(0.0);
+            for buf in [
+                &self.count0,
+                &self.count1,
+                &self.tile_m0,
+                &self.tile_m1,
+                &self.seen0,
+                &self.seen1,
+            ] {
+                slice_mut::<u32>(buf, 1)?[0] = 0;
+            }
         }
         Ok(())
     }

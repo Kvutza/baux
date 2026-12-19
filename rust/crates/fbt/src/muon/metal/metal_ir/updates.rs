@@ -1,9 +1,9 @@
 //! MeqMuon, Muon-VS update, and AdamW `baux::semantics::ir` kernel
 //! specifications.
 
-use baux_ir::{
-    Access, BinOp, DType, Dim, Expr, KernelSpec, Pattern, ReduceOp, Shape, TileSchedule, UnOp, buf,
-    sp,
+use uop::uop::{
+    Access, BinOp, DType, Dim, Expr, KernelSpec, OpHint, Pattern, ReduceOp, Shape, TileSchedule,
+    UnOp, buf, sp,
 };
 
 fn sym(name: &'static str) -> Dim {
@@ -435,6 +435,181 @@ fn adam_update() -> KernelSpec {
     }
 }
 
+fn f16_trans() -> KernelSpec {
+    let (m, n) = (sym("m"), sym("n"));
+    let idx = Expr::fma(Expr::Col, Expr::dim(n), Expr::Row);
+    KernelSpec {
+        name: "muon_f16_trans",
+        dims: vec!["m", "n"],
+        bufs: vec![
+            buf("src", DType::F16, Shape::Mat(m, n), Access::Read),
+            buf("dst", DType::F16, Shape::Mat(n, m), Access::Write),
+        ],
+        scalars: vec![],
+        schedule: TileSchedule::default().with_hint(OpHint::CastTrans),
+        pattern: Pattern::Map {
+            rows: n,
+            cols: m,
+            stores: vec![(1, Expr::load(0, idx))],
+        },
+    }
+}
+
+fn scale_f16() -> KernelSpec {
+    let (batch, size) = (sym("batch"), sym("size"));
+    let mat = Shape::Mat(batch, size);
+    KernelSpec {
+        name: "muon_scale_f16",
+        dims: vec!["batch", "size"],
+        bufs: vec![
+            buf("gradient", DType::F32, mat, Access::Read),
+            buf("norms", DType::F32, Shape::Vec(batch), Access::Read),
+            buf("tmp", DType::F16, mat, Access::Write),
+        ],
+        scalars: vec![],
+        schedule: TileSchedule::default(),
+        pattern: Pattern::Map {
+            rows: batch,
+            cols: size,
+            stores: vec![(2, Expr::mul(Expr::buf(0), Expr::mat(1)))],
+        },
+    }
+}
+
+fn col_sum() -> KernelSpec {
+    let (batch, rows, cols) = (sym("batch"), sym("rows"), sym("cols"));
+    KernelSpec {
+        name: "meq_col_sum",
+        dims: vec!["batch", "rows", "cols"],
+        bufs: vec![
+            buf(
+                "x",
+                DType::F16,
+                Shape::BatchedMat(batch, rows, cols),
+                Access::Read,
+            ),
+            buf(
+                "col_rms",
+                DType::F32,
+                Shape::Mat(batch, cols),
+                Access::Write,
+            ),
+        ],
+        scalars: vec![],
+        schedule: TileSchedule {
+            threads: 128,
+            sg: 4,
+            ..TileSchedule::default()
+        },
+        pattern: Pattern::AxisReduce {
+            outer: batch,
+            reduce: rows,
+            inner: cols,
+            ops: vec![ReduceOp::Sum],
+            map_in: vec![Expr::mul(Expr::buf(0), Expr::buf(0))],
+            out_bufs: vec![1],
+        },
+    }
+}
+
+fn vs_tall() -> KernelSpec {
+    let (rows, cols) = (sym("rows"), sym("cols"));
+    let mat = Shape::Mat(rows, cols);
+    let inv = Expr::sel(Expr::mat(3), Expr::mat(1), Expr::mat(2));
+    let val = Expr::fma(
+        Expr::param(0),
+        Expr::mul(Expr::buf(0), inv),
+        Expr::mul(Expr::param(1), Expr::buf(4)),
+    );
+    KernelSpec {
+        name: "muon_vs_upd_tall",
+        dims: vec!["rows", "cols"],
+        bufs: vec![
+            buf("direction", DType::F16, mat, Access::Read),
+            buf("row_inv", DType::F32, Shape::Vec(cols), Access::Read),
+            buf("col_inv", DType::F32, Shape::Vec(rows), Access::Read),
+            buf("axis_flag", DType::U32, Shape::Scalar, Access::Read),
+            buf("master", DType::F32, mat, Access::ReadWrite),
+            buf("weights", DType::F16, mat, Access::Write),
+        ],
+        scalars: vec![sp("step_scale"), sp("decay")],
+        schedule: TileSchedule::default(),
+        pattern: Pattern::Map {
+            rows,
+            cols,
+            stores: vec![(4, val.clone()), (5, val)],
+        },
+    }
+}
+
+fn aux_mom() -> KernelSpec {
+    let n = Shape::Vec(sym("count"));
+    let val = Expr::fma(Expr::param(0), Expr::buf(1), Expr::buf(0));
+    KernelSpec {
+        name: "meq_aux_mom",
+        dims: vec!["count"],
+        bufs: vec![
+            buf("gradient", DType::F32, n, Access::Read),
+            buf("momentum", DType::F32, n, Access::ReadWrite),
+        ],
+        scalars: vec![sp("beta")],
+        schedule: TileSchedule::default(),
+        pattern: Pattern::Map {
+            rows: Dim::Lit(1),
+            cols: sym("count"),
+            stores: vec![(1, val)],
+        },
+    }
+}
+
+fn aux_sum() -> KernelSpec {
+    let (rows, cols) = (sym("rows"), sym("cols"));
+    KernelSpec {
+        name: "meq_aux_col_sum",
+        dims: vec!["rows", "cols"],
+        bufs: vec![
+            buf("momentum", DType::F32, Shape::Mat(rows, cols), Access::Read),
+            buf("col_inv", DType::F32, Shape::Vec(cols), Access::Write),
+        ],
+        scalars: vec![],
+        schedule: TileSchedule {
+            threads: 128,
+            sg: 4,
+            ..TileSchedule::default()
+        },
+        pattern: Pattern::AxisReduce {
+            outer: Dim::Lit(1),
+            reduce: rows,
+            inner: cols,
+            ops: vec![ReduceOp::Sum],
+            map_in: vec![Expr::mul(Expr::buf(0), Expr::buf(0))],
+            out_bufs: vec![1],
+        },
+    }
+}
+
+fn aux_inv() -> KernelSpec {
+    let v = Shape::Vec(sym("cols"));
+    let rms = Expr::un(UnOp::Sqrt, Expr::mul(Expr::buf(0), Expr::param(0)));
+    let inv = Expr::sel(
+        Expr::sub(rms.clone(), Expr::param(1)),
+        Expr::div(Expr::c(1.0), Expr::max(rms, Expr::param(1))),
+        Expr::c(0.0),
+    );
+    KernelSpec {
+        name: "meq_aux_inv",
+        dims: vec!["cols"],
+        bufs: vec![buf("col_inv", DType::F32, v, Access::ReadWrite)],
+        scalars: vec![sp("inv_rows"), sp("floor_rms")],
+        schedule: TileSchedule::default(),
+        pattern: Pattern::Map {
+            rows: Dim::Lit(1),
+            cols: sym("cols"),
+            stores: vec![(0, inv)],
+        },
+    }
+}
+
 pub(super) fn specs() -> Vec<KernelSpec> {
     vec![
         row_sum(),
@@ -450,5 +625,12 @@ pub(super) fn specs() -> Vec<KernelSpec> {
         aux_apply(),
         vec_step(),
         adam_update(),
+        f16_trans(),
+        scale_f16(),
+        col_sum(),
+        vs_tall(),
+        aux_mom(),
+        aux_sum(),
+        aux_inv(),
     ]
 }

@@ -1,10 +1,10 @@
 //! Resident checkpoint execution. Physical weights are shared across recurrent
 //! visits.
 use crate::capture::{CudaResult, copy_prefix, cuda_error, read_prefix, timing_event};
-use baux_cuda_device::{FbtShape, PisaShape, RoutedTile, fbt_model};
 use cuda_core::{
     CudaContext, CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D, simt::LaunchConfig2D,
 };
+use cudadev::{FbtShape, PisaShape, RoutedTile, fbt_model};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -29,7 +29,7 @@ pub(crate) mod diffusion_run;
 use diffusion::DiffusionState;
 
 const WIDTH: usize = baux::semantics::mhc4::WIDTH;
-const VOCAB: usize = baux_cuda_device::VOCAB as usize;
+const VOCAB: usize = cudadev::VOCAB as usize;
 const EXPERTS: usize = baux::semantics::shape::MHC4_SHAPE.experts as usize;
 
 #[derive(Clone, Copy)]

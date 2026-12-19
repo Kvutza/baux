@@ -5,16 +5,7 @@
 use baux::semantics::abi::BeliefArg;
 use cuda_device::{DisjointSlice, SharedArray, thread};
 
-use super::belief::reduce_sm256;
-use crate::fbt_math::half_bits;
-
-#[inline(always)]
-pub(super) fn pack4_f16(v: [f32; 4]) -> u64 {
-    u64::from(half_bits(v[0]))
-        | (u64::from(half_bits(v[1])) << 16)
-        | (u64::from(half_bits(v[2])) << 32)
-        | (u64::from(half_bits(v[3])) << 48)
-}
+use super::belief::{pack4_f16, reduce_sm256};
 
 #[inline(always)]
 fn divmod_u32(idx: u32, dim: u32, pow2: bool, shift: u32, mask: u32) -> (u32, u32) {

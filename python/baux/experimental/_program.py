@@ -9,7 +9,7 @@ import numpy as np
 if TYPE_CHECKING:
     from jaxlib.mlir import ir as mlir_ir
 
-    from ..baux_rust import NativeBuffer, NativePending, NativeSession, Program
+    from ..bx import NativeBuffer, NativePending, NativeSession, Program
 
 _DTYPES = {
     "i1": "bool",
@@ -98,7 +98,7 @@ class Iree(Native):
 
         from jaxlib.mlir import ir
 
-        from .. import baux_rust
+        from .. import bx
 
         targets = {
             "cpu": "llvm-cpu",
@@ -145,7 +145,7 @@ class Iree(Native):
             if "sym_name" in module.operation.attributes
             else "module"
         )
-        self.session = baux_rust.NativeSession(
+        self.session = bx.NativeSession(
             artifact,
             f"{symbol}.{program.entry}",
             device,
@@ -161,7 +161,7 @@ class Tvm(Native):
         import os
         from pathlib import Path
 
-        from .. import baux_rust
+        from .. import bx
 
         if device != "cpu":
             raise ValueError(f"native TVM currently supports CPU, got {device!r}")
@@ -169,14 +169,14 @@ class Tvm(Native):
         importer = (
             Path(override)
             if override
-            else Path(baux_rust.__file__).parent / ".dylibs" / "hlo_import"
+            else Path(bx.__file__).parent / ".dylibs" / "hlo_import"
         )
         if not importer.is_file():
             raise ImportError(
                 "native MLIR importer not found; install optional compiler extras "
                 'with `pip install "baux[compiler]"` or set BAUX_MLIR_IMPORTER'
             )
-        self.session = baux_rust.NativeSession.compile_tvm(
+        self.session = bx.NativeSession.compile_tvm(
             program.source,
             program.entry,
             str(importer),
@@ -189,11 +189,11 @@ class Xla(Native):
     """Native XLA compiler and PJRT execution owned by the Rust runtime."""
 
     def __init__(self, program: Program, device: str) -> None:
-        from .. import baux_rust
+        from .. import bx
 
         if program.entry != "main":
             raise ValueError("XLA requires the exported entry to be named main")
-        self.session = baux_rust.NativeSession.compile_xla(
+        self.session = bx.NativeSession.compile_xla(
             program.source, device, program.inputs, program.outputs
         )
 

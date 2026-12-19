@@ -21,6 +21,33 @@ case "${BAUX_PYTEST_SHARD:-all}" in
     api)
         set -- --ignore=tests/python_api/testsubmission.py tests/python_api
         ;;
+    api-core)
+        set -- \
+            --ignore=tests/python_api/testsubmission.py \
+            --ignore=tests/python_api/test_fbt.py \
+            --ignore=tests/python_api/test_fbtckpt.py \
+            --ignore=tests/python_api/test_fbtknobs.py \
+            --ignore=tests/python_api/test_expboep.py \
+            --ignore=tests/python_api/test_optaxapi.py \
+            --ignore=tests/python_api/test_profile.py \
+            --ignore=tests/python_api/test_funcmetal.py \
+            --ignore=tests/python_api/testmetalopt.py \
+            tests/python_api
+        ;;
+    api-fbt)
+        set -- \
+            tests/python_api/test_fbt.py \
+            tests/python_api/test_fbtckpt.py \
+            tests/python_api/test_fbtknobs.py \
+            tests/python_api/test_expboep.py \
+            tests/python_api/test_optaxapi.py \
+            tests/python_api/test_profile.py
+        ;;
+    api-metal)
+        set -- \
+            tests/python_api/test_funcmetal.py \
+            tests/python_api/testmetalopt.py
+        ;;
     parity)
         set -- tests/parity
         ;;
@@ -36,14 +63,8 @@ case "${BAUX_PYTEST_SHARD:-all}" in
     torax)
         set -- -k 'test_torax' tests/interop/test_resident.py
         ;;
-    flame)
-        set -- tests/testflame*.py
-        ;;
-    qwen)
-        set -- tests/testqwen*.py tests/testgemma4tok.py
-        ;;
     pretrain)
-        set -- tests/testpretrain*.py
+        set -- tests/testpretrain*.py tests/testgemma4tok.py
         ;;
     ops)
         set -- \
@@ -65,8 +86,6 @@ case "${BAUX_PYTEST_SHARD:-all}" in
             --ignore=tests/interop \
             --ignore=tests/test_pages.py \
             --ignore=tests/test_repl.py \
-            --ignore-glob='tests/testflame*.py' \
-            --ignore-glob='tests/testqwen*.py' \
             --ignore-glob='tests/testgemma4tok.py' \
             --ignore-glob='tests/testpretrain*.py' \
             --ignore-glob='tests/testops*.py' \

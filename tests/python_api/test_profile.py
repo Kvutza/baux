@@ -22,9 +22,9 @@ class _FakeTracker:
 def test_profile(tmp_path: Path) -> None:
     """Live Metal 4 / CPU `bt.profile` emits valid Kineto traces and headroom."""
     model = bt.Transformer(
-        layers=2, width=64, q_heads=1, kv_heads=1, ff_width=64, vocab=128
+        layers=2, width=64, q_heads=1, kv_heads=1, ffn=bt.SwiGlu(width=64), vocab=128
     )
-    opt = bt.boep(mode="poly-polar", lr=0.004, lr_embed=0.004, dtype="f32")
+    opt = bt.boep(mode="block_polar", lr=0.004, lr_embed=0.004, dtype="f32")
     state = bt.init(model, opt, key=baux.key(777), seq_len=64, steps=4, device="auto")
     toks = np.arange(64, dtype=np.uint32) % 128
     lbls = (toks + 1) % 128
@@ -50,7 +50,7 @@ def test_profile(tmp_path: Path) -> None:
 def test_trackrun(tmp_path: Path) -> None:
     """`bt.open_run` writes `config.json`, `metrics.jsonl`, trace, and dispatches."""
     sink = _FakeTracker()
-    cfg = {"mode": "poly-polar", "lr": 0.0025, "rounds": 2}
+    cfg = {"mode": "block_polar", "lr": 0.0025, "rounds": 2}
     span = bt.KernelSpan("bgemm_64", 0, 0, 0.0, 250.0, 1_000_000, 4096, 32, 0, 0)
     prof = bt.StepProfile("metal4", 0.4, 0.25, (span,))
     with bt.open_run(
@@ -60,7 +60,7 @@ def test_trackrun(tmp_path: Path) -> None:
         run.log_profile(prof, step=1)
         run_dir = run.run_dir
     cfg_doc = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
-    assert cfg_doc["config"]["mode"] == "poly-polar"
+    assert cfg_doc["config"]["mode"] == "block_polar"
     lines = (run_dir / "metrics.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2
     assert (run_dir / "profile.pt.trace.json.gz").is_file()

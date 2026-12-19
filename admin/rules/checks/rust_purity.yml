@@ -3,11 +3,12 @@ language: Rust
 severity: error
 files:
   - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
   - rust/crates/baux/semantics/src/abi.rs
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
-  - rust/crates/baux/bayesop/src/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -44,6 +45,12 @@ ignores:
   - rust/crates/baux/src/backend.rs
   - rust/crates/baux/src/bin/**
   - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
   - rust/crates/baux/src/checkpoint.rs
   - rust/crates/baux/src/config/**
   - rust/crates/baux/src/config.rs
@@ -67,16 +74,23 @@ ignores:
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
   - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
   - rust/crates/baux/src/webgpu.rs
-message: Pure core and FBIP modules forbid `&mut self`; take `self` by value and return the updated value (`#[must_use]`).
+message: Pure core and FBIP modules forbid public `&mut self`; take `self` by value and return the updated value (`#[must_use]`), reusing owned storage through private or crate-internal `&mut` helpers when useful.
 rule:
   kind: self_parameter
   regex: '^&'
   has:
     kind: mutable_specifier
+  inside:
+    kind: function_item
+    stopBy: end
+    has:
+      kind: visibility_modifier
+      regex: '^pub$'
   not:
     any:
       - matches: in-cfg-test
@@ -88,11 +102,12 @@ language: Rust
 severity: error
 files:
   - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
   - rust/crates/baux/semantics/src/abi.rs
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
-  - rust/crates/baux/bayesop/src/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -129,6 +144,12 @@ ignores:
   - rust/crates/baux/src/backend.rs
   - rust/crates/baux/src/bin/**
   - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
   - rust/crates/baux/src/checkpoint.rs
   - rust/crates/baux/src/config/**
   - rust/crates/baux/src/config.rs
@@ -152,6 +173,7 @@ ignores:
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
   - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
@@ -171,11 +193,12 @@ language: Rust
 severity: error
 files:
   - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
   - rust/crates/baux/semantics/src/abi.rs
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
-  - rust/crates/baux/bayesop/src/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -211,6 +234,12 @@ ignores:
   - rust/crates/baux/src/backend.rs
   - rust/crates/baux/src/bin/**
   - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
   - rust/crates/baux/src/checkpoint.rs
   - rust/crates/baux/src/config/**
   - rust/crates/baux/src/config.rs
@@ -228,14 +257,15 @@ ignores:
   - rust/crates/baux/src/lib.rs
   - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
-  - rust/crates/baux/resident/src/resident_metal/**
-  - rust/crates/baux/resident/src/resident_metal.rs
+  - rust/crates/baux/metalopt/src/**
+  - rust/crates/baux/metalopt/src/lib.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
   - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
@@ -258,11 +288,12 @@ language: Rust
 severity: error
 files:
   - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
   - rust/crates/baux/semantics/src/abi.rs
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
-  - rust/crates/baux/bayesop/src/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -298,6 +329,12 @@ ignores:
   - rust/crates/baux/src/backend.rs
   - rust/crates/baux/src/bin/**
   - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
   - rust/crates/baux/src/checkpoint.rs
   - rust/crates/baux/src/config/**
   - rust/crates/baux/src/config.rs
@@ -315,14 +352,15 @@ ignores:
   - rust/crates/baux/src/lib.rs
   - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
-  - rust/crates/baux/resident/src/resident_metal/**
-  - rust/crates/baux/resident/src/resident_metal.rs
+  - rust/crates/baux/metalopt/src/**
+  - rust/crates/baux/metalopt/src/lib.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
   - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs
@@ -342,11 +380,12 @@ language: Rust
 severity: error
 files:
   - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
   - rust/crates/baux/semantics/src/abi.rs
   - rust/crates/baux/semantics/src/affine.rs
   - rust/crates/baux/semantics/src/bayes_op.rs
   - rust/crates/baux/semantics/src/bayes_op/**/*.rs
-  - rust/crates/baux/bayesop/src/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
   - rust/crates/baux/semantics/src/categorical.rs
   - rust/crates/baux/semantics/src/dispatch.rs
   - rust/crates/baux/semantics/src/float.rs
@@ -382,6 +421,12 @@ ignores:
   - rust/crates/baux/src/backend.rs
   - rust/crates/baux/src/bin/**
   - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
   - rust/crates/baux/src/checkpoint.rs
   - rust/crates/baux/src/config/**
   - rust/crates/baux/src/config.rs
@@ -399,14 +444,15 @@ ignores:
   - rust/crates/baux/src/lib.rs
   - rust/crates/baux/portable/src/**
   - rust/crates/baux/src/prelude.rs
-  - rust/crates/baux/resident/src/resident_metal/**
-  - rust/crates/baux/resident/src/resident_metal.rs
+  - rust/crates/baux/metalopt/src/**
+  - rust/crates/baux/metalopt/src/lib.rs
   - rust/crates/baux/src/scratch.rs
   - rust/crates/baux/src/search.rs
   - rust/crates/baux/src/shm_slab.rs
   - rust/crates/baux/src/snapshot_io.rs
   - rust/crates/baux/src/tensor_store.rs
   - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
   - rust/crates/baux/src/traits/**
   - rust/crates/baux/src/trials.rs
   - rust/crates/baux/src/unified_mem.rs

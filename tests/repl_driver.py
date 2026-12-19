@@ -17,7 +17,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TREES_DIR = REPO_ROOT / "forest" / "trees"
-WASM_SO_NAME = "baux_rust.cpython-312-wasm32-emscripten.so"
+WASM_SO_NAME = "bx.cpython-312-wasm32-emscripten.so"
 WASM_SO_ARCNAME = f"baux/{WASM_SO_NAME}"
 REQUIRED_PYODIDE_FILES = (
     "pyodide.js",
@@ -37,7 +37,7 @@ def wasm_so() -> Path | None:
     for cand in (
         REPO_ROOT / ".cache" / "baux" / "wasm" / WASM_SO_NAME,
         REPO_ROOT / "rust/target/wasm32-unknown-emscripten/release" / WASM_SO_NAME,
-        REPO_ROOT / "rust/target/wasm32-unknown-emscripten/release/libbaux_rust.so",
+        REPO_ROOT / "rust/target/wasm32-unknown-emscripten/release/libbx.so",
     ):
         if cand.is_file():
             return cand

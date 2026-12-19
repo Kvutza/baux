@@ -72,7 +72,7 @@ class baux.RegionTrial
   }
   \p{Apple Metal multi-region proposal ticket.}
   \p{Encapsulates candidate evaluation proposals returned from a \code{Portfolio}. Exposes \code{ticket.region}, \code{ticket.generation}, and \code{ticket.weights()} for evaluating points across regions.}
-  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_portfolio.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_portfolio.rs#L285)}
+  \<p>[class]{api-source}{[Source in \code{rust/crates/baux-py/src/py_portfolio.rs}](https://github.com/Kvutza/baux/blob/main/rust/crates/baux-py/src/py_portfolio.rs#L280)}
 }
 
 \<section>[id]{baux.Tensor}[class]{api-entry}[data-symbol]{baux.Tensor}[data-kind]{class}{

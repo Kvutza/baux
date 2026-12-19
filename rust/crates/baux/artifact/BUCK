@@ -8,9 +8,14 @@ _SRCS = glob([
 ])
 
 _HOST_CRATES = ["charming", "kuva", "redb"]
-_DEPS = ["//rust/crates/baux/semantics:semantics"] + ["//rust:" + crate for crate in ARTIFACT_CRATES]
-_WASM_DEPS = ["//rust/crates/baux/semantics:semantics"] + ["//rust:" + crate for crate in ARTIFACT_CRATES if crate not in _HOST_CRATES]
-_TEST_DEPS = ["//rust/crates/baux/semantics:semantics"] + ["//rust:" + crate for crate in ARTIFACT_TEST_CRATES]
+_BASE_DEPS = [
+    "//rust/crates/baux/artifact/artcore:artcore",
+    "//rust/crates/baux/artifact/wire:wire",
+    "//rust/crates/baux/semantics:semantics",
+]
+_DEPS = _BASE_DEPS + ["//rust:" + crate for crate in ARTIFACT_CRATES]
+_WASM_DEPS = _BASE_DEPS + ["//rust:" + crate for crate in ARTIFACT_CRATES if crate not in _HOST_CRATES]
+_TEST_DEPS = _BASE_DEPS + ["//rust:" + crate for crate in ARTIFACT_TEST_CRATES]
 
 filegroup(
     name = "source",
@@ -21,7 +26,7 @@ filegroup(
 app_rust_library(
     name = "artifact",
     srcs = _SRCS,
-    crate = "baux_artifact",
+    crate = "artifact",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -38,7 +43,7 @@ app_rust_library(
 app_rust_test(
     name = "artifact-unit",
     srcs = _SRCS,
-    crate = "baux_artifact",
+    crate = "artifact",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = ["host-db"],

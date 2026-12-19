@@ -42,6 +42,12 @@ def repository(tmp_path):
     )
     (tmp_path / "admin/targets.bzl").write_text('"version": "1.2.3",\n')
     (tmp_path / "BUCK").write_text('read_config("baux", "release_version", "1.2.3")\n')
+    (tmp_path / "MODULE.bazel").write_text(
+        'module(\n    name = "baux",\n    version = "1.2.3",\n)\n'
+    )
+    (tmp_path / "BUILD.bazel").write_text(
+        'py_wheel(\n    name = "wheel",\n    version = "1.2.3",\n)\n'
+    )
     (tmp_path / "rust/crates/cuda/BUCK").write_text('"CARGO_PKG_VERSION", "1.2.3"\n')
     git(tmp_path, "add", ".")
     git(tmp_path, "commit", "-m", "release source")

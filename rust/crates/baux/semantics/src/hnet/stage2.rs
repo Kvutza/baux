@@ -1,6 +1,12 @@
-//! Sequential 512-dimensional 2-stage H-Net reference oracle (`E0 -> Route0 ->
-//! Chunk0 -> E1 -> Route1 -> Chunk1 -> Core -> Dechunk1 -> D1 -> Dechunk0 ->
-//! STE0 -> D0 -> Readout`) and combined 2-stage Cartesia ratio loss.
+//! Simplified 2-stage byte-EMA proxy oracle (`E0 -> Route0 -> Chunk0 -> E1 ->
+//! Route1 -> Chunk1 -> Core -> Dechunk1 -> D1 -> Dechunk0 -> STE0 -> D0 ->
+//! Readout`) and combined 2-stage ratio loss.
+//!
+//! Divergence from published H-Net (`[HWG25]`, arXiv:2507.07955): this module
+//! replaces isotropic Mamba2/Transformer stage encoders with scalar per-byte
+//! EMAs and reuses `mHC4` norm vectors (`attn_norm1`, `ffn_norm1`,
+//! `attn_norm3`, `ffn_norm3`, `ffn_norm4`) as stage projections. For the direct
+//! dynamic-chunking module port, see `semantics/src/hnet.rs`.
 
 use super::{BYTE_VOCAB, EMA_EPS, NORM_EPS, PAD_PROB};
 

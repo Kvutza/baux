@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use baux::neighbor_index::distance::{bpann_f32, l2_f32};
-use baux::neighbor_index::parallel::use_rayon;
+use crate::neighbor_index::distance::{bpann_f32, l2_f32};
+use crate::neighbor_index::parallel::use_rayon;
 use ndarray::ArrayView2;
 use rayon::prelude::*;
 
@@ -331,12 +331,12 @@ pub fn score_queries(
 /// Load or build the resident flat f32 train cache for small-N search.
 pub fn load_cache(
     cached: Option<&(usize, std::sync::Arc<[f32]>)>,
-    train_x: &baux::neighbor_index::mmap_store::MmapColumnStore,
+    train_x: &crate::neighbor_index::mmap_store::MmapColumnStore,
     num_dim: usize,
     scale_x: bool,
     x_scale: &[f64],
     n: usize,
-) -> Result<std::sync::Arc<[f32]>, baux::neighbor_index::error::BpannError> {
+) -> Result<std::sync::Arc<[f32]>, crate::neighbor_index::error::BpannError> {
     assert!(n <= N_LIMIT);
     if let Some((cached_n, data)) = cached
         && *cached_n == n

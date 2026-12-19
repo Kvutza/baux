@@ -2,13 +2,14 @@
 //! `StepGuard`, `schedule_eta`, checkpoint store ops, and `train_boep`).
 
 use baux::semantics::bayes_op::{LrSchedule, schedule_eta as eval_schedule_eta};
-use baux_bayesop::StepGuard;
+use bayesop::StepGuard;
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 pub mod arena;
 pub mod corpus;
 pub mod job;
 pub mod parse;
+pub mod spec;
 pub mod store;
 pub mod target;
 

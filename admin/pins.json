@@ -51,15 +51,6 @@
     "id": "HuggingFaceCode/stack-v3-train",
     "rev": "1f61b735bc0a5698345ce2196730f24bfa467f33"
   },
-  "flame_moe": {
-    "id": "CMU-FLAME/FLAME-MoE-290M-1.3B",
-    "rev": "04bded20e1eafa97c5c84cee9522798a2e83606f",
-    "iteration": "iter_0005473",
-    "reference": "cbaf684c5d03997e0fdd5347c5e2d371c381a3d8",
-    "checkpoint_args_sha256": "c21cde6bd4b53d4ef143826a68f151327b7a8474b2bec50a07be6bfc169ffdee",
-    "parity_corpus_sha256": "78ea8e3b8a7e443fe7918a34c99fde648efcf14ba128c322c6e555700e95c69f",
-    "parity_tensors_sha256": "3d55c614eeb5c1a06e886380fed2cedc86cd5399360d048f39d7e683c2d060dc"
-  },
   "mbpp": {
     "id": "google-research-datasets/mbpp",
     "rev": "5a8a3b632e28582ab85087da984bef822e34e415",
@@ -70,10 +61,6 @@
     "id": "EleutherAI/pythia-12b",
     "rev": "bb1e3e710cdf6b524461d543cfb5ba773f0a81b6",
     "sha256": "c24618a1b3e6a38167beff1c72cffd126c3a66254347304b50547d12c5f25624"
-  },
-  "qwen25_coder": {
-    "id": "Qwen/Qwen2.5-Coder-1.5B",
-    "rev": "dba20987fcbfb46dcca5a257e10b5ab39c9ec7ce"
   },
   "scipy_bench": {
     "rev": "b7f8d4533c66ebbb33b91b41056f3535a35845a7"

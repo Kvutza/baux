@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use baux_ir::plan::CompiledPlan;
-use baux_ir::target::{PersistentMap, Target};
-use baux_ir::tileir::{TileIrVersion, supports_tileir};
-use baux_ir::uop::{KernelSpec, TileSchedule};
+use ::executor::target::{PersistentMap, Target};
+use ::plan::plan::CompiledPlan;
+use ::tileir::tileir::{TileIrVersion, supports_tileir};
+use ::uop::uop::{KernelSpec, TileSchedule};
 use baux_opt::semantics::arena::{ARENA_ALIGN, ArenaPlan};
 use baux_opt::semantics::autotune::HardwareProfile;
 use baux_opt::semantics::profile::StepProfile;

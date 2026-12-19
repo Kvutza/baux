@@ -8,43 +8,40 @@ from . import experiment as experiment
 from . import experimental as experimental
 from . import region as region
 from . import surrogate as surrogate
+from . import train as train
 from ._portfolio import portfolio as portfolio
-from .baux_rust import (
-    Device as Device,
-)
-from .baux_rust import (
-    Key as Key,
-)
-from .baux_rust import (
-    Portfolio as Portfolio,
-)
-from .baux_rust import (
-    Region as Region,
-)
-from .baux_rust import (
-    RegionTrial as RegionTrial,
-)
-from .baux_rust import (
-    Span as Span,
-)
-from .baux_rust import (
-    Tensor as Tensor,
-)
-from .baux_rust import (
-    Trial as Trial,
-)
-from .baux_rust import (
-    Var as Var,
-)
 from .bo import AskBatch as AskBatch
 from .bo import AskId as AskId
 from .bo import Telemetry as Telemetry
+from .bx import (
+    Device as Device,
+)
+from .bx import (
+    Key as Key,
+)
+from .bx import (
+    Portfolio as Portfolio,
+)
+from .bx import (
+    Region as Region,
+)
+from .bx import (
+    RegionTrial as RegionTrial,
+)
+from .bx import (
+    Tensor as Tensor,
+)
+from .bx import (
+    Trial as Trial,
+)
+from .bx import (
+    Var as Var,
+)
 from .config import OptimizerConfig as OptimizerConfig
 from .enn import enn as enn
 from .enn.enn_geom import calibrate as calibrate
 from .enn.enn_geom import stein as stein
 from .enn.enn_geom import with_geometry as with_geometry
-from .enn.enn_params import ENNParams as ENNParams
 from .enn.enn_state import ENNState as ENNState
 from .enn.enn_state import append as append
 from .enn.enn_state import enn_init as enn_init
@@ -53,6 +50,7 @@ from .enn.enn_state import fit as fit
 from .enn.enn_state import persist_index as persist_index
 from .enn.enn_state import posterior as posterior
 from .enn.enn_state import sample as sample
+from .enn.posterior_flags import ENNParams as ENNParams
 from .enn.surrogate_config import ENNSurrogate as ENNSurrogate
 from .enn.surrogate_config import SurrogateFit as SurrogateFit
 from .experiment import Recipe as Recipe

@@ -141,6 +141,14 @@ impl ENN {
     }
 
     pub(crate) fn refresh_scales(mut self) -> Self {
+        if matches!(
+            self.dist_metric,
+            baux::semantics::neighbor::DistanceMetric::Euclidean
+        ) && self.scale_table.is_none()
+            && self.scale_info.0.is_empty()
+        {
+            return self;
+        }
         if let Ok((table, info)) = build_table(
             self.num_obs,
             self.dist_metric,

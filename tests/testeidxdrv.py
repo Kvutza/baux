@@ -25,14 +25,13 @@ def test_001():
         NeighborIndex.USEARCH: "usearch",
         NeighborIndex.BPANN_DISK: "bpann_disk",
         NeighborIndex.METAL: "metal",
-        NeighborIndex.OPENCL: "opencl",
         NeighborIndex.CUDA: "cuda",
     }
     assert all(INDEX_NAMES[k] == v for k, v in expected.items())
     assert "AGX" not in NeighborIndex.__members__ and "agx" not in INDEX_NAMES.values()
 
 
-@pytest.mark.parametrize("driver", ["agx", "AGX", "Agx"])
+@pytest.mark.parametrize("driver", ["agx", "AGX", "Agx", "opencl", "ocl"])
 def test_002(driver):
     with pytest.raises(ValueError, match="Unknown index_driver"):
         RustENN(np.zeros((2, 1)), np.zeros((2, 1)), index_driver=driver)
@@ -42,7 +41,7 @@ def test_002(driver):
         baux.init(bounds, config, seed=0)
 
 
-@pytest.mark.parametrize("index_driver", [NeighborIndex.METAL, NeighborIndex.OPENCL])
+@pytest.mark.parametrize("index_driver", [NeighborIndex.METAL])
 def test_003(index_driver):
     train_x = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [2.0, 2.0]], dtype=float)
     query = np.array([[0.1, 0.2], [1.1, 0.1]], dtype=float)
@@ -54,7 +53,6 @@ def test_003(index_driver):
             "index is unavailable",
             "index is unsupported",
             "no default Metal device found",
-            "no OpenCL GPU or CPU device found",
         )
         if any(message in str(error) for message in unavailable):
             pytest.skip(str(error))
@@ -158,7 +156,7 @@ def test_009(tmp_path):
 
 
 def test_010(tmp_path):
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
 
     rng = np.random.default_rng(42)
     d = 3
@@ -198,7 +196,7 @@ def test_010(tmp_path):
 
 def test_011(tmp_path):
     """Reopen must not trust placeholder empty train_y column count for num_outputs."""
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
 
     work_dir = tmp_path / "enn_disk_reopen_num_metrics"
     train_x = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], dtype=float)
@@ -301,7 +299,7 @@ def test_014(tmp_path):
     """
     import json
 
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
 
     rng = np.random.default_rng(17)
     d = 32
@@ -387,7 +385,7 @@ def test_016(tmp_path, driver):
 def test_017(tmp_path):
     from baux import Device
     from baux.config import OptimizerConfig
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
     from baux.index import DistanceMetric, NeighborIndex, Storage
     from baux.region import (
         MorboTrustRegion,

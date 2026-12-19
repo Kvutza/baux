@@ -1,12 +1,12 @@
 //! Persistent weight and optimizer-state tensor inventory for dense and `mHC4`
 //! unified-IR training plans.
 
-use baux_bayesop::lower::mhc_site::SiteSlots;
-use baux_bayesop::lower::opt_sub::{RmtSlots, SpikeSlots};
-use baux_bayesop::lower::{CondState, MatSlot, MhcPlan, MndSlots};
-use baux_bayesop::{BlockOp, EvalPlan, GraphSpec, TrainPlan};
-use baux_ir::plan::ValId;
-use baux_ir::target::{CTRL_LEN, State, Target};
+use ::executor::target::{CTRL_LEN, State, Target};
+use ::plan::plan::ValId;
+use bayesop::lower::mhc_site::SiteSlots;
+use bayesop::lower::opt_sub::{RmtSlots, SpikeSlots};
+use bayesop::lower::{MatSlot, MetricState, MhcPlan, MndSlots, SpecState};
+use bayesop::{BlockOp, EvalPlan, GraphSpec, TrainPlan};
 
 use super::session::PlanKind;
 
@@ -198,55 +198,27 @@ fn push_ada(out: &mut Vec<SlotMeta>, base: &str, mats: u32, ada_c: Option<ValId>
     }
 }
 
-fn opt_spike(out: &mut Vec<SlotMeta>, base: &str, tag: &str, sp: Option<SpikeSlots>) {
-    if let Some(sp) = sp {
-        spike_table(out, base, tag, &sp);
-    }
-}
-
 fn cond_table(out: &mut Vec<SlotMeta>, base: &str, slot: &MatSlot) {
     let (di, do_) = (slot.in_dim as usize, slot.out_dim as usize);
-    match slot.cond {
-        CondState::Polya { prec } => push_slot(out, format!("{base}.prec"), vec![do_], prec),
-        CondState::Polar { ada_c } => push_ada(out, base, slot.matrices, ada_c),
-        CondState::MndPolar { mnd, ada_c } => {
-            push_mnd(out, base, di, do_, mnd);
-            push_ada(out, base, slot.matrices, ada_c);
-        }
-        CondState::MndDiag { mnd } => push_mnd(out, base, di, do_, mnd),
-        CondState::KronPolar { left, right, ada_c } => {
+    if let Some(pc) = slot.cond.prev_cross {
+        push_slot(out, format!("{base}.prev_g"), vec![di, do_], pc);
+    }
+    match slot.cond.metric {
+        MetricState::Identity | MetricState::Gauge(_) => {}
+        MetricState::Bidiag(mnd) => push_mnd(out, base, di, do_, mnd),
+        MetricState::Left(left) => spike_table(out, base, "l", &left),
+        MetricState::Kron { left, right } => {
             spike_table(out, base, "l", &left);
             spike_table(out, base, "r", &right);
-            push_ada(out, base, slot.matrices, ada_c);
-        }
-        CondState::KronDiag { left, right } => {
-            spike_table(out, base, "l", &left);
-            spike_table(out, base, "r", &right);
-        }
-        CondState::NewtonPolar { left, ada_c } => {
-            spike_table(out, base, "l", &left);
-            push_ada(out, base, slot.matrices, ada_c);
-        }
-        CondState::RmtPolar { rmt } => rmt_table(out, base, &rmt),
-        CondState::RelFaml {
-            rmt,
-            ada_c,
-            prev_cross,
-            mnd,
-        } => {
-            push_slot(out, format!("{base}.prev_g"), vec![di, do_], prev_cross);
-            if let Some(m) = mnd {
-                push_mnd(out, base, di, do_, m);
-            }
-            rmt_table(out, base, &rmt);
-            push_ada(out, base, slot.matrices, Some(ada_c));
-        }
-        CondState::StripPolar { strip: _, ada_c } => push_ada(out, base, slot.matrices, ada_c),
-        CondState::PolyPolar { poly, spike } => {
-            opt_spike(out, base, "l", spike);
-            rmt_table(out, base, &poly.rmt);
         }
     }
+    match slot.cond.spectral {
+        SpecState::ColGamma { prec } => push_slot(out, format!("{base}.prec"), vec![do_], prec),
+        SpecState::SpecNorm | SpecState::Polar | SpecState::Strip { .. } => {}
+        SpecState::Spiked { rmt, .. } => rmt_table(out, base, &rmt),
+        SpecState::Block { poly } => rmt_table(out, base, &poly.rmt),
+    }
+    push_ada(out, base, slot.matrices, slot.cond.ada_c);
 }
 
 fn mat_table(out: &mut Vec<SlotMeta>, base: &str, slot: &MatSlot) {
@@ -257,9 +229,13 @@ fn mat_table(out: &mut Vec<SlotMeta>, base: &str, slot: &MatSlot) {
     }
     cond_table(out, base, slot);
     if let Some(kz) = slot.kacz {
-        push_slot(out, format!("{base}.kacz"), vec![do_, di], kz.op);
+        let kz_shape = vec![
+            (slot.matrices * slot.out_dim) as usize,
+            slot.mat_rows() as usize,
+        ];
+        push_slot(out, format!("{base}.kacz"), kz_shape.clone(), kz.op);
         if let Some(kv) = kz.vel {
-            push_slot(out, format!("{base}.kacz_v"), vec![do_, di], kv);
+            push_slot(out, format!("{base}.kacz_v"), kz_shape, kv);
         }
     }
 }
@@ -272,6 +248,7 @@ fn dense_state(graph: &GraphSpec, tp: &TrainPlan) -> Vec<SlotMeta> {
         ("g_ema", vec![1], sl.g_ema),
         ("g_bk", vec![1], sl.g_bk),
         ("g_scale", vec![1], sl.g_scale),
+        ("g_acc", vec![1], sl.g_acc),
         ("embedding_readout.mom", vec![v, d], sl.emb_mom),
         ("embedding_readout.prec", vec![d], sl.emb_prec),
     ] {
@@ -312,6 +289,7 @@ fn mhc_state(mp: &MhcPlan) -> Vec<SlotMeta> {
         ("g_ema", vec![1], Some(sl.g_ema)),
         ("g_bk", vec![1], Some(sl.g_bk)),
         ("g_scale", vec![1], Some(sl.g_scale)),
+        ("g_acc", vec![1], Some(sl.g_acc)),
         ("embedding_readout.mom", vec![v, d], Some(sl.emb_mom)),
         ("embedding_readout.var", vec![v, d], sl.emb_var),
         ("adam.bc1", vec![1], Some(sl.bc1)),
@@ -322,6 +300,15 @@ fn mhc_state(mp: &MhcPlan) -> Vec<SlotMeta> {
         if let Some(vid) = id {
             push_slot(&mut out, String::from(name), shape, vid);
         }
+    }
+    if let Some(kz) = sl.ro_kacz {
+        let dims = mp.plan.values[kz.0 as usize].view.dims;
+        push_slot(
+            &mut out,
+            String::from("readout_kacz"),
+            vec![dims[0] as usize, dims[1] as usize],
+            kz,
+        );
     }
     for (li, lyr) in sl.layers.iter().enumerate() {
         site_table(&mut out, &format!("l{li}.att"), &lyr.attn_site, d);

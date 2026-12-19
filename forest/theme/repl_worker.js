@@ -1,4 +1,4 @@
-/* Web Worker hosting self-hosted Pyodide + baux_rust WASM + OxCaml + sync WebGPU RPC */
+/* Web Worker hosting self-hosted Pyodide + bx WASM + OxCaml + sync WebGPU RPC */
 "use strict";
 
 importScripts("./pyodide/pyodide.js");
@@ -1581,7 +1581,7 @@ async function ensureRuntime() {
 
     applyInterruptBuffer(pyodide);
     // Register all bauxgpu_* C symbols on Emscripten wasmImports BEFORE
-    // instantiating baux_rust.cpython-312-wasm32-emscripten.so.
+    // instantiating bx.cpython-312-wasm32-emscripten.so.
     registerWebGpuSymbols(pyodide);
 
     self.postMessage({
@@ -1599,9 +1599,9 @@ async function ensureRuntime() {
       pyodide.FS.writeFile("/home/pyodide/baux_env.json", new Uint8Array(envBuf));
     }
 
-    const soPath = "/home/pyodide/baux_pkg/baux/baux_rust.cpython-312-wasm32-emscripten.so";
+    const soPath = "/home/pyodide/baux_pkg/baux/bx.cpython-312-wasm32-emscripten.so";
     if (!pyodide.FS.analyzePath(soPath).exists) {
-      throw new Error("Missing compiled baux_rust.cpython-312-wasm32-emscripten.so in baux_py.zip");
+      throw new Error("Missing compiled bx.cpython-312-wasm32-emscripten.so in baux_py.zip");
     }
 
     await Promise.all([

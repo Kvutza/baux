@@ -1,0 +1,19 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    deps = [
+        "//rust/crates/baux/bayesop/boexec:boexec",
+        "//rust/crates/baux/ir/executor:executor",
+        "//rust/crates/baux/ir/ops:ops",
+        "//rust/crates/baux/ir/plan:plan",
+        "//rust/crates/baux/ir/uop:uop",
+        "//rust/crates/baux/semantics:semantics",
+    ],
+    name = "boops",
+    test_deps = [
+        "//rust/crates/baux/ir/belief:belief",
+        "//rust/crates/baux/ir/cpu:cpu",
+        "//rust/crates/baux/ir/msl:msl",
+        "//rust/crates/baux/ir/tileir:tileir",
+    ],
+)

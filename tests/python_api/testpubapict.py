@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 
 pytestmark = pytest.mark.skipif(
-    importlib.util.find_spec("baux.baux_rust") is None,
-    reason="baux_rust extension unavailable",
+    importlib.util.find_spec("baux.bx") is None,
+    reason="bx extension unavailable",
 )
 
 EXPECTED_SYMBOLS: set[str] = {

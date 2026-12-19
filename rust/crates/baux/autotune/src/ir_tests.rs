@@ -9,14 +9,24 @@ use metal::{Buffer, MTLSize};
 
 use crate::engine::AuditStats;
 use crate::metal::compile_audited;
+use ::cpu::cpu::eval_kernel;
+use ::msl::metal::{arg_words, emit_metal, emit_program, launch};
+use ::ops::ops;
+use ::uop::uop::Access;
+use ::uop::uop::AttnMask;
+use ::uop::uop::BufParam;
+use ::uop::uop::DType;
+use ::uop::uop::Dim;
+use ::uop::uop::Expr;
+use ::uop::uop::KernelSpec;
+use ::uop::uop::Pattern;
+use ::uop::uop::Program;
+use ::uop::uop::ReduceOp;
+use ::uop::uop::ScalarParam;
+use ::uop::uop::Shape;
+use ::uop::uop::TileSchedule;
+use ::uop::uop::UnOp;
 use baux::apple_gpu::*;
-use baux_ir::cpu::eval_kernel;
-use baux_ir::metal::{arg_words, emit_metal, emit_program, launch};
-use baux_ir::ops;
-use baux_ir::{
-    Access, AttnMask, BufParam, DType, Dim, Expr, KernelSpec, Pattern, Program, ReduceOp,
-    ScalarParam, Shape, TileSchedule, UnOp,
-};
 
 fn sym(n: &'static str) -> Dim {
     Dim::Sym(n)
@@ -1679,7 +1689,7 @@ fn flash_pull() {
 
 #[test]
 fn belief_parity() {
-    use baux_ir::belief::{
+    use ::belief::belief::{
         Order, Route, lift_gemm, lift_map, lift_reduce, mnd_cols, mnd_rows, mnd_scale, softmax_msg,
     };
 
@@ -1905,7 +1915,7 @@ fn belief_parity() {
         pattern: Pattern::RowReduce {
             rows: sm,
             cols: sn,
-            op: baux_ir::ReduceOp::Sum,
+            op: ::uop::uop::ReduceOp::Sum,
             map_in: Expr::mul(Expr::mat(0), Expr::mat(0)),
             out_buf: 1,
             post: vec![],
@@ -1974,7 +1984,7 @@ fn bo_topk() {
         3.0f32, 1.0, 1.0, 4.0, 2.0, 5.0, 0.5, 9.0, 2.0, 2.0, 0.25, 7.0, 2.0, 1.0, 8.0, 0.25,
     ];
     for largest in [false, true] {
-        let spec = baux_ir::bo::bo_topk(largest);
+        let spec = ::bo::bo::bo_topk(largest);
         let b_in = rt.buffer_with(&inp);
         let b_val = rt.buffer::<f32>(6);
         let b_idx = rt.buffer::<f32>(6);
@@ -1987,10 +1997,58 @@ fn bo_topk() {
 }
 
 #[test]
+fn test_tunetopk() {
+    use crate::{BenchConfig, ContextTuner, IrMetalTarget, Tunable, TuneCache};
+    use baux::hash::AffineKey;
+    use baux::semantics::autotune::ShapeContext;
+
+    let Ok(_) = Runtime::shared() else { return };
+    let (rows, cols, k) = (64usize, 2048usize, 8usize);
+    let env = vec![
+        ("rows", rows as u32),
+        ("cols", cols as u32),
+        ("k", k as u32),
+    ];
+    let spec = ::bo::bo::bo_topk(true);
+    let inp = rnd(rows * cols, 991);
+    let vals = vec![0.0f32; rows * k];
+    let idxs = vec![0.0f32; rows * k];
+    let ctx = ShapeContext::new(rows as u64, cols as u64, 1, k as u64);
+    let bench = BenchConfig {
+        warmup: 2,
+        pairs: 3,
+        iters: 4,
+        ..BenchConfig::default()
+    };
+    let target =
+        IrMetalTarget::new(spec, env, vec![], vec![inp, vals, idxs], vec![vec![]; 3], 4).unwrap();
+    let tuner =
+        ContextTuner::new(target, TuneCache::memory(), bench).with_key(AffineKey::new(0x2026_1220));
+    let (tuner, rep) = tuner.tune(ctx, 10).unwrap();
+    assert_eq!(rep.stats.spill_bytes, 0);
+    assert_eq!(rep.stats.fp_atomics, 0);
+    assert_eq!(
+        rep.trials, 4,
+        "CSP must exhaust 4 legal thread counts and stop"
+    );
+    eprintln!(
+        "IR_TOPK_M4 winner={} threads={} p50={:.1}us p99={:.1}us regs={} smem={}B trials={} promos={}",
+        tuner.target().tag(rep.winner),
+        rep.winner.threads,
+        rep.sample.p50_ns / 1e3,
+        rep.sample.p99_ns / 1e3,
+        rep.stats.regs,
+        rep.stats.smem,
+        rep.trials,
+        rep.promotions,
+    );
+}
+
+#[test]
 fn test_tilegraph() {
-    use baux_ir::tile::{
-        OptConfig, TileTarget, emit_metal as emit_tg_metal, eval_cpu, flash_graph, gemm_graph,
-        opt_graph, polar_graph,
+    use ::msl::tile::emit_metal as emit_tg_metal;
+    use ::tiles::tile::{
+        OptConfig, TileTarget, eval_cpu, flash_graph, gemm_graph, opt_graph, polar_graph,
     };
     let Ok(rt) = Runtime::shared() else { return };
     let target = TileTarget::metal_apple();
@@ -2411,7 +2469,7 @@ fn test_sparsetops() {
     }
 
     // Verify flat `moe_sum` and coalesced row-major `row_accum` vs CPU.
-    let ms = baux_bayesop::lower::mhc::moe_sum();
+    let ms = bayesop::lower::mhc::moe_sum();
     let x_m = rnd(64 * 3 * 64, 405);
     let mut cm = vec![x_m.clone(), vec![0.0; 64 * 64]];
     let me = [("outer", 64), ("reduce", 3), ("inner", 64)];
@@ -2638,7 +2696,7 @@ fn test_hbwdsweep() {
     ];
     let gbufs: [&Buffer; 4] = [&bdkh, &bdvh, &bdkout, &bvout];
     let fire = |pipe: &metal::ComputePipelineState,
-                l: baux_ir::metal::Launch,
+                l: ::msl::metal::Launch,
                 words: &[u32],
                 all: &[&Buffer]|
      -> f64 {
@@ -2797,8 +2855,8 @@ fn test_syrk() {
             let reference = rt.buffer::<u16>(count);
             let actual = rt.buffer::<u16>(count);
             run(&spec, &env, &[], &[&input, &input, &reference]).unwrap();
-            spec.schedule =
-                TileSchedule::metal4_tops(64, 64, 8, false).with_hint(baux_ir::OpHint::Symmetric);
+            spec.schedule = TileSchedule::metal4_tops(64, 64, 8, false)
+                .with_hint(::uop::uop::OpHint::Symmetric);
             assert!(emit_metal(&spec).unwrap().contains("m0 < n0"));
             run(&spec, &env, &[], &[&input, &input, &actual]).unwrap();
             let a = buffer_slice::<u16>(&actual, count).unwrap();
@@ -3030,7 +3088,8 @@ fn gemm_sweep(bfo: bool) {
 #[ignore = "Manual live-GPU TileGraph vs gemm_tops throughput benchmark; run with -- --ignored --nocapture"]
 fn test_tilebench() {
     use crate::ir_metal::{encode_bf16, encode_f16};
-    use baux_ir::tile::{TileTarget, emit_metal as emit_tg_metal, gemm_graph};
+    use ::msl::tile::emit_metal as emit_tg_metal;
+    use ::tiles::tile::{TileTarget, gemm_graph};
     let Ok(rt) = Runtime::shared() else { return };
     let m4_8 = TileTarget::Metal4 {
         simdgroups: 8,

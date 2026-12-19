@@ -9,11 +9,9 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
 
 try:
-    from . import baux_rust as _ext
+    from . import bx as _ext
 except ImportError as exc:  # pragma: no cover - exercised when extension unavailable
-    raise ImportError(
-        "Rust extension submodule `baux.baux_rust` is not available"
-    ) from exc
+    raise ImportError("Rust extension submodule `baux.bx` is not available") from exc
 
 cuda = getattr(_ext, "cuda", None)
 
@@ -68,7 +66,7 @@ def _resident(name: str) -> object:
 
 if TYPE_CHECKING:
     Var: type[_ext.Var]
-    Span: type[_ext.Span]
+    Span: type[_ext._Span]
     Region: type[_ext.Region]
     Trial: type[_ext.Trial]
     Portfolio: type[_ext.Portfolio]
@@ -80,9 +78,6 @@ else:
     Trial = _resident("Trial")
     Portfolio = _resident("Portfolio")
     RegionTrial = _resident("RegionTrial")
-FlameEvaluator = getattr(_ext.experimental, "FlameEvaluator", None)
-MetalFlameEvaluator = getattr(_ext.experimental, "MetalFlameEvaluator", None)
-MetalQwenEvaluator = getattr(_ext.experimental, "MetalQwenEvaluator", None)
 ResidentBoSession = getattr(_ext.experimental, "ResidentBoSession", None)
 
 
@@ -93,10 +88,7 @@ __all__ = [
     "Device",
     "ENNParams",
     "FbtArena",
-    "FlameEvaluator",
     "Key",
-    "MetalFlameEvaluator",
-    "MetalQwenEvaluator",
     "MultiTrustRegion",
     "Portfolio",
     "Posterior",

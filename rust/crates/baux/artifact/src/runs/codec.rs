@@ -1,8 +1,8 @@
 //! New records use CBOR; previously saved JSON remains a read format.
 
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
-use baux::artifact::json;
-use baux::artifact::json::Value;
+use crate::artifact::json;
+use crate::artifact::json::Value;
 use deser::{Deserialize, Serialize};
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
 use std::collections::BTreeMap;
@@ -48,10 +48,31 @@ pub fn field<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 pub fn digest(bytes: &[u8]) -> String {
-    baux::artifact::blake3::hash_hex(bytes)
+    crate::artifact::blake3::hash_hex(bytes)
 }
 
-/// Locate the common repository owner without depending on Git or a Beads ID.
+fn git_owner(root: &Path) -> Option<PathBuf> {
+    let dot_git = root.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git.canonicalize().ok()?
+    } else if dot_git.is_file() {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let target = text.trim().strip_prefix("gitdir:")?.trim();
+        let resolved = root.join(target).canonicalize().ok()?;
+        let common = resolved.join("commondir");
+        if common.is_file() {
+            let rel = fs::read_to_string(&common).ok()?;
+            resolved.join(rel.trim()).canonicalize().ok()?
+        } else {
+            resolved
+        }
+    } else {
+        return None;
+    };
+    git_dir.parent().map(Path::to_path_buf)
+}
+
+/// Locate the common repository owner across JJ workspaces or Git checkouts.
 pub fn directory(root: &Path) -> Result<PathBuf, String> {
     let pointer = root.join(".jj/repo");
     let repo = if pointer.is_file() {
@@ -63,14 +84,20 @@ pub fn directory(root: &Path) -> Result<PathBuf, String> {
     } else {
         pointer
     };
-    let repo = repo
-        .canonicalize()
-        .map_err(|e| format!("locate shared JJ repository: {e}"))?;
-    let owner = repo
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("invalid JJ repository path")?;
-    Ok(owner.join(".cache/baux/evidence"))
+    if let Ok(repo) = repo.canonicalize() {
+        let owner = repo
+            .parent()
+            .and_then(Path::parent)
+            .ok_or("invalid JJ repository path")?;
+        return Ok(owner.join(".cache/baux/evidence"));
+    }
+    if let Some(owner) = git_owner(root) {
+        return Ok(owner.join(".cache/baux/evidence"));
+    }
+    Err(format!(
+        "locate shared JJ or Git repository at {}",
+        root.display()
+    ))
 }
 
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
@@ -115,7 +142,7 @@ pub fn jj(root: &Path, args: &[&str]) -> Result<String, String> {
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
 pub(super) fn encode(record: &Record) -> Result<Vec<u8>, String> {
     validate(record)?;
-    baux::artifact::cbor::to_vec(record).map_err(|e| e.to_string())
+    crate::artifact::cbor::to_vec(record).map_err(|e| e.to_string())
 }
 
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
@@ -126,7 +153,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Record, String> {
     let record = if first == Some(&b'{') {
         json::from_slice(bytes).map_err(|e| format!("JSON run record: {e}"))?
     } else {
-        baux::artifact::cbor::from_slice(bytes).map_err(|e| format!("CBOR run record: {e}"))?
+        crate::artifact::cbor::from_slice(bytes).map_err(|e| format!("CBOR run record: {e}"))?
     };
     validate(&record)?;
     Ok(record)

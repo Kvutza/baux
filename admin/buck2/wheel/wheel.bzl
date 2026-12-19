@@ -16,7 +16,7 @@ def _python_site_impl(ctx: AnalysisContext) -> list[Provider]:
             rel = rel[len(fix_prefix):]
         symlinks[pkg + "/_fixtures/trajectories/" + rel] = fix
     ext = ctx.attrs.extension[DefaultInfo].default_outputs[0]
-    symlinks[pkg + "/baux_rust" + ctx.attrs.extension_suffix] = ext
+    symlinks[pkg + "/bx" + ctx.attrs.extension_suffix] = ext
     for lib in ctx.attrs.runtime_libraries:
         art = lib[DefaultInfo].default_outputs[0]
         base = art.basename

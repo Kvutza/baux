@@ -7,9 +7,11 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Unpack
+from typing import Unpack, cast
+
+import click
 
 from . import cli
 from .cli import EffOpts, HistoryOpts, RunOpts
@@ -66,6 +68,10 @@ def _runpy(
             "cannot mix in-process Python tasks (task.fn) with simulator tasks "
             "in a single study; split into separate baux.study(...) calls"
         )
+    if eff_spec.jobs is not None and eff_spec.jobs > 1:
+        raise ValueError(
+            "in-process Python studies run serially; jobs > 1 is not supported"
+        )
     from .local import LocalOpts, run_local
 
     target_root = eff["out"] if eff["out"] is not None else root
@@ -108,23 +114,13 @@ def _runnative(
         return cli.decode_result(payload, frozen)
 
 
-def run(
+def _execrun(
     spec: ExperimentSpec,
-    *,
-    plan: bool | None = None,
-    diff: bool | None = None,
-    plot: bool | None = None,
-    out: str | Path | None = None,
-    quiet: bool = False,
-    argv: Sequence[str] | None = None,
-    **opts: Unpack[RunOpts],
+    explicit: Mapping[str, object],
+    quiet: bool,
+    parsed: Mapping[str, object],
 ) -> RunResult:
-    """Execute, plan, diff, slice, or freeze a typed baux experiment."""
-    check_keys("run", dict(opts), _RUN_KEYS)
-    parsed = cli.build_parser().parse_args(cli.cli_args(argv))
-    eff = cli.resolve_opts(
-        parsed, {**opts, "plan": plan, "diff": diff, "plot": plot, "out": out}
-    )
+    eff = cli.resolve_opts(parsed, explicit)
     eff_spec = cli.apply_spec(spec, eff)
     prov: dict[str, object] = {
         "entrypoint": Path(sys.argv[0]).name if sys.argv else "",
@@ -150,6 +146,41 @@ def run(
     ):
         return _runpy(eff_spec, root, frozen, eff, quiet)
     return _runnative(eff_spec, root, frozen, eff, quiet)
+
+
+def run(
+    spec: ExperimentSpec,
+    *,
+    plan: bool | None = None,
+    diff: bool | None = None,
+    plot: bool | None = None,
+    out: str | Path | None = None,
+    quiet: bool = False,
+    argv: Sequence[str] | None = None,
+    **opts: Unpack[RunOpts],
+) -> RunResult:
+    """Execute, plan, diff, slice, or freeze a typed baux experiment."""
+    check_keys("run", dict(opts), _RUN_KEYS)
+    explicit: dict[str, object] = {
+        **opts,
+        "plan": plan,
+        "diff": diff,
+        "plot": plot,
+        "out": out,
+    }
+    cmd = cli.build_cmd(lambda **parsed: _execrun(spec, explicit, quiet, parsed))
+    try:
+        res = cmd.main(
+            args=cli.cli_args(argv), prog_name=cmd.name, standalone_mode=False
+        )
+    except click.ClickException as exc:
+        exc.show()
+        raise SystemExit(exc.exit_code) from None
+    except click.exceptions.Exit as exc:
+        raise SystemExit(int(exc.exit_code or 0)) from None
+    if isinstance(res, int):
+        raise SystemExit(res)
+    return cast("RunResult", res)
 
 
 def history(

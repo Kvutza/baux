@@ -321,7 +321,9 @@ fn build_scope(root: &Path, files: &[PathBuf], all: bool) -> CheckScope {
     } else {
         changed_files(root, files)
     };
-    let python = typed_files(&scope_files, "py");
+    let mut python = typed_files(&scope_files, "py");
+    python.extend(typed_files(&scope_files, "pyi"));
+    python.sort();
     CheckScope {
         rust: rust_files(&scope_files),
         toml: typed_files(&scope_files, "toml"),
@@ -340,9 +342,57 @@ fn build_scope(root: &Path, files: &[PathBuf], all: bool) -> CheckScope {
         uv_dirty: all
             || !python.is_empty()
             || has_filename(&scope_files, &["pyproject.toml", "uv.lock"]),
-        pixi_dirty: all || has_filename(&scope_files, &["pixi.toml", "pixi.lock"]),
+        pixi_dirty: all || has_filename(&scope_files, &["pyproject.toml", "pixi.lock"]),
         python,
     }
+}
+
+fn host_plat() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("osx-arm64"),
+        ("linux", "x86_64") => Some("linux-x86_64"),
+        ("linux", "aarch64") => Some("linux-aarch64"),
+        _ => None,
+    }
+}
+
+fn buck_testenv(root: &Path) -> Option<PathBuf> {
+    let plat = host_plat()?;
+    let buck = root.join("admin/tools/buck2w");
+    if !buck.is_file() {
+        return None;
+    }
+    let target = format!("//admin/buck2/pythondeps:testenv-py314-{plat}");
+    let out = Command::new(&buck)
+        .current_dir(root)
+        .args(["build", "--show-full-output", &target])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    let suffix = format!("testenv-py314-{plat} ");
+    for line in text.lines() {
+        if let Some((_, dir)) = line.split_once(&suffix) {
+            let py = PathBuf::from(dir.trim()).join("bin/python3.14");
+            if py.is_file() {
+                return Some(py);
+            }
+        }
+    }
+    None
+}
+
+fn ty_python(root: &Path) -> Option<PathBuf> {
+    if let Some(py) = buck_testenv(root) {
+        return Some(py);
+    }
+    let venv = root.join(".venv/bin/python");
+    if venv.is_file() {
+        return Some(venv);
+    }
+    None
 }
 
 fn run_py(root: &Path, scope: &CheckScope, check_only: bool) -> Result<(), String> {
@@ -354,12 +404,17 @@ fn run_py(root: &Path, scope: &CheckScope, check_only: bool) -> Result<(), Strin
     run_files(root, "uvx", fmt_args, &scope.python)?;
     run_files(root, "uvx", &["ruff", "check"], &scope.python)?;
     if scope.uv_dirty {
-        run_all(
-            root,
-            "uv",
-            &["check", "--preview-features", "check-command"],
-        )?;
-        run_all(root, "uvx", &["ty", "check"])?;
+        run_all(root, "uv", &["lock", "--check"])?;
+        if let Some(py) = ty_python(root) {
+            let py_arg = py.to_string_lossy().into_owned();
+            run_all(root, "uvx", &["ty", "check", "--python", &py_arg])?;
+        } else {
+            run_all(
+                root,
+                "uvx",
+                &["ty", "check", "--ignore", "import-not-found"],
+            )?;
+        }
     }
     if scope.pixi_dirty && root.join("admin/tools/pixiw").is_file() {
         let args: &[&str] = if check_only {
@@ -544,7 +599,7 @@ pub(super) fn run(root: &Path, args: CheckArgs) -> Result<(), String> {
     if args.deep {
         run_deep(root)?;
     }
-    baux_tooling::names::cli(root, &[], false)?;
+    tooling::names::cli(root, &[], false)?;
     write_stamp(root, &files);
     Ok(())
 }

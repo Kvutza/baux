@@ -3,7 +3,7 @@
 //! `baux_opt::semantics::arena::ArenaPlan::solve_tlsf`.
 //!
 //! Zero C++ CUDA strings, zero `nvcc`, and zero `nvrtc`: binary `.tileir`
-//! bytecode emitted by `baux_ir::tileir` is assembled straight
+//! bytecode emitted by `::tileir::tileir` is assembled straight
 //! to `.cubin` ELF via `tileiras` and verified through the CUDA driver's `0 B`
 //! local-memory spill gate before execution.
 

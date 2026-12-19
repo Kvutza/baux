@@ -2,14 +2,17 @@
 //! powered by `baux_opt::autotune::ContextTuner` (`TuRBO-ENN` + `RAASP`).
 //!
 //! Zero C++ CUDA strings, zero `nvcc`, and zero `nvrtc`: every candidate
-//! schedule is lowered via `baux_ir::tileir::emit_bytecode`,
+//! schedule is lowered via `::tileir::tileir::emit_bytecode`,
 //! assembled to `.cubin` ELF with `tileiras`, spill-gated at `0 B` local
 //! memory, verified against an exact CPU reference slice, and timed on live
 //! NVIDIA silicon with pre-warmed interleaved `A/B/B/A` measurement.
 
 use std::sync::Arc;
 
-use baux_ir::{ops, schedule, tileir, uop};
+use ::ops::ops;
+use ::schedule::schedule;
+use ::tileir::tileir;
+use ::uop::uop;
 use baux_opt::autotune::{self, AuditStats, RejectReason, Tunable};
 use baux_opt::config::turbo_enn;
 use baux_opt::optimizer_config::CandidateSampler;

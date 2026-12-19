@@ -80,7 +80,7 @@ pub struct PolyaIn<'a> {
     pub decay: &'a [f32],
 }
 
-#[allow(unused_variables)]
+#[allow(unused_variables, clippy::too_many_arguments)]
 pub fn polya(
     m: usize,
     n: usize,
@@ -94,11 +94,11 @@ pub fn polya(
             && inp.msg_in.len() >= (m * n)
             && inp.grad.len() >= (m * n)
             && inp.prec_ema.len() >= n
-            && inp.scale.len() >= 1
-            && inp.beta.len() >= 1
-            && inp.ridge.len() >= 1
-            && inp.rate.len() >= 1
-            && inp.decay.len() >= 1
+            && !inp.scale.is_empty()
+            && !inp.beta.is_empty()
+            && !inp.ridge.is_empty()
+            && !inp.rate.is_empty()
+            && !inp.decay.is_empty()
             && msg_out.len() >= (m * n)
             && master_out.len() >= (m * n)
             && scratch.len() >= polya_scratch(m, n)
@@ -120,7 +120,7 @@ pub fn polya(
     v[22] = bin_buf(&mut scratch, v[21], v[10], (m * n), |a, b| a * b);
     v[23] = bin_buf(&mut scratch, v[21], v[22], (m * n), |a, b| a * b);
     v[24] = bin_buf(&mut scratch, v[23], v[9], (m * n), |a, b| a + b);
-    v[25] = un_buf(&mut scratch, v[24], (m * n), |x| <f32 as Real>::sqrt(x));
+    v[25] = un_buf(&mut scratch, v[24], (m * n), <f32 as Real>::sqrt);
     v[26] = bin_buf(&mut scratch, v[21], v[25], (m * n), |a, b| a / b);
     v[27] = fill_buf(&mut scratch, (m * n), inp.rate[0]);
     v[28] = fill_buf(&mut scratch, (m * n), inp.decay[0]);

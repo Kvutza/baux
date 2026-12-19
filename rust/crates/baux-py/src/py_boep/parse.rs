@@ -4,15 +4,15 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use autotune::train::{ArchKind, PlanRecipe};
 use baux::semantics::bayes_op::LrSchedule;
-use baux_autotune::train::{ArchKind, PlanRecipe};
-use baux_bayesop::lower::MhcCfg;
-use baux_bayesop::{OptMode, PullMode, TrainCfg};
-use baux_ir::DType;
+use bayesop::lower::MhcCfg;
+use bayesop::{EmbedOpt, ExpertOpt, NormOpt, OptMode, PullMode, TrainCfg};
 use numpy::PyReadonlyArray1;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
+use uop::uop::DType;
 
 #[derive(Clone, Copy)]
 pub(super) enum ExecDev {
@@ -72,6 +72,9 @@ pub(super) fn check_keys(
 pub(super) const OPT_KEYS: &[&str] = &[
     "mode",
     "pull",
+    "expert_opt",
+    "embed_opt",
+    "norm_opt",
     "dtype",
     "device",
     "ridge",
@@ -97,6 +100,9 @@ pub(super) const OPT_KEYS: &[&str] = &[
 pub(super) struct OptArgs {
     pub mode: OptMode,
     pub pull: PullMode,
+    pub expert_opt: ExpertOpt,
+    pub embed_opt: EmbedOpt,
+    pub norm_opt: NormOpt,
     pub dtype: Option<DType>,
     pub dev: ExecDev,
     pub recipe: PlanRecipe,
@@ -125,8 +131,8 @@ impl OptArgs {
         def_decay: f32,
         def_kiters: u32,
     ) -> PyResult<Self> {
-        let pull = parse_pull(&kw_str(kw, "pull", "expect")?)?;
-        let def_krows = if matches!(pull, PullMode::Nat) {
+        let pull = parse_pull(&kw_str(kw, "pull", "backprop")?)?;
+        let def_krows = if matches!(pull, PullMode::Eki) {
             32u32
         } else {
             16u32
@@ -138,8 +144,14 @@ impl OptArgs {
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
         Ok(Self {
-            mode: parse_mode(&kw_str(kw, "mode", "newton-polar")?)?,
+            mode: parse_mode(&kw_str(kw, "mode", "nystrom_left")?)?,
             pull,
+            expert_opt: ExpertOpt::parse(&kw_str(kw, "expert_opt", "auto")?)
+                .map_err(PyValueError::new_err)?,
+            embed_opt: EmbedOpt::parse(&kw_str(kw, "embed_opt", "auto")?)
+                .map_err(PyValueError::new_err)?,
+            norm_opt: NormOpt::parse(&kw_str(kw, "norm_opt", "auto")?)
+                .map_err(PyValueError::new_err)?,
             dtype: parse_dtype(&kw_str(kw, "dtype", def_dtype)?)?,
             dev: parse_dev(&kw_str(kw, "device", "auto")?)?,
             recipe: parse_recipe(&kw_str(kw, "recipe", "fuse")?)?,
@@ -178,12 +190,17 @@ impl OptArgs {
         cfg.kacz_vel = self.kacz_vel;
         cfg.metric_gs = self.metric_gs;
         cfg.secant = self.secant.max(0.0);
+        cfg.embed_opt = self.embed_opt;
+        cfg.norm_opt = self.norm_opt;
         cfg
     }
 
     pub(super) fn into_mhccfg(&self) -> MhcCfg {
         let mut cfg = MhcCfg::default();
         cfg.mode = self.mode;
+        cfg.expert_opt = self.expert_opt;
+        cfg.embed_opt = self.embed_opt;
+        cfg.norm_opt = self.norm_opt;
         cfg.gemm_dtype = self.dtype;
         cfg.pull = self.pull;
         cfg.ridge = self.ridge;
@@ -191,14 +208,14 @@ impl OptArgs {
         cfg.decay = self.decay;
         cfg.kacz_rows = if self.kacz_rows > 0 {
             self.kacz_rows
-        } else if matches!(self.pull, PullMode::Nat) {
+        } else if matches!(self.pull, PullMode::Eki) {
             32
         } else {
             16
         };
         if self.kacz_iters > 0 {
             cfg.kacz_iters = self.kacz_iters;
-        } else if matches!(self.pull, PullMode::Nat) {
+        } else if matches!(self.pull, PullMode::Eki) {
             cfg.kacz_iters = 1;
         }
         cfg.polar_steps = self.polar_steps.max(1);
@@ -256,19 +273,19 @@ pub(super) fn parse_arch(raw: &str) -> PyResult<ArchKind> {
 
 pub(super) fn parse_mode(raw: &str) -> PyResult<OptMode> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "mnd-polar" | "mnd_polar" => Ok(OptMode::MndPolar),
-        "mnd-diag" | "mnd_diag" => Ok(OptMode::MndDiag),
+        "equil_polar" => Ok(OptMode::EquilPolar),
+        "equil_diag" => Ok(OptMode::EquilDiag),
         "polar" => Ok(OptMode::Polar),
-        "kron-polar" | "kron_polar" => Ok(OptMode::KronPolar),
-        "kron-diag" | "kron_diag" => Ok(OptMode::KronDiag),
-        "newton-polar" | "newton_polar" => Ok(OptMode::NewtonPolar),
-        "rmt-polar" | "rmt_polar" => Ok(OptMode::RmtPolar),
-        "rel-faml" | "rel_faml" => Ok(OptMode::RelFaml),
-        "strip-polar" | "strip_polar" => Ok(OptMode::StripPolar),
-        "poly-polar" | "poly_polar" => Ok(OptMode::PolyPolar),
-        "polya" => Ok(OptMode::Polya),
+        "nystrom_polar" => Ok(OptMode::NystromPolar),
+        "nystrom_diag" => Ok(OptMode::NystromDiag),
+        "nystrom_left" => Ok(OptMode::NystromLeft),
+        "spiked_polar" => Ok(OptMode::SpikedPolar),
+        "secant_spiked" => Ok(OptMode::SecantSpiked),
+        "hadamard_polar" => Ok(OptMode::HadamardPolar),
+        "block_polar" => Ok(OptMode::BlockPolar),
+        "col_scale" => Ok(OptMode::ColScale),
         other => Err(PyValueError::new_err(format!(
-            "unsupported mode {other:?}; expected 'polar', 'strip-polar', 'poly-polar', 'rmt-polar', 'rel-faml', 'newton-polar', 'kron-polar', 'mnd-polar', 'mnd-diag', 'kron-diag', or 'polya'"
+            "unsupported mode {other:?}; expected 'polar', 'hadamard_polar', 'block_polar', 'spiked_polar', 'secant_spiked', 'nystrom_left', 'nystrom_polar', 'equil_polar', 'equil_diag', 'nystrom_diag', or 'col_scale'"
         ))),
     }
 }
@@ -285,14 +302,7 @@ pub(super) fn parse_dtype(raw: &str) -> PyResult<Option<DType>> {
 }
 
 pub(super) fn parse_pull(raw: &str) -> PyResult<PullMode> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "expect" => Ok(PullMode::Expect),
-        "kacz" => Ok(PullMode::Kacz),
-        "nat" => Ok(PullMode::Nat),
-        other => Err(PyValueError::new_err(format!(
-            "unsupported pull {other:?}; expected 'expect', 'kacz', or 'nat'"
-        ))),
-    }
+    PullMode::parse(raw).map_err(PyValueError::new_err)
 }
 
 pub(super) fn parse_dev(raw: &str) -> PyResult<ExecDev> {

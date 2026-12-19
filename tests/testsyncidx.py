@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import baux
 import numpy as np
-from baux.enn.enn_params import ENNParams
+from baux.enn.posterior_flags import ENNParams
 
 
 def test_001():

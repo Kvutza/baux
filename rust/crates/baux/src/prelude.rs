@@ -6,9 +6,7 @@
 pub use crate::acquisition::{
     AcquisitionError, ParetoAcquisition, RandomAcquisition, ThompsonAcquisition, UCBAcquisition,
 };
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-pub use crate::backend::DiskStore;
-pub use crate::backend::{EnnStorage, MemoryStore, Storage, Store};
+pub use crate::backend::EnnStorage;
 pub use crate::candidates::{
     CandidateSampler, from_unit, generate_candidates, generate_lhd, to_unit,
 };

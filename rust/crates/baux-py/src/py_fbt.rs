@@ -1,6 +1,6 @@
 //! Full FBT/PISA model entry point over the shared resident tensor runtime.
 use crate::py_portable::PyNativePending;
-use baux_fbt::moe::program::{Backend, Resident};
+use fbt::moe::program::{Backend, Resident};
 use numpy::PyReadonlyArray1;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::sync::{Arc, Mutex};
@@ -33,12 +33,12 @@ fn contiguous<'a, T: numpy::Element>(
 }
 
 #[pyclass(name = "ResidentModel", frozen)]
-pub struct PyResidentModel {
+pub struct PyMetalModel {
     inner: Arc<Mutex<Resident>>,
 }
 
 #[pymethods]
-impl PyResidentModel {
+impl PyMetalModel {
     fn inspect<'py>(
         &self,
         py: Python<'py>,
@@ -62,7 +62,7 @@ impl PyResidentModel {
 
     #[staticmethod]
     fn layout() -> Vec<(&'static str, usize, Vec<usize>)> {
-        baux_fbt::moe::program::layout()
+        fbt::moe::program::layout()
     }
 
     #[staticmethod]

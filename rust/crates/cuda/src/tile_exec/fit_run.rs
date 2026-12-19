@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use baux_bayesop::{self as bop, GraphSpec, TrainPlan};
-use baux_ir::target::State;
-use baux_ir::tileir::TileIrVersion;
-use baux_ir::uop::{DType, TileSchedule};
+use ::executor::target::State;
+use ::tileir::tileir::TileIrVersion;
+use ::uop::uop::{DType, TileSchedule};
+use bayesop::{self as bop, GraphSpec, TrainPlan};
 use cuda_core::{CudaContext, CudaStream};
 
 use super::bits::shuffle_u32;

@@ -2,7 +2,7 @@ import baux
 import numpy as np
 import pytest
 from baux.enn.enn_fit import row_loglik, subsample_loglik
-from baux.enn.enn_params import ENNParams
+from baux.enn.posterior_flags import ENNParams
 
 
 def test_duplicates():

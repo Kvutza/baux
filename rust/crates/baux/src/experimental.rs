@@ -32,9 +32,7 @@ pub use crate::trials::{
     AcquisitionParams, EncodingType, ProposalParams, RoundConfig, SurrogateParams,
 };
 pub use crate::weights::{AcquisitionKind, ComputeDevice};
-#[cfg(all(feature = "native-flame", target_os = "linux", target_arch = "x86_64"))]
-pub use baux_cuda::flame::{FlameConfig, FlameEvaluator};
 #[cfg(all(feature = "cuda", target_os = "linux", target_arch = "x86_64"))]
-pub use baux_cuda::{
+pub use cuda::{
     device_target as cuda_target, initialized_check as cuda_trace, model_check as cuda_check,
 };

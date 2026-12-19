@@ -120,13 +120,13 @@ fn compare(outputs: &[TensorBuffer], expected: &[Vec<f32>]) -> Result<f32, Strin
     Ok(error)
 }
 
-fn policy(radius: f32, seed: u64) -> Result<crate::config::ResidentEnnConfig, String> {
+fn policy(radius: f32, seed: u64) -> Result<crate::config::DeviceEnnConfig, String> {
     let mut ask = baux::trials::RoundConfig::default();
     ask.proposal.radius = radius;
     ask.surrogate.neighbors = 1;
     ask.acquisition.seed = seed;
-    Ok(crate::config::ResidentEnnConfig {
-        pool: baux::procedural_pool::ProceduralPoolConfig::default().resolve_resident()?,
+    Ok(crate::config::DeviceEnnConfig {
+        pool: baux::procedural_pool::ProceduralPoolConfig::default().resolve_device()?,
         ask,
         num_candidates: 1,
         num_samples: 1,
@@ -137,10 +137,7 @@ fn policy(radius: f32, seed: u64) -> Result<crate::config::ResidentEnnConfig, St
     })
 }
 
-fn check_lease(
-    search: &SearchState,
-    proposal: &crate::resident_metal::Proposals,
-) -> Result<(), String> {
+fn check_lease(search: &Region, proposal: &metalopt::Proposal) -> Result<(), String> {
     for error in [
         search.clone().cancel_round(proposal).err(),
         search.clone().tell_modeled(proposal, 0.0, 0.0).err(),

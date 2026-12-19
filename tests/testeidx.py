@@ -7,7 +7,7 @@ from baux.enn.enn_hash import (
     normal_hash,
     normal_philox,
 )
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 from baux.surrogate import NeighborIndex
 
 
@@ -40,14 +40,28 @@ def test_002():
     dist2s, idx = enn.nearest_neighbors(query, search_k=search_k, exclude_nearest=False)
     assert dist2s.shape == (2, search_k) and idx.shape == (2, search_k)
     assert np.all(np.isposinf(dist2s))
-    assert np.all(idx == 0)
-    assert np.all(idx >= 0)
+    assert np.all(idx == -1)
     d2_ex, idx_ex = enn.nearest_neighbors(
         query, search_k=search_k, exclude_nearest=True
     )
     assert d2_ex.shape == (2, search_k - 1) and idx_ex.shape == (2, search_k - 1)
     assert np.all(np.isposinf(d2_ex))
-    assert np.all(idx_ex == 0)
+    assert np.all(idx_ex == -1)
+
+
+def test_emptymetal():
+    import sys
+
+    if sys.platform != "darwin":
+        return
+    train_x = np.zeros((0, 2), dtype=float)
+    train_y = np.zeros((0, 1), dtype=float)
+    query = np.array([[1.0, 2.0]], dtype=float)
+    for drv, dev in ((NeighborIndex.FLAT, "cpu"), (NeighborIndex.METAL, "metal")):
+        enn = baux.enn_init(train_x, train_y, index_driver=drv, device=dev)
+        d, idx = enn.nearest_neighbors(query, search_k=2, exclude_nearest=False)
+        assert d.shape == (1, 2) and idx.shape == (1, 2)
+        assert np.all(np.isposinf(d)) and np.all(idx == -1)
 
 
 def test_003():

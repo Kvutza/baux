@@ -1,9 +1,9 @@
 use super::{EXPERTS, FbtModel, Stage, VOCAB, WIDTH, mark, matmul, weights::Layer};
 use crate::capture::{CudaResult, cuda_error, read_prefix};
-use baux_cuda_device::{MoeShape, RouteShape, RoutedTile, fbt_model};
 use cuda_core::{
     CudaContext, CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D, simt::LaunchConfig2D,
 };
+use cudadev::{MoeShape, RouteShape, RoutedTile, fbt_model};
 use std::sync::Arc;
 
 impl FbtModel {

@@ -1,8 +1,8 @@
 //! OxCaml SFU catalogue and Hardcaml circuit grid experiment runner.
 
 use baux::artifact::{json, runs};
-use baux_tooling::build::BuildSystem;
 use std::{fs, path::Path, process::Command};
+use tooling::build::BuildSystem;
 
 #[derive(Clone, Copy)]
 enum OcamlKind {
@@ -138,20 +138,17 @@ fn record_ocaml(
     Ok(())
 }
 
-pub(super) fn execute(
+pub(crate) fn run_value(
     root: &Path,
-    path: &Path,
+    value: &json::Value,
     rounds: Option<u32>,
     engine: BuildSystem,
-) -> Result<bool, String> {
-    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let Ok(value) = baux::artifact::toml::from_str::<json::Value>(&text) else {
-        return Ok(false);
-    };
+) -> Result<(), String> {
+    let text = baux::artifact::toml::pretty_string(value).map_err(|e| e.to_string())?;
     let kind = match value["experiment"].as_str() {
         Some("oxcaml-catalogue") => OcamlKind::Catalogue,
         Some("hardcaml-distance") => OcamlKind::Hardware,
-        _ => return Ok(false),
+        _ => return Err("unsupported ocaml manifest experiment".into()),
     };
     let (binary, model, optimizer, recipe, build) = match kind {
         OcamlKind::Catalogue => (
@@ -216,5 +213,5 @@ pub(super) fn execute(
     runs::finish(root, &mut record, &result)?;
     result?;
     println!("{optimizer} evidence: {}", output.display());
-    Ok(true)
+    Ok(())
 }

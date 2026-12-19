@@ -13,7 +13,7 @@ app_rust_test(
     name = "modal-unit",
     srcs = glob(["src/**/*.rs"]),
     mapped_srcs = {"//admin:pins.json": "src/pins.json"},
-    crate = "baux_modal",
+    crate = "modal",
     crate_root = "src/main.rs",
     edition = RUST_EDITION,
     env = {"CARGO_PKG_VERSION": "0.0.8"},

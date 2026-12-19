@@ -9,9 +9,12 @@ mod alloc;
 mod policy;
 mod ticket;
 
-pub use alloc::*;
-pub use policy::*;
-pub use ticket::*;
+pub use alloc::{Allocation, RegionBatch, joint_select};
+pub use policy::{
+    AllocationPolicy, RegionController, RestartCenterPolicy, RestartCenterSelection,
+    RestartMemoryPolicy, SharingPolicy, contains_ball, contains_box, maximin_idx, retain_mask,
+};
+pub use ticket::{RegionId, RegionSlotState, RegionTicket, RegionalError};
 
 #[derive(Debug, Clone)]
 pub(super) struct Region {

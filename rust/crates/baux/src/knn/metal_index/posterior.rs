@@ -3,10 +3,10 @@
 //! `bo_momse`, `bo_draw`).
 use super::*;
 extern crate metal as mtl;
+use ::bo::bo::{bo_draw, bo_moml2, bo_momse, bo_momw, bo_momy};
+use ::msl::metal::{arg_words, emit_metal, emit_program, launch};
+use ::uop::uop::{KernelSpec, Program};
 use baux::semantics::random::normal_metric;
-use baux_ir::bo::{bo_draw, bo_moml2, bo_momse, bo_momw, bo_momy};
-use baux_ir::metal::{arg_words, emit_metal, emit_program, launch};
-use baux_ir::{KernelSpec, Program};
 use mtl::foreign_types::{ForeignType, ForeignTypeRef};
 use mtl::{
     Buffer, BufferRef, ComputeCommandEncoderRef, ComputePipelineState, MTLCommandBufferStatus,
@@ -51,6 +51,7 @@ fn dispatch_spec(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn validate_posterior(
     index: &MetalIndex,
     pointer: u64,
@@ -221,6 +222,7 @@ impl MetalIndex {
     /// # Safety
     /// pointer is a live MTLBuffer with queries*dims contiguous FP32 values at
     /// byte_offset, synchronized by the producer before calling this method.
+    #[allow(clippy::too_many_arguments)]
     pub unsafe fn device_posterior(
         &self,
         pointer: u64,
@@ -249,7 +251,7 @@ impl MetalIndex {
         // SAFETY: DLPack supplies the retained Objective-C MTLBuffer, not a CPU
         // data pointer. It remains alive through command completion below.
         let source = unsafe { BufferRef::from_ptr(pointer as *mut _) };
-        if byte_offset % 4 != 0
+        if !byte_offset.is_multiple_of(4)
             || byte_offset
                 .checked_add(bytes)
                 .is_none_or(|v| v as u64 > source.length())

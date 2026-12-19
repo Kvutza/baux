@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use autotune::load_manifest;
+use autotune::train::{ArchKind, ExecArena};
 use baux::artifact::pretrain::{CausalBatch, CorpusSet};
 use baux::semantics::bayes_op::protocol::shuffle_tokens;
 use baux::semantics::bayes_op::{BoepConfig, schedule_eta as eval_schedule_eta, to_bpb};
 use baux::semantics::key::{AffineKey, Key};
-use baux_autotune::load_manifest;
-use baux_autotune::train::{ArchKind, ExecArena};
 
 use super::job::TrainJob;
 use super::store;
@@ -138,8 +138,12 @@ fn run_rounds<A: ExecArena>(
             .causal_batch(seq as usize, sample_seed, r + skip)?
             .batch;
         let t0 = Instant::now();
+        let lrs = job.plan.map_or(
+            executor::target::GroupLrs::from_pair(job.lr, job.elr),
+            |p| p.group_lrs(),
+        );
         let (next, m) = arena
-            .step_run(&b.tokens, &b.labels, job.lr, job.elr, eta)
+            .step_lrs(&b.tokens, &b.labels, lrs, eta)
             .map_err(|(_, e)| e)?;
         arena = next;
         let step_ms = t0.elapsed().as_secs_f64() * 1000.0;

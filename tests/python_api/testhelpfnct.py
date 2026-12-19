@@ -164,13 +164,13 @@ class Test_001:
 
     def test_weightedstatsexists(self):
         """WeightedStats dataclass exists."""
-        from baux.enn.weighted_stats import WeightedStats
+        from baux.enn.enn_query import WeightedStats
 
         assert inspect.isclass(WeightedStats)
 
     def test_weightedstatsfields(self):
         """WeightedStats has expected fields."""
-        from baux.enn.weighted_stats import WeightedStats
+        from baux.enn.enn_query import WeightedStats
 
         # Create instance with dummy data
         ws = WeightedStats(
@@ -191,7 +191,7 @@ class Test_001:
 
     def test_013(self):
         """WeightedStats is frozen (immutable)."""
-        from baux.enn.weighted_stats import WeightedStats
+        from baux.enn.enn_query import WeightedStats
 
         ws = WeightedStats(
             w_normalized=np.array([0.5]),
@@ -251,3 +251,19 @@ class TestEnnUtilContract:
         from baux.enn.enn_math import pareto_arms
 
         assert callable(pareto_arms)
+
+    def test_paretoarmsvalid(self):
+        """pareto_arms rejects negative se and non-finite coordinates."""
+        from baux import bx
+
+        util = bx.util
+        x = np.array([[0.0], [1.0]])
+        mu = np.array([0.5, 1.0])
+        with pytest.raises(ValueError, match="non-negative"):
+            util.pareto_arms(x, mu, np.array([-0.1, 0.2]), 1, 7)
+        with pytest.raises(ValueError, match="finite"):
+            util.pareto_arms(np.array([[np.nan], [1.0]]), mu, np.ones(2), 1, 7)
+        with pytest.raises(ValueError, match="finite"):
+            util.pareto_arms(np.array([[np.inf], [1.0]]), mu, np.ones(2), 1, 7)
+        out = util.pareto_arms(x, mu, np.array([0.0, 0.0]), 1, 7)
+        assert out.shape == (1, 1) and np.all(np.isfinite(out))

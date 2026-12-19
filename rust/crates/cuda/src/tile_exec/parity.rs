@@ -41,7 +41,7 @@ fn run_subset(runner: &mut ParityCtx<'_>, args: &[String]) -> CudaResult<bool> {
 }
 
 /// Live NVIDIA GPU numerical parity suite for pure-Rust binary `.tileir` ->
-/// `tileiras` `.cubin` kernels vs `baux_ir::cpu::eval_kernel`
+/// `tileiras` `.cubin` kernels vs `::cpu::cpu::eval_kernel`
 /// (`baux-cuda tile-parity`).
 pub fn run_parity(args: &[String]) -> CudaResult<()> {
     let ctx = CudaContext::new(0).map_err(cuda_error)?;

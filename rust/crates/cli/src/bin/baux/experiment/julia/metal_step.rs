@@ -4,20 +4,15 @@
 use baux::artifact::inc::{EvalOutcome, StepRecord};
 use baux::config::{ObjectivePolicy, OptimizerSpec};
 use baux::optimizer::DomainFrame;
-use baux::{AffineKey, Maximize, OptimizerConfig};
-use baux_engine::{AnyBackend, OptBackend, TypedOptimizer, UnifiedEngine, Warmup};
+use baux::{AffineKey, Maximize, OptimizerConfig, Prng, prng};
+use engine::{AnyBackend, OptBackend, TypedOptimizer, UnifiedEngine, Warmup};
 use ndarray::Array2;
 
+use super::config::scalar_score;
 use super::metal::{lhd_batch, round_seed};
-use crate::experiment::tokamak::label::round_rng;
 
-#[cfg(test)]
-pub fn unit_domain(num_dim: usize) -> Result<DomainFrame, String> {
-    if num_dim == 0 {
-        return Err("Invalid parameter: dimension must be > 0, got 0".into());
-    }
-    let bounds = Array2::from_shape_fn((num_dim, 2), |(_, j)| if j == 0 { 0.0 } else { 1.0 });
-    DomainFrame::new(bounds).map_err(|e| e.to_string())
+fn round_rng(seed: u64, round: usize) -> Prng {
+    prng(round_seed(seed, round))
 }
 
 pub fn typed_warmup<B: OptBackend>(
@@ -33,81 +28,33 @@ pub fn typed_warmup<B: OptBackend>(
 }
 
 #[derive(Clone)]
-// rep/rounds are consumed only on the macOS metal_job path (cfg-gated below).
-#[cfg_attr(
-    not(any(all(target_os = "macos", target_arch = "aarch64"), test)),
-    allow(dead_code)
-)]
 pub struct MetalJobSpec {
-    pub rep: u32,
     pub seed: u64,
     pub num_dim: usize,
     pub n_obj: usize,
-    pub rounds: usize,
-    pub arms: usize,
     pub prototype: UnifiedEngine,
 }
 
 impl MetalJobSpec {
-    #[allow(clippy::too_many_arguments)]
     pub fn with_backend(
-        rep: u32,
         seed: u64,
         domain: DomainFrame,
         n_obj: usize,
-        rounds: usize,
         spec: &OptimizerSpec,
         cfg_opt: OptimizerConfig,
         policy: Option<ObjectivePolicy>,
         backend: AnyBackend,
     ) -> Result<Self, String> {
         let num_dim = domain.num_dim();
-        let arms = spec
-            .candidate_generation()
-            .map_or(1, |cg| cg.arms.max(1) as usize);
         let (opt, k_rem) =
             typed_warmup(domain, spec, cfg_opt, policy, backend, AffineKey::new(seed))?;
         let _ = k_rem.into_key();
         Ok(Self {
-            rep,
             seed,
             num_dim,
             n_obj: n_obj.max(1),
-            rounds,
-            arms,
             prototype: opt.into_engine(),
         })
-    }
-
-    #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_parts(
-        rep: u32,
-        seed: u64,
-        num_dim: usize,
-        n_obj: usize,
-        rounds: usize,
-        spec: &OptimizerSpec,
-        cfg_opt: OptimizerConfig,
-        policy: Option<ObjectivePolicy>,
-    ) -> Result<Self, String> {
-        let domain = unit_domain(num_dim)?;
-        Self::with_backend(
-            rep,
-            seed,
-            domain,
-            n_obj,
-            rounds,
-            spec,
-            cfg_opt,
-            policy,
-            AnyBackend::Metal,
-        )
-    }
-
-    #[inline]
-    pub fn arms(&self) -> usize {
-        self.arms.max(1)
     }
 }
 
@@ -122,7 +69,6 @@ pub struct MetalFiber {
     pub(crate) total_accepts: u32,
     pub(crate) worker_s: f64,
     pending_rows: Option<Vec<Vec<u16>>>,
-    pending_unit: Option<Array2<f64>>,
 }
 
 impl MetalFiber {
@@ -143,20 +89,11 @@ impl MetalFiber {
             total_accepts: 0,
             worker_s: 0.0,
             pending_rows: None,
-            pending_unit: None,
         }
     }
 
-    #[cfg(test)]
-    #[inline]
-    pub fn device_name(&self) -> &'static str {
-        self.engine
-            .as_ref()
-            .map_or("unknown", UnifiedEngine::device_name)
-    }
-
     pub(crate) fn prepare_n(&mut self, max_arms: usize) -> Result<Vec<Vec<u16>>, String> {
-        if self.pending_rows.is_some() || self.pending_unit.is_some() {
+        if self.pending_rows.is_some() {
             return Err("proposal batch already pending".into());
         }
         let eng = self.engine.take().ok_or("optimizer state missing")?;
@@ -176,18 +113,6 @@ impl MetalFiber {
         rows.pop().ok_or_else(|| "empty proposal batch".into())
     }
 
-    pub fn prepare_unit(&mut self) -> Result<Array2<f64>, String> {
-        if self.pending_rows.is_some() || self.pending_unit.is_some() {
-            return Err("proposal batch already pending".into());
-        }
-        let eng = self.engine.take().ok_or("optimizer state missing")?;
-        let rng = round_rng(self.spec.seed, self.round + 1);
-        let (next_eng, unit, _) = eng.ask(self.spec.arms(), rng).map_err(|e| e.to_string())?;
-        self.engine = Some(next_eng);
-        self.pending_unit = Some(unit.clone());
-        Ok(unit)
-    }
-
     fn record_step(
         &mut self,
         batch_len: usize,
@@ -202,7 +127,7 @@ impl MetalFiber {
         let mut accepted = false;
         let mut round_viol = viols.first().copied().unwrap_or(0.0);
         for i in 0..batch_len {
-            let sc = crate::experiment::julia::driver::scalar_score(scores, i, n_obj);
+            let sc = scalar_score(scores, i, n_obj);
             let vl = viols.get(i).copied().unwrap_or(round_viol);
             if sc > self.best_score {
                 self.best_score = sc;
@@ -251,29 +176,6 @@ impl MetalFiber {
                 s.best_row.copy_from_slice(&rows[i]);
             }),
         )
-    }
-
-    pub fn commit_unit(
-        &mut self,
-        scores: &[f64],
-        viols: &[f64],
-        cost_us: u64,
-        loss_fn: &dyn Fn(f64) -> f64,
-    ) -> Result<StepRecord, String> {
-        let unit = self
-            .pending_unit
-            .take()
-            .ok_or("no unit proposal to commit")?;
-        let eng = self.engine.take().ok_or("optimizer state missing")?;
-        let n = unit.nrows();
-        let n_obj = self.spec.n_obj;
-        let rng = round_rng(self.spec.seed, self.round + 1);
-        let y = Array2::from_shape_fn((n, n_obj), |(i, m)| scores[i * n_obj + m]);
-        let (next_eng, _) = eng
-            .tell(&unit.view(), &y.view(), None, rng)
-            .map_err(|e| e.to_string())?;
-        self.engine = Some(next_eng);
-        Ok(self.record_step(n, scores, viols, cost_us, loss_fn, |_, _| {}))
     }
 
     pub fn commit_eval(

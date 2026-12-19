@@ -18,7 +18,7 @@ _RUNNER_DEPS = [
     "//rust:sha2",
 ] + select({
     "//:macos-arm64": [
-        "//rust/crates/baux/resident:resident",
+        "//rust/crates/baux/metalopt:metalopt",
         "//admin/buck2/native:openmp-macos",
     ],
     "DEFAULT": [],
@@ -39,7 +39,7 @@ app_rust_test(
     name = "baux-test",
     srcs = _CLI_SRCS,
     mapped_srcs = _CLI_MAPPED_SRCS,
-    crate = "baux_cli_test",
+    crate = "clitest",
     crate_root = [program["root"] for program in CLI_PROGRAMS if program["name"] == "baux"][0],
     env = {"CARGO_PKG_VERSION": [program["version"] for program in CLI_PROGRAMS if program["name"] == "baux"][0]},
     edition = RUST_EDITION,

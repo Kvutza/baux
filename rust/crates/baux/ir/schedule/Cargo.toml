@@ -1,0 +1,23 @@
+[package]
+name = "schedule"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Tiling schedules and cost models"
+readme = false
+
+[lints]
+workspace = true
+
+[dependencies]
+baux-semantics.workspace = true
+tiles.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+ops.workspace = true

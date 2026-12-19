@@ -19,12 +19,12 @@ mod diffusion;
 mod feedback;
 mod generation;
 pub use diffusion::{DiffusionConfig, IndexMode};
+mod device;
 mod initialization;
 mod kernel;
 mod objectives;
-mod resident;
 mod seeds;
-pub use resident::ResidentEnnConfig;
+pub use device::DeviceEnnConfig;
 mod procedural;
 mod spec;
 #[path = "config/spec/conversion.rs"]
@@ -42,14 +42,12 @@ pub use cfg_experiment::{
 };
 pub use feedback::FeedbackTransition;
 pub use generation::{
-    FrozenAttention, FrozenBackend, FrozenReadout, GenerationConfig, GenerationPurpose,
-    GenerationReward, GenerationTask, SignalGate, VerifyConfig, VerifyMode,
+    GenerationConfig, GenerationPurpose, GenerationReward, GenerationTask, SignalGate,
+    VerifyConfig, VerifyMode,
 };
 pub use initialization::ModelInitialization;
 pub use kernel::KernelTrial;
-pub use objectives::{
-    ObjectiveAcquisition, ObjectivePolicy, ResidentObjectiveConfig, ResidentObjectiveMode,
-};
+pub use objectives::{ObjectiveAcquisition, ObjectiveConfig, ObjectiveMode, ObjectivePolicy};
 pub use spec::ExperimentSpec;
 pub use spec_execution::ObjectiveFunction;
 pub use spec_optimizer::{
@@ -67,7 +65,7 @@ pub struct RunConfig {
     pub optimizer: Option<TrainingOptimizer>,
     /// Explicit independent objective acquisition; never inferred from scalar
     /// rewards.
-    pub objective_acquisition: Option<ResidentObjectiveConfig>,
+    pub objective_acquisition: Option<ObjectiveConfig>,
     pub generation: Option<GenerationConfig>,
     /// Logical procedural proposal layout. Current resident kernels accept the
     /// legacy one-arm/four-slot layout only; larger requests fail validation.
@@ -125,6 +123,8 @@ pub struct RunConfig {
     pub length_max: Option<f64>,
     pub index_driver: Option<IndexDriver>,
     pub num_samples: Option<usize>,
+    /// Fit the ENN aleatoric variance scale by leave-one-out likelihood.
+    pub infer_aleatoric: Option<bool>,
     pub num_candidates: Option<usize>,
     pub scale_x: Option<bool>,
     pub noise_aware: Option<bool>,
@@ -349,6 +349,9 @@ fn apply_surrogate(config: &mut OptimizerConfig, overrides: &RunConfig) {
             enn.k = overrides.k_neighbors.unwrap_or(enn.k);
             enn.index_driver = overrides.index_driver.unwrap_or(enn.index_driver);
             enn.num_samples = overrides.num_samples.unwrap_or(enn.num_samples);
+            enn.infer_aleatoric_variance = overrides
+                .infer_aleatoric
+                .unwrap_or(enn.infer_aleatoric_variance);
             enn.num_candidates = overrides.num_candidates.unwrap_or(enn.num_candidates);
             enn.scale_x = overrides.scale_x.unwrap_or(enn.scale_x);
             enn.storage = overrides.enn_storage.unwrap_or(enn.storage);
@@ -517,10 +520,6 @@ mod serialization_tests {
         let parsed = baux::artifact::toml::from_str::<RunConfig>("rounds = 3").unwrap();
         assert_eq!(parsed.rounds(), 3);
         assert_eq!(crate::ExperimentKind::EndToEnd, ExperimentKind::EndToEnd);
-        assert_eq!(
-            crate::prelude::ExperimentKind::EndToEnd,
-            ExperimentKind::EndToEnd
-        );
     }
 
     #[test]
@@ -651,7 +650,7 @@ impl RunConfig {
         }
         self.validate_fields(pretrain)?;
         self.validate_seeds()?;
-        self.validate_resident(pretrain)?;
+        self.validate_device(pretrain)?;
         self.validate_controller()
     }
 
@@ -800,6 +799,7 @@ mod tests {
             candidate_rv: Some(CandidateSampler::Sobol),
             index_driver: Some(IndexDriver::Exact),
             num_samples: Some(123),
+            infer_aleatoric: Some(false),
             num_candidates: Some(456),
             scale_x: Some(true),
             ..Default::default()
@@ -813,6 +813,7 @@ mod tests {
         if let SurrogateConfig::ENN(enn) = &applied.surrogate {
             assert_eq!(enn.index_driver, IndexDriver::Exact);
             assert_eq!(enn.num_samples, 123);
+            assert!(!enn.infer_aleatoric_variance);
             assert_eq!(enn.num_candidates, 456);
             assert!(enn.scale_x);
         } else {

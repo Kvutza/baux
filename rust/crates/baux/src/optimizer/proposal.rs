@@ -149,8 +149,7 @@ impl BayesOptimizer {
         }
         self.posterior = self.posterior.clear()?;
         self.incumbent = self.incumbent.reset();
-        let regions = Arc::try_unwrap(self.regions).unwrap_or_else(|arc| (*arc).clone());
-        self.regions = Arc::new(regions.restart_local());
+        self = self.update_regions(super::TrustRegionState::restart_local);
         self.warmup = self.warmup.restart_local();
         self.proposals.ticket_tag = None;
         Ok(self)

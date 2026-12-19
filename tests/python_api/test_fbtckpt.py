@@ -17,8 +17,8 @@ from tests.python_api.fbtcases import denseone, mhcmodel, pattern
 
 pytestmark = [
     pytest.mark.skipif(
-        importlib.util.find_spec("baux.baux_rust") is None,
-        reason="baux_rust extension unavailable",
+        importlib.util.find_spec("baux.bx") is None,
+        reason="bx extension unavailable",
     ),
     pytest.mark.skipif(
         sys.platform != "darwin",
@@ -28,7 +28,7 @@ pytestmark = [
 
 
 def _freshpair(
-    dense: exp.Transformer, mhc: exp.Mhc, opt: exp.Optimizer
+    dense: exp.Transformer, mhc: exp.Transformer, opt: exp.Optimizer
 ) -> dict[str, exp.State]:
     text = exp.init(dense, opt, key=baux.key(5), seq_len=64, steps=8, device="metal")
     mhcs = exp.init(mhc, opt, key=baux.key(6), steps=8, device="metal")
@@ -48,7 +48,7 @@ def _pairdigest(states: dict[str, exp.State]) -> tuple[str, str]:
 
 
 def _tamperreject(
-    dense: exp.Transformer, mhc: exp.Mhc, opt: exp.Optimizer, root: Path
+    dense: exp.Transformer, mhc: exp.Transformer, opt: exp.Optimizer, root: Path
 ) -> None:
     manifest_path = root / "1" / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
@@ -68,7 +68,7 @@ def test_resume() -> None:
     checkpoint (fresh momentum / RMT basis / step seed) diverges.
     """
     model = mhcmodel()
-    opt = exp.boep(mode="rmt-polar", lr=0.02, lr_embed=0.05, ridge=0.01, decay=0.0)
+    opt = exp.boep(mode="spiked_polar", lr=0.02, lr_embed=0.05, ridge=0.01, decay=0.0)
     toks, lbls = pattern(seq_len=64, vocab=256, period=8)
 
     live = exp.init(model, opt, key=baux.key(5), steps=8, device="metal")
@@ -92,20 +92,19 @@ def test_resume() -> None:
     "mode",
     [
         "polar",
-        "strip-polar",
-        "poly-polar",
-        "rmt-polar",
-        "rel-faml",
-        "newton-polar",
-        "kron-polar",
-        "mnd-polar",
-        "mnd-diag",
-        "kron-diag",
-        "polya",
+        "hadamard_polar",
+        "block_polar",
+        "spiked_polar",
+        "secant_spiked",
+        "nystrom_left",
+        "nystrom_polar",
+        "equil_polar",
+        "equil_diag",
+        "col_scale",
     ],
 )
 def test_modesresume(mode: Any) -> None:
-    """Every optimizer mode round-trips its full state bit-identically."""
+    """Every mHC4-supported optimizer mode round-trips bit-identically."""
     model = mhcmodel()
     opt = exp.boep(mode=mode, lr=0.02, lr_embed=0.05, ridge=0.01, decay=0.0)
     toks, lbls = pattern(seq_len=64, vocab=256, period=8)
@@ -125,10 +124,26 @@ def test_modesresume(mode: Any) -> None:
     assert mresumed.loss == mlive.loss
 
 
+def test_krondiagresume() -> None:
+    """kron-diag is rejected on MoE and round-trips bit-identically on dense."""
+    opt = exp.boep(mode="nystrom_diag", lr=0.02, lr_embed=0.05, ridge=0.01, decay=0.0)
+    with pytest.raises(ValueError, match="unsupported for MoE"):
+        exp.init(mhcmodel(), opt, key=baux.key(5), steps=8, device="metal")
+    dense = denseone()
+    toks, lbls = pattern(seq_len=64, vocab=256, period=8)
+    live = exp.init(dense, opt, key=baux.key(5), seq_len=64, steps=8, device="metal")
+    fresh = exp.init(dense, opt, key=baux.key(5), seq_len=64, steps=8, device="metal")
+    live, _ = exp.step(live, toks, lbls)
+    blob = exp.dumps(live)
+    resumed = exp.load(fresh, blob)
+    assert resumed.step == live.step
+    assert exp.dumps(resumed) == blob
+
+
 def test_denseresume() -> None:
     """Dense checkpoint resume: full state (spike bases included) round-trips."""
     dense = denseone()
-    opt = exp.boep(mode="kron-polar", lr=0.02, lr_embed=0.05, ridge=0.01, decay=0.0)
+    opt = exp.boep(mode="nystrom_polar", lr=0.02, lr_embed=0.05, ridge=0.01, decay=0.0)
     toks, lbls = pattern(seq_len=64, vocab=256, period=8)
 
     live = exp.init(dense, opt, key=baux.key(7), seq_len=64, steps=8, device="metal")
@@ -175,3 +190,70 @@ def test_ckptstore(tmp_path: Path) -> None:
     advanced = _steppair(loaded, toks, lbls)
     exp.save_all(advanced, root, keep=1)
     assert exp.checkpoints(root) == [2]
+
+
+def _stripexec(blob: bytes) -> bytes:
+    hlen = int.from_bytes(blob[:8], "little")
+    hdr = json.loads(blob[8 : 8 + hlen])
+    hdr["__metadata__"].pop("exec_step", None)
+    new_hdr = json.dumps(hdr, separators=(",", ":")).encode("utf-8")
+    return len(new_hdr).to_bytes(8, "little") + new_hdr + blob[8 + hlen :]
+
+
+@pytest.mark.parametrize("credit", ["backprop", "kacz", "eki"])
+@pytest.mark.parametrize("device", ["cpu", "metal"])
+def test_creditresume(credit: Any, device: Any) -> None:
+    """Every credit mode reproduces full post-step state across resume."""
+    from baux import train as bt
+
+    configs = [(4, 4)] if credit == "eki" else [(4, 4), (8, 4)]
+    for ctx, cr in configs:
+        attn = (
+            bt.QuestAttn(block_size=4, top_k=1, chunk_rows=cr)
+            if cr < ctx
+            else bt.LocalWindowAttn(block_size=4, top_k=1, chunk_rows=cr)
+        )
+        model = bt.Transformer(
+            layers=1,
+            width=16,
+            q_heads=4,
+            kv_heads=2,
+            vocab=8,
+            context=ctx,
+            residual=bt.MhcResidual(),
+            attention=attn,
+            ffn=bt.SharedMoe(experts=2, top_k=1, width=16),
+            readout=bt.FullSoftmax(),
+        )
+        opt = bt.boep(
+            mode="block_polar",
+            pull=credit,
+            dtype="f32",
+            kacz_rows=2,
+            kacz_iters=1,
+            lr=2.0e-4,
+            lr_embed=2.0e-4,
+            decay=0.0,
+            recipe="fuse",
+        )
+        toks = np.arange(ctx, dtype=np.uint32) % 8
+        lbls = (toks + 1) % 8
+        cfg = bt.CompileConfig(dtype="f32", recipe="fuse")
+        s0 = bt.init(
+            model, opt, cfg, key=baux.key(81357), seq_len=ctx, steps=3, device=device
+        )
+        s1, _ = bt.step(s0, toks, lbls, lr_scale=1.0)
+        blob = bt.dumps(s1)
+        f1 = bt.init(
+            model, opt, cfg, key=baux.key(81357), seq_len=ctx, steps=3, device=device
+        )
+        r1 = bt.load(f1, blob)
+        c2, mc = bt.step(s1, toks, lbls, lr_scale=1.0)
+        r2, mr = bt.step(r1, toks, lbls, lr_scale=1.0)
+        assert mc.loss == mr.loss and bt.dumps(c2) == bt.dumps(r2)
+        f_old = bt.init(
+            model, opt, cfg, key=baux.key(81357), seq_len=ctx, steps=3, device=device
+        )
+        r_old = bt.load(f_old, _stripexec(blob))
+        ro2, _ = bt.step(r_old, toks, lbls, lr_scale=1.0)
+        assert bt.dumps(c2) == bt.dumps(ro2)

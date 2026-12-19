@@ -97,7 +97,7 @@ def eval_stein() -> dict[str, float]:
         [[1.2, -0.4], [0.9, 0.3], [-0.8, 1.1], [0.5, 0.9], [-1.0, -0.6], [0.7, -0.8]]
     )
     st = baux.Stiefel.from_factors(factors)
-    k_theta, k_se, k_noise = baux.split(baux.key(st.loadings), 3)
+    k_theta, k_se, k_noise = baux.split(baux.key(b"baux.eval_stein.v1"), 3)
     stiefel_err = float(np.linalg.norm(st.loadings.T @ st.loadings - np.eye(2)))
     theta = (
         np.random.default_rng(k_theta.seed()).normal(0.0, 1.0, size=(200, 2))
@@ -122,7 +122,7 @@ def eval_stein() -> dict[str, float]:
 def eval_affine() -> dict[str, float]:
     """Compare WLS `Affine.fit_wls` + `conformal_scale` vs OLS under varying noise."""
     se_cal = np.geomspace(0.02, 5.0, 1000)[:, None]
-    keys = baux.split(baux.key(se_cal), 2)
+    keys = baux.split(baux.key(b"baux.eval_affine.v1"), 2)
     rng_cal = np.random.default_rng(keys[0].seed())
     rng_test = np.random.default_rng(keys[1].seed())
     a_true, b_true, alpha = 0.5, 1.8, 0.1

@@ -139,7 +139,7 @@ impl ENN {
         write_bool(buf, self.scale_x);
         write_bool(buf, self.metric_fixed);
         write_arr(buf, &self.x_scale);
-        write_arr(buf, &self.built_scale);
+        write_arr(buf, self.built_scale.as_deref().unwrap_or(&self.x_scale));
         write_arr(buf, &self.y_scale);
         write_arr(buf, &self.y_sum);
         write_arr(buf, &self.y_sumsq);
@@ -210,7 +210,7 @@ impl ENN {
         let mut model = Self {
             metric,
             metric_fixed: sc.metric_fixed,
-            built_scale: Arc::new(sc.built_scale),
+            built_scale: backend.is_disk().then(|| Arc::new(sc.built_scale)),
             unscaled_dims: Arc::new(model_unscaled),
             tied_groups: Arc::new(tied),
             backend,

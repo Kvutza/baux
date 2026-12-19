@@ -19,7 +19,6 @@ from .enn_geom import calibrate as calibrate
 from .enn_geom import stein as stein
 from .enn_geom import with_geometry as with_geometry
 from .enn_normal import ENNNormal as ENNNormal
-from .enn_params import ENNParams as ENNParams
 from .enn_state import ENNState as ENNState
 from .enn_state import append as append
 from .enn_state import enn_init as enn_init
@@ -29,6 +28,7 @@ from .enn_state import persist_index as persist_index
 from .enn_state import posterior as posterior
 from .enn_state import sample as sample
 from .posterior_flags import DiagonalMetric as DiagonalMetric
+from .posterior_flags import ENNParams as ENNParams
 from .posterior_flags import MetricLearning as MetricLearning
 from .posterior_flags import PosteriorFlags as PosteriorFlags
 from .proposal import mk_enn as mk_enn

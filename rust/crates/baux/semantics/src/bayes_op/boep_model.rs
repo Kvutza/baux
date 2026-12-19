@@ -26,12 +26,16 @@ use crate::semantics::real::Real;
 /// financial distributional foundational models).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HeadKind {
-    /// Sampled-vocabulary negative-softmax readout (`m_tail` active shortlist).
+    /// Sampled-vocabulary uniform without-replacement negative-softmax readout
+    /// with fixed shortlist capacity `shortlist`.
     SampledSoftmax { vocab: u32, shortlist: u32 },
     /// Exact full-vocabulary softmax readout.
     ExactSoftmax { vocab: u32 },
-    /// Gumbel-top-K unbiased softmax readout.
-    GumbelSoftmax { vocab: u32, k: u32 },
+    /// Uniform without-replacement Horvitz-Thompson negative-sampled softmax
+    /// drawing `negs` negative classes per batch (`S = (rows +
+    /// negs).min(vocab)`, constant negative inclusion offset `log_q =
+    /// ln(negs / v_neg)`).
+    UniformNegs { vocab: u32, negs: u32 },
     /// Continuous heteroscedastic Gaussian negative log-likelihood (`out = 2 *
     /// targets`).
     GaussianNll { targets: u32, var_floor: f32 },
@@ -49,13 +53,18 @@ impl HeadKind {
         match self {
             Self::SampledSoftmax { vocab, .. }
             | Self::ExactSoftmax { vocab }
-            | Self::GumbelSoftmax { vocab, .. } => vocab,
+            | Self::UniformNegs { vocab, .. } => vocab,
             Self::GaussianNll { targets, .. } | Self::CrpsGauss { targets, .. } => {
                 targets.saturating_mul(2)
             }
             Self::PinballQuantile { targets, quantiles } => targets.saturating_mul(quantiles),
             Self::Huber { targets, .. } => targets,
         }
+    }
+
+    /// True when the training readout evaluates exact full-vocabulary softmax.
+    pub const fn is_exact(self) -> bool {
+        matches!(self, Self::ExactSoftmax { .. })
     }
 
     /// Active columns materialized per chunk in scratch memory.
@@ -159,6 +168,9 @@ pub struct PisaTree {
     pub fanout: u32,
     pub sel_super: u32,
     pub sel_leaf: u32,
+    /// Hypothetical CSA anchor count recorded on `PisaTree`. Note: `bomhc`
+    /// does not share KV across anchors and instead allocates unshared caches
+    /// for all [`Self::kv_visits`] visits (`7` visits for `layers == 5`).
     pub kv_anchors: u32,
 }
 
@@ -206,12 +218,109 @@ impl PisaTree {
     }
 }
 
+/// Residual-stream topology. mHC is orthogonal to attention, FFN, and readout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResidualKind {
+    Standard,
+    Mhc { streams: u32, sinkhorn_iters: u32 },
+}
+
+/// Explicit attention algorithm and block-sparse parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttnKind {
+    Causal,
+    LocalWindow { block_size: u32, sel_k: u32 },
+    Quest { block_size: u32, sel_k: u32 },
+    Pisa { block_size: u32, sel_k: u32 },
+}
+
+impl AttnKind {
+    pub const fn geometry(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Causal => None,
+            Self::LocalWindow { block_size, sel_k }
+            | Self::Quest { block_size, sel_k }
+            | Self::Pisa { block_size, sel_k } => Some((block_size, sel_k)),
+        }
+    }
+
+    pub const fn is_pisa(self) -> bool {
+        matches!(self, Self::Pisa { .. })
+    }
+
+    pub const fn is_quest(self) -> bool {
+        matches!(self, Self::Quest { .. })
+    }
+}
+
+/// Feed-forward topology. Width and routed-expert shape remain in ModelConfig;
+/// this value records the algorithm and capacity policy explicitly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FfnKind {
+    SwiGlu,
+    SharedMoe { shared: u32, capacity: f32 },
+}
+
+/// Composable architectural axes for the unified model specification.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelArch {
+    pub residual: ResidualKind,
+    pub attn: AttnKind,
+    pub ffn: FfnKind,
+    /// Empty means sequential `0..layers`; otherwise each entry is an explicit
+    /// weight-tied visit index. No layer count changes this schedule
+    /// implicitly.
+    pub layer_order: Vec<u32>,
+}
+
+impl Default for ModelArch {
+    fn default() -> Self {
+        Self {
+            residual: ResidualKind::Mhc {
+                streams: 4,
+                sinkhorn_iters: 8,
+            },
+            attn: AttnKind::LocalWindow {
+                block_size: 64,
+                sel_k: 8,
+            },
+            ffn: FfnKind::SharedMoe {
+                shared: 1,
+                capacity: 1.5,
+            },
+            layer_order: Vec::new(),
+        }
+    }
+}
+
+impl ModelArch {
+    /// Explicit BAUX research architecture: mHC residual, PISA attention,
+    /// shared MoE, selective recurrence, and 1.5x expert capacity.
+    pub fn research() -> Self {
+        Self {
+            attn: AttnKind::Pisa {
+                block_size: 64,
+                sel_k: 8,
+            },
+            ffn: FfnKind::SharedMoe {
+                shared: 1,
+                capacity: 1.5,
+            },
+            layer_order: vec![0, 1, 2, 1, 2, 3, 4],
+            ..Self::default()
+        }
+    }
+}
+
 /// Complete shape-polymorphic foundational model specification (zero hardcoded
 /// `512` / `640` / `4096` limits).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ModelConfig {
     pub d_model: u32,
     pub layers: u32,
+    /// Hypothetical CSA anchor count recorded on `PisaTree`. Note: `bomhc`
+    /// does not share KV across anchors and instead allocates unshared caches
+    /// for all [`Self::kv_visits`] visits (`7` visits for `layers == 5`).
     pub kv_anchors: u32,
     pub q_heads: u32,
     pub kv_heads: u32,
@@ -223,6 +332,7 @@ pub struct ModelConfig {
     pub chunk_rows: u32,
     pub yarn: YarnConfig,
     pub head: HeadKind,
+    pub arch: ModelArch,
 }
 
 impl ModelConfig {
@@ -247,6 +357,7 @@ impl ModelConfig {
                 vocab: 262_144,
                 shortlist: 4096,
             },
+            arch: ModelArch::research(),
         }
     }
 
@@ -270,22 +381,59 @@ impl ModelConfig {
             chunk_rows: 4096,
             yarn: YarnConfig::for_context(4096, 1_048_576, 10_000.0),
             head,
+            arch: ModelArch::research(),
         }
     }
 
     /// Number of sequential streaming chunks covering `context`.
-    pub const fn num_chunks(self) -> u32 {
+    pub const fn num_chunks(&self) -> u32 {
         self.context.div_ceil(self.chunk_rows)
     }
 
-    /// Associated 2-level PISA index tree.
-    pub const fn pisa_tree(self) -> PisaTree {
-        PisaTree::hierarchical(self.context, self.kv_anchors)
+    /// Associated sparse-attention geometry. Quest uses its two-level min-max
+    /// envelope tree; binary PISA uses the same leaf shape but a binary
+    /// pyramid.
+    pub fn pisa_tree(&self) -> PisaTree {
+        let mut tree = PisaTree::hierarchical(self.context, self.kv_anchors);
+        if let Some((block_size, sel_k)) = self.arch.attn.geometry() {
+            tree.block_size = block_size;
+            tree.sel_leaf = sel_k;
+        }
+        tree
     }
 
-    /// Persistent FP16 K+V cache bytes across `kv_anchors` x `context`.
-    pub const fn kv_bytes(self) -> u64 {
-        2 * (self.kv_anchors as u64)
+    /// Explicit routed-expert capacity factor.
+    pub fn capacity(&self) -> f32 {
+        match self.arch.ffn {
+            FfnKind::SharedMoe { capacity, .. } => capacity,
+            FfnKind::SwiGlu => 1.0,
+        }
+    }
+
+    /// Explicit layer visits, or sequential `0..layers` when no recurrence was
+    /// requested. Validation rejects out-of-range and incomplete schedules.
+    pub fn visits(&self) -> Vec<usize> {
+        if self.arch.layer_order.is_empty() {
+            (0..self.layers as usize).collect()
+        } else {
+            self.arch.layer_order.iter().map(|&v| v as usize).collect()
+        }
+    }
+
+    /// Effective unshared KV-cache visit count executed by `bomhc`.
+    pub fn kv_visits(&self) -> u32 {
+        if self.arch.layer_order.is_empty() {
+            self.layers
+        } else {
+            self.arch.layer_order.len() as u32
+        }
+    }
+
+    /// Persistent FP16 K+V cache bytes across all unshared [`Self::kv_visits`]
+    /// visits x `context` (reflecting actual `bomhc` streaming allocations, not
+    /// hypothetical `kv_anchors` sharing).
+    pub fn kv_bytes(&self) -> u64 {
+        2 * (self.kv_visits() as u64)
             * (self.context as u64)
             * (self.kv_heads as u64)
             * (self.head_dim as u64)
@@ -294,7 +442,7 @@ impl ModelConfig {
 
     /// Cross-chunk FP16 `dK, dV` credit accumulator bytes (`0` when
     /// single-chunk).
-    pub const fn dkv_bytes(self) -> u64 {
+    pub fn dkv_bytes(&self) -> u64 {
         if self.num_chunks() <= 1 {
             0
         } else {
@@ -304,7 +452,7 @@ impl ModelConfig {
 
     /// Solve the static TLSF FBIP chunk-scratch [`ArenaPlan`] for one chunk of
     /// `self.chunk_rows` tokens (reused across all `num_chunks()` chunks).
-    pub fn chunk_plan(self) -> ArenaPlan {
+    pub fn chunk_plan(&self) -> ArenaPlan {
         let t = u64::from(self.chunk_rows);
         let d = u64::from(self.d_model);
         let qkv_cols = u64::from(self.q_heads + 2 * self.kv_heads) * u64::from(self.head_dim);
@@ -325,7 +473,7 @@ impl ModelConfig {
     }
 
     /// Complete persistent + transient VRAM budget for this configuration.
-    pub fn memory_budget(self) -> MemoryBudget {
+    pub fn memory_budget(&self) -> MemoryBudget {
         let kv_bytes = self.kv_bytes();
         let pisa_bytes = self.pisa_tree().summary_bytes(self.kv_heads, self.head_dim);
         let dkv_bytes = self.dkv_bytes();
@@ -545,12 +693,26 @@ mod tests {
 
         let mb = 1024u64 * 1024;
         let mem = fin.memory_budget();
-        // 3 anchors x 1M x 1 kv_head x 64 dim x 2 (K,V) x 2B = 768 MB!
-        assert_eq!(mem.kv_bytes, 768 * mb);
+        // bomhc allocates unshared KV caches per visit: 7 visits (for 5 layers)
+        // x 1M x 1 kv_head x 64 dim x 2 (K,V) x 2B = 1792 MB.
+        assert_eq!(fin.kv_visits(), 7);
+        assert_eq!(mem.kv_bytes, 1792 * mb);
+        assert_eq!(mem.dkv_bytes, 1792 * mb);
         assert!(mem.pisa_bytes < 16 * mb);
         assert!(mem.chunk_scratch_bytes < 64 * mb);
         assert!(mem.chunk_scratch_bytes < mem.chunk_raw_bytes);
-        assert!(mem.total_bytes() < 1700 * mb);
+        assert!(mem.total_bytes() < 3700 * mb);
+    }
+
+    #[test]
+    fn test_visits() {
+        let sequential = ModelArch::default();
+        assert!(sequential.layer_order.is_empty());
+        let research = ModelArch::research();
+        assert_eq!(research.layer_order, [0, 1, 2, 1, 2, 3, 4]);
+        let model = ModelConfig::slowrun_4k();
+        assert_eq!(model.visits(), [0, 1, 2, 1, 2, 3, 4]);
+        assert_eq!(model.kv_visits(), 7);
     }
 
     #[test]

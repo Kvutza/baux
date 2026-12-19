@@ -16,7 +16,7 @@ filegroup(
     visibility = ["PUBLIC"],
 )
 
-device_env = {k: v for k, v in ([("CARGO_CRATE_NAME", "baux_cuda_device"), ("CARGO_PKG_NAME", "baux-cuda-device"), ("CARGO_PKG_VERSION", "0.0.8"), ("CUDA_OXIDE_DEVICE_CODEGEN_CRATE", "baux_cuda_device"), ("CUDA_OXIDE_LLC", select({"prelude//os:macos": "/opt/homebrew/opt/llvm/bin/llc", "DEFAULT": "/usr/bin/llc-21"})), ("CUDA_OXIDE_TARGET", cuda_arch)] + ([("CUDA_OXIDE_PTX_DIR", ptx_dir)] if ptx_dir != "" else []))}
+device_env = {k: v for k, v in ([("CARGO_CRATE_NAME", "cudadev"), ("CARGO_PKG_NAME", "baux-cuda-device"), ("CARGO_PKG_VERSION", "0.0.8"), ("CUDA_OXIDE_DEVICE_CODEGEN_CRATE", "cudadev"), ("CUDA_OXIDE_LLC", select({"prelude//os:macos": "/opt/homebrew/opt/llvm/bin/llc", "DEFAULT": "/usr/bin/llc-21"})), ("CUDA_OXIDE_TARGET", cuda_arch)] + ([("CUDA_OXIDE_PTX_DIR", ptx_dir)] if ptx_dir != "" else []))}
 
 device_rustc_flags = [
     "-Zmir-enable-passes=-JumpThreading",
@@ -30,7 +30,7 @@ device_rustc_flags = [
 rust_library(
     name = "baux-cuda-device",
     srcs = glob(["device/src/**/*.rs"]),
-    crate = "baux_cuda_device",
+    crate = "cudadev",
     crate_root = "device/src/lib.rs",
     edition = RUST_EDITION,
     features = ["cuda", "cuda-device", "default"],
@@ -64,12 +64,12 @@ app_rust_library(
         "src/graph.rs",
         "src/tile_tune.rs",
     ] + glob(["src/tile_exec/**/*.rs"]),
-    crate = "baux_cuda",
+    crate = "cuda",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = ["cuda-host", "default", "simt"] if cuda_simt else ["cuda-host", "default"],
     env = {
-        "CARGO_CRATE_NAME": "baux_cuda",
+        "CARGO_CRATE_NAME": "cuda",
         "CARGO_PKG_NAME": "baux-cuda",
         "CARGO_PKG_VERSION": "0.0.8",
     },
@@ -82,24 +82,24 @@ app_rust_library(
     deps = ([
         ":baux-cuda-device",
         "//rust/crates/baux/artifact:artifact",
-        "//rust:anstream",
-        "//rust:anstyle",
-        "//rust:charming",
         "//rust:cuda-host",
         "//rust:deser",
-        "//rust:deser-cbor",
-        "//rust:deser-json",
-        "//rust:deser-toml",
-        "//rust:deser-value",
-        "//rust:jiff",
-        "//rust:kuva",
         "//rust:memmap2",
         "//rust:rand",
         "//rust:rand_distr",
-        "//rust:redb",
     ] if cuda_simt else []) + [
         "//rust/crates/baux/bayesop:bayesop",
-        "//rust/crates/baux/ir:ir",
+        "//rust/crates/baux/ir/belief:belief",
+        "//rust/crates/baux/ir/bo:bo",
+        "//rust/crates/baux/ir/cpu:cpu",
+        "//rust/crates/baux/ir/executor:executor",
+        "//rust/crates/baux/ir/krig:krig",
+        "//rust/crates/baux/ir/ops:ops",
+        "//rust/crates/baux/ir/plan:plan",
+        "//rust/crates/baux/ir/schedule:schedule",
+        "//rust/crates/baux/ir/tileir:tileir",
+        "//rust/crates/baux/ir/tiles:tiles",
+        "//rust/crates/baux/ir/uop:uop",
         "//rust/crates/baux/semantics:semantics",
         "//rust:cuda-core",
         "//rust:half",
@@ -134,12 +134,12 @@ app_rust_binary(
         "src/main_bench.rs",
         "src/main_parity.rs",
     ],
-    crate = "baux_cuda",
+    crate = "cuda",
     crate_root = "src/main.rs",
     edition = RUST_EDITION,
     env = {
         "CARGO_BIN_NAME": "baux-cuda",
-        "CARGO_CRATE_NAME": "baux_cuda",
+        "CARGO_CRATE_NAME": "cuda",
         "CARGO_PKG_NAME": "baux-cuda",
         "CARGO_PKG_VERSION": "0.0.8",
     },

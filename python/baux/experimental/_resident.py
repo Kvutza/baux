@@ -13,7 +13,7 @@ from ._tensor import Buffer
 if TYPE_CHECKING:
     from numpy.typing import ArrayLike
 
-    from ..baux_rust import NativeBuffer, NativePending
+    from ..bx import NativeBuffer, NativePending
 
 
 @dataclass(frozen=True)
@@ -62,9 +62,9 @@ class ResidentModel:
         seed: int | None = None,
         backend: Literal["native", "tvm"] = "native",
     ) -> None:
-        from .. import baux_rust
+        from .. import bx
 
-        self._native = baux_rust.ResidentModel(
+        self._native = bx.ResidentModel(
             model=model, initialization=initialization, seed=seed, backend=backend
         )
 

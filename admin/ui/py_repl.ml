@@ -135,7 +135,6 @@ type cap_info = {
   mutable native_cuda : bool;
   mutable native_torch : bool;
   mutable native_jax : bool;
-  mutable native_flame : bool;
   mutable native_tune : bool;
   mutable native_python : string;
   mutable native_reason : string;
@@ -159,7 +158,6 @@ let cap_ref : cap_info =
     native_cuda = false;
     native_torch = false;
     native_jax = false;
-    native_flame = false;
     native_tune = false;
     native_python = "python3";
     native_reason = "Probing local kernel server...";
@@ -419,7 +417,6 @@ let probe_local_native ?on_done:(on_done : (bool -> unit) option) () =
                 cap_ref.native_cuda <- opt_bool caps "cuda";
                 cap_ref.native_torch <- opt_bool caps "torch";
                 cap_ref.native_jax <- opt_bool caps "jax";
-                cap_ref.native_flame <- opt_bool caps "flame";
                 cap_ref.native_tune <- opt_bool caps "baux_tune");
               notify_caps ();
               (match on_done with Some fn -> fn true | None -> ())

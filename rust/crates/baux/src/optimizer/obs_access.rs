@@ -18,8 +18,8 @@ use crate::surrogate::{
 mod mutate;
 
 /// Closed storage backend: persistent [`ImLog`] observation chunks, disk mmap,
-/// `Arc`-shared built-in [`ENNSurrogate`], or `Arc`-shared external surrogate
-/// (`PythonSurrogateAdapter` / `baux.gp()`).
+/// `Arc`-shared built-in surrogates (`ENN`, `Krig`, `SignedCoreset`), or an
+/// external `dyn Surrogate` adapter (`PythonSurrogateAdapter` / `baux.gp()`).
 #[derive(Clone)]
 pub enum PosteriorBackend {
     Empirical {
@@ -32,6 +32,8 @@ pub enum PosteriorBackend {
         store: Arc<DiskBpannEnnBackend>,
     },
     Enn(Arc<ENNSurrogate>),
+    Krig(Arc<KrigSurrogate>),
+    Coreset(Arc<SignedCoresetSurrogate>),
     External(Arc<BoxedSurrogate>),
 }
 
@@ -51,11 +53,11 @@ impl PosteriorStore {
                     PosteriorBackend::Enn(Arc::new(ENNSurrogate::new(enn_config.clone())))
                 }
                 SurrogateConfig::Krig(krig_cfg) => {
-                    PosteriorBackend::External(Arc::new(Box::new(KrigSurrogate::new(*krig_cfg))))
+                    PosteriorBackend::Krig(Arc::new(KrigSurrogate::new(*krig_cfg)))
                 }
-                SurrogateConfig::SignedCoreset(coreset_cfg) => PosteriorBackend::External(
-                    Arc::new(Box::new(SignedCoresetSurrogate::new(*coreset_cfg))),
-                ),
+                SurrogateConfig::SignedCoreset(coreset_cfg) => {
+                    PosteriorBackend::Coreset(Arc::new(SignedCoresetSurrogate::new(*coreset_cfg)))
+                }
                 SurrogateConfig::None => PosteriorBackend::Empirical {
                     x_log: ImLog::empty(),
                     y_log: ImLog::empty(),
@@ -122,6 +124,8 @@ impl PosteriorStore {
                 PosteriorBackend::Disk { store: s2, .. },
             ) => Arc::ptr_eq(s1, s2),
             (PosteriorBackend::Enn(e1), PosteriorBackend::Enn(e2)) => Arc::ptr_eq(e1, e2),
+            (PosteriorBackend::Krig(k1), PosteriorBackend::Krig(k2)) => Arc::ptr_eq(k1, k2),
+            (PosteriorBackend::Coreset(c1), PosteriorBackend::Coreset(c2)) => Arc::ptr_eq(c1, c2),
             (PosteriorBackend::External(x1), PosteriorBackend::External(x2)) => Arc::ptr_eq(x1, x2),
             _ => false,
         }
@@ -151,6 +155,7 @@ impl PosteriorStore {
                     y_log: y2,
                 },
             ) => x1.shares_slabs(x2) && y1.shares_slabs(y2),
+            (PosteriorBackend::Coreset(c1), PosteriorBackend::Coreset(c2)) => c1.shares_slabs(c2),
             _ => false,
         }
     }
@@ -169,7 +174,10 @@ impl PosteriorStore {
     pub fn has_surrogate(&self) -> bool {
         matches!(
             self.backend,
-            PosteriorBackend::Enn(_) | PosteriorBackend::External(_)
+            PosteriorBackend::Enn(_)
+                | PosteriorBackend::Krig(_)
+                | PosteriorBackend::Coreset(_)
+                | PosteriorBackend::External(_)
         )
     }
 
@@ -183,6 +191,8 @@ impl PosteriorStore {
     pub fn surrogate(&self) -> Option<&(dyn Surrogate + Send + Sync)> {
         match &self.backend {
             PosteriorBackend::Enn(s) => Some(s.as_ref()),
+            PosteriorBackend::Krig(s) => Some(s.as_ref()),
+            PosteriorBackend::Coreset(s) => Some(s.as_ref()),
             PosteriorBackend::External(s) => Some(s.as_ref().as_ref()),
             PosteriorBackend::Empirical { .. } => None,
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
@@ -211,6 +221,8 @@ impl PosteriorStore {
     pub fn obs_count(&self) -> usize {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.observation_count().unwrap_or(0),
+            PosteriorBackend::Krig(s) => s.observation_count().unwrap_or(0),
+            PosteriorBackend::Coreset(s) => s.observation_count().unwrap_or(0),
             PosteriorBackend::External(s) => s.observation_count().unwrap_or(0),
             PosteriorBackend::Empirical { x_log, .. } => x_log.nrows(),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
@@ -221,6 +233,8 @@ impl PosteriorStore {
     pub fn x_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.x_row(idx),
+            PosteriorBackend::Krig(s) => s.x_row(idx),
+            PosteriorBackend::Coreset(s) => s.x_row(idx),
             PosteriorBackend::External(s) => s.x_row(idx),
             PosteriorBackend::Empirical { x_log, .. } => x_log.checked_row(idx),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
@@ -231,6 +245,8 @@ impl PosteriorStore {
     pub fn y_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.y_row(idx),
+            PosteriorBackend::Krig(s) => s.y_row(idx),
+            PosteriorBackend::Coreset(s) => s.y_row(idx),
             PosteriorBackend::External(s) => s.y_row(idx),
             PosteriorBackend::Empirical { y_log, .. } => y_log.checked_row(idx),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
@@ -243,6 +259,8 @@ impl PosteriorStore {
     pub fn x_slice(&self, idx: usize) -> Result<Cow<'_, [f64]>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.x_slice(idx),
+            PosteriorBackend::Krig(s) => s.x_slice(idx),
+            PosteriorBackend::Coreset(s) => s.x_slice(idx),
             PosteriorBackend::External(s) => s.x_slice(idx),
             PosteriorBackend::Empirical { x_log, .. } => {
                 x_log.checked_slice(idx).map(Cow::Borrowed)
@@ -257,6 +275,8 @@ impl PosteriorStore {
     pub fn y_slice(&self, idx: usize) -> Result<Cow<'_, [f64]>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.y_slice(idx),
+            PosteriorBackend::Krig(s) => s.y_slice(idx),
+            PosteriorBackend::Coreset(s) => s.y_slice(idx),
             PosteriorBackend::External(s) => s.y_slice(idx),
             PosteriorBackend::Empirical { y_log, .. } => {
                 y_log.checked_slice(idx).map(Cow::Borrowed)
@@ -269,6 +289,8 @@ impl PosteriorStore {
     pub fn unit_obs(&self) -> Option<Array2<f64>> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.observations_x().ok().flatten(),
+            PosteriorBackend::Krig(s) => s.observations_x().ok().flatten(),
+            PosteriorBackend::Coreset(s) => s.observations_x().ok().flatten(),
             PosteriorBackend::External(s) => s.observations_x().ok().flatten(),
             PosteriorBackend::Empirical { x_log, .. } => {
                 (!x_log.is_empty()).then(|| x_log.to_array())
@@ -288,6 +310,8 @@ impl PosteriorStore {
     pub fn y_obs(&self) -> Option<Array2<f64>> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.observations_y().ok().flatten(),
+            PosteriorBackend::Krig(s) => s.observations_y().ok().flatten(),
+            PosteriorBackend::Coreset(s) => s.observations_y().ok().flatten(),
             PosteriorBackend::External(s) => s.observations_y().ok().flatten(),
             PosteriorBackend::Empirical { y_log, .. } => {
                 (!y_log.is_empty()).then(|| y_log.to_array())

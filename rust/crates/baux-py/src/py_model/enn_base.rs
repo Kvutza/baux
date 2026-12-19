@@ -35,7 +35,6 @@ impl EnnBase {
             baux::IndexDriver::Cuda | baux::IndexDriver::Cuvs | baux::IndexDriver::CuvsCagra => {
                 "cuda"
             }
-            baux::IndexDriver::OpenCl => "opencl",
             baux::IndexDriver::WebGpu => "webgpu",
             _ => "cpu",
         }

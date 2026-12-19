@@ -4,7 +4,13 @@
 use baux::semantics::abi::BeliefArg;
 use cuda_device::{DisjointSlice, SharedArray, thread, warp};
 
-use super::belief_kron::pack4_f16;
+#[inline(always)]
+pub(super) fn pack4_f16(v: [f32; 4]) -> u64 {
+    u64::from(half_bits(v[0]))
+        | (u64::from(half_bits(v[1])) << 16)
+        | (u64::from(half_bits(v[2])) << 32)
+        | (u64::from(half_bits(v[3])) << 48)
+}
 use crate::fbt_math::{half, half_bits};
 
 #[inline(always)]

@@ -449,9 +449,9 @@ raasp-fast = true
         value: host_val,
     };
     let root = PathBuf::from(".");
-    let h_spec = cell_spec(&root, &host_cell, 0, 4, 0).expect("host cell spec");
+    let h_spec = cell_spec(&root, &host_cell, 0, 0).expect("host cell spec");
     let mut h_inner = MetalFiber::new(h_spec.clone());
-    assert_eq!(h_inner.device_name(), "cpu");
+    assert_eq!(h_inner.engine.as_ref().unwrap().device_name(), "cpu");
     let mut prefix = Vec::new();
     for i in 0..3 {
         let p = h_inner.prepare_proposal().expect("host proposal");
@@ -473,16 +473,16 @@ raasp-fast = true
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
-        let met_raw = host_raw.replace("backend = \"host-ram\"", "backend = \"resident-metal\"");
+        let met_raw = host_raw.replace("backend = \"host-ram\"", "backend = \"metal\"");
         let met_val = from_str(&met_raw).expect("parse metal cell");
         let met_cell = StudyCell {
             canonical_toml: met_raw,
             value: met_val,
             ..host_cell
         };
-        let m_spec = cell_spec(&root, &met_cell, 0, 4, 0).expect("metal cell spec");
+        let m_spec = cell_spec(&root, &met_cell, 0, 0).expect("metal cell spec");
         let mut m_inner = MetalFiber::new(m_spec);
-        assert_eq!(m_inner.device_name(), "metal");
+        assert_eq!(m_inner.engine.as_ref().unwrap().device_name(), "metal");
         let p = m_inner.prepare_proposal().expect("metal proposal");
         assert!(!p.is_empty());
     }
@@ -508,7 +508,7 @@ algorithm = "ppo"
         canonical_toml: ppo_raw.into(),
         value: from_str(ppo_raw).expect("parse ppo cell"),
     };
-    let err = cell_spec(&root, &ppo_cell, 0, 4, 0)
+    let err = cell_spec(&root, &ppo_cell, 0, 0)
         .err()
         .expect("cell_spec must diagnose ppo explicitly");
     assert!(err.contains("RunnerFiber::Ppo"), "unexpected err: {err}");
@@ -558,5 +558,5 @@ acquisition = "upper-confidence-bound"
     let ocean_cfg: crate::experiment::julia::config::Config =
         from_str(ocean_raw).expect("parse ocean 1m");
     let oc_backend = super::engine::resolve_backend(&root, &ocean_cfg, "ocean__auto", 0);
-    assert!(matches!(oc_backend, baux_engine::AnyBackend::Disk { .. }));
+    assert!(matches!(oc_backend, engine::AnyBackend::Disk { .. }));
 }

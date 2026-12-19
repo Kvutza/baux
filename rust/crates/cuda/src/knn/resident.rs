@@ -1,6 +1,6 @@
 //! Independent device snapshots using the existing KNN and posterior kernels.
 use super::*;
-use baux_cuda_device::DrawParams;
+use cudadev::DrawParams;
 use std::mem::size_of;
 
 pub struct DevicePosterior {

@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use baux::neighbor_index::distance::bpann_f32;
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::build::BpannIndex;
-use baux::neighbor_index::index::page::Page;
-use baux::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::distance::bpann_f32;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::build::BpannIndex;
+use crate::neighbor_index::index::page::Page;
+use crate::neighbor_index::mmap_store::MmapColumnStore;
 
 pub(crate) struct IndexBuildContext<'a> {
     pub train_x: &'a MmapColumnStore,
@@ -148,7 +148,7 @@ pub(crate) fn vector_index(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use baux::neighbor_index::mmap_store::MmapColumnStore;
+    use crate::neighbor_index::mmap_store::MmapColumnStore;
     use tempfile::TempDir;
 
     fn ctx_rows(n: usize) -> (TempDir, MmapColumnStore, [f64; 2], Vec<f64>) {
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn range_leaf() {
-        use baux::neighbor_index::index::search::{MmapSearchStore, score_page};
+        use crate::neighbor_index::index::search::{MmapSearchStore, score_page};
         let (dir, store, scale, _) = ctx_rows(128);
         let mmap_store = MmapSearchStore {
             train_x: &store,

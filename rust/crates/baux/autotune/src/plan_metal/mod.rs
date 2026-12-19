@@ -21,6 +21,7 @@ pub use cache::{
 #[cfg(test)]
 use exec::fill_f32;
 pub use exec::run_chain;
+#[cfg(test)]
 pub(crate) use exec::synth_bufs;
 pub use metal::{
     IrManifestTuner, LockedSpec, ManifestTuner, SearchMode, spec_key, tune_plan, tune_spec,

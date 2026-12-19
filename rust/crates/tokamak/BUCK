@@ -24,7 +24,7 @@ filegroup(
 app_rust_library(
     name = "tokamak",
     srcs = _TOKAMAK_SRCS,
-    crate = "baux_tokamak",
+    crate = "tokamak",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -43,7 +43,7 @@ app_rust_library(
 app_rust_test(
     name = "tokamak-unit",
     srcs = _TOKAMAK_SRCS,
-    crate = "baux_tokamak",
+    crate = "tokamak",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({

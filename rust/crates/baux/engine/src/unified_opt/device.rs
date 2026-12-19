@@ -10,7 +10,7 @@ use baux::hash::Key;
 use baux::optimizer::{BayesOptimizer, Strategy};
 
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-use baux_resident::resident_metal::MetalEngine;
+use metalopt::Engine;
 
 use super::UnifiedEngine;
 
@@ -54,7 +54,7 @@ impl AnyBackend {
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
         {
-            if baux_cuda::device_target().is_ok() {
+            if cuda::device_target().is_ok() {
                 return Self::Cuda;
             }
         }
@@ -165,7 +165,7 @@ impl OptBackend for MetalBackend {
     ) -> Result<UnifiedEngine, ENNError> {
         #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
         {
-            let engine = MetalEngine::from_strategy(domain, config, strategy, key)?;
+            let engine = Engine::from_strategy(domain, config, strategy, key)?;
             Ok(UnifiedEngine::Metal {
                 inner: engine,
                 ticket_tag: None,
@@ -192,7 +192,7 @@ impl OptBackend for MetalBackend {
     ) -> Result<UnifiedEngine, ENNError> {
         #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
         {
-            let engine = MetalEngine::from_spec(domain, config, spec, policy, num_init, key)?;
+            let engine = Engine::from_spec(domain, config, spec, policy, num_init, key)?;
             Ok(UnifiedEngine::Metal {
                 inner: engine,
                 ticket_tag: None,

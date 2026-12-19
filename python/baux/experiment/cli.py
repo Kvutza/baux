@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import TypedDict, cast
+
+import click
 
 from .diff import apply_overrides
 from .reports import PlanRow
@@ -88,29 +89,34 @@ def cli_args(argv: Sequence[str] | None) -> list[str]:
     return list(sys.argv[1:])
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Construct the CLI parser for experiment execution scripts."""
-    p = argparse.ArgumentParser(
-        prog=Path(sys.argv[0]).name if sys.argv else "experiment.py",
-        description=(
+_PARAMS: list[click.Parameter] = [
+    click.Argument(["overrides"], nargs=-1, type=str),
+    click.Option(["--plan"], is_flag=True, default=None),
+    click.Option(["--diff"], is_flag=True, default=None),
+    click.Option(["--plot"], is_flag=True, default=None),
+    click.Option(["--freeze"], is_flag=True, default=False),
+    click.Option(["--device"], default=None),
+    click.Option(["--rounds"], type=int, default=None),
+    click.Option(["--reps", "--repetitions", "reps"], type=int, default=None),
+    click.Option(["--jobs"], type=int, default=None),
+    click.Option(["--seed"], type=int, default=None),
+    click.Option(["--arms"], default=None),
+    click.Option(["--tasks"], default=None),
+    click.Option(["--out"], default=None),
+]
+
+
+def build_cmd(callback: Callable[..., object]) -> click.Command:
+    """Construct the Click command for experiment execution scripts."""
+    return click.Command(
+        name=Path(sys.argv[0]).name if sys.argv else "experiment.py",
+        params=_PARAMS,
+        callback=callback,
+        help=(
             "Execute, inspect, or slice a baux experiment specification. "
             "Supports 'key.subkey=value' positional overrides."
         ),
     )
-    p.add_argument("overrides", nargs="*", help="Typed dot-path overrides.")
-    p.add_argument("--plan", action="store_true", default=None)
-    p.add_argument("--diff", action="store_true", default=None)
-    p.add_argument("--plot", action="store_true", default=None)
-    p.add_argument("--freeze", action="store_true", default=False)
-    p.add_argument("--device", default=None)
-    p.add_argument("--rounds", type=int, default=None)
-    p.add_argument("--reps", "--repetitions", dest="reps", type=int, default=None)
-    p.add_argument("--jobs", type=int, default=None)
-    p.add_argument("--seed", type=int, default=None)
-    p.add_argument("--arms", default=None)
-    p.add_argument("--tasks", default=None)
-    p.add_argument("--out", default=None)
-    return p
 
 
 def split_csv(raw: str | Sequence[str] | None) -> tuple[str, ...]:
@@ -131,10 +137,10 @@ def _optstr(val: object) -> str | None:
 
 
 def _boolopt(
-    parsed: argparse.Namespace, explicit: Mapping[str, object], key: str
+    parsed: Mapping[str, object], explicit: Mapping[str, object], key: str
 ) -> bool:
     val = explicit.get(key)
-    return bool(getattr(parsed, key)) if val is None else bool(val)
+    return bool(parsed.get(key)) if val is None else bool(val)
 
 
 def _csvopt(raw: object) -> tuple[str, ...]:
@@ -148,20 +154,20 @@ def _strovr(raw: object) -> list[str]:
 
 
 def resolve_opts(
-    parsed: argparse.Namespace,
+    parsed: Mapping[str, object],
     explicit: Mapping[str, object],
 ) -> EffOpts:
     """Merge explicit Python keyword arguments over parsed CLI defaults."""
 
     def pick(k: str) -> object:
-        return explicit[k] if explicit.get(k) is not None else getattr(parsed, k)
+        return explicit[k] if explicit.get(k) is not None else parsed.get(k)
 
     raw_out = pick("out")
     return {
         "plan": _boolopt(parsed, explicit, "plan"),
         "diff": _boolopt(parsed, explicit, "diff"),
         "plot": _boolopt(parsed, explicit, "plot"),
-        "freeze": bool(explicit.get("freeze", False) or parsed.freeze),
+        "freeze": bool(explicit.get("freeze", False) or parsed.get("freeze", False)),
         "device": _optstr(pick("device")),
         "rounds": _optint(pick("rounds")),
         "reps": _optint(pick("reps")),
@@ -169,7 +175,10 @@ def resolve_opts(
         "seed": _optint(pick("seed")),
         "arms": _csvopt(pick("arms")),
         "tasks": _csvopt(pick("tasks")),
-        "overrides": [*parsed.overrides, *_strovr(explicit.get("overrides"))],
+        "overrides": [
+            *_strovr(parsed.get("overrides")),
+            *_strovr(explicit.get("overrides")),
+        ],
         "out": Path(raw_out) if isinstance(raw_out, (str, Path)) else None,
     }
 
@@ -219,7 +228,7 @@ def _decodearm(a: Mapping[str, object]) -> ArmSummary:
         loss_sem=_asfloat(a["loss_sem"]),
         loss_median=_asfloat(a["loss_median"]),
         loss_iqr=_asfloat(a["loss_iqr"]),
-        best_seed=_asfloat(a["best_seed_loss"]),
+        best_loss=_asfloat(a["best_seed_loss"]),
         delta_mean=_asfloat(a["delta_vs_base_mean"]),
         delta_sem=_asfloat(a["delta_vs_base_sem"]),
         wins=_asint(a["wins"]),

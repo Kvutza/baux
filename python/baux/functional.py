@@ -11,10 +11,9 @@ from numpy.random import Generator
 from numpy.typing import ArrayLike
 
 if TYPE_CHECKING:
-    from .baux_rust import Key as RustKey
+    from .bx import Key as RustKey
     from .train.model import Model
-    from .train.ops import Batch, ScaleInput, SeedInput
-    from .train.optim import Optimizer as FbtOptimizer
+    from .train.ops import Batch, ScaleInput, SeedInput, TrainOpt
     from .train.state import Metrics
     from .train.state import State as FbtState
 
@@ -79,8 +78,9 @@ def _initfbt(
 ) -> FbtState:
     from . import train as _train
 
-    if raw_cfg is not None and not isinstance(raw_cfg, _train.Optimizer):
-        raise TypeError(f"expected experimental.Optimizer, got {type(raw_cfg)!r}")
+    opt_t = (_train.Optimizer, _train.OptSpec)
+    if raw_cfg is not None and not isinstance(raw_cfg, opt_t):
+        raise TypeError(f"expected train.OptSpec or Optimizer, got {type(raw_cfg)!r}")
     return _train.init(
         domain,
         raw_cfg,
@@ -95,7 +95,7 @@ def _initfbt(
 @overload
 def init(
     domain: Model,
-    config: FbtOptimizer | None = None,
+    config: TrainOpt | None = None,
     *,
     key: SeedInput = None,
     seed: int | Generator | None = None,
@@ -130,7 +130,7 @@ def init(
 
 def init(
     domain: object,
-    config: OptimizerConfig | Transform | PortfolioSpec | FbtOptimizer | None = None,
+    config: OptimizerConfig | Transform | PortfolioSpec | TrainOpt | None = None,
     *,
     pipe: OptimizerConfig | Transform | PortfolioSpec | None = None,
     key: SeedLike | None = None,
@@ -149,7 +149,7 @@ def init(
     raw_cfg = pipe if config is None else config
     from . import train as _train
 
-    if isinstance(domain, (_train.Transformer, _train.Mhc, _train.Fbt)):
+    if isinstance(domain, _train.Transformer):
         return _initfbt(
             domain,
             raw_cfg,
@@ -171,10 +171,8 @@ def init(
             high=high,
             device=bo_dev,
         )
-    if isinstance(raw_cfg, _train.Optimizer):
-        raise TypeError(
-            "experimental.Optimizer requires a Transformer or Fbt model in init()"
-        )
+    if isinstance(raw_cfg, (_train.Optimizer, _train.OptSpec)):
+        raise TypeError("train.OptSpec/Optimizer requires a Transformer model")
     cfg = (
         OptimizerConfig()
         if raw_cfg is None

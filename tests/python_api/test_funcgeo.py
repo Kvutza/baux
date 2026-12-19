@@ -210,6 +210,7 @@ def test_morbomanifold():
         assert st.num_observations == 9 and st.y_obs.shape == (9, 2)
 
 
+@pytest.mark.gp
 def test_gpfork():
     gp_cfg = baux.chain(
         baux.lhd(4), baux.raasp(4, num_candidates=32), baux.gp(), baux.ucb()
@@ -225,7 +226,7 @@ def test_gpfork():
 
 
 def test_cpuevals(tmp_path):
-    from evals.python.eval_cpu import run_cpu
+    from evals.python.eval_cpu import eval_fork, eval_sphere, eval_steady, eval_stream
 
     bounds = np.tile([-1.0, 1.0], (4, 1))
     disk_cfg = baux.chain(
@@ -245,6 +246,23 @@ def test_cpuevals(tmp_path):
     s2, echoed = baux.tell(s1, b1, y1, return_mu=False)
     np.testing.assert_array_equal(echoed, y1)
     assert not echoed.flags.writeable and s2.num_observations == 4
+
+    fork_res = eval_fork(quick=True, seed=0)
+    steady_res = eval_steady(quick=True, seed=0)
+    sphere_res = eval_sphere(quick=True, seed=0)
+    stream_res = eval_stream(quick=True, seed=0)
+    assert fork_res["unique_branch_ratio"] == 1.0
+    assert steady_res["12d_50a_scalex_n600"]["shares_slabs"] is True
+    assert sphere_res["wls_nrmse"] < sphere_res["raw_nrmse"]
+    assert (
+        stream_res["different_ranges_12d"]["bpann_disk_auto"][-1]["learned_metric"]
+        is True
+    )
+
+
+@pytest.mark.slow
+def test_cpubench():
+    from evals.python.eval_cpu import run_cpu
 
     report = run_cpu(quick=True, seed=0)
     assert report["fork_50d"]["unique_branch_ratio"] == 1.0
@@ -347,6 +365,3 @@ def test_portfoliohet():
     hp, _ = baux.step(hp, fn, num_arms=8)
     assert hp.num_observations == 20
     assert hp.arms[0].num_observations == 20 and hp.arms[1].num_observations == 20
-
-
-test_manifold_evals = test_manifolds

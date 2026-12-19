@@ -41,16 +41,16 @@ fn sinkhorn(raw: Matrix) -> Matrix {
         .fold(f32::NEG_INFINITY, f32::max);
     let mut matrix = raw.map(|row| row.map(|value| (value - maximum).max(-80.0).exp()));
     for _ in 0..SINKHORN_ITERATIONS {
-        for column in 0..STREAMS {
-            let sum = matrix.iter().map(|row| row[column]).sum::<f32>();
-            for row in &mut matrix {
-                row[column] /= sum;
-            }
-        }
         for row in &mut matrix {
             let sum = row.iter().sum::<f32>();
             for value in row {
                 *value /= sum;
+            }
+        }
+        for column in 0..STREAMS {
+            let sum = matrix.iter().map(|row| row[column]).sum::<f32>();
+            for row in &mut matrix {
+                row[column] /= sum;
             }
         }
     }

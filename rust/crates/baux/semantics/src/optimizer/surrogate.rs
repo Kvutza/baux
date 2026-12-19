@@ -3,7 +3,10 @@
 mod acquire;
 mod loo_fit;
 
-pub use acquire::*;
+pub use acquire::{
+    AcquisitionRule, BetterScore, PoolSelection, pareto_dom, score_thompson, score_ucb,
+    select_pareto, select_random, select_topk,
+};
 pub use baux::semantics::neighbor::{
     Dissimilarity, DistanceMetric, MAX_HISTORY, MetricKind, Posterior, TopK, UncertaintyLaw,
 };

@@ -110,9 +110,9 @@ impl ENNSurrogate {
         Ok((model, rng))
     }
 
-    fn refresh_online(mut self) -> Result<Self, ENNError> {
+    fn refresh_mut(&mut self) -> Result<(), ENNError> {
         let Some(p) = self.params else {
-            return Ok(self);
+            return Ok(());
         };
         let rank = self
             .config
@@ -129,7 +129,7 @@ impl ENNSurrogate {
         if let Some(model) = self.model.take() {
             self.model = Some(access::refresh_codomain(model, &p, rank, cal)?);
         }
-        Ok(self)
+        Ok(())
     }
 
     pub(super) fn seed_params(&self) -> Result<ENNParams, ENNError> {
@@ -141,7 +141,7 @@ impl ENNSurrogate {
         .map_err(|e| ENNError::InvalidParameter(e.to_string()))
     }
 
-    fn run_fitter(mut self, rng: Prng) -> Result<(Self, Prng), ENNError> {
+    fn fitter_mut(&mut self, rng: Prng) -> Result<Prng, ENNError> {
         if self.config.metric_learning == MetricLearning::Auto
             && let Some(model) = self.model.take()
         {
@@ -153,7 +153,8 @@ impl ENNSurrogate {
             if self.params.is_none() {
                 self.params = Some(self.seed_params()?);
             }
-            return Ok((self.refresh_online()?, rng));
+            self.refresh_mut()?;
+            return Ok(rng);
         }
         let fitter = match self.fitter.take() {
             Some(f) => f,
@@ -183,10 +184,11 @@ impl ENNSurrogate {
         )?;
         self.params = Some(p);
         self.fitter = Some(fitter);
-        Ok((self.refresh_online()?, rng))
+        self.refresh_mut()?;
+        Ok(rng)
     }
 
-    pub fn cleared(mut self) -> Result<Self, ENNError> {
+    pub(crate) fn clear_mut(&mut self) -> Result<(), ENNError> {
         if let Some(model) = self.model.take() {
             model.backend.wait_flush()?;
             if matches!(self.config.storage, EnnStorage::Disk)
@@ -198,6 +200,11 @@ impl ENNSurrogate {
         }
         self.params = None;
         self.fitter = None;
+        Ok(())
+    }
+
+    pub fn cleared(mut self) -> Result<Self, ENNError> {
+        self.clear_mut()?;
         Ok(self)
     }
 
@@ -205,13 +212,13 @@ impl ENNSurrogate {
         self.cleared()
     }
 
-    pub fn fit(
-        mut self,
+    pub(crate) fn fit_mut(
+        &mut self,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
         rng: Prng,
-    ) -> Result<(Self, Prng), ENNError> {
+    ) -> Result<Prng, ENNError> {
         let (rng, local_rng) = rng.fork();
 
         let (mut model, local_rng) = self.construct_model(x, y, yvar, local_rng)?;
@@ -226,7 +233,8 @@ impl ENNSurrogate {
             }
             self.model = Some(model);
             self.fitter = None;
-            return Ok((self.refresh_online()?, rng));
+            self.refresh_mut()?;
+            return Ok(rng);
         }
 
         let mut fitter = ENNFitter::new(self.config.k, self.config.infer_aleatoric_variance)
@@ -249,16 +257,28 @@ impl ENNSurrogate {
         self.params = Some(p);
         self.model = Some(model);
         self.fitter = Some(fitter);
-        Ok((self.refresh_online()?, rng))
+        self.refresh_mut()?;
+        Ok(rng)
     }
 
-    pub fn append(
+    pub fn fit(
         mut self,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
+        yvar: Option<&ArrayView2<f64>>,
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
+        let rng = self.fit_mut(x, y, yvar, rng)?;
+        Ok((self, rng))
+    }
+
+    pub(crate) fn append_mut(
+        &mut self,
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         yvar_new: Option<&ArrayView2<f64>>,
         rng: Prng,
-    ) -> Result<(Self, Prng), ENNError> {
+    ) -> Result<Prng, ENNError> {
         const BULK_ROWS: usize = 4_096;
         let (rng, mut local_rng) = rng.fork();
         let is_disk = self.config.index_driver == IndexDriver::BpAnnDisk;
@@ -286,8 +306,7 @@ impl ENNSurrogate {
             self.model = Some(model.ensure_sync()?);
         }
         if !skip_fit {
-            let (next_self, _) = self.run_fitter(local_rng)?;
-            self = next_self;
+            self.fitter_mut(local_rng)?;
         }
         if (!skip_fit || bulk_disk)
             && is_disk
@@ -295,6 +314,17 @@ impl ENNSurrogate {
         {
             self.model = Some(model.release_pages()?);
         }
+        Ok(rng)
+    }
+
+    pub fn append(
+        mut self,
+        x_new: &ArrayView2<f64>,
+        y_new: &ArrayView2<f64>,
+        yvar_new: Option<&ArrayView2<f64>>,
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
+        let rng = self.append_mut(x_new, y_new, yvar_new, rng)?;
         Ok((self, rng))
     }
 
@@ -308,13 +338,13 @@ impl ENNSurrogate {
         self.append(x_new, y_new, yvar_new, rng)
     }
 
-    pub fn with_thawed(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
+    pub(crate) fn thaw_mut(&mut self, bytes: &[u8], pos: &mut usize) -> Result<(), ENNError> {
         use crate::snapshot_io::{WireReader, bad_state};
         let mut reader = WireReader::from_slice(bytes, *pos);
-        self = self.cleared()?;
+        self.clear_mut()?;
         if !reader.read_bool()? {
             *pos = reader.position();
-            return Ok(self);
+            return Ok(());
         }
         let model = ENN::thaw_model(
             crate::ModelOptions {
@@ -354,8 +384,13 @@ impl ENNSurrogate {
         self.model = Some(model);
         self.params = params;
         self.fitter = fitter;
-        self = self.refresh_online()?;
+        self.refresh_mut()?;
         *pos = reader.position();
+        Ok(())
+    }
+
+    pub fn with_thawed(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
+        self.thaw_mut(bytes, pos)?;
         Ok(self)
     }
 }

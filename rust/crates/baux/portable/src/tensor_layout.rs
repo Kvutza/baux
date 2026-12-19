@@ -1,7 +1,7 @@
 //! Pure tensor dtype and byte-length layout calculations for compiled device
 //! programs.
 
-pub use baux_semantics::compute::Tensor;
+pub use semantics::compute::Tensor;
 
 pub type Result<T> = std::result::Result<T, String>;
 

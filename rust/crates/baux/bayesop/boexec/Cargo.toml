@@ -1,0 +1,18 @@
+[package]
+name = "boexec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+baux-semantics.workspace = true
+
+[dev-dependencies]
+cpu.workspace = true
+ops.workspace = true
+uop.workspace = true

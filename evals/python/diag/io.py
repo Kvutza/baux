@@ -13,21 +13,29 @@ import numpy as np
 RMS_EPS = 1.0e-5
 
 
-def load_window(path: Path, seq_idx: int = 0) -> tuple[np.ndarray, np.ndarray]:
-    """Load one `(tokens, labels)` sequence from a `BAUXPTN1` corpus file."""
+def load_window(
+    path: Path, seq_idx: int = 0, window: int = 32_768
+) -> tuple[np.ndarray, np.ndarray]:
+    """Load one `(tokens, labels)` window from a `BAUXPTN1` corpus file."""
     with path.open("rb") as f:
         hdr = f.read(24)
         if hdr[:8] != b"BAUXPTN1":
             raise ValueError(f"unexpected magic {hdr[:8]!r}")
         _vocab, seq_len, n_seq, _flags = struct.unpack("<4I", hdr[8:24])
         f.seek(0, os.SEEK_END)
-        elem_bytes = (f.tell() - 24) // (n_seq * seq_len)
+        total = n_seq * seq_len
+        elem_bytes = (f.tell() - 24) // total
         dtype = np.uint16 if elem_bytes == 2 else np.uint32
-        f.seek(24 + seq_idx * seq_len * elem_bytes)
-        raw = np.frombuffer(f.read((seq_len + 1) * elem_bytes), dtype=dtype).astype(
+        start = seq_idx * window
+        if start + window + 1 > total:
+            raise ValueError(
+                f"window {seq_idx} ({window} tokens) exceeds corpus length {total}"
+            )
+        f.seek(24 + start * elem_bytes)
+        raw = np.frombuffer(f.read((window + 1) * elem_bytes), dtype=dtype).astype(
             np.uint32
         )
-    return raw[:seq_len], raw[1 : seq_len + 1]
+    return raw[:window], raw[1 : window + 1]
 
 
 def load_st(path: Path) -> tuple[dict[str, str], dict[str, np.ndarray]]:

@@ -1,8 +1,8 @@
 use std::ffi::{CString, c_void};
 use std::sync::Arc;
 
-use baux_ir::tileir::{self, TileIrVersion, supports_tileir};
-use baux_ir::uop::{DType, Dim, KernelSpec, Program};
+use ::tileir::tileir::{self, TileIrVersion, supports_tileir};
+use ::uop::uop::{DType, Dim, KernelSpec, Program};
 use cuda_core::{CudaContext, CudaStream, IntoResult, sys};
 
 use super::tileiras::{ELF_MAGIC, compile_cubin};
@@ -286,12 +286,12 @@ impl TileModule {
         self.launch_func(func, stream, spec, env, scalars, ptrs)
     }
 
-    /// Lower a unified [`baux_ir::tile::TileGraph`] to binary
+    /// Lower a unified [`::tiles::tile::TileGraph`] to binary
     /// `.tileir`, assemble via `tileiras`, and load into `ctx`.
     pub fn from_tgraph(
         ctx: Arc<CudaContext>,
-        g: &baux_ir::tile::TileGraph,
-        target: baux_ir::tile::TileTarget,
+        g: &::tiles::tile::TileGraph,
+        target: ::tiles::tile::TileTarget,
         ver: TileIrVersion,
         env: &[(&str, u32)],
     ) -> CudaResult<Self> {

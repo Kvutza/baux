@@ -14,7 +14,7 @@ from pathlib import Path
 import baux
 import numpy as np
 from baux import ENNState
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 from baux.surrogate import NeighborIndex
 
 INDEX_TYPE_CHOICES: tuple[str, ...] = ("flat", "bpann_disk")

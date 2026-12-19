@@ -1,7 +1,20 @@
-use super::mhc_step::{Mhc4Profile, Mhc4Stage};
 use super::*;
 use baux::semantics::mhc4::{CausalPlan, LossEstimate, ObjectiveStats, PairShape, WaveShape};
-use baux_cuda_device::{Mhc4EncodeShape, ScoreStats};
+use cudadev::{Mhc4EncodeShape, ScoreStats};
+
+#[derive(Clone, Copy)]
+pub(super) enum Mhc4Stage {
+    Gemm,
+    Reduce,
+}
+
+pub(super) struct Mhc4Profile {
+    pub init_ms: f32,
+    pub gemm_ms: f32,
+    pub project_ms: f32,
+    pub reduce_ms: f32,
+    pub total_ms: f32,
+}
 
 pub(super) struct Mhc4State {
     fine: DeviceBuffer<u32>,

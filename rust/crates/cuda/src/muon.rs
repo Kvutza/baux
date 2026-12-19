@@ -1,7 +1,7 @@
 //! Native CUDA optimizer updates. Model backward supplies the analytic
 //! gradients.
 pub use baux::semantics::muon::reference;
-pub use baux_cuda_device::muon::{Shape, Step};
+pub use cudadev::muon::{Shape, Step};
 
 mod aux;
 mod polar;

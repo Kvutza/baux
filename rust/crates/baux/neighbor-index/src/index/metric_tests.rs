@@ -1,6 +1,6 @@
 use super::*;
-use baux::neighbor_index::index::BpannIndex;
-use baux::neighbor_index::tuning::BpannTuning;
+use crate::neighbor_index::index::BpannIndex;
+use crate::neighbor_index::tuning::BpannTuning;
 use tempfile::TempDir;
 
 #[test]

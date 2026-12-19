@@ -1,4 +1,4 @@
-use super::fbt::{FBT_THREADS, FbtShape};
+use super::fbt_types::{FBT_THREADS, FbtShape};
 pub use baux::semantics::random::splitmix64 as dense_mix64;
 use cuda_device::{DisjointSlice, SharedArray, thread, warp};
 

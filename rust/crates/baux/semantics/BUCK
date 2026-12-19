@@ -19,7 +19,7 @@ filegroup(
 )
 
 app_rust_library(
-    crate = "baux_compute",
+    crate = "compute",
     crate_root = "src/compute.rs",
     deps = [],
     edition = RUST_EDITION,
@@ -29,7 +29,7 @@ app_rust_library(
 )
 
 app_rust_test(
-    crate = "baux_compute",
+    crate = "compute",
     crate_root = "src/compute.rs",
     edition = RUST_EDITION,
     name = "compute-test",
@@ -102,12 +102,28 @@ _SEMOPT_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _SEMOPT]
 _SEMMODEL_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _SEMMODEL] + ["src/prelude.metal"]
 _HOST_SRCS = [s for s in _SRCS if s.split("/")[1].split(".")[0] in _HOST] + ["src/prelude.metal"]
 
+_DEV_OPT = select({
+    "root//:release-mode": [],
+    "DEFAULT": ["-Copt-level=2"],
+})
+
 app_rust_library(
     crate = "semcore",
     crate_root = "src/semcore.rs",
     deps = ["//rust:rand", "//rust:deser"],
     edition = RUST_EDITION,
     name = "semcore",
+    rustc_flags = _DEV_OPT,
+    srcs = _SEMCORE_SRCS,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_test(
+    crate = "semcore",
+    crate_root = "src/semcore.rs",
+    deps = ["//rust:rand", "//rust:deser"],
+    edition = RUST_EDITION,
+    name = "semcore-unit",
     srcs = _SEMCORE_SRCS,
     visibility = ["PUBLIC"],
 )
@@ -122,12 +138,33 @@ app_rust_library(
     visibility = ["PUBLIC"],
 )
 
+app_rust_test(
+    crate = "semmisc",
+    crate_root = "src/semmisc.rs",
+    deps = [],
+    edition = RUST_EDITION,
+    name = "semmisc-unit",
+    srcs = _SEMMISC_SRCS,
+    visibility = ["PUBLIC"],
+)
+
 app_rust_library(
     crate = "semopt",
     crate_root = "src/semopt.rs",
     deps = [":semcore", "//rust:deser", "//rust:sobol", "//rust:rand"],
     edition = RUST_EDITION,
     name = "semopt",
+    rustc_flags = _DEV_OPT,
+    srcs = _SEMOPT_SRCS,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_test(
+    crate = "semopt",
+    crate_root = "src/semopt.rs",
+    deps = [":semcore", "//rust:deser", "//rust:sobol", "//rust:rand"],
+    edition = RUST_EDITION,
+    name = "semopt-unit",
     srcs = _SEMOPT_SRCS,
     visibility = ["PUBLIC"],
 )
@@ -142,8 +179,18 @@ app_rust_library(
     visibility = ["PUBLIC"],
 )
 
+app_rust_test(
+    crate = "semmodel",
+    crate_root = "src/semmodel.rs",
+    deps = [":semcore", ":semmisc"],
+    edition = RUST_EDITION,
+    name = "semmodel-unit",
+    srcs = _SEMMODEL_SRCS,
+    visibility = ["PUBLIC"],
+)
+
 app_rust_library(
-    crate = "baux_semantics",
+    crate = "semantics",
     crate_root = "src/lib.rs" if cuda_simt else "src/host.rs",
     deps = _DEPS
     + ([] if cuda_simt else [":semcore", ":semmisc", ":semmodel", ":semopt"])
@@ -166,7 +213,17 @@ app_rust_library(
 )
 
 app_rust_test(
-    crate = "baux_semantics",
+    crate = "semantics",
+    crate_root = "src/host.rs",
+    deps = _TEST_DEPS + [":semcore", ":semmisc", ":semmodel", ":semopt"],
+    edition = RUST_EDITION,
+    name = "host-unit",
+    srcs = _HOST_SRCS,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_test(
+    crate = "semantics",
     crate_root = "src/lib.rs",
     deps = _TEST_DEPS,
     edition = RUST_EDITION,

@@ -10,7 +10,6 @@ use baux::artifact::{
     runs,
 };
 use baux::{BayesOptimizer, prng};
-use baux_tooling::build::BuildSystem;
 use deser::Serialize;
 use hc_trace::{Trace, number, provenance, timed};
 use ndarray::Array2;
@@ -25,6 +24,7 @@ use std::{
     },
     time::Instant,
 };
+use tooling::build::BuildSystem;
 use worker::Worker;
 
 fn optimizer(
@@ -455,24 +455,23 @@ fn validate(config: &Config) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn execute(
+pub(crate) fn run_value(
     root: &Path,
-    path: &Path,
+    value: &Value,
     rounds: Option<u32>,
     engine: BuildSystem,
-) -> Result<bool, String> {
-    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let value: Value = baux::artifact::toml::from_str(&text).map_err(|e| e.to_string())?;
+) -> Result<(), String> {
     if !matches!(
         value["experiment"].as_str(),
         Some("hardcaml-nested-scaling" | "hardcaml-matvec" | "hardcaml-flowlob")
     ) {
-        return Ok(false);
+        return Err("unsupported hardcaml manifest experiment".into());
     }
     if rounds.is_some() {
-        return Err("set budgets, inner-evaluations and target-seeds in the scaling TOML".into());
+        return Err("set budgets, inner-evaluations and target-seeds in the scaling spec".into());
     }
-    let mut config: Config = baux::artifact::toml::from_str(&text).map_err(|e| e.to_string())?;
+    let text = json::to_string(value).map_err(|e| e.to_string())?;
+    let mut config: Config = json::from_str(&text).map_err(|e| e.to_string())?;
     validate(&config)?;
     engine.run(root, "//ocaml:tool", &["hardware-build".into()])?;
     let binary = root.join(".cache/baux/ocaml-build/default/bin/hardware_bench.exe");
@@ -489,9 +488,8 @@ pub(super) fn execute(
     if let Some(flow) = &mut config.flow {
         flow.snapshot_inputs(&output)?;
     }
-    fs::write(output.join("requested.toml"), &text).map_err(|e| e.to_string())?;
-    let resolved = baux::artifact::toml::pretty_string(&config).map_err(|e| e.to_string())?;
-    fs::write(output.join("config.toml"), &resolved).map_err(|e| e.to_string())?;
+    let resolved = json::pretty_string(&config).map_err(|e| e.to_string())?;
+    fs::write(output.join("config.json"), &resolved).map_err(|e| e.to_string())?;
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut record = runs::start_worker(root, &output, &resolved, commit.trim(), &executable)?;
     record.model = if config.flow.is_some() {
@@ -508,8 +506,7 @@ pub(super) fn execute(
     let result = provenance(&output).and_then(|()| run(&config, &binary, &output));
     runs::finish(root, &mut record, &result)?;
     println!("Hardcaml scaling evidence: {}", output.display());
-    result?;
-    Ok(true)
+    result
 }
 
 #[cfg(test)]

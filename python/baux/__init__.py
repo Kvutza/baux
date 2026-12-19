@@ -21,9 +21,7 @@ def _extendextension() -> None:
             continue
         if candidate == package_dir:
             continue
-        if not any(candidate.glob("baux_rust*.so")) and not any(
-            candidate.glob("baux_rust*.pyd")
-        ):
+        if not any(candidate.glob("bx*.so")) and not any(candidate.glob("bx*.pyd")):
             continue
         candidate_str = str(candidate)
         if candidate_str not in package_paths:
@@ -40,7 +38,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "Categorical": (".pytree", "Categorical"),
     "Device": ("._rust", "Device"),
     "DistanceMetric": (".index", "DistanceMetric"),
-    "ENNParams": (".enn.enn_params", "ENNParams"),
+    "ENNParams": (".enn.posterior_flags", "ENNParams"),
     "ENNState": (".enn.enn_state", "ENNState"),
     "ENNSurrogate": (".enn.surrogate_config", "ENNSurrogate"),
     "Key": ("._rust", "Key"),
@@ -131,7 +129,7 @@ def __getattr__(name: str) -> object:
             return version("baux")
         except PackageNotFoundError:
             return "0.0.8"
-    if name in ("benchmarks", "config", "experiment", "region", "surrogate"):
+    if name in ("benchmarks", "config", "experiment", "region", "surrogate", "train"):
         import importlib
 
         return importlib.import_module(f".{name}", __name__)

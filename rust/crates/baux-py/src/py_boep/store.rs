@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use baux_autotune::train::{ExecArena, codec};
+use autotune::train::{ExecArena, codec};
 
 pub(super) fn write_ckpt<A: ExecArena>(arena: &A, path: &Path) -> Result<(), String> {
     if let Some(dir) = path.parent()

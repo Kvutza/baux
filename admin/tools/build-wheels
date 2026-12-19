@@ -19,9 +19,17 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 
-python_bin_for_version() {
+host_platform() {
+    case "$(uname -s):$(uname -m)" in
+        Darwin:arm64) printf 'osx-arm64\n' ;;
+        Linux:x86_64) printf 'linux-x86_64\n' ;;
+        Linux:aarch64 | Linux:arm64) printf 'linux-aarch64\n' ;;
+        *) echo "unsupported build host: $(uname -s) $(uname -m)" >&2; exit 1 ;;
+    esac
+}
+
+python_override_for_version() {
     local python_version=$1
-    local environment=$2
     local override=
     case "$python_version" in
         3.12) override=${BAUX_PYTHON_312:-} ;;
@@ -38,37 +46,11 @@ python_bin_for_version() {
         printf '%s\n' "$BAUX_PYTHON"
         return
     fi
-    printf '.pixi/envs/%s/bin/python\n' "$environment"
-}
-
-ensure_python_bin() {
-    local python_version=$1
-    local environment=$2
-    local python_bin=$3
-    local override_var="BAUX_PYTHON_${python_version/./}"
-    local absolute_python_bin=$python_bin
-    case "$absolute_python_bin" in
-        /*) ;;
-        *) absolute_python_bin="$PWD/$absolute_python_bin" ;;
-    esac
-    if python_ready "$absolute_python_bin" "$python_version"; then
-        return 0
-    fi
-    if [ -z "${!override_var:-}" ] && [ -z "${BAUX_PYTHON:-}" ]; then
-        echo "Preparing Python $python_version environment ($environment)..."
-        sh admin/tools/pixiw install --environment "$environment"
-    fi
-    if ! python_ready "$absolute_python_bin" "$python_version"; then
-        echo "baux: $python_bin must be CPython $python_version with the verification dependencies from pixi.toml" >&2
-        echo "check BAUX_PYTHON_${python_version/./} or BAUX_PYTHON if set" >&2
-        exit 1
-    fi
 }
 
 python_ready() {
-    [ -x "$1" ] && PATH="$(dirname "$1"):$PATH" "$1" - "$2" >/dev/null 2>&1 <<'PY'
+    [ -x "$1" ] && "$1" - "$2" >/dev/null 2>&1 <<'PY'
 import importlib.util
-import shutil
 import sys
 
 if sys.implementation.name != "cpython" or sys.version_info[:2] != tuple(map(int, sys.argv[1].split("."))):
@@ -76,12 +58,73 @@ if sys.implementation.name != "cpython" or sys.version_info[:2] != tuple(map(int
 modules = ("numpy", "scipy", "pytest", "click", "requests")
 if sys.version_info[:2] < (3, 15):
     modules += ("botorch", "optuna", "ax")
-if sys.platform == "linux":
-    modules += ("auditwheel",)
-    if not all(shutil.which(tool) for tool in ("auditwheel", "patchelf", "readelf")):
-        sys.exit(1)
 sys.exit(not all(importlib.util.find_spec(module) is not None for module in modules))
 PY
+}
+
+linux_tools_ready() {
+    local search_path=$1
+    PATH="$search_path" command -v auditwheel >/dev/null 2>&1 \
+        && PATH="$search_path" command -v patchelf >/dev/null 2>&1 \
+        && PATH="$search_path" command -v readelf >/dev/null 2>&1
+}
+
+ensure_linux_tools() {
+    local extra_dir=${1:-}
+    local search_path=$PATH
+    if [ -n "$extra_dir" ]; then
+        search_path="$extra_dir:$search_path"
+    fi
+    if linux_tools_ready "$search_path"; then
+        linux_path=$search_path
+        return 0
+    fi
+    local pixi_bin="$PWD/.pixi/envs/baux-py314/bin"
+    if [ -d "$pixi_bin" ] && linux_tools_ready "$pixi_bin:$search_path"; then
+        linux_path="$pixi_bin:$search_path"
+        return 0
+    fi
+    echo "Preparing Linux wheel audit tools (baux-py314)..." >&2
+    sh admin/tools/pixiw install --environment baux-py314 >&2 || return $?
+    if linux_tools_ready "$pixi_bin:$search_path"; then
+        linux_path="$pixi_bin:$search_path"
+        return 0
+    fi
+    echo "baux: Linux wheel builds require auditwheel, patchelf, and readelf" >&2
+    exit 1
+}
+
+report_output() {
+    local report_file=$1
+    local target_key=$2
+    local helper_py=${3:-}
+    if [ -n "$helper_py" ] && [ -x "$helper_py" ]; then
+        "$helper_py" - "$report_file" "$target_key" <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+print(report["results"][sys.argv[2]]["outputs"]["DEFAULT"][0])
+PY
+        return
+    fi
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$report_file" "$target_key" <<'PY'
+import json
+import sys
+
+report = json.load(open(sys.argv[1], encoding="utf-8"))
+print(report["results"][sys.argv[2]]["outputs"]["DEFAULT"][0])
+PY
+        return
+    fi
+    local raw after_key after_def path
+    raw=$(<"$report_file")
+    after_key=${raw#*"\"$target_key\""}
+    after_def=${after_key#*'"DEFAULT"'}
+    after_def=${after_def#*'["'}
+    path=${after_def%%'"'*}
+    printf '%s\n' "$path"
 }
 
 python_abi() {
@@ -103,23 +146,54 @@ wheel_platform_tag() {
     esac
 }
 
+host_plat=$(host_platform)
 python_versions=(3.15 3.14 3.13 3.12)
-environments=(baux-py315 baux-py314 baux-py313 baux-py312)
 python_bins=()
-for index in "${!python_versions[@]}"; do
-    python_bin=$(python_bin_for_version "${python_versions[$index]}" "${environments[$index]}")
-    ensure_python_bin "${python_versions[$index]}" "${environments[$index]}" "$python_bin"
-    python_bins+=("$python_bin")
-done
-
+testenv_targets=()
 targets=(
     //:wheel-py315
     //:wheel-py314
     //:wheel-py313
     //:wheel-py312
 )
+
+for python_version in "${python_versions[@]}"; do
+    ver_nodot=${python_version//./}
+    override=$(python_override_for_version "$python_version")
+    if [ -n "$override" ]; then
+        case "$override" in
+            /*) absolute_python_bin=$override ;;
+            *) absolute_python_bin="$PWD/$override" ;;
+        esac
+        if ! python_ready "$absolute_python_bin" "$python_version"; then
+            echo "baux: $override must be CPython $python_version with the verification dependencies from pyproject.toml" >&2
+            echo "check BAUX_PYTHON_${ver_nodot} or BAUX_PYTHON if set" >&2
+            exit 1
+        fi
+        python_bins+=("$absolute_python_bin")
+        testenv_targets+=("")
+    else
+        env_target="//admin/buck2/pythondeps:testenv-py${ver_nodot}-${host_plat}"
+        targets+=("$env_target")
+        python_bins+=("")
+        testenv_targets+=("$env_target")
+    fi
+done
+
 if [ -n "$verification" ]; then
     targets+=(//admin/buck2/tests:all //rust/crates/cli:baux)
+fi
+
+linux_path=
+if [ "$(uname -s)" = Linux ]; then
+    override_dir=
+    for bin_path in "${python_bins[@]}"; do
+        if [ -n "$bin_path" ]; then
+            override_dir=$(dirname "$bin_path")
+            break
+        fi
+    done
+    ensure_linux_tools "$override_dir"
 fi
 
 echo "o|wheels: building distribution wheels..."
@@ -133,18 +207,18 @@ build_report=$(mktemp "${TMPDIR:-/tmp}/baux-buck2-report.XXXXXX")
 
 for index in "${!python_versions[@]}"; do
     python_version=${python_versions[$index]}
-    python_bin=${python_bins[$index]}
     ver_nodot=${python_version//./}
-    wheel=$("$python_bin" - "$build_report" "$ver_nodot" <<'PY'
-import json
-import sys
-
-report = json.load(open(sys.argv[1], encoding="utf-8"))
-ver_nodot = sys.argv[2]
-target = report["results"][f"root//:wheel-py{ver_nodot}"]
-print(target["outputs"]["DEFAULT"][0])
-PY
-)
+    python_bin=${python_bins[$index]}
+    env_target=${testenv_targets[$index]}
+    if [ -z "$python_bin" ]; then
+        testenv_dir=$(report_output "$build_report" "root${env_target}")
+        python_bin="$testenv_dir/bin/python$python_version"
+        if ! python_ready "$python_bin" "$python_version"; then
+            echo "baux: Buck2 testenv $python_bin is missing CPython $python_version verification dependencies from pyproject.toml" >&2
+            exit 1
+        fi
+    fi
+    wheel=$(report_output "$build_report" "root//:wheel-py${ver_nodot}" "$python_bin")
     abi=$(python_abi "$python_version")
     platform_tag=$(wheel_platform_tag)
     case "$(basename "$wheel")" in
@@ -159,7 +233,7 @@ PY
     (
         if [ "$(uname -s)" = Linux ]; then
             python_dir=$(dirname "$python_bin")
-            export PATH="$python_dir:$PATH"
+            export PATH="$python_dir:$linux_path"
             # repair rejects binaries requiring a newer glibc than the promised tag.
             auditwheel repair --plat "$platform_tag" \
                 --only-plat --wheel-dir "$destination" "$wheel"

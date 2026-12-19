@@ -12,6 +12,7 @@ pub mod py_boep;
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 pub mod py_cuda;
 pub mod py_device;
+pub mod py_dosa;
 #[cfg(all(target_os = "macos", feature = "metal"))]
 mod py_fbt;
 pub mod py_fit;
@@ -37,13 +38,13 @@ mod py_modules;
 
 pub use py_modules::{
     pymodule_cuda, pymodule_experimental, pymodule_fbt, pymodule_fit, pymodule_hash,
-    pymodule_hypervolume, pymodule_model, pymodule_optimizer, pymodule_util,
+    pymodule_hypervolume, pymodule_model, pymodule_optimizer, pymodule_train, pymodule_util,
 };
 
-/// Main module, packaged by Bazel as `baux.baux_rust`.
+/// Main module, packaged by Bazel as `baux.bx`.
 #[pymodule(gil_used = false)]
-#[pyo3(name = "baux_rust")]
-pub(crate) fn baux_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
+#[pyo3(name = "bx")]
+pub(crate) fn bx(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<py_program::PyProgram>()?;
     #[cfg(target_os = "macos")]
     {
@@ -55,8 +56,9 @@ pub(crate) fn baux_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add_class::<py_tvm::PyTvmPending>()?;
     }
     #[cfg(all(target_os = "macos", feature = "metal"))]
-    m.add_class::<py_fbt::PyResidentModel>()?;
+    m.add_class::<py_fbt::PyMetalModel>()?;
     m.add_function(wrap_pyfunction!(py_ops::capabilities, m)?)?;
+    m.add_function(wrap_pyfunction!(py_dosa::py_dosa, m)?)?;
     m.add_function(wrap_pyfunction!(py_hash::verify_lock, m)?)?;
     m.add_function(wrap_pyfunction!(py_hash::py_blake3hex, m)?)?;
     m.add_function(wrap_pyfunction!(py_hash::py_blake3file, m)?)?;
@@ -72,6 +74,7 @@ pub(crate) fn baux_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_wrapped(wrap_pymodule!(pymodule_model))?;
     m.add_wrapped(wrap_pymodule!(pymodule_fit))?;
     m.add_wrapped(wrap_pymodule!(pymodule_experimental))?;
+    m.add_wrapped(wrap_pymodule!(pymodule_train))?;
     m.add_wrapped(wrap_pymodule!(pymodule_fbt))?;
     m.add_wrapped(wrap_pymodule!(pymodule_optimizer))?;
     Ok(())

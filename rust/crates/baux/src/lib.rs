@@ -6,107 +6,99 @@
 extern crate alloc;
 extern crate self as baux;
 
-pub mod acquisition;
+pub use optcore::acquisition;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod apple_gpu;
-pub use baux_artifact as artifact;
-pub use baux_artifact;
-pub use baux_artifact::wire_json;
+pub use ::artifact;
+pub use ::artifact::wire_json;
+pub use ::bo::bo as irbo;
+pub use ::msl::metal as irmsl;
+pub use ::uop::uop as iruop;
 pub mod backend;
+pub use ::index as neighbor_index;
 pub use baux::semantics::optimizer::SurrogateSpec;
-pub use baux_neighbor_index;
-pub use baux_neighbor_index as neighbor_index;
 pub mod candidates;
-mod candidates_fast;
+pub(crate) use optcore::candidates_fast;
 // Compile and execute the backend-independent CUDA mHC4 controller tests on
 // Metal development hosts too. CUDA device kernels remain NVIDIA-only, while
 // streams, posterior updates, ENN fitting, acceptance, and radius trajectories
 // are verified in the ordinary cross-backend test suite.
 pub mod capability;
-pub mod checkpoint;
+pub use optcore::checkpoint;
 #[doc(hidden)]
 pub mod codec;
 pub mod config;
-pub mod coord_space;
-pub mod coordinate;
-mod coordinate_flat;
-mod coordinate_scalar;
+pub use optcore::coord_space;
+pub use optcore::coordinate;
 pub mod device;
 pub mod device_posterior;
 pub use baux::semantics::context;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod disk_bpann;
-pub mod distance;
-pub mod draw;
-pub mod error;
+pub use leaf::distance;
+pub use leaf::error;
+pub use optcore::draw;
 pub mod experimental;
 #[cfg(feature = "extraction")]
 pub mod extraction;
-pub mod file_config;
+pub use optcore::file_config;
 pub mod fit;
 pub mod fitter;
-pub mod forward_program;
-pub mod hash;
-pub mod hypervolume;
-pub mod incumbent_tracker;
+pub use optcore::forward_program;
+pub use optcore::hash;
+pub use optcore::hypervolume;
+pub use optcore::incumbent_tracker;
 pub mod index;
 pub mod knn;
 pub mod layout;
 pub mod metric_auto;
-pub mod metric_loo;
-mod metric_rng;
-mod metric_rows;
-mod metric_seed;
-mod metric_sobol;
-pub mod metric_weights;
+use leaf::metric_sobol;
+pub use optcore::metric_loo;
+#[cfg(test)]
+pub(crate) use optcore::metric_rng;
+pub(crate) use optcore::metric_rows;
+pub use optcore::metric_weights;
 pub mod model;
-pub mod morbo;
-pub mod ndtri;
-pub use baux::semantics::neighbor as neighbor_rule;
-pub mod objective_observation;
+pub use optcore::morbo;
+pub use optcore::ndtri;
+pub use optcore::objective_observation;
 pub mod optimizer;
 pub mod optimizer_config;
-mod optimizer_dispatch;
-mod optimizer_mu;
-pub mod params;
+use leaf::optimizer_dispatch;
+pub(crate) use optcore::optimizer_mu;
+pub use optcore::params;
 #[cfg(target_os = "macos")]
-pub use baux_portable;
-#[cfg(target_os = "macos")]
-pub use baux_portable as portable;
+pub use portable;
 pub mod posterior;
 pub mod prelude;
 pub mod presets;
-pub mod procedural_pool;
-pub mod proposal_distribution;
-pub use proposal_distribution as proposal_kernel;
-pub mod quantization;
-pub mod response_observation;
-pub mod scratch;
-pub use baux_ir;
-pub use baux_ir as ir;
-pub use baux_semantics;
-pub use baux_semantics as semantics;
-pub use baux_semantics::{abi_record, metal_field, metal_kind};
-pub mod enn_math;
-pub mod sense;
+pub use ::semantics;
+pub use ::semantics::{abi_record, metal_field, metal_kind};
+pub use leaf::quantization;
+pub use optcore::enn_math;
+pub use optcore::procedural_pool;
+pub use optcore::proposal_distribution;
+pub use optcore::response_observation;
+pub use optcore::scratch;
+pub use optcore::sense;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod shm_slab;
 #[doc(hidden)]
-pub mod snapshot_io;
-pub mod stats;
+pub use optcore::snapshot_io;
+pub use optcore::stats;
 pub mod strategy;
 pub mod surrogate;
-pub mod surrogate_api;
+pub use optcore::surrogate_api;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod tensor_store;
-pub mod ticket;
+pub use optcore::ticket;
 pub mod traits;
 pub mod trials;
-pub mod trust_region;
+pub use optcore::trust_region;
 pub mod unified_mem;
 pub mod webgpu;
-pub mod weights;
-pub mod y_bounds;
+pub use leaf::weights;
+pub use optcore::y_bounds;
 
 #[cfg(test)]
 pub(crate) mod fixtures;
@@ -116,9 +108,7 @@ pub use acquisition::{
 };
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub use backend::DiskBpannEnnBackend;
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-pub use backend::DiskStore;
-pub use backend::{EnnBackend, EnnStorage, InMemoryEnnBackend, MemoryStore, Storage, Store};
+pub use backend::{EnnBackend, EnnStorage, InMemoryEnnBackend};
 pub use candidates::{
     CandidateRV, CandidateSampler, draw_turbo, from_unit, generate_candidates, generate_lhd,
     generate_uniform, perturb_candidates, sobol_masked, sobol_sequence, to_unit,
@@ -127,8 +117,8 @@ pub use capability::{
     Backend, Capability, Operation, Support, backends, matrix, operations, support,
 };
 pub use config::{
-    DataRecipe, Dissimilarity, DistanceMetric, ExperimentKind, ExperimentSpec, ModelArchitecture,
-    ObjectiveReference, ResidentEnnConfig, TrustRegionKind,
+    DataRecipe, DeviceEnnConfig, Dissimilarity, DistanceMetric, ExperimentKind, ExperimentSpec,
+    ModelArchitecture, ObjectiveReference, TrustRegionKind,
 };
 pub use coord_space::{CoordPoint, Coords, DomainSpace, OwnedCoords, UnitSpace};
 pub use coordinate::DomainFrame;

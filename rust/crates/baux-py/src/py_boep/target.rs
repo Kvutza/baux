@@ -5,18 +5,18 @@ use std::path::PathBuf;
 #[cfg(all(target_os = "linux", feature = "cuda"))]
 use std::sync::Arc;
 
+#[cfg(all(target_os = "macos", feature = "metal"))]
+use autotune::Metal;
+use autotune::train::{
+    AuditTuple, ExecArena, LayoutEntry, PlanRecipe, PlanStats, StepMetrics, SynthCtx, Trainer,
+};
 use baux::semantics::autotune::HardwareProfile;
 use baux::semantics::bayes_op::{GraphSpec, ModelConfig};
 use baux::semantics::profile::StepProfile;
-#[cfg(all(target_os = "macos", feature = "metal"))]
-use baux_autotune::Metal;
-use baux_autotune::train::{
-    AuditTuple, ExecArena, LayoutEntry, PlanRecipe, PlanStats, StepMetrics, SynthCtx, Trainer,
-};
-use baux_bayesop::TrainCfg;
-use baux_bayesop::lower::MhcCfg;
-use baux_ir::TileSchedule;
-use baux_ir::target::Cpu;
+use bayesop::TrainCfg;
+use bayesop::lower::MhcCfg;
+use executor::target::Cpu;
+use uop::uop::TileSchedule;
 
 use super::parse::ExecDev;
 
@@ -82,11 +82,11 @@ fn metal_ctx(m: &Metal, opts: &BuildOpts) -> SynthCtx {
 }
 
 #[cfg(all(target_os = "linux", feature = "cuda"))]
-pub(super) struct SendCuda(Box<Trainer<baux_cuda::tile_exec::Cuda>>);
+pub(super) struct SendCuda(Box<Trainer<cuda::tile_exec::Cuda>>);
 
 // SAFETY: `SendCuda` is accessed exclusively through linear
 // `Mutex<Option<...>>` ownership or single-owner worker handoff in `PyPending`,
-// and every CUDA driver entry point in `baux_cuda::tile_exec` binds its owning
+// and every CUDA driver entry point in `cuda::tile_exec` binds its owning
 // `CudaContext` to the calling thread before touching `CUmodule`, `CUfunction`,
 // or `CUgraph`.
 #[cfg(all(target_os = "linux", feature = "cuda"))]
@@ -94,7 +94,7 @@ unsafe impl Send for SendCuda {}
 
 #[cfg(all(target_os = "linux", feature = "cuda"))]
 impl core::ops::Deref for SendCuda {
-    type Target = Trainer<baux_cuda::tile_exec::Cuda>;
+    type Target = Trainer<cuda::tile_exec::Cuda>;
     fn deref(&self) -> &Self::Target {
         &self.0
     }
@@ -114,9 +114,9 @@ fn cuda_sched() -> TileSchedule {
 
 #[cfg(all(target_os = "linux", feature = "cuda"))]
 struct CudaHandle {
-    ctx: Arc<baux_cuda::CudaContext>,
-    stream: Arc<baux_cuda::CudaStream>,
-    ver: baux_cuda::tile_exec::TileIrVersion,
+    ctx: Arc<cuda::CudaContext>,
+    stream: Arc<cuda::CudaStream>,
+    ver: cuda::tile_exec::TileIrVersion,
     hw: HardwareProfile,
     name: String,
 }
@@ -124,17 +124,16 @@ struct CudaHandle {
 #[cfg(all(target_os = "linux", feature = "cuda"))]
 impl CudaHandle {
     fn open() -> Result<Self, String> {
-        let ctx =
-            baux_cuda::CudaContext::new(0).map_err(|e| format!("CUDA context init: {e:?}"))?;
+        let ctx = cuda::CudaContext::new(0).map_err(|e| format!("CUDA context init: {e:?}"))?;
         let stream = ctx
             .new_stream()
             .map_err(|e| format!("CUDA stream init: {e:?}"))?;
         let (maj, min) = ctx
             .compute_capability()
             .map_err(|e| format!("CUDA compute capability: {e:?}"))?;
-        let avail = baux_cuda::tile_exec::probe_tileiras()
+        let avail = cuda::tile_exec::probe_tileiras()
             .ok_or_else(|| String::from("tileiras not found (CUDA 13.2/13.3+ required)"))?;
-        let ver = baux_cuda::tile_exec::pick_version(maj as u32, min as u32, &avail)
+        let ver = cuda::tile_exec::pick_version(maj as u32, min as u32, &avail)
             .ok_or_else(|| format!("no TileIR version for sm_{maj}{min} in {avail:?}"))?;
         let hw = match maj {
             10.. => HardwareProfile::CudaSm100a,
@@ -150,8 +149,8 @@ impl CudaHandle {
         })
     }
 
-    fn target(&self) -> baux_cuda::tile_exec::Cuda {
-        baux_cuda::tile_exec::Cuda::new(Arc::clone(&self.ctx), Arc::clone(&self.stream), self.ver)
+    fn target(&self) -> cuda::tile_exec::Cuda {
+        cuda::tile_exec::Cuda::new(Arc::clone(&self.ctx), Arc::clone(&self.stream), self.ver)
     }
 }
 
@@ -402,15 +401,14 @@ impl ArenaBox {
         Ok(Self::Metal(Box::new(tr)))
     }
 
-    pub(super) fn profile_step(
+    pub(super) fn profile_lrs(
         self,
         tokens: &[u32],
         labels: &[u32],
-        lr: f32,
-        elr: f32,
+        lrs: executor::target::GroupLrs,
         eta: f32,
     ) -> Result<(Self, (StepMetrics, StepProfile)), (Option<Self>, String)> {
-        map_arena!(self, |tr| tr.profile_step(tokens, labels, lr, elr, eta))
+        map_arena!(self, |tr| tr.profile_lrs(tokens, labels, lrs, eta))
     }
 
     pub(super) fn check_batch(&self, tokens: &[u32], labels: &[u32]) -> Result<(), String> {
@@ -433,8 +431,30 @@ impl ArenaBox {
         dispatch_arena!(self, |tr| tr.param_count())
     }
 
+    pub(super) fn group_policy(&self) -> [&'static str; 4] {
+        dispatch_arena!(self, |tr| tr.group_policy())
+    }
+
+    pub(super) fn stage_policy(&self) -> autotune::train::StageTuple {
+        dispatch_arena!(self, |tr| tr.stage_policy())
+    }
+
+    pub(super) fn credit_policy(&self) -> bayesop::CreditInfo {
+        dispatch_arena!(self, |tr| tr.credit_policy())
+    }
+
     pub(super) fn seq_len(&self) -> usize {
         dispatch_arena!(self, |tr| tr.seq_len())
+    }
+
+    pub(super) fn device(&self) -> &'static str {
+        match self {
+            #[cfg(all(target_os = "macos", feature = "metal"))]
+            Self::Metal(_) => "metal",
+            #[cfg(all(target_os = "linux", feature = "cuda"))]
+            Self::Cuda(_) => "cuda",
+            Self::Cpu(_) => "cpu",
+        }
     }
 }
 
@@ -448,6 +468,16 @@ impl ExecArena for ArenaBox {
         eta: f32,
     ) -> Result<(Self, StepMetrics), (Option<Self>, String)> {
         map_arena!(self, |tr| tr.step_run(tokens, labels, lr, elr, eta))
+    }
+
+    fn step_lrs(
+        self,
+        tokens: &[u32],
+        labels: &[u32],
+        lrs: executor::target::GroupLrs,
+        eta: f32,
+    ) -> Result<(Self, StepMetrics), (Option<Self>, String)> {
+        map_arena!(self, |tr| tr.step_lrs(tokens, labels, lrs, eta))
     }
 
     fn eval_nll(

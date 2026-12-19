@@ -163,7 +163,7 @@ def build_wheel(
             package,
             ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.so"),
         )
-        shutil.copy2(extension, package / f"baux_rust{suffix}")
+        shutil.copy2(extension, package / f"bx{suffix}")
         binary_dir = package / "bin"
         binary_dir.mkdir()
         for source in (runner, corpus, cuda):

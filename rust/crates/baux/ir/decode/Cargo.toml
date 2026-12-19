@@ -1,0 +1,15 @@
+[package]
+name = "decode"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Block diffusion decoding"
+readme = false
+
+[lints]
+workspace = true

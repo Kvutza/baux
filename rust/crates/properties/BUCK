@@ -21,7 +21,7 @@ app_rust_test(
         "src/enn_diff.rs",
         "src/lib.rs",
     ],
-    crate = "baux_properties",
+    crate = "properties",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({

@@ -458,7 +458,7 @@ pub fn decode_neighbor(u: [f64; 7], ctx: ShapeContext, hw: HardwareProfile) -> N
     let chunk_rows = CHUNKS[pick_index(u[2], CHUNKS.len())];
     let index_max = pick_range(u[3], 3, 64);
     let n_hi = (ctx.n.clamp(512, 500_000)) as u32;
-    let exhaustive_cap = pick_range(u[4], 256, n_hi.min(32_768).max(256));
+    let exhaustive_cap = pick_range(u[4], 256, n_hi.clamp(256, 32_768));
     let skip_cap = pick_range(u[5], exhaustive_cap, n_hi.max(exhaustive_cap));
     let soft_rows = pick_range(u[6], 64, 2048);
     let hard_rows = soft_rows.saturating_mul(4);

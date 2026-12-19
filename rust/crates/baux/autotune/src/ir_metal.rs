@@ -1,8 +1,8 @@
 //! Universal Apple Metal 4 `Tunable` adapter for ANY `baux::ir::KernelSpec`.
 //!
-//! Connects `baux_ir::{metal, cpu, schedule}` directly into BAUX's
-//! `ContextTuner` (`TuRBO-ENN`, `RAASP`, `Sobol`, `Strategy::hybrid`, etc.)
-//! with `Audited<H>` (`0 B` spills, `0` FP atomics), `Verified<H>` (exact
+//! Connects `msl::metal`, `cpu::cpu`, and `schedule::schedule` directly into
+//! BAUX's `ContextTuner` (`TuRBO-ENN`, `RAASP`, `Sobol`, `Strategy::hybrid`,
+//! etc.) with `Audited<H>` (`0 B` spills, `0` FP atomics), `Verified<H>` (exact
 //! `ir::cpu::eval_kernel` parity), analytical `roofline.rs` warm-start priors,
 //! and pre-warmed steady-state `A/B/B/A` timing on live Apple Silicon.
 
@@ -10,20 +10,20 @@ use std::sync::Arc;
 
 use ::metal::{Buffer, ComputePipelineState, MTLResourceOptions, MTLSize};
 
+use ::cpu::cpu::eval_kernel;
+use ::msl::metal;
+use ::msl::metal::launch;
+use ::schedule::schedule as schedule_m;
+use ::schedule::schedule::workload;
+use ::uop::uop as ir_m;
+use ::uop::uop::DType;
 use baux::apple_gpu;
 use baux::apple_gpu::PipeSpec;
 use baux::semantics::autotune;
 use baux::semantics::autotune::HardwareProfile;
-use baux_ir as ir_m;
-use baux_ir::DType;
-use baux_ir::cpu::eval_kernel;
-use baux_ir::metal;
-use baux_ir::metal::launch;
-use baux_ir::schedule as schedule_m;
-use baux_ir::schedule::workload;
 
 use super::engine::{AuditStats, RejectReason, Tunable};
-use super::metal::{compile_audited, metal_caps};
+use super::metal::{compile_audited, compile_contract, metal_caps};
 
 /// IEEE-754 binary32 -> binary16 (round-to-nearest-even) without external
 /// crates.
@@ -90,6 +90,140 @@ pub fn encode_bf16(v: f32) -> u16 {
 /// bfloat16 -> binary32.
 pub fn decode_bf16(h: u16) -> f32 {
     f32::from_bits(u32::from(h) << 16)
+}
+
+pub(crate) fn fill_f32(n: usize, seed: u64, positive: bool) -> Vec<f32> {
+    let mut s = seed
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(1442695040888963407);
+    (0..n)
+        .map(|_| {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            let u = (s >> 40) as f32 / (1u64 << 24) as f32;
+            if positive { 0.1 + 0.8 * u } else { u - 0.5 }
+        })
+        .collect()
+}
+
+fn synth_pattern(
+    spec: &ir_m::KernelSpec,
+    env: &[(&str, u32)],
+    u32s: &mut [Vec<u32>],
+) -> Result<(), String> {
+    match &spec.pattern {
+        ir_m::Pattern::RaggedGemm {
+            experts,
+            tokens,
+            off_buf,
+            tok_buf,
+            ..
+        } => {
+            let ne = experts.resolve_in(&spec.dims, env)?.max(1) as usize;
+            let nt = tokens.resolve_in(&spec.dims, env)? as usize;
+            let rows = ir_m::Dim::Sym("rows")
+                .resolve_in(&spec.dims, env)
+                .unwrap_or(1)
+                .max(1) as usize;
+            if let Some(off) = u32s.get_mut(*off_buf) {
+                for (e, slot) in off.iter_mut().enumerate().take(ne + 1) {
+                    *slot = ((e * nt) / ne) as u32;
+                }
+            }
+            if let Some(tok) = u32s.get_mut(*tok_buf) {
+                for (p, slot) in tok.iter_mut().enumerate() {
+                    *slot = (p % rows) as u32;
+                }
+            }
+        }
+        ir_m::Pattern::CsrAccum {
+            vocab,
+            uniq_buf,
+            off_buf,
+            cnt_buf,
+            rows_buf,
+            ..
+        } => {
+            let v = vocab.resolve_in(&spec.dims, env)?.max(1) as usize;
+            let toks = ir_m::Dim::Sym("tokens")
+                .resolve_in(&spec.dims, env)
+                .unwrap_or(1)
+                .max(1) as usize;
+            let pairs = ir_m::Dim::Sym("pairs")
+                .resolve_in(&spec.dims, env)
+                .unwrap_or(0);
+            if let Some(uniq) = u32s.get_mut(*uniq_buf) {
+                for (s, slot) in uniq.iter_mut().enumerate() {
+                    *slot = (s % v) as u32;
+                }
+            }
+            if let Some(off) = u32s.get_mut(*off_buf) {
+                off.fill(0);
+            }
+            if let Some(cnt) = u32s.get_mut(*cnt_buf) {
+                cnt.fill(pairs.min(1));
+            }
+            if let Some(rows) = u32s.get_mut(*rows_buf) {
+                for (q, slot) in rows.iter_mut().enumerate() {
+                    *slot = (q % toks) as u32;
+                }
+            }
+        }
+        ir_m::Pattern::BlockSparseAttn {
+            sel_k,
+            sel_buf,
+            cnt_buf,
+            ..
+        } => {
+            let sk = sel_k.resolve_in(&spec.dims, env)?.min(1);
+            if let Some(sel) = u32s.get_mut(*sel_buf) {
+                sel.fill(0);
+            }
+            if let Some(cnt) = u32s.get_mut(*cnt_buf) {
+                cnt.fill(sk);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(crate) type SynthBufs = (Vec<Vec<f32>>, Vec<Vec<u32>>);
+
+pub(crate) fn synth_bufs(
+    spec: &ir_m::KernelSpec,
+    env: &[(&str, u32)],
+) -> Result<SynthBufs, String> {
+    let mut f32s = Vec::with_capacity(spec.bufs.len());
+    let mut u32s = Vec::with_capacity(spec.bufs.len());
+    for (idx, b) in spec.bufs.iter().enumerate() {
+        let elems = b.shape.elems_in(&spec.dims, env)?;
+        match b.dtype {
+            ir_m::DType::U32 | ir_m::DType::I32 => {
+                f32s.push(Vec::new());
+                u32s.push(vec![0u32; elems]);
+            }
+            ir_m::DType::F32
+            | ir_m::DType::F16
+            | ir_m::DType::Bf16
+            | ir_m::DType::Fp8E4M3
+            | ir_m::DType::Fp8E5M2
+            | ir_m::DType::Fp4E2M1 => {
+                let data = if b.access == ir_m::Access::Write {
+                    vec![0.0f32; elems]
+                } else {
+                    let positive = matches!(b.shape, ir_m::Shape::Vec(_))
+                        || matches!(b.name, "w" | "quantile" | "prec_ema");
+                    fill_f32(elems, 0x9e37_79b9u64.wrapping_add(idx as u64), positive)
+                };
+                f32s.push(data);
+                u32s.push(Vec::new());
+            }
+        }
+    }
+    synth_pattern(spec, env, &mut u32s)?;
+    Ok((f32s, u32s))
 }
 
 fn quantize_oracle(dt: DType, v: f32) -> f32 {
@@ -203,38 +337,42 @@ fn reset_bufs(base: &ir_m::KernelSpec, init_f32: &[Vec<f32>], bufs: &[Buffer]) {
         if b.access == ir_m::Access::Read {
             continue;
         }
-        match b.dtype {
-            DType::F32 => {
-                let n = init_f32[i].len();
-                if let Ok(slice) = apple_gpu::slice_mut::<f32>(&bufs[i], n) {
-                    slice.copy_from_slice(&init_f32[i]);
-                }
-            }
-            DType::F16 => {
-                let n = init_f32[i].len();
-                if let Ok(slice) = apple_gpu::slice_mut::<u16>(&bufs[i], n) {
-                    for (slot, &v) in slice.iter_mut().zip(&init_f32[i]) {
-                        *slot = encode_f16(v);
+        // SAFETY: `bufs` belong exclusively to this reset call before command
+        // submission.
+        unsafe {
+            match b.dtype {
+                DType::F32 => {
+                    let n = init_f32[i].len();
+                    if let Ok(slice) = apple_gpu::slice_mut::<f32>(&bufs[i], n) {
+                        slice.copy_from_slice(&init_f32[i]);
                     }
                 }
-            }
-            DType::Bf16 => {
-                let n = init_f32[i].len();
-                if let Ok(slice) = apple_gpu::slice_mut::<u16>(&bufs[i], n) {
-                    for (slot, &v) in slice.iter_mut().zip(&init_f32[i]) {
-                        *slot = encode_bf16(v);
+                DType::F16 => {
+                    let n = init_f32[i].len();
+                    if let Ok(slice) = apple_gpu::slice_mut::<u16>(&bufs[i], n) {
+                        for (slot, &v) in slice.iter_mut().zip(&init_f32[i]) {
+                            *slot = encode_f16(v);
+                        }
                     }
                 }
-            }
-            DType::Fp8E4M3 | DType::Fp8E5M2 | DType::Fp4E2M1 => {
-                let n = init_f32[i].len();
-                if let Ok(slice) = apple_gpu::slice_mut::<u8>(&bufs[i], n) {
-                    for (slot, &v) in slice.iter_mut().zip(&init_f32[i]) {
-                        *slot = v as u8;
+                DType::Bf16 => {
+                    let n = init_f32[i].len();
+                    if let Ok(slice) = apple_gpu::slice_mut::<u16>(&bufs[i], n) {
+                        for (slot, &v) in slice.iter_mut().zip(&init_f32[i]) {
+                            *slot = encode_bf16(v);
+                        }
                     }
                 }
+                DType::Fp8E4M3 | DType::Fp8E5M2 | DType::Fp4E2M1 => {
+                    let n = init_f32[i].len();
+                    if let Ok(slice) = apple_gpu::slice_mut::<u8>(&bufs[i], n) {
+                        for (slot, &v) in slice.iter_mut().zip(&init_f32[i]) {
+                            *slot = v as u8;
+                        }
+                    }
+                }
+                DType::U32 | DType::I32 => {}
             }
-            DType::U32 | DType::I32 => {}
         }
     }
 }
@@ -246,7 +384,7 @@ fn dispatch_args(
     launch: &metal::Launch,
     words: &[u32],
     reps: usize,
-) {
+) -> Option<f64> {
     let cmd = rt.queue.new_command_buffer();
     let enc = cmd.new_compute_command_encoder();
     enc.set_compute_pipeline_state(pipe);
@@ -274,6 +412,9 @@ fn dispatch_args(
     enc.end_encoding();
     cmd.commit();
     cmd.wait_until_completed();
+    apple_gpu::gpu_interval(cmd)
+        .map(|(s, e)| (e - s).max(0.0) * 1.0e9)
+        .filter(|ns| ns.is_finite() && *ns > 0.0)
 }
 
 fn parity(
@@ -367,6 +508,7 @@ pub struct IrMetalTarget {
     verify: Option<VerifyCtx>,
     batch_reps: usize,
     tol: f64,
+    contract: ir_m::PrecisionContract,
     scrub_pipe: Option<ComputePipelineState>,
     scrub_buf: Option<Buffer>,
 }
@@ -399,7 +541,7 @@ impl IrMetalTarget {
             // Verification runs on a reduced proxy shape (cheap exact CPU
             // oracle); timing still runs at the full production shape below.
             let penv = proxy_env(&base, &env);
-            let (mut pf, pu) = crate::plan_metal::synth_bufs(&base, &penv)?;
+            let (mut pf, pu) = synth_bufs(&base, &penv)?;
             quantize(&base, &mut pf);
             let pinit = pf.clone();
             let mut pexp = pf;
@@ -455,6 +597,7 @@ impl IrMetalTarget {
             verify,
             batch_reps: reps,
             tol,
+            contract: ir_m::PrecisionContract::EXACT,
             scrub_pipe,
             scrub_buf,
         })
@@ -467,37 +610,58 @@ impl IrMetalTarget {
         self
     }
 
+    /// Override the compiler precision contract governing `relax_fp` and
+    /// reassociation freedoms during autotuning.
+    #[must_use]
+    pub fn with_contract(mut self, contract: ir_m::PrecisionContract) -> Self {
+        self.contract = contract;
+        self
+    }
+
     /// Base spec being tuned (pool registration reconstructs measured
     /// implementations as `base` with a decoded schedule).
     pub fn base(&self) -> &ir_m::KernelSpec {
         &self.base
     }
+
+    /// True when the tuned shape is heavy (`> 2M` GEMM ops or `> 200K`
+    /// elements), so hardware-timestamped `A/B/B/A` needs fewer repetitions.
+    pub fn is_heavy(&self) -> bool {
+        self.verify.is_some()
+    }
 }
 
-/// BF16 TensorOps writes the destination directly with dynamic K. Normalize
-/// unused axes before the tuner looks up a measured schedule or audits it.
+/// Normalize unused Metal 4 axes before looking up a measured schedule or
+/// auditing it, matching `tile_gemm::gemm_spec`'s exact static-`bk` guard and
+/// preserving the base kernel's typed `OpHint`.
 pub(crate) fn metal_schedule(
     base: &ir_m::KernelSpec,
     mut sc: ir_m::TileSchedule,
 ) -> ir_m::TileSchedule {
-    if sc.use_tensorops
-        && sc.split_k == 1
-        && sc.hint == ir_m::TileSchedule::default().hint
-        && let ir_m::Pattern::Gemm {
-            a_buf,
-            b_buf,
+    sc = sc.keep_hint(base.schedule.hint);
+    if sc.use_tensorops {
+        sc.load_latency = 0;
+        if let ir_m::Pattern::Gemm {
             c_buf,
-            accum: false,
-            alpha_param: None,
-            epilogue: None,
+            accum,
+            alpha_param,
+            epilogue,
             ..
         } = &base.pattern
-        && [*a_buf, *b_buf, *c_buf]
-            .iter()
-            .all(|&i| base.bufs[i].dtype == DType::Bf16)
-    {
-        sc.bk = 0;
-        sc.load_latency = 0;
+            && let Some(cb) = base.bufs.get(*c_buf)
+        {
+            let coop_fits = cb.dtype == DType::F32
+                || sc.bm.saturating_mul(sc.bn) <= sc.threads.saturating_mul(16);
+            let mirror = sc.hint == ir_m::OpHint::Symmetric
+                && sc.bm == sc.bn
+                && cb.dtype == DType::Bf16
+                && !*accum
+                && alpha_param.is_none()
+                && epilogue.is_none();
+            if mirror || !coop_fits {
+                sc.bk = 0;
+            }
+        }
     }
     sc
 }
@@ -525,12 +689,66 @@ impl Tunable for IrMetalTarget {
     fn decode(&self, u: &[f64], _ctx: autotune::ShapeContext) -> ir_m::TileSchedule {
         metal_schedule(
             &self.base,
-            schedule_m::decode_ctx(&self.base, u, HardwareProfile::Metal4, &self.env),
+            schedule_m::ctx_decode(
+                &self.base,
+                u,
+                HardwareProfile::Metal4,
+                &self.env,
+                self.contract,
+            ),
         )
     }
 
     fn tag(&self, spec: ir_m::TileSchedule) -> String {
         schedule_m::schedule_tag(spec)
+    }
+
+    fn candidates(&self, _ctx: autotune::ShapeContext) -> Vec<ir_m::TileSchedule> {
+        let mut out = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for sc in schedule_m::csp_schedules(
+            &self.base,
+            &self.env,
+            HardwareProfile::Metal4,
+            self.contract,
+        ) {
+            let norm = metal_schedule(&self.base, sc);
+            let tag = schedule_m::schedule_tag(norm);
+            if seen.insert(tag) {
+                out.push(norm);
+            }
+        }
+        out
+    }
+
+    fn encode(&self, spec: ir_m::TileSchedule, _ctx: autotune::ShapeContext) -> Option<Vec<f64>> {
+        schedule_m::encode_sched(
+            &self.base,
+            spec,
+            HardwareProfile::Metal4,
+            &self.env,
+            self.contract,
+        )
+    }
+
+    fn embed(&self, spec: ir_m::TileSchedule) -> Option<Vec<f64>> {
+        Some(schedule_m::embed_sched(
+            &self.base,
+            spec,
+            HardwareProfile::Metal4,
+            self.contract,
+        ))
+    }
+
+    fn prior_ns(&self, spec: ir_m::TileSchedule, _ctx: autotune::ShapeContext) -> Option<f64> {
+        schedule_m::model_sched(
+            &self.base,
+            spec,
+            &self.env,
+            HardwareProfile::Metal4,
+            self.caps,
+        )
+        .map(|ns| ns * f64::from(self.batch_reps as u32))
     }
 
     fn workload(&self, _ctx: autotune::ShapeContext) -> Option<autotune::OpWorkload> {
@@ -572,13 +790,14 @@ impl Tunable for IrMetalTarget {
         spec.validate().map_err(RejectReason::Build)?;
         let l = launch(&spec, &self.env).map_err(RejectReason::Build)?;
         let src = metal::emit_metal(&spec).map_err(RejectReason::Build)?;
-        let (pipe, stats) = compile_audited(
+        let (pipe, stats) = compile_contract(
             &self.rt,
             &src,
             &[],
             spec.name,
             spec.name,
             PipeSpec::default(),
+            sched.relax_fp,
         )?;
         Ok((
             IrMetalHandle {
@@ -616,7 +835,7 @@ impl Tunable for IrMetalTarget {
     }
 
     fn run(&self, handle: &IrMetalHandle, _ctx: autotune::ShapeContext) {
-        dispatch_args(
+        let _ = dispatch_args(
             &self.rt,
             &handle.pipe,
             &self.bufs,
@@ -624,6 +843,19 @@ impl Tunable for IrMetalTarget {
             &self.words,
             self.batch_reps,
         );
+    }
+
+    fn run_ns(&self, handle: &IrMetalHandle, _ctx: autotune::ShapeContext) -> f64 {
+        let t0 = std::time::Instant::now();
+        dispatch_args(
+            &self.rt,
+            &handle.pipe,
+            &self.bufs,
+            &handle.launch,
+            &self.words,
+            self.batch_reps,
+        )
+        .unwrap_or_else(|| t0.elapsed().as_nanos() as f64)
     }
 
     fn scrub(&self) {

@@ -1,3 +1,0 @@
-# Metal Qwen control path. It does not require PyTorch.
-click>=8.1,<9
-tokenizers>=0.21,<1

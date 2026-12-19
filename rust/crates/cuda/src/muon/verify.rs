@@ -2,8 +2,8 @@ use std::time::Instant;
 
 use baux::artifact::json::{Value, json};
 use baux::semantics::muon::reference;
-use baux_cuda_device::muon::{Shape, Step};
 use cuda_core::{CudaContext, CudaStream, DeviceBuffer};
+use cudadev::muon::{Shape, Step};
 
 use super::aux::{Adam, MeqMatrix, MeqVector};
 use super::polar::{Muon, MuonVs, Workspace};

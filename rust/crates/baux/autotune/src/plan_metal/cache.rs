@@ -1,13 +1,14 @@
 use super::super::engine::{AuditStats, RejectReason};
 use super::super::metal as mcompile;
 use super::flat;
+use ::executor::target::{self as target_m, BoundStep, Target as PlanTarget};
+use ::msl::metal as metal_m;
+use ::plan::plan::{CompiledPlan, PlanOp};
+use ::uop::uop::KernelSpec;
+use ::uop::uop::TileSchedule;
 use baux::apple_gpu;
 use baux::semantics::arena;
 use baux::semantics::profile::StepProfile;
-use baux_ir::metal as metal_m;
-use baux_ir::plan::{CompiledPlan, PlanOp};
-use baux_ir::target::{self as target_m, BoundStep, Target as PlanTarget};
-use baux_ir::{KernelSpec, TileSchedule};
 use metal::{
     Buffer, BufferRef, ComputePipelineState, MTLCommandBufferStatus, MTLResourceOptions, MTLSize,
 };
@@ -96,7 +97,8 @@ impl MetalArena {
     /// Zero the entire arena buffer safely via `slice_mut::<u8>`.
     pub fn zero(&self) -> Result<(), String> {
         let len = usize::try_from(self.buf.length()).map_err(|e| e.to_string())?;
-        apple_gpu::slice_mut::<u8>(&self.buf, len)?.fill(0);
+        // SAFETY: Host zero-init of the whole arena while no GPU work is active.
+        unsafe { apple_gpu::slice_mut::<u8>(&self.buf, len)? }.fill(0);
         Ok(())
     }
 
@@ -126,7 +128,8 @@ impl MetalArena {
         let end = start
             .checked_add(data.len())
             .ok_or_else(|| format!("arena slot {id} element range overflow"))?;
-        let full = apple_gpu::slice_mut::<f32>(&self.buf, end)?;
+        // SAFETY: `start..end` is bounds-checked against this slot before host copy.
+        let full = unsafe { apple_gpu::slice_mut::<f32>(&self.buf, end)? };
         full[start..end].copy_from_slice(data);
         Ok(())
     }
@@ -198,25 +201,15 @@ pub fn build_kernel(
 ) -> Result<CompiledKernel, RejectReason> {
     spec.validate().map_err(RejectReason::Build)?;
     let src = metal_m::emit_metal(&spec).map_err(RejectReason::Build)?;
-    let (pipe, stats) = if spec.schedule.relax_fp {
-        mcompile::compile_audited(
-            rt,
-            &src,
-            &[],
-            spec.name,
-            spec.name,
-            apple_gpu::PipeSpec::default(),
-        )?
-    } else {
-        mcompile::compile_safe(
-            rt,
-            &src,
-            &[],
-            spec.name,
-            spec.name,
-            apple_gpu::PipeSpec::default(),
-        )?
-    };
+    let (pipe, stats) = mcompile::compile_contract(
+        rt,
+        &src,
+        &[],
+        spec.name,
+        spec.name,
+        apple_gpu::PipeSpec::default(),
+        spec.schedule.relax_fp,
+    )?;
     if stats.spill_bytes > 0 {
         return Err(RejectReason::Spill(stats.spill_bytes));
     }
@@ -385,7 +378,7 @@ fn exec_profiled(
                 }
             }
         }
-        let work = baux_ir::schedule::workload(spec, step.env);
+        let work = ::schedule::schedule::workload(spec, step.env);
         prepared.push((
             spec.name,
             step.env,
@@ -398,7 +391,8 @@ fn exec_profiled(
         ));
     }
 
-    let mut agg: HashMap<String, (u32, f64, u64, u64, u32, u32, u32)> = HashMap::new();
+    type ProfAgg = (u32, f64, u64, u64, u32, u32, u32);
+    let mut agg: HashMap<String, ProfAgg> = HashMap::new();
     metal::objc::rc::autoreleasepool(|| {
         for (name, env, pipe, grid, words, bufs, work, stats) in &prepared {
             let cmd = rt.queue.new_command_buffer();
@@ -475,17 +469,19 @@ fn exec_profiled(
     Ok(out)
 }
 
+type BoundRow<'a> = (
+    usize,
+    &'a [(&'static str, u32)],
+    &'a [f32],
+    Vec<SlotRef<'a>>,
+    bool,
+);
+
 fn push_bound<'a>(
-    steps: &'a [baux_ir::plan::PlanStep],
+    steps: &'a [::plan::plan::PlanStep],
     prep: &[BoundStep],
     persistent: &'a Buffer,
-    out: &mut Vec<(
-        usize,
-        &'a [(&'static str, u32)],
-        &'a [f32],
-        Vec<SlotRef<'a>>,
-        bool,
-    )>,
+    out: &mut Vec<BoundRow<'a>>,
 ) -> Result<(), String> {
     for (step, bound) in steps.iter().zip(prep.iter()) {
         match (&step.op, bound) {
@@ -579,7 +575,8 @@ impl PlanTarget for Metal {
         let opts =
             MTLResourceOptions::StorageModeShared | MTLResourceOptions::HazardTrackingModeUntracked;
         let buf = self.rt.device.new_buffer(len, opts);
-        let slice = apple_gpu::slice_mut::<u8>(&buf, len as usize)?;
+        // SAFETY: Freshly allocated buffer with no active GPU work or aliases.
+        let slice = unsafe { apple_gpu::slice_mut::<u8>(&buf, len as usize)? };
         slice.fill(0);
         Ok(buf)
     }
@@ -642,8 +639,7 @@ impl PlanTarget for Metal {
             ));
         }
         if let Some(tx) = &self.prof {
-            let mut owned: Vec<(usize, &[(&str, u32)], &[f32], Vec<SlotRef<'_>>, bool)> =
-                Vec::with_capacity(steps);
+            let mut owned: Vec<BoundRow<'_>> = Vec::with_capacity(steps);
             push_bound(
                 &plan.steps[..steps],
                 &prep.bound[..steps],
@@ -682,8 +678,7 @@ impl PlanTarget for Metal {
         kernels: &[Self::Kernel],
         prep: &mut Self::Prepared,
     ) -> Result<StepProfile, Self::Err> {
-        let mut owned: Vec<(usize, &[(&str, u32)], &[f32], Vec<SlotRef<'_>>, bool)> =
-            Vec::with_capacity(plan.steps.len());
+        let mut owned: Vec<BoundRow<'_>> = Vec::with_capacity(plan.steps.len());
         push_bound(&plan.steps, &prep.bound, persistent, &mut owned)?;
         let steps: Vec<(usize, ArenaStep<'_>)> = owned
             .iter()
@@ -728,7 +723,8 @@ impl PlanTarget for Metal {
         let end = start
             .checked_add(src.len())
             .ok_or_else(|| String::from("Metal persistent write overflow"))?;
-        let dst = apple_gpu::slice_mut::<u8>(persistent, end)?;
+        // SAFETY: Caller synchronized persistent buffer before host upload.
+        let dst = unsafe { apple_gpu::slice_mut::<u8>(persistent, end)? };
         dst[start..end].copy_from_slice(src);
         Ok(())
     }

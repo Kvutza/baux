@@ -35,7 +35,7 @@ mod tests {
         LifecyclePhase, PoolSampler, RegionPlan, RoundPlan, SurrogateMode, TurboState, WarmupKind,
     };
     use baux::semantics::stiefel::Stiefel;
-    use baux_cuda_device::{KNN_THREADS, KNN_WARPS, make_pool};
+    use cudadev::{KNN_THREADS, KNN_WARPS, make_pool};
 
     #[test]
     fn family_select() {

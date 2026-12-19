@@ -15,7 +15,6 @@ def test_dataset():
 
 
 def test_tuneschema():
-    # Legacy syntax remains readable; public v2 syntax is validated in Rust.
     text = """version=1
 [pretrain]
 model='fbt_pisa1_moe_v1'
@@ -25,13 +24,13 @@ method = "enn"
 fit_candidates = 30
 fit_samples = 10
 """
-    legacy = text.replace("[surrogate]", "[surrogate.resident-enn]")
-    legacy = legacy.replace('method = "enn"\n', "")
-    legacy = legacy.replace("fit_candidates = 30", "candidates = 30")
-    legacy = legacy.replace("fit_samples = 10", "samples = 10")
+    sub = text.replace("[surrogate]", "[surrogate.enn]")
+    sub = sub.replace('method = "enn"\n', "")
+    sub = sub.replace("fit_candidates = 30", "candidates = 30")
+    sub = sub.replace("fit_samples = 10", "samples = 10")
     current = pretrain.lower_study(tomllib.loads(text))
-    legacy_lowered = pretrain.lower_study(tomllib.loads(legacy))
-    assert current == legacy_lowered
+    sub_lowered = pretrain.lower_study(tomllib.loads(sub))
+    assert current == sub_lowered
     assert current["num_candidates"] == 30
     assert current["num_samples"] == 10
     assert current == pretrain.lower_study(current)

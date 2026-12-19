@@ -21,24 +21,24 @@ def metal_parity(
     """Evaluate checkpoint window 0 on live Metal BF16 for parity verification."""
     import baux.train as bt
 
-    mdl = bt.Mhc(
+    mdl = bt.Transformer(
         layers=5,
-        d_model=512,
+        width=512,
         q_heads=8,
         kv_heads=1,
-        head_dim=64,
-        ffn_width=256,
-        experts=64,
-        top_k=3,
         vocab=w_map["embedding_readout"].shape[0],
-        context=4096,
-        shortlist_k=0,
+        context=32_768,
+        residual=bt.MhcResidual(),
+        attention=bt.LocalWindowAttn(block_size=64, top_k=8),
+        ffn=bt.SharedMoe(experts=64, top_k=3, width=256),
+        layer_order=(0, 1, 2, 1, 2, 3, 4),
+        readout=bt.FullSoftmax(),
     )
     opt = bt.boep(
-        mode="newton-polar", pull="expect", dtype="bf16", lr=0.0025, lr_embed=0.004
+        mode="nystrom_left", pull="backprop", dtype="bf16", lr=0.0025, lr_embed=0.004
     )
     st = bt.load(
-        bt.init(mdl, opt, seed=1125022939, seq_len=4096, steps=128, device="metal"),
+        bt.init(mdl, opt, seed=1125022939, seq_len=32_768, steps=128, device="metal"),
         ckpt,
     )
     return float(bt.loss(st, t0s, l0s))

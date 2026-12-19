@@ -1,7 +1,7 @@
 use crate::{CudaResult, cuda_error};
-use baux_cuda_device::muon::spec::exec::{self, Extents, MuonExec};
-use baux_cuda_device::muon::{Polynomial, Shape, Step, updates};
 use cuda_core::{CudaStream, DeviceBuffer, LaunchConfig1D};
+use cudadev::muon::spec::exec::{self, Extents, MuonExec};
+use cudadev::muon::{Polynomial, Shape, Step, updates};
 
 macro_rules! run {
     ($module:expr, $prepare:ident, $kernel:ident, $grid:expr, $stream:expr $(, $arg:expr)*) => {{

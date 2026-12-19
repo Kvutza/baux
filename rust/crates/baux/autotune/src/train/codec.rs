@@ -1,11 +1,11 @@
 //! Resident weight audit, BLAKE3 digest, and SafeTensors export/import codec
 //! for unified-IR training sessions.
 
+use ::executor::target::{State, Target};
 use baux::artifact::blake3;
-use baux_bayesop::StepGuard;
-use baux_ir::target::{State, Target};
+use bayesop::StepGuard;
 
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 use baux::tensor_store::{DType as StoreDType, TensorData, encode_safetensors, parse_safetensors};
 
 use super::session::{AuditTuple, PlanKind};
@@ -53,7 +53,7 @@ pub fn digest_state<T: Target<Err = String>>(
     Ok(blake3::hash_hex(&leaves))
 }
 
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn export_state<T: Target<Err = String>>(
     kind: &PlanKind<T>,
     st: &State<T>,
@@ -86,6 +86,7 @@ pub fn export_state<T: Target<Err = String>>(
         (String::from("vocab"), vocab.to_string()),
         (String::from("width"), width.to_string()),
         (String::from("steps"), steps.to_string()),
+        (String::from("exec_step"), st.step().to_string()),
         (
             String::from("guard_ema"),
             format!("{:016x}", guard.ema_loss.to_bits()),
@@ -99,7 +100,7 @@ pub fn export_state<T: Target<Err = String>>(
     encode_safetensors(meta, &views)
 }
 
-#[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
+#[cfg(target_arch = "wasm32")]
 pub fn export_state<T: Target<Err = String>>(
     _kind: &PlanKind<T>,
     _st: &State<T>,
@@ -111,7 +112,7 @@ pub fn export_state<T: Target<Err = String>>(
     Err(String::from("safetensors export requires disk-bpann"))
 }
 
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn import_state<T: Target<Err = String>>(
     kind: &PlanKind<T>,
     st: &mut State<T>,
@@ -126,6 +127,7 @@ pub fn import_state<T: Target<Err = String>>(
         .into_iter()
         .map(|s| (s, true))
         .chain(optional.into_iter().map(|s| (s, false)));
+    let mut writes = Vec::new();
     for (slot, needed) in marked {
         let Ok(idx) = views.binary_search_by(|v| v.name.as_str().cmp(slot.name.as_str())) else {
             if needed {
@@ -140,32 +142,46 @@ pub fn import_state<T: Target<Err = String>>(
                 slot.name, slot.shape, view.dtype, view.shape
             ));
         }
-        st.write_val(slot.id, &blob[view.range()])?;
+        writes.push((slot.id, view.range()));
     }
-    if let Some(raw) = meta.get("steps") {
-        *steps = raw
-            .parse()
-            .map_err(|_| format!("checkpoint steps {raw:?} is not a u32"))?;
-    }
+    let next_steps = match meta.get("steps") {
+        Some(raw) => raw
+            .parse::<u32>()
+            .map_err(|_| format!("checkpoint steps {raw:?} is not a u32"))?,
+        None => *steps,
+    };
+    let next_exec = match meta.get("exec_step") {
+        Some(raw) => raw
+            .parse::<u64>()
+            .map_err(|_| format!("checkpoint exec_step {raw:?} is not a u64"))?,
+        None => u64::from(next_steps),
+    };
+    let mut next_guard = *guard;
     if let Some(raw) = meta.get("guard_ema") {
         let bits = u64::from_str_radix(raw, 16)
             .map_err(|_| format!("checkpoint guard_ema {raw:?} is not hex"))?;
-        guard.ema_loss = f64::from_bits(bits);
+        next_guard.ema_loss = f64::from_bits(bits);
     }
     if let Some(raw) = meta.get("guard_scale") {
         let bits = u32::from_str_radix(raw, 16)
             .map_err(|_| format!("checkpoint guard_scale {raw:?} is not hex"))?;
-        guard.scale = f32::from_bits(bits);
+        next_guard.scale = f32::from_bits(bits);
     }
     if let Some(raw) = meta.get("guard_backoffs") {
-        guard.backoffs = raw
+        next_guard.backoffs = raw
             .parse()
             .map_err(|_| format!("checkpoint guard_backoffs {raw:?} is not a u32"))?;
     }
+    for (id, range) in writes {
+        st.write_val(id, &blob[range])?;
+    }
+    *steps = next_steps;
+    *guard = next_guard;
+    st.set_step(next_exec);
     Ok(())
 }
 
-#[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
+#[cfg(target_arch = "wasm32")]
 pub fn import_state<T: Target<Err = String>>(
     _kind: &PlanKind<T>,
     _st: &mut State<T>,
@@ -181,7 +197,7 @@ pub fn check_inventory(
     raw: &[u8],
     step: u32,
 ) -> Result<(), String> {
-    #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let (_, views) = parse_safetensors(raw)?;
         for (name, _) in inventory {
@@ -198,7 +214,7 @@ pub fn check_inventory(
     Ok(())
 }
 
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn parse_entry(entry: &baux::artifact::json::Value) -> Option<(String, Vec<usize>)> {
     let tname = entry.get("name")?.as_str()?.to_string();
     let shape_seq = entry.get("shape")?.as_seq()?;
@@ -215,7 +231,7 @@ pub fn check_manifest(
     name: &str,
     raw: &[u8],
 ) -> Result<(), String> {
-    #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
+    #[cfg(not(target_arch = "wasm32"))]
     {
         let doc: baux::artifact::json::Value =
             baux::artifact::json::from_str(manifest_text).map_err(|e| e.to_string())?;

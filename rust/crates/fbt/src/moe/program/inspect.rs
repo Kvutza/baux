@@ -14,7 +14,7 @@ impl Resident {
     /// Keeping the native row count preserves its matrix/packing schedules.
     /// This is an explicit host transfer, not the forward hot path.
     pub fn inspect(&self, tokens: &[u32], rows: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
-        if rows == 0 || rows > CONTEXT as usize || rows % 128 != 0 {
+        if rows == 0 || rows > CONTEXT as usize || !rows.is_multiple_of(128) {
             return Err("inspection requires an aligned prefix within one sequence".into());
         }
         let batch = self.batch(tokens, tokens, &vec![1; ROWS as usize])?;

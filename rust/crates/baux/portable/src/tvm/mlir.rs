@@ -22,14 +22,14 @@ impl Text {
         }
     }
     unsafe fn owned(self) -> String {
-        (self.length != 0)
-            .then(|| {
-                String::from_utf8_lossy(unsafe {
-                    std::slice::from_raw_parts(self.data, self.length as usize)
-                })
-                .into_owned()
+        if self.length == 0 {
+            String::new()
+        } else {
+            String::from_utf8_lossy(unsafe {
+                std::slice::from_raw_parts(self.data, self.length as usize)
             })
-            .unwrap_or_default()
+            .into_owned()
+        }
     }
 }
 unsafe extern "C" {

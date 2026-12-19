@@ -8,7 +8,7 @@
 //!   defunctionalized `RoundPlan`
 
 #[cfg(feature = "cuda-host")]
-pub use baux_cuda_device::semantics::optimizer::{
+pub use cudadev::semantics::optimizer::{
     core, krig, lean_kernels, param_tree, portfolio, provenance, settings, signed_coreset,
     surrogate, transaction, trust_region,
 };

@@ -21,29 +21,4 @@ set_option maxRecDepth 2048
 
 namespace BauxResearch.Generated.LocalCoord
 
-/-- [baux_optimizer_extraction::optimizer_dispatch::AskGate]
-    Source: 'src/optimizer_dispatch.rs', lines 8:0-12:1 -/
-@[discriminant isize]
-inductive optimizer_dispatch.AskGate where
-| ZeroArms : optimizer_dispatch.AskGate
-| RestartLocal : optimizer_dispatch.AskGate
-| Dispatch : optimizer_dispatch.AskGate
-
-/-- [baux_optimizer_extraction::optimizer_dispatch::TellGate]
-    Source: 'src/optimizer_dispatch.rs', lines 25:0-30:1 -/
-@[discriminant isize]
-inductive optimizer_dispatch.TellGate where
-| InvalidX : optimizer_dispatch.TellGate
-| InvalidRows : optimizer_dispatch.TellGate
-| Empty : optimizer_dispatch.TellGate
-| Dispatch : optimizer_dispatch.TellGate
-
-/-- [baux_optimizer_extraction::optimizer_dispatch::VarianceGate]
-    Source: 'src/optimizer_dispatch.rs', lines 45:0-49:1 -/
-@[discriminant isize]
-inductive optimizer_dispatch.VarianceGate where
-| Set : Bool → optimizer_dispatch.VarianceGate
-| Keep : optimizer_dispatch.VarianceGate
-| Reject : optimizer_dispatch.VarianceGate
-
 end BauxResearch.Generated.LocalCoord

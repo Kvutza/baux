@@ -1,6 +1,6 @@
 use super::*;
-use baux::neighbor_index::distance::sq_l2;
-use baux::neighbor_index::index::bpann_k;
+use crate::neighbor_index::distance::sq_l2;
+use crate::neighbor_index::index::bpann_k;
 use ndarray::{Array1, Array2, array};
 use rand::Rng;
 use rand::SeedableRng;
@@ -57,7 +57,7 @@ fn shape_mismatch() {
 
 #[test]
 fn mmap_store() {
-    use baux::neighbor_index::mmap_store::MmapColumnStore;
+    use crate::neighbor_index::mmap_store::MmapColumnStore;
     let dir = TempDir::new().unwrap();
     let mut store = MmapColumnStore::open_mmap(dir.path().join("x.bin"), 2, None).unwrap();
     store = store.mmap_append(&array![[1.0, 0.0]].view()).unwrap();
@@ -311,7 +311,7 @@ fn test_cp0bpannramrecall() {
     let index = BpannIndex::build_vectors(
         &vectors,
         D,
-        baux::neighbor_index::index::LEAF_CAPACITY,
+        crate::neighbor_index::index::LEAF_CAPACITY,
         0,
         dir.path().join("index"),
     )
@@ -503,7 +503,7 @@ fn test_024() {
     assert_eq!(b.soft_threshold(), PENDING_SOFT);
     assert_eq!(PENDING_SOFT, 250);
     assert_eq!(
-        baux::neighbor_index::BpannTuning::default().soft_threshold,
+        crate::neighbor_index::BpannTuning::default().soft_threshold,
         PENDING_SOFT
     );
 }

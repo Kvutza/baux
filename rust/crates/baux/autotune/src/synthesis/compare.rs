@@ -2,9 +2,9 @@
 
 use super::super::ab::{AbVerdict, BenchConfig, verdict};
 use super::Workload;
+use ::executor::target::State;
+use ::synth::synth::{ErrorStats, Interface, Tolerance};
 use baux::artifact::autotune::elapsed_ns;
-use baux_ir::synth::{ErrorStats, Interface, Tolerance};
-use baux_ir::target::State;
 
 pub(super) fn interface<W: Workload>(model: &W::Model) -> Result<Interface, String> {
     let (plan, specs) = W::parts(model);

@@ -138,7 +138,11 @@ def cancel(
 def restart_region(
     state: OptimizerState, slot: int, center: object
 ) -> tuple[OptimizerState, tuple[AskId, ...]]:
-    """Restart a regional slot at `center`, returning `(next_state, abandoned_ids)`."""
+    """Restart a regional slot at `center`, returning `(next_state, abandoned_ids)`.
+
+    Requires a multi-region optimizer that has completed warm-up; otherwise a
+    `RuntimeError` (no regions) or `ValueError` (warm-up incomplete) is raised.
+    """
     if not state.identified:
         raise RuntimeError("region restart requires a multi-region optimizer")
     center_arr = _coercedpoints(state, center).reshape(-1)

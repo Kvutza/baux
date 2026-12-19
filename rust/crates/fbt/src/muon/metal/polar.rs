@@ -1,10 +1,8 @@
 //! Metal 4 `Muon` and `MuonVs` Polar Express matrix optimizers.
 
-use super::metal_crate::{Buffer, BufferRef, CommandBufferRef, ComputeCommandEncoderRef, MTLSize};
-use super::{
-    Kernels, Shape, State, Step, Workspace, bytes, chunk_cap, elem_groups, run_encoder, size3,
-};
-use baux::apple_gpu::{barrier_buffers, thread_group};
+use super::metal_crate::{Buffer, BufferRef, CommandBufferRef, ComputeCommandEncoderRef};
+use super::{Kernels, Shape, State, Step, Workspace, chunk_cap, run_encoder};
+use baux::apple_gpu::barrier_buffers;
 use baux::semantics::muon::{Polynomial, exec};
 
 /// One chunk of a matrix bank encoded through the shared `exec` control flow.
@@ -27,19 +25,6 @@ struct Pass<'a> {
 impl Pass<'_> {
     fn tall(&self) -> bool {
         self.shape.rows > self.shape.cols
-    }
-
-    fn tile_grid(&self) -> MTLSize {
-        size3(
-            u64::from(self.shape.cols.div_ceil(16)),
-            u64::from(self.shape.rows.div_ceil(16)),
-            u64::from(self.shape.batch),
-        )
-    }
-
-    fn dispatch_tiles(&self) {
-        self.enc
-            .dispatch_thread_groups(self.tile_grid(), size3(16, 16, 1));
     }
 }
 
@@ -114,12 +99,26 @@ impl exec::MuonExec for Pass<'_> {
         )?;
         barrier_buffers(e);
 
-        e.set_compute_pipeline_state(&k.norm_tall);
-        e.set_buffer(0, Some(self.gradient), self.gradient_offset);
-        e.set_buffer(1, Some(&ws.norms), 0);
-        e.set_buffer(2, Some(&ws.x[0]), 0);
-        bytes(e, 3, &shape);
-        self.dispatch_tiles();
+        k.ir.scale_f16.dispatch(
+            e,
+            &[("batch", shape.batch), ("size", size)],
+            &[],
+            &[
+                (self.gradient, self.gradient_offset),
+                (&ws.norms, 0),
+                (&ws.x[1], 0),
+            ],
+        )?;
+        barrier_buffers(e);
+        let stride = u64::from(size) * 2;
+        for b in 0..u64::from(shape.batch) {
+            k.ir.f16_trans.dispatch(
+                e,
+                &[("m", shape.rows), ("n", shape.cols)],
+                &[],
+                &[(&ws.x[1], b * stride), (&ws.x[0], b * stride)],
+            )?;
+        }
         Ok(self)
     }
 
@@ -211,16 +210,26 @@ impl exec::MuonExec for Pass<'_> {
     }
 
     fn col_rms(self, dir: usize) -> Result<Self, String> {
-        let (e, ws) = (self.enc, self.ws);
+        let (e, k, ws) = (self.enc, self.k, self.ws);
         let wide = self.shape.wide();
-        e.set_compute_pipeline_state(&self.k.meq_col_rms);
-        e.set_buffer(0, Some(&ws.x[dir]), 0);
-        e.set_buffer(1, Some(&ws.col_rms), 0);
-        bytes(e, 2, &wide);
-        e.dispatch_thread_groups(
-            size3(elem_groups(wide.cols), u64::from(wide.batch), 1),
-            thread_group(256),
-        );
+        let cols = wide.batch * wide.cols;
+        k.ir.col_sum.dispatch(
+            e,
+            &[
+                ("batch", wide.batch),
+                ("rows", wide.rows),
+                ("cols", wide.cols),
+            ],
+            &[],
+            &[(&ws.x[dir], 0), (&ws.col_rms, 0)],
+        )?;
+        barrier_buffers(e);
+        k.ir.meq_rms_sqrt.dispatch(
+            e,
+            &[("count", cols)],
+            &[1.0 / wide.rows as f32],
+            &[(&ws.col_rms, 0)],
+        )?;
         Ok(self)
     }
 
@@ -357,23 +366,47 @@ impl exec::MuonExec for Pass<'_> {
             }
             return Ok(self);
         }
-        let (pipe, slot) = if equilibrated {
-            (&k.vs_upd_tall, 4)
-        } else {
-            (&k.upd_tall, 1)
-        };
-        e.set_compute_pipeline_state(pipe);
-        e.set_buffer(0, Some(&ws.x[dir]), 0);
-        if equilibrated {
-            e.set_buffer(1, Some(&ws.row_rms), 0);
-            e.set_buffer(2, Some(&ws.col_rms), 0);
-            e.set_buffer(3, Some(&ws.axis_flags), 0);
+        let size = u64::from(shape.rows) * u64::from(shape.cols);
+        let stride = size * 2;
+        for b in 0..u64::from(shape.batch) {
+            k.ir.f16_trans.dispatch(
+                e,
+                &[("m", shape.cols), ("n", shape.rows)],
+                &[],
+                &[(&ws.x[dir], b * stride), (&ws.x[1 - dir], b * stride)],
+            )?;
         }
-        e.set_buffer(slot, Some(self.master), self.state_offset);
-        e.set_buffer(slot + 1, Some(self.weights), self.weight_offset);
-        bytes(e, slot + 2, &shape);
-        bytes(e, slot + 3, &self.step);
-        self.dispatch_tiles();
+        barrier_buffers(e);
+        let decay = (-self.step.rate).mul_add(self.step.decay, 1.0);
+        let step_scale = -self.step.rate * self.step.scale;
+        if !equilibrated {
+            k.ir.upd_wide.dispatch(
+                e,
+                &[("count", shape.elements() as u32)],
+                &[step_scale, decay],
+                &[
+                    (&ws.x[1 - dir], 0),
+                    (self.master, self.state_offset),
+                    (self.weights, self.weight_offset),
+                ],
+            )?;
+            return Ok(self);
+        }
+        for b in 0..u64::from(shape.batch) {
+            k.ir.vs_tall.dispatch(
+                e,
+                &[("rows", shape.rows), ("cols", shape.cols)],
+                &[step_scale, decay],
+                &[
+                    (&ws.x[1 - dir], b * stride),
+                    (&ws.row_rms, b * u64::from(shape.cols) * 4),
+                    (&ws.col_rms, b * u64::from(shape.rows) * 4),
+                    (&ws.axis_flags, b * 4),
+                    (self.master, self.state_offset + b * size * 4),
+                    (self.weights, self.weight_offset + b * stride),
+                ],
+            )?;
+        }
         Ok(self)
     }
 

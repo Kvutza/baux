@@ -41,7 +41,7 @@ def _rust_toolchain_impl(ctx):
     profile = ctx.attrs.profile
     flags = [
         "-Zthreads=4",
-        "-Copt-level=0",
+        "-Copt-level=1",
         "-Cembed-bitcode=no",
         "-Cdebug-assertions=on",
         "-Coverflow-checks=on",

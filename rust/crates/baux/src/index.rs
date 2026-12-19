@@ -56,24 +56,37 @@ impl Index {
         self.inner.is_shared()
     }
 
-    pub(crate) fn sync_log(
-        mut self,
-        rows: crate::scratch::ImLog,
-        scale_x: bool,
-        x_scale: Array1<f64>,
-    ) -> Self {
-        let inner = match Arc::try_unwrap(self.inner) {
-            Ok(backend) => Arc::new(backend.with_log(rows)),
-            Err(_) => Arc::new(KnnBackend::exact_log(self.num_dim, rows)),
-        };
-        self.inner = inner;
-        self.scale_x = scale_x;
-        self.x_scale = Arc::new(x_scale);
-        self
+    pub(crate) fn shared_log(&self) -> Option<&crate::scratch::ImLog> {
+        self.inner.shared_log()
     }
 
-    pub(crate) fn scale_vec(&self) -> Array1<f64> {
-        (*self.x_scale).clone()
+    pub(crate) fn push_shared(
+        &mut self,
+        x: &ArrayView2<f64>,
+    ) -> Result<usize, crate::error::ENNError> {
+        if x.ncols() != self.num_dim {
+            return Err(crate::error::ENNError::InvalidShape {
+                expected: vec![x.nrows(), self.num_dim],
+                got: vec![x.nrows(), x.ncols()],
+            });
+        }
+        let KnnBackend::Exact(exact) = Arc::make_mut(&mut self.inner) else {
+            unreachable!("push_shared requires shared exact backend");
+        };
+        let rows = std::mem::take(&mut exact.rows);
+        exact.rows = rows.push_rows(x)?;
+        Ok(exact.rows.nrows())
+    }
+
+    pub(crate) fn sync_scale(&mut self, scale_x: bool, x_scale: &Array1<f64>) {
+        self.scale_x = scale_x;
+        if *self.x_scale != *x_scale {
+            Arc::make_mut(&mut self.x_scale).assign(x_scale);
+        }
+    }
+
+    pub(crate) fn scale_ref(&self) -> &Array1<f64> {
+        &self.x_scale
     }
 
     pub(crate) fn scales_x(&self) -> bool {
@@ -175,7 +188,7 @@ impl Index {
         let (mut dist2s, mut indices) = if n_train == 0 {
             (
                 Array2::from_elem((n_query, search_k), f64::INFINITY),
-                Array2::zeros((n_query, search_k)),
+                Array2::from_elem((n_query, search_k), -1i64),
             )
         } else {
             let k_eff = search_k.min(n_train);
@@ -682,5 +695,28 @@ mod tests {
             .rebuild_scaled(array![[0.0, 0.0], [1.0, 1.0]], array![1.0, 1.0])
             .unwrap();
         assert!(index.memory_bytes() > 0);
+    }
+
+    #[test]
+    fn test_emptysearch() {
+        let empty = Array2::<f64>::zeros((0, 2));
+        let query = array![[1.0, 2.0], [-0.5, 0.25]];
+        let idx = index_unit(empty.clone(), IndexDriver::Exact);
+        let (d, ids) = idx.search(&query.view(), 3, false).unwrap();
+        assert_eq!(d.shape(), &[2, 3]);
+        assert!(d.iter().all(|v| v.is_infinite() && v.is_sign_positive()));
+        assert!(ids.iter().all(|&id| id == -1));
+        let (d_ex, ids_ex) = idx.search(&query.view(), 3, true).unwrap();
+        assert_eq!(d_ex.shape(), &[2, 2]);
+        assert!(ids_ex.iter().all(|&id| id == -1));
+
+        #[cfg(all(target_os = "macos", feature = "metal"))]
+        {
+            let midx = index_unit(empty, IndexDriver::Metal);
+            let (md, mids) = midx.search(&query.view(), 3, false).unwrap();
+            assert_eq!(md.shape(), &[2, 3]);
+            assert!(md.iter().all(|v| v.is_infinite() && v.is_sign_positive()));
+            assert!(mids.iter().all(|&id| id == -1));
+        }
     }
 }

@@ -10,8 +10,8 @@ if TYPE_CHECKING:
     from numpy.random import Generator
 
     from ..index import NeighborIndex
-    from .enn_params import ENNParams
     from .enn_state import ENNState
+    from .posterior_flags import ENNParams
     from .surrogate_config import SurrogateFit
 
 
@@ -29,9 +29,9 @@ def mk_enn(
 ) -> tuple[ENNState | None, ENNParams | None]:
     """Construct an ENN surrogate from observations and optionally fit params."""
     from ..index import NeighborIndex
-    from .enn_params import ENNParams
     from .enn_state import enn_init
     from .enn_state import fit as fit_enn
+    from .posterior_flags import ENNParams
 
     if index_driver is None:
         index_driver = NeighborIndex.FLAT

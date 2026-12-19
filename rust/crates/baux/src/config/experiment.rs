@@ -4,7 +4,6 @@ use deser::{Deserialize, Serialize};
 #[deser(rename_all = "kebab-case")]
 pub enum TrainingOptimizer {
     #[default]
-    #[deser(alias = "resident-enn-v1")]
     Enn,
     /// Acquisition-free single-candidate (`K = 1`) ENN Bayesian optimization.
     #[deser(alias = "single-state-bo", alias = "operator-bo")]

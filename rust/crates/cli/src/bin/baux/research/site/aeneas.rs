@@ -58,7 +58,7 @@ pub(crate) fn normalize_key(s: &str) -> String {
 /// Any item whose top-level namespace is not listed here is treated as external
 /// so that an unlisted dependency fails loud instead of silently becoming
 /// "verified local code".
-const LOCAL_NAMESPACES: &[&str] = &["baux_semantics", "baux_optimizer_extraction"];
+const LOCAL_NAMESPACES: &[&str] = &["semantics", "baux_optimizer_extraction"];
 
 fn external_item(rec: &AeneasRecord) -> bool {
     if rec.span.contains("'/rustc/") || rec.span.contains("/.cargo/") {

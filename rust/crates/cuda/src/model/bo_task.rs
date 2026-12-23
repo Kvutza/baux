@@ -1,6 +1,5 @@
 use super::VOCAB;
 use crate::capture::{CudaResult, cuda_error};
-use baux::semantics::mhc4::ScaleShape;
 use baux::semantics::optimizer::{PoolShape, SurrogateSpec, splitmix64};
 use std::fs;
 use std::path::Path;
@@ -351,7 +350,6 @@ pub(super) struct BoConfig {
     pub stage_samples: usize,
     pub reference_seed: u64,
     pub window_tokens: Option<usize>,
-    pub trust_shape: ScaleShape,
     pub surrogate: SurrogateSpec,
     pub pool_shape: PoolShape,
     pub training: Mhc4Source,
@@ -365,16 +363,9 @@ pub(super) struct BoConfig {
 
 fn parse_flags(
     mut args: &[String],
-) -> CudaResult<(
-    &[String],
-    SurrogateSpec,
-    Option<usize>,
-    Option<u64>,
-    Option<ScaleShape>,
-)> {
+) -> CudaResult<(&[String], SurrogateSpec, Option<usize>, Option<u64>)> {
     let mut window_tokens = None;
     let mut reference_seed = None;
-    let mut trust_shape = None;
     let mut surrogate = SurrogateSpec {
         fit: true,
         ..Default::default()
@@ -383,7 +374,6 @@ fn parse_flags(
         let flag = args[args.len() - 2].as_str();
         let value = &args[args.len() - 1];
         match flag {
-            "--trust-shape" => trust_shape = Some(ScaleShape::parse(value)?),
             "--window-tokens" => {
                 window_tokens = Some(
                     value
@@ -407,7 +397,7 @@ fn parse_flags(
         }
         args = &args[..args.len() - 2];
     }
-    Ok((args, surrogate, window_tokens, reference_seed, trust_shape))
+    Ok((args, surrogate, window_tokens, reference_seed))
 }
 
 fn parse_sources(
@@ -530,7 +520,7 @@ impl BoConfig {
                  RADIUS_MIN=RADIUS RADIUS_MAX=2 VALIDATION_SEED=EVALUATION_SEED] \
                  [STAGE_SAMPLES=0] [VALIDATION_INPUT VALIDATION_TARGET VALIDATION_INTERVAL] \
                  [--surrogate JSON] [--window-tokens N --reference-seed N] \
-                 [--trust-shape scalar|tensor-family-static] (for an BAUXPTN input, TARGET_INPUT \
+                 (for an BAUXPTN input, TARGET_INPUT \
                  is the prompt cap; JSON inputs may be one flat task or ordered task rows)"
                     .into(),
             );
@@ -614,11 +604,6 @@ impl BoConfig {
             },
             reference_seed,
             window_tokens: flags.2,
-            trust_shape: flags.4.unwrap_or(if flags.2.is_some() {
-                ScaleShape::TensorFamilyStatic
-            } else {
-                ScaleShape::Scalar
-            }),
             surrogate: flags.1,
             pool_shape,
             training: sources.0,

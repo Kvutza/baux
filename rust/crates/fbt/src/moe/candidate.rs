@@ -136,16 +136,6 @@ impl<'a> CandidateRow<'a> {
             output: View::new(self.buffer, self.output, MODEL_LAYERS * WIDTH, WIDTH),
         }
     }
-
-    /// Readout vocabulary embedding parameters as typed views.
-    pub(super) fn readout_weights(self) -> crate::nn::loss::ReadoutWeights<'a> {
-        crate::nn::loss::ReadoutWeights::new(crate::tensor::View::new(
-            self.buffer,
-            self.readout,
-            WIDTH,
-            self.architecture.vocabulary(),
-        ))
-    }
 }
 
 fn half_squares() -> &'static [f64; 32_768] {
@@ -199,8 +189,11 @@ fn load_rms(key: u64, count: usize) -> Option<Vec<f64>> {
     }
     Some(
         bytes
-            .chunks_exact(8)
-            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .copied()
+            .map(f64::from_le_bytes)
             .collect(),
     )
 }
@@ -253,20 +246,21 @@ fn save_base(key: u64, base: &[u16]) -> Option<Buffer> {
     map_base(key, base.len())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_search(
     mapped_base: Option<Buffer>,
     use_cache: bool,
     key: u64,
     base: Vec<u16>,
     expected: usize,
-    blocks: Vec<ParamBlock>,
+    blocks: Vec<Block>,
     length: crate::trust_region::TRLengthConfig,
     perturbation: crate::ProposalDistribution,
-) -> Result<SearchState, String> {
+) -> Result<Region, String> {
     let mapped = mapped_base.or_else(|| use_cache.then(|| save_base(key, &base)).flatten());
     let search = if let Some(base_buf) = mapped {
         drop(base);
-        SearchState::new_mapped(
+        Region::new_mapped(
             base_buf,
             expected,
             blocks,
@@ -275,7 +269,7 @@ fn build_search(
             perturbation,
         )?
     } else {
-        SearchState::new_implicit(&base, blocks, HISTORY_CAPACITY, length, perturbation)?
+        Region::new_implicit(&base, blocks, HISTORY_CAPACITY, length, perturbation)?
     };
     let search = search.set_tolerance(4)?;
     Ok(search)
@@ -360,20 +354,7 @@ impl CandidateWeights {
         &self,
         perturbation: crate::ProposalDistribution,
         length: crate::trust_region::TRLengthConfig,
-    ) -> Result<(SearchState, UpdateLog), String> {
-        self.search_shaped(
-            perturbation,
-            length,
-            crate::config::TrustRegionShape::TensorFamilyStatic,
-        )
-    }
-
-    pub(super) fn search_shaped(
-        &self,
-        perturbation: crate::ProposalDistribution,
-        length: crate::trust_region::TRLengthConfig,
-        shape: crate::config::TrustRegionShape,
-    ) -> Result<(SearchState, UpdateLog), String> {
+    ) -> Result<(Region, UpdateLog), String> {
         let expected_parameters = self.architecture.parameter_count();
         let use_cache = expected_parameters > 10_000_000;
         let key = if use_cache { self.cache_key() } else { 0 };
@@ -392,7 +373,7 @@ impl CandidateWeights {
         let mut offset = 0usize;
         let mut blocks = Vec::new();
         let mut updates = UpdateLog::default();
-        let mhc4_policy = (self.initialization == crate::config::ModelInitialization::PisaMhc4)
+        let mhc4_policy = (self.initialization == crate::config::ModelInitialization::Mhc4)
             .then(|| Mhc4Initialization::new(self.architecture))
             .transpose()?;
         for (family_code, (family, buffer, block_len)) in self.tensors().into_iter().enumerate() {
@@ -413,8 +394,7 @@ impl CandidateWeights {
                     | "mask_embed" | "index_query" | "hnet" => (None, None),
                     _ => (Some(index), None),
                 };
-                let (scale, _trust_multiplier) =
-                    self.block_scale(mhc4_policy, shape, family, expert, initial_rms)?;
+                let scale = self.block_scale(mhc4_policy, family, initial_rms)?;
                 let logical_start = index
                     .checked_mul(block_len)
                     .ok_or("tensor block logical offset overflow")?;
@@ -430,7 +410,7 @@ impl CandidateWeights {
                 )?;
                 let address = ProgramAddress::new(family_code, layer, expert)?;
                 blocks.push(
-                    ParamBlock::new_logical(
+                    Block::new_logical(
                         tensor_id,
                         logical_start as u64,
                         offset,
@@ -559,6 +539,7 @@ impl Mhc4Layout {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn candidate_ffn(
     command: &CommandBufferRef,
     pipelines: &Pipelines,

@@ -118,6 +118,7 @@ impl RoundPlan {
     }
 
     /// Construct an active single-region TuRBO + ENN round plan.
+    #[allow(clippy::too_many_arguments)]
     pub fn turbo_enn(
         key: Key,
         step: u32,
@@ -174,6 +175,7 @@ impl RoundPlan {
     }
 
     /// Construct a `NoTrustRegion` (`[0, 1]^D`) + ENN round plan.
+    #[allow(clippy::too_many_arguments)]
     pub fn global_enn(
         key: Key,
         step: u32,
@@ -396,7 +398,7 @@ impl RoundPlan {
             acquisition: self.abi_acq(),
             tiles: tiles.max(1),
             mode: self.abi_mode(),
-            resident_history: num_obs,
+            live_history: num_obs,
             implicit_history: 0,
             forced_candidate: self.forced_code(),
             distance_metric: metric_code,

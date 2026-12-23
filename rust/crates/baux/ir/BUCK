@@ -1,0 +1,57 @@
+load("//admin:targets.bzl", "RUST_EDITION")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
+
+_SRCS = glob([
+    "src/**/*.metal",
+    "src/**/*.rs",
+])
+
+_DEPS = [
+    "//rust/crates/baux/ir/synth:synth",
+    "//rust/crates/baux/ir/fuse:fuse",
+    "//rust/crates/baux/ir/belief:belief",
+    "//rust/crates/baux/ir/krig:krig",
+    "//rust/crates/baux/ir/implpool:implpool",
+    "//rust/crates/baux/ir/schedule:schedule",
+    "//rust/crates/baux/ir/tileir:tileir",
+    "//rust/crates/baux/ir/tiles:tiles",
+    "//rust/crates/baux/ir/msl:msl",
+    "//rust/crates/baux/ir/egraph:egraph",
+    "//rust/crates/baux/ir/executor:executor",
+    "//rust/crates/baux/ir/cpu:cpu",
+    "//rust/crates/baux/ir/bo:bo",
+    "//rust/crates/baux/ir/plan:plan",
+    "//rust/crates/baux/ir/hlo:hlo",
+    "//rust/crates/baux/ir/decode:decode",
+    "//rust/crates/baux/ir/layout:layout",
+    "//rust/crates/baux/ir/ops:ops",
+    "//rust/crates/baux/ir/hardcaml:hardcaml",
+    "//rust/crates/baux/ir/uop:uop",
+    "//rust/crates/baux/semantics:semantics",
+]
+
+filegroup(
+    name = "source",
+    srcs = _SRCS + ["Cargo.toml"],
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    crate = "ir",
+    crate_root = "src/lib.rs",
+    deps = _DEPS,
+    edition = RUST_EDITION,
+    name = "ir",
+    srcs = _SRCS,
+    visibility = ["PUBLIC"],
+)
+
+app_rust_test(
+    crate = "ir",
+    crate_root = "src/lib.rs",
+    deps = _DEPS,
+    edition = RUST_EDITION,
+    name = "ir-unit",
+    srcs = _SRCS,
+    visibility = ["PUBLIC"],
+)

@@ -14,9 +14,6 @@
 //!
 //! Weight precision is encoded in the type via [`GateWeights`] (`F16` vs `I8`),
 //! eliminating raw `/ 2` byte-offset arithmetic at call sites.
-//!
-//! Bridges both configurations under the unified [`MoeSublayer`] enum and
-//! typed state buffer handle [`MoeBuffers`].
 
 use metal::{ComputeCommandEncoderRef, ComputePipelineState};
 
@@ -59,9 +56,6 @@ pub(crate) struct Weights<'a> {
     pub(crate) down: View<'a, F16>,
 }
 
-/// Typed state buffers for chunked MoE execution (`Rows::Chunk`).
-pub(crate) type ChunkBuffers<'a> = &'a crate::fbt_moe::routing::FineGrainedMoeBuffers;
-
 /// Scratch buffers for single-token autoregressive MoE (`Rows::Step`).
 #[derive(Clone, Copy)]
 pub(crate) struct StepState<'a> {
@@ -74,19 +68,6 @@ pub(crate) struct StepState<'a> {
     pub(crate) activation: View<'a, F16>,
     pub(crate) down: View<'a, F16>,
 }
-
-/// Typed state buffers for single-step MoE execution (`Rows::Step`).
-pub(crate) type StepBuffers<'a> = StepState<'a>;
-
-/// Unified typed state buffer handle across `Rows::Chunk` and `Rows::Step`.
-#[derive(Clone, Copy)]
-pub(crate) enum MoeBuffers<'a> {
-    Chunk(ChunkBuffers<'a>),
-    Step(StepBuffers<'a>),
-}
-
-/// Unified typed state buffer handle (alias for [`MoeBuffers`]).
-pub(crate) type MoeState<'a> = MoeBuffers<'a>;
 
 /// Chunked MoE FFN sublayer (`Rows::Chunk`) wrapping
 /// [`crate::fbt_moe::routing::FineGrainedMoePipelines`].
@@ -139,6 +120,31 @@ impl<'a> ChunkMoe<'a> {
         )
     }
 
+    /// Stage 2 (capture): Gate-up with forward FP16 pre-activation capture for
+    /// BO-EP.
+    #[cfg(test)]
+    pub(crate) fn gate_cap(
+        &self,
+        encoder: &ComputeCommandEncoderRef,
+        layer: u32,
+        input: View<'_, F16>,
+        r_pre: &metal::BufferRef,
+        s_pre: &metal::BufferRef,
+    ) -> Result<(), String> {
+        let (gate_buf, gate_offset) = self.weights.gate_up.layer_binding(layer);
+        self.pipelines.gate_cap(
+            encoder,
+            self.buffers,
+            input.buffer(),
+            input.offset(),
+            gate_buf,
+            gate_offset,
+            self.rows,
+            r_pre,
+            s_pre,
+        )
+    }
+
     /// Stage 3: Routed indirect TensorOps down projection + shared expert
     /// TensorOps down projection.
     pub(crate) fn down(
@@ -154,17 +160,6 @@ impl<'a> ChunkMoe<'a> {
             down.offset(),
             self.rows,
         )
-    }
-
-    /// Stages 2 & 3: Expert execution (gate-up + down projection).
-    pub(crate) fn experts(
-        &self,
-        encoder: &ComputeCommandEncoderRef,
-        layer: u32,
-        input: View<'_, F16>,
-    ) -> Result<(), String> {
-        self.gate(encoder, layer, input)?;
-        self.down(encoder, layer)
     }
 
     /// Stage 4 (Single-stream): Fused routed+shared combine + residual add +
@@ -331,44 +326,5 @@ impl<'a> StepMoe<'a> {
         self.route(encoder, layer, input);
         self.experts(encoder, layer, input);
         self.combine_residual(encoder, residual, norm, [state_out, normalized_out]);
-    }
-}
-
-/// Unified MoE FFN sublayer bridging `Rows::Step` and `Rows::Chunk`
-/// configurations.
-#[derive(Clone, Copy)]
-pub(crate) enum MoeSublayer<'a> {
-    Step(StepMoe<'a>),
-    Chunk(ChunkMoe<'a>),
-}
-
-impl<'a> MoeSublayer<'a> {
-    /// Forward pass executing expert branch projection.
-    pub(crate) fn forward_branch(
-        &self,
-        encoder: &ComputeCommandEncoderRef,
-        layer: u32,
-        input: View<'_, F16>,
-        branch_out: Out<'_, F16>,
-    ) -> Result<(), String> {
-        match self {
-            Self::Step(step) => {
-                step.forward_branch(encoder, layer, input, branch_out);
-                Ok(())
-            }
-            Self::Chunk(chunk) => {
-                chunk.route(encoder, layer, input)?;
-                chunk.gate(encoder, layer, input)?;
-                chunk.down(encoder, layer)
-            }
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn as_chunk(&self) -> Option<&ChunkMoe<'a>> {
-        match self {
-            Self::Chunk(chunk) => Some(chunk),
-            Self::Step(_) => None,
-        }
     }
 }

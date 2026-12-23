@@ -1,4 +1,4 @@
-"""Quantitative evaluations for non-Cartesian manifold embeddings, hyperbolic k-NN, Stiefel Stein contraction, and WLS affine calibration.
+"""Evaluations for manifold embeddings, hyperbolic k-NN, Stiefel Stein, and WLS.
 
 References:
 - Poincaré, H. (1882). "Théorie des groupes fuchsiens." Acta Math., 1:1-62.
@@ -38,44 +38,42 @@ from __future__ import annotations
 
 import math
 import time
+from typing import Literal
 
 import baux
 import numpy as np
+from baux.enn import PosteriorFlags
+
+_LOO = PosteriorFlags(exclude_nearest=True, observation_noise=True)
 
 
 def _loopair(
-    x: np.ndarray, y: np.ndarray, metric: str, local_k: int = 3
+    x: np.ndarray,
+    y: np.ndarray,
+    metric: Literal["euclidean", "conformal", "hyperbolic"],
+    local_k: int = 3,
 ) -> tuple[float, float]:
-    d2 = np.sum((x[:, None, :] - x[None, :, :]) ** 2, axis=-1)
-    if metric == "euclidean":
-        delta = d2.copy()
-    else:
-        sorted_d2 = np.sort(np.where(d2 > 1e-18, d2, np.inf), axis=1)
-        sig = np.sqrt(np.maximum(sorted_d2[:, local_k - 1], 1e-12))
-        prod = np.maximum(sig[:, None] * sig[None, :], 1e-12)
-        delta = (
-            d2 / prod
-            if metric == "conformal"
-            else (d2 + (sig[:, None] - sig[None, :]) ** 2) / (2.0 * prod)
-        )
-    np.fill_diagonal(delta, np.inf)
-    idx = np.argsort(delta, axis=1)[:, :8]
-    top_d = np.take_along_axis(delta, idx, axis=1)
-    w = 1.0 / np.maximum(0.36 * top_d + 0.0025, 1e-18)
-    wn = w / np.sum(w, axis=1, keepdims=True)
-    y_knn = y.ravel()[idx]
-    mu = np.sum(wn * y_knn, axis=1)
-    res2 = np.sum(wn * ((y_knn - mu[:, None]) ** 2), axis=1)
-    v0 = np.maximum(res2 + 0.02 * np.sum(wn * top_d, axis=1) + 1e-4, 1e-12)
-    diff2 = (y.ravel() - mu) ** 2
-    var = np.maximum(float(np.mean(diff2 / v0)) * v0, 1e-12)
+    state = baux.with_geometry(baux.enn_init(x, y), metric, local_k=local_k)
+    params = baux.fit(
+        state,
+        k=8,
+        num_candidates=100,
+        num_samples=len(x),
+        seed=0,
+    )
+    post = baux.posterior(state, x, params, flags=_LOO)
+    diff2 = (y.ravel() - post.mu.ravel()) ** 2
+    var = np.maximum(post.se.ravel() ** 2, 1e-12)
     return float(np.sqrt(np.mean(diff2))), float(
         0.5 * np.mean(diff2 / var + np.log(2.0 * np.pi * var))
     )
 
 
 def eval_hyperbolic() -> dict[str, float]:
-    """Evaluate Poincaré hyperbolic and Conformal local-scale k-NN vs flat Euclidean on f(x) = sin(1 / (x + 0.05))."""
+    """Compare Poincaré and Conformal local-scale k-NN against flat Euclidean k-NN.
+
+    Evaluated on `f(x) = sin(1 / (x + 0.05))`.
+    """
     x = np.concatenate(
         [np.linspace(0.0, 0.16, 72, endpoint=False), np.linspace(0.16, 1.0, 24)]
     ).reshape(-1, 1)
@@ -94,12 +92,12 @@ def eval_hyperbolic() -> dict[str, float]:
 
 
 def eval_stein() -> dict[str, float]:
-    """Evaluate Stiefel `Stiefel.from_factors` + `transform_stein` across M=6 outputs with rank F=2 structure."""
+    """Evaluate `Stiefel.from_factors` + `transform_stein` for M=6, rank F=2."""
     factors = np.array(
         [[1.2, -0.4], [0.9, 0.3], [-0.8, 1.1], [0.5, 0.9], [-1.0, -0.6], [0.7, -0.8]]
     )
     st = baux.Stiefel.from_factors(factors)
-    k_theta, k_se, k_noise = baux.split(baux.key(st.loadings), 3)
+    k_theta, k_se, k_noise = baux.split(baux.key(b"baux.eval_stein.v1"), 3)
     stiefel_err = float(np.linalg.norm(st.loadings.T @ st.loadings - np.eye(2)))
     theta = (
         np.random.default_rng(k_theta.seed()).normal(0.0, 1.0, size=(200, 2))
@@ -122,9 +120,9 @@ def eval_stein() -> dict[str, float]:
 
 
 def eval_affine() -> dict[str, float]:
-    """Evaluate WLS `Affine.fit_wls` and `conformal_scale` vs unweighted OLS under heteroscedastic noise."""
+    """Compare WLS `Affine.fit_wls` + `conformal_scale` vs OLS under varying noise."""
     se_cal = np.geomspace(0.02, 5.0, 1000)[:, None]
-    keys = baux.split(baux.key(se_cal), 2)
+    keys = baux.split(baux.key(b"baux.eval_affine.v1"), 2)
     rng_cal = np.random.default_rng(keys[0].seed())
     rng_test = np.random.default_rng(keys[1].seed())
     a_true, b_true, alpha = 0.5, 1.8, 0.1
@@ -175,7 +173,7 @@ def _simplexerrs() -> tuple[float, float]:
 
 
 def eval_embeddings() -> dict[str, float]:
-    """Evaluate `Space` with `Periodic`, `Simplex`, `Log`, and `Categorical` Riemannian embeddings."""
+    """Evaluate `Space` with Periodic, Simplex, Log, and Categorical embeddings."""
     s1 = baux.Space(baux.Periodic(0.0, 2.0 * math.pi))
     d_wrap = float(np.linalg.norm(s1.ravel(0.01) - s1.ravel(2.0 * math.pi - 0.01)))
     d_opp = float(np.linalg.norm(s1.ravel(0.01) - s1.ravel(math.pi)))
@@ -192,7 +190,7 @@ def eval_embeddings() -> dict[str, float]:
 
 
 def eval_pmap() -> dict[str, float]:
-    """Evaluate parallel `pmap` + `scan` trajectory throughput and BLAKE3 digest determinism."""
+    """Evaluate `pmap` + `scan` trajectory throughput and BLAKE3 determinism."""
     cfg = baux.chain(baux.sobol(4), baux.enn(k=3, num_samples=8), baux.ucb())
     root = baux.init([[-2.0, 2.0], [-2.0, 2.0], [-2.0, 2.0]], cfg)
     branches, steps = 4, 4
@@ -219,7 +217,7 @@ def eval_pmap() -> dict[str, float]:
 
 
 def run_evals() -> dict[str, dict[str, float]]:
-    """Run all 5 geometry, manifold embedding, and functional combinator evaluations and return their metrics."""
+    """Run all 5 geometry, manifold, and combinator evaluations and return metrics."""
     return {
         "hyperbolic_knn": eval_hyperbolic(),
         "stiefel_stein": eval_stein(),

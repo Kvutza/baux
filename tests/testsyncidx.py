@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import baux
 import numpy as np
-from baux.enn.enn_params import ENNParams
+from baux.enn.posterior_flags import ENNParams
 
 
 def test_001():
@@ -11,6 +11,12 @@ def test_001():
     y = rng.standard_normal((8, 1))
     model = baux.enn_init(x, y)
     model = baux.ensure_sync(model)
+    params = ENNParams(k_neighbors=3, epistemic_scale=1.0, aleatoric_scale=0.1)
+    x_test = rng.standard_normal((4, 2))
+    post_sync = model.posterior(x_test, params=params)
+    post_fresh = baux.enn_init(x, y).posterior(x_test, params=params)
+    np.testing.assert_allclose(post_sync.mu, post_fresh.mu, rtol=1e-6)
+    np.testing.assert_allclose(post_sync.se, post_fresh.se, rtol=1e-6)
 
 
 def test_002():
@@ -39,7 +45,18 @@ def test_003():
     rng = np.random.default_rng(7)
     x = rng.standard_normal((6, 2))
     y = rng.standard_normal((6, 1))
+    x1 = rng.standard_normal((2, 2))
+    y1 = rng.standard_normal((2, 1))
     model = baux.enn_init(x, y)
-    model = baux.append(model, rng.standard_normal((2, 2)), rng.standard_normal((2, 1)))
-    model = baux.ensure_sync(model)
-    model = baux.ensure_sync(model)
+    model = baux.append(model, x1, y1)
+    params = ENNParams(k_neighbors=3, epistemic_scale=1.0, aleatoric_scale=0.1)
+    x_test = rng.standard_normal((4, 2))
+    synced = baux.ensure_sync(model)
+    post_once = synced.posterior(x_test, params=params)
+    post_twice = baux.ensure_sync(synced).posterior(x_test, params=params)
+    np.testing.assert_allclose(post_twice.mu, post_once.mu, rtol=1e-6)
+    np.testing.assert_allclose(post_twice.se, post_once.se, rtol=1e-6)
+    fresh = baux.enn_init(np.vstack([x, x1]), np.vstack([y, y1]))
+    post_fresh = fresh.posterior(x_test, params=params)
+    np.testing.assert_allclose(post_once.mu, post_fresh.mu, rtol=1e-6)
+    np.testing.assert_allclose(post_once.se, post_fresh.se, rtol=1e-6)

@@ -1,6 +1,6 @@
 //! Independent device snapshots using the existing KNN and posterior kernels.
 use super::*;
-use baux_cuda_device::DrawParams;
+use cudadev::DrawParams;
 use std::mem::size_of;
 
 pub struct DevicePosterior {
@@ -24,7 +24,7 @@ fn snapshot<T: DeviceCopy>(
     len: usize,
     stream: &CudaStream,
 ) -> CudaResult<DeviceBuffer<T>> {
-    let result = DeviceBuffer::zeroed(stream, len).map_err(cuda_error)?;
+    let result = zeros(stream, len)?;
     // SAFETY: both typed allocations cover len elements on the same context.
     unsafe {
         cuda_core::simt::memory::memcpy_dtod_async(
@@ -54,6 +54,9 @@ impl CudaIndex {
     ) -> CudaResult<DevicePosterior> {
         if pointer == 0 || query_count == 0 {
             return Err("device queries must be nonempty".into());
+        }
+        if self.row_count == 0 || spec.input_k == 0 || spec.input_k > self.row_count {
+            return Err("CUDA index has insufficient rows for device_posterior".into());
         }
         self.check_weighted(outcomes, variances, scales, spec)?;
         let problem = ScanProblem {
@@ -122,9 +125,8 @@ impl DevicePosterior {
             .checked_mul(self.queries)
             .and_then(|v| v.checked_mul(self.spec.metrics))
             .ok_or("draw size overflow")?;
-        let mut values = DeviceBuffer::zeroed(&self.runtime.stream, count).map_err(cuda_error)?;
-        let seed_buffer =
-            DeviceBuffer::from_host(&self.runtime.stream, seeds).map_err(cuda_error)?;
+        let mut values = zeros(&self.runtime.stream, count)?;
+        let seed_buffer = upload(&self.runtime.stream, seeds)?;
         let params = DrawParams {
             queries: to_u32(self.queries, "queries")?,
             neighbors: to_u32(self.spec.used_k, "neighbors")?,

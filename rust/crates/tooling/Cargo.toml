@@ -6,10 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+name = "tooling"
+
 [lints]
 workspace = true
 
 [dependencies]
 clap.workspace = true
 deser.workspace = true
-baux.workspace = true
+baux-artifact.workspace = true
+rayon = "1.10"
+redb = "=2.6.4"

@@ -1,6 +1,8 @@
 load("//admin/buck2:reindeer_rules.bzl", "app_rust_library")
 load("//admin:targets.bzl", "BAUX_PY_CRATES", "RUST_EDITION")
 
+cuda_enabled = read_config("baux", "cuda", "") == "1"
+
 filegroup(
     name = "python-source",
     srcs = glob(["src/**/*.rs"]) + ["Cargo.toml"],
@@ -10,13 +12,13 @@ filegroup(
 app_rust_library(
     name = "baux-py",
     srcs = glob(["src/**/*.rs"]),
-    crate = "baux_rust",
+    crate = "bx",
     crate_root = "src/lib.rs",
     dlopen_enable = True,
     edition = RUST_EDITION,
     features = select({
         "//:linux-arm64": ["default", "host-db", "disk-bpann", "usearch-native"],
-        "//:linux-x86_64": ["default", "host-db", "disk-bpann", "usearch-native"],
+        "//:linux-x86_64": ["default", "host-db", "disk-bpann", "usearch-native"] + (["cuda"] if cuda_enabled else []),
         "//:macos-arm64": ["default", "host-db", "disk-bpann", "usearch-native", "metal"],
         "//:wasm32-emscripten": [],
     }),
@@ -33,13 +35,21 @@ app_rust_library(
     visibility = ["PUBLIC"],
     deps = [
         "//rust/crates/baux:baux",
+        "//rust/crates/baux/autotune:autotune",
+        "//rust/crates/baux/bayesop:bayesop",
+        "//rust/crates/baux/engine:engine",
+        "//rust/crates/baux/ir/executor:executor",
+        "//rust/crates/baux/ir/uop:uop",
     ] + ["//rust:" + crate for crate in BAUX_PY_CRATES] + select({
         "//:macos-arm64": [
             "//rust/crates/baux:usearch-bridge",
-            "//admin/buck2/native:openmp-macos",
+            "//rust/crates/baux/metalopt:metalopt",
             "//rust/crates/fbt:fbt",
             "//rust:metal",
         ],
+        "//:linux-x86_64": [
+            "//rust/crates/baux:usearch-bridge",
+        ] + (["//rust/crates/cuda:baux-cuda"] if cuda_enabled else []),
         "//:wasm32-emscripten": [],
         "DEFAULT": [
             "//rust/crates/baux:usearch-bridge",

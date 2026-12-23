@@ -7,102 +7,109 @@
 //! scalar (`real::Real`), and GPU layout (`abi`) primitives compile cleanly on
 //! `cuda-device`, Metal, CPU, and Charon/Aeneas slices.
 
+extern crate alloc;
+extern crate self as baux;
+
+pub use crate as semantics;
+
 #[cfg(feature = "cuda-host")]
-pub use baux_cuda_device::semantics::{
-    abi, affine, categorical, context, float, gaussian, key, mhc4, morbo, muon, neighbor,
+pub use cudadev::semantics::{
+    abi, affine, autotune, categorical, context, float, gaussian, key, mhc4, morbo, muon, neighbor,
     numerical, pool, proposal, random, real, recurrence, shape, stiefel, ybounds,
 };
 
 #[cfg(not(feature = "cuda-host"))]
-#[path = "abi.rs"]
 pub mod abi;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "affine.rs"]
 pub mod affine;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "categorical.rs"]
+pub mod autotune;
+#[cfg(not(feature = "cuda-host"))]
 pub mod categorical;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "context.rs"]
 pub mod context;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "float.rs"]
 pub mod float;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "gaussian.rs"]
 pub mod gaussian;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "key.rs"]
 pub mod key;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "mhc4.rs"]
 pub mod mhc4;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "morbo.rs"]
 pub mod morbo;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "muon.rs"]
 pub mod muon;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "neighbor.rs"]
 pub mod neighbor;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "numerical.rs"]
 pub mod numerical;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "pool.rs"]
 pub mod pool;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "proposal.rs"]
 pub mod proposal;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "random.rs"]
 pub mod random;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "real.rs"]
 pub mod real;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "recurrence.rs"]
 pub mod recurrence;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "shape.rs"]
 pub mod shape;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "stiefel.rs"]
 pub mod stiefel;
 #[cfg(not(feature = "cuda-host"))]
-#[path = "ybounds.rs"]
 pub mod ybounds;
 
 pub use real::Real;
 
-#[path = "optimizer/mod.rs"]
 pub mod optimizer;
-pub use optimizer::*;
+pub use optimizer::{
+    AcquisitionRule, Allocation, AllocationPolicy, AskPlan, BetterScore, ChainedObservation,
+    ConeBound, DEFAULT_BETA, Dissimilarity, DistanceMetric, EvalReceipt, Evaluated, FitState,
+    INITIAL_OBSERVATIONS, KRIG_MAX_K, KrigConfig, KrigKernel, KrigPred, LifecyclePhase, LocalKrig,
+    LooStats, MAX_HISTORY, MetricKind, NeighborValueEstimator, NoTrustState, PairedImprovement,
+    ParamFamily, ParamTree, PoolSampler, PoolSelection, PoolShape, Portfolio, Posterior,
+    RadiusAction, RadiusController, RegionBatch, RegionController, RegionId, RegionPlan,
+    RegionSlotState, RegionTicket, RegionalError, RegionalLedger, RestartCenterPolicy,
+    RestartCenterSelection, RestartMemoryPolicy, RoundId, RoundPlan, SharingPolicy, SignedCoreset,
+    SignedCoresetConfig, StepDecision, Surrogate, SurrogateMode, SurrogateSpec, TellDecision, TopK,
+    TrustRegionController, TurboState, UncertaintyLaw, ValuePrediction, WarmupKind, WorldId,
+    WorldMismatchError, accept_bits, accept_candidate, accept_decision, arm_seed, candidate_seed,
+    contains_ball, contains_box, core, default_pool, joint_select, kernel_distance, krig,
+    lean_kernels, legacy_seed, loo_point, loo_slice, maximin_idx, param_tree, pareto_dom,
+    portfolio, provenance, rbf_kernel, retain_mask, scale_prior, score_thompson, score_ucb,
+    select_pareto, select_random, select_topk, settings, signed_coreset, splitmix64, stream_word,
+    surrogate, transaction, trust_region, tune_local, turbo_adapt, turbo_tolerance,
+};
 
+#[cfg(not(feature = "cuda-device"))]
+pub mod arena;
+#[cfg(not(feature = "cuda-device"))]
+pub mod bayes_op;
 #[cfg(not(feature = "cuda-device"))]
 pub mod compute;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "dispatch.rs"]
+pub mod cut;
+#[cfg(not(feature = "cuda-device"))]
 pub mod dispatch;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "graph.rs"]
 pub mod graph;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "hazard.rs"]
+pub mod half;
+#[cfg(not(feature = "cuda-device"))]
 pub mod hazard;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "hnet.rs"]
 pub mod hnet;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "memory.rs"]
+pub mod kernel;
+#[cfg(not(feature = "cuda-device"))]
 pub mod memory;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "model.rs"]
 pub mod model;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "schedule.rs"]
+pub mod profile;
+#[cfg(not(feature = "cuda-device"))]
 pub mod schedule;
 #[cfg(not(feature = "cuda-device"))]
-#[path = "tensor.rs"]
 pub mod tensor;

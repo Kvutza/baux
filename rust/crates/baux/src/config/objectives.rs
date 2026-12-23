@@ -6,8 +6,8 @@ mod tests;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[deser(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ResidentObjectiveConfig {
-    pub mode: ResidentObjectiveMode,
+pub struct ObjectiveConfig {
+    pub mode: ObjectiveMode,
     pub scales: Vec<f32>,
     pub preferences: Option<Vec<f32>>,
     pub regions: Option<usize>,
@@ -19,7 +19,7 @@ pub struct ResidentObjectiveConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[deser(rename_all = "kebab-case")]
-pub enum ResidentObjectiveMode {
+pub enum ObjectiveMode {
     Pareto,
     Morbo,
 }
@@ -69,28 +69,26 @@ impl ObjectivePolicy {
             clip,
             ..
         } = &self.acquisition
-        {
-            if weights.len() != self.scales.len()
+            && (weights.len() != self.scales.len()
                 || *regions == 0
                 || weights
                     .iter()
                     .any(|weight| !weight.is_finite() || *weight <= 0.0)
                 || !alpha.is_finite()
                 || *alpha < 0.0
-                || !*clip
-            {
-                return Err(
-                    "MORBO requires one positive finite preference per objective, at least one \
-                     region, finite nonnegative alpha and clip=true for incumbent updates"
-                        .into(),
-                );
-            }
+                || !*clip)
+        {
+            return Err(
+                "MORBO requires one positive finite preference per objective, at least one \
+                 region, finite nonnegative alpha and clip=true for incumbent updates"
+                    .into(),
+            );
         }
         Ok(())
     }
 }
 
-impl ResidentObjectiveConfig {
+impl ObjectiveConfig {
     pub fn validate(&self) -> Result<(), String> {
         if !(2..=crate::objective_observation::MAX_OBJECTIVES).contains(&self.scales.len())
             || self.scales.iter().any(|v| !v.is_finite() || *v <= 0.0)
@@ -106,11 +104,11 @@ impl ResidentObjectiveConfig {
             || self.rescalarize.is_some()
             || self.clip.is_some();
         match self.mode {
-            ResidentObjectiveMode::Pareto if explicit => {
+            ObjectiveMode::Pareto if explicit => {
                 Err("Pareto does not accept MORBO scalarization fields".into())
             }
-            ResidentObjectiveMode::Morbo => self.validate_morbo(),
-            ResidentObjectiveMode::Pareto => Ok(()),
+            ObjectiveMode::Morbo => self.validate_morbo(),
+            ObjectiveMode::Pareto => Ok(()),
         }
     }
 
@@ -173,14 +171,14 @@ impl RunConfig {
         Ok(())
     }
 
-    pub fn resident_objectives(&self, rep: u32) -> Result<Option<ObjectivePolicy>, String> {
+    pub fn device_objectives(&self, rep: u32) -> Result<Option<ObjectivePolicy>, String> {
         self.objective_acquisition
             .as_ref()
             .map(|config| {
                 config.validate()?;
                 let acquisition = match config.mode {
-                    ResidentObjectiveMode::Pareto => ObjectiveAcquisition::Pareto,
-                    ResidentObjectiveMode::Morbo => ObjectiveAcquisition::Morbo {
+                    ObjectiveMode::Pareto => ObjectiveAcquisition::Pareto,
+                    ObjectiveMode::Morbo => ObjectiveAcquisition::Morbo {
                         weights: config.preferences.clone().unwrap(),
                         regions: config.regions.unwrap_or(4),
                         alpha: config.alpha.unwrap(),

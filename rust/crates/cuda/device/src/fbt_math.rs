@@ -1,8 +1,8 @@
-use super::fbt::{FBT_THREADS, FbtShape};
+use super::fbt_types::{FBT_THREADS, FbtShape};
 pub use baux::semantics::random::splitmix64 as dense_mix64;
 use cuda_device::{DisjointSlice, SharedArray, thread, warp};
 
-pub use baux::semantics::gaussian::{bits as gaussian_bits, mix32 as gaussian_mix32};
+pub use baux::semantics::gaussian::bits as gaussian_bits;
 
 /// One deterministic coordinate in stratified neighbour quadrature.
 #[repr(C)]
@@ -168,11 +168,6 @@ pub fn gaussian_block_key(tensor_id: u64, start: u64, length: u64) -> u64 {
 }
 
 #[inline(always)]
-pub fn splitmix_uniform(bits: u64) -> f32 {
-    baux::semantics::random::splitmix_f32(bits)
-}
-
-#[inline(always)]
 pub(crate) fn run_activate(projection: &[f32], output: &mut DisjointSlice<f32>, rows: u32) {
     let index = thread::blockIdx_x() * FBT_THREADS + thread::threadIdx_x();
     if index >= rows * 256 {
@@ -230,7 +225,9 @@ pub unsafe fn reduce_sum(values: *mut f32) -> f32 {
         thread::sync_threads();
         stride /= 2;
     }
-    unsafe { values.read() }
+    let result = unsafe { values.read() };
+    thread::sync_threads();
+    result
 }
 
 #[inline(always)]
@@ -249,7 +246,9 @@ pub unsafe fn reduce_max(values: *mut f32) -> f32 {
         thread::sync_threads();
         stride /= 2;
     }
-    unsafe { values.read() }
+    let result = unsafe { values.read() };
+    thread::sync_threads();
+    result
 }
 
 #[inline(always)]

@@ -4,8 +4,8 @@ import re
 
 import numpy as np
 import pytest
-from baux.turbo.config import UCBAcquisitionConfig
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.config import UCBAcquisitionConfig
+from baux.surrogate import NeighborIndex
 from click.testing import CliRunner
 from ops.stress import (
     TURBO_ENN_NUM_FIT_SAMPLES,
@@ -242,15 +242,14 @@ def test_014():
     assert "tell_all" not in enn_header(
         num_dim=2, num_obs=num_obs, num_ask=num_ask, index_type="flat"
     )
-    assert (
-        enn_header(
-            num_dim=2,
-            num_obs=num_obs,
-            num_ask=num_ask,
-            index_type="flat",
-            tell_all=True,
-        )
-        == f"num_dim=2 num_obs={num_obs} num_ask={num_ask} index_type=flat tell_all=true"
+    assert enn_header(
+        num_dim=2,
+        num_obs=num_obs,
+        num_ask=num_ask,
+        index_type="flat",
+        tell_all=True,
+    ) == (
+        f"num_dim=2 num_obs={num_obs} num_ask={num_ask} index_type=flat tell_all=true"
     )
 
 
@@ -384,7 +383,7 @@ def test_018():
 
 
 def test_019():
-    """Flat uses a larger default chunk than disk; both beat tiny proposal-scale chunks."""
+    """Flat uses a larger default chunk than disk; both beat proposal-scale chunks."""
     import inspect
 
     from ops.stress import (
@@ -419,7 +418,7 @@ def _enncount(gap: int, chunk: int) -> int:
 
 
 def test_020():
-    """Metamorphic: larger seed_chunk ⇒ fewer tell() calls on a fixed gap (no wall clock)."""
+    """Metamorphic: larger seed_chunk ⇒ fewer tell() calls on a fixed gap."""
     from ops.stress import TURBO_ENN_SEED_CHUNK_FLAT
 
     gap = 1_000

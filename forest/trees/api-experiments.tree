@@ -1,0 +1,202 @@
+\title{Experiments}
+\meta{toc}{false}
+
+\p{Define studies, ceteris-paribus ablations, pretraining runs, and hardware co-design workloads as plain Python scripts using the associative \code{|} recipe monoid. Executing a script with \code{baux.run} automatically exposes \code{--plan}, \code{--diff}, \code{--plot}, \code{--freeze}, \code{--device}, \code{--rounds}, \code{--reps}, \code{--jobs}, \code{--seed}, \code{--arms}, \code{--tasks}, and typed \code{key.subkey=value} dot-path overrides, sealing every workload into a content-addressed \code{baux.manifest.v1} IR.}
+
+\<section>[id]{baux.task}[class]{api-entry}[data-symbol]{baux.task}[data-kind]{object}[data-module]{baux.experiment.catalog}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.task}](api-experiments.html#baux.task)}}
+  \pre{
+baux.task
+  }
+  \p{Closed, validated constructors for Python callables, physics simulators, pretraining, and hardware co-optimization.}
+  \p{Use \code{task.fn(name, fn, bounds, *, maximize=True, num_arms=1)} for in-process Python objectives, \code{task.tokagym()}, \code{task.torax()}, \code{task.oceananigans(...)}, and \code{task.fuse(...)} for cached multi-fidelity studies, and \code{task.pretrain(...)}, \code{task.hardcaml(...)}, or \code{task.ocaml(...)} for dedicated native workloads.}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L238)}
+}
+
+\<section>[id]{baux.arm}[class]{api-entry}[data-symbol]{baux.arm}[data-kind]{function}[data-module]{baux.experiment.catalog}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.arm}](api-experiments.html#baux.arm)}}
+  \pre{
+baux.arm(
+    name: str,
+    opt: OptInput,
+    *,
+    baseline: bool = False,
+    factors: Sequence[tuple[str, str]] = (),
+) -> Arm
+  }
+  \p{Create a named optimizer arm inside a study.}
+  \<dl>[class]{api-contract}{
+    \<dt>{Parameters}
+    \<dd>{\ul{
+      \li{\code{name}: Non-empty arm identifier used in tables, plots, and cache digests.}
+      \li{\code{opt}: An associative \code{Recipe}, \code{Transform} pipeline, or \code{OptimizerConfig}.}
+      \li{\code{baseline}: Mark this arm as the paired reference baseline for sign-flip p-values and structural diffs.}
+      \li{\code{factors}: Optional \code{(factor, level)} metadata pairs; see \code{baux.experiment.ablate} and \code{baux.experiment.grid}.}
+    }}
+    \<dt>{Returns}
+    \<dd>{An immutable \code{Arm} value ready for [\code{study}](api-experiments.html#baux.study).}
+  }
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L241)}
+}
+
+\<section>[id]{baux.study}[class]{api-entry}[data-symbol]{baux.study}[data-kind]{function}[data-module]{baux.experiment.catalog}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.study}](api-experiments.html#baux.study)}}
+  \pre{
+baux.study(
+    *,
+    tasks: Sequence[TaskSpec] | TaskSpec,
+    arms: Sequence[Arm],
+    rounds: int = 100,
+    reps: int = 1,
+    device: str = "auto",
+    seed: int = 0,
+    **opts: Unpack[StudyOpts],
+) -> StudySpec
+  }
+  \p{Build a lazy, immutable multi-task and multi-arm experiment study.}
+  \<dl>[class]{api-contract}{
+    \<dt>{Parameters}
+    \<dd>{\ul{
+      \li{\code{tasks / arms}: Non-empty task and arm sequences from [\code{task}](api-experiments.html#baux.task) and [\code{arm}](api-experiments.html#baux.arm).}
+      \li{\code{rounds / reps / seed}: Optimization horizon, paired seed repetition count, and study seed offset.}
+      \li{\code{device}: Target execution mode (\code{"auto"}, \code{"metal"}, \code{"cpu"}, or \code{"disk"}).}
+      \li{\code{opts} (\code{StudyOpts}): Optional typed keyword arguments \code{rungs} (evaluation horizons for intermediate paired reports), \code{jobs} (worker concurrency limit), and \code{allow_duplicates} (explicit opt-in for duplicate lowered arms).}
+    }}
+    \<dt>{Returns}
+    \<dd>{An immutable \code{StudySpec} supporting \code{.diff()}, \code{.filter(...)}, \code{.freeze()}, and [\code{run}](api-experiments.html#baux.run).}
+  }
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L317)}
+}
+
+\<section>[id]{baux.run}[class]{api-entry}[data-symbol]{baux.run}[data-kind]{function}[data-module]{baux.experiment.launch}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.run}](api-experiments.html#baux.run)}}
+  \pre{
+baux.run(
+    spec: ExperimentSpec,
+    *,
+    plan: bool | None = None,
+    diff: bool | None = None,
+    plot: bool | None = None,
+    out: str | Path | None = None,
+    quiet: bool = False,
+    argv: Sequence[str] | None = None,
+    **opts: Unpack[RunOpts],
+) -> RunResult
+  }
+  \p{Execute, plan, diff, slice, or freeze a typed experiment specification.}
+  \<dl>[class]{api-contract}{
+    \<dt>{Parameters}
+    \<dd>{\ul{
+      \li{\code{spec}: A \code{StudySpec}, \code{PretrainSpec}, \code{HardcamlSpec}, or \code{OcamlSpec}.}
+      \li{\code{plan / diff / plot / out}: Inspect cache hits, audit structural arm diffs vs baseline, emit comparison plots, or select the output directory.}
+      \li{\code{quiet / argv}: Suppress terminal output or supply explicit CLI tokens instead of reading \code{sys.argv}.}
+      \li{\code{opts} (\code{RunOpts}): Optional typed runtime overrides \code{device}, \code{rounds}, \code{reps}, \code{jobs}, \code{seed}, \code{arms}, \code{tasks}, \code{overrides} (\code{key.subkey=value} strings), and \code{freeze} (print canonical \code{baux.manifest.v1} IR). Keyword arguments take precedence over CLI flags.}
+    }}
+    \<dt>{Returns}
+    \<dd>{A typed \code{RunResult} containing \code{plan} rows, paired \code{reports}, structural \code{diff}, \code{run_dirs}, \code{plots}, and the \code{frozen} manifest.}
+  }
+  \<div>[class]{api-example}{\<p>[class]{example-label}{Example}
+\pre{
+import tempfile
+import numpy as np
+import baux
+
+sphere = baux.task.fn(
+    "sphere", lambda x: -np.sum(x**2, axis=-1), [(-2.0, 2.0), (-2.0, 2.0)]
+)
+exp = baux.study(
+    tasks=[sphere],
+    arms=[
+        baux.arm("random", baux.zero(), baseline=True),
+        baux.arm("enn", baux.enn(k=4) | baux.ucb(beta=1.0)),
+    ],
+    rounds=4,
+    reps=2,
+)
+with tempfile.TemporaryDirectory() as tmp:
+    audit = baux.run(exp, diff=True, quiet=True)
+    assert audit.diff is not None and not audit.diff.duplicates
+    res = baux.run(exp, out=tmp, quiet=True)
+    assert res.kind == "study" and res.reports[0].init_drift == 0.0
+    print(f"baux.run verified: horizon={res.reports[0].horizon}")
+}
+  }
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L151)}
+}
+
+\<section>[id]{baux.history}[class]{api-entry}[data-symbol]{baux.history}[data-kind]{function}[data-module]{baux.experiment.launch}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.history}](api-experiments.html#baux.history)}}
+  \pre{
+baux.history(
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    task: str | None = None,
+    optimizer: str | None = None,
+    limit: int = 20,
+    as_json: bool = False,
+    **opts: Unpack[HistoryOpts],
+) -> dict[str, object] | None
+  }
+  \p{Browse, diff, or serve saved experiment runs from the shared provenance catalogue.}
+  \<dl>[class]{api-contract}{
+    \<dt>{Parameters}
+    \<dd>{\ul{
+      \li{\code{since / until}: Inclusive start and exclusive end date (\code{"today"}, \code{"yesterday"}, \code{"YYYY-MM-DD"}) or RFC3339 timestamp.}
+      \li{\code{task / optimizer / limit}: Filter by Beads task ID, optimizer name, and maximum number of records.}
+      \li{\code{as_json}: When \code{True}, return the parsed catalogue dictionary instead of printing a terminal table.}
+      \li{\code{opts} (\code{HistoryOpts}): Optional typed flags \code{reindex} (rebuild index from run manifests), \code{diff} (include JJ optimizer source diffs), and \code{serve} (localhost dashboard port).}
+    }}
+    \<dt>{Returns}
+    \<dd>{Parsed catalogue dictionary when \code{as_json=True}, otherwise \code{None}.}
+  }
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/launch.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/launch.py#L186)}
+}
+
+\<section>[id]{baux.ablate}[class]{api-entry}[data-symbol]{baux.ablate}[data-kind]{function}[data-module]{baux.experiment.catalog}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.ablate}](api-experiments.html#baux.ablate)}}
+  \pre{
+baux.ablate(
+    baseline_name: str,
+    baseline_opt: OptInput,
+    **variants: OptInput,
+) -> tuple[Arm, ...]
+  }
+  \p{Construct ceteris-paribus single-factor ablations over a shared baseline recipe.}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L259)}
+}
+
+\<section>[id]{baux.grid}[class]{api-entry}[data-symbol]{baux.grid}[data-kind]{function}[data-module]{baux.experiment.catalog}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.grid}](api-experiments.html#baux.grid)}}
+  \pre{
+baux.grid(
+    base_opt: OptInput = Recipe(),
+    *,
+    baseline: str | None = None,
+    **axes: Mapping[str, OptInput],
+) -> tuple[Arm, ...]
+  }
+  \p{Construct a full-factorial Cartesian grid of study arms with factor metadata.}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/catalog.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/catalog.py#L287)}
+}
+
+\<section>[id]{baux.Recipe}[class]{api-entry}[data-symbol]{baux.Recipe}[data-kind]{class}[data-module]{baux.experiment.recipe}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.Recipe}](api-experiments.html#baux.Recipe)}}
+  \pre{
+baux.Recipe(
+    steps: tuple[Transform | OptimizerConfig, ...] = (),
+    algorithm: str | None = None,
+    distribution: str | None = None,
+    arms: int | None = None,
+    candidates: int | None = None,
+    pareto_scales: tuple[float, ...] = (),
+    surrogate: SurrogateOpts | None = None,
+    restart: RestartOpts | None = None,
+    morbo: MorboOpts | None = None,
+    manifold: ManifoldOpts | None = None,
+    boep: BoepOpts | None = None,
+)
+  }
+  \p{Associative monoid of optimizer pipeline steps and experiment protocol facets.}
+  \<p>[class]{api-source}{[Source in \code{python/baux/experiment/recipe.py}](https://github.com/Kvutza/baux/blob/main/python/baux/experiment/recipe.py#L40)}
+}

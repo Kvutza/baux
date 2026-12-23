@@ -3,14 +3,14 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     CandidateConfig,
     ENNSurrogate,
     SurrogateFit,
     turbo_enn,
     turbo_zero,
 )
-from baux.turbo.config.encode import encode
+from baux.config.encode import encode
 
 from .optimizer_checks import make_optimizer  # noqa: F401
 

@@ -9,7 +9,7 @@ fn feedback_args(args: &[&str]) -> Feedback {
     let mut command = vec!["baux", "feedback"];
     command.extend_from_slice(args);
     match crate::Cli::try_parse_from(command).unwrap().action {
-        crate::Action::Feedback(args) => args,
+        Some(crate::Action::Feedback(args)) => args,
         _ => unreachable!(),
     }
 }

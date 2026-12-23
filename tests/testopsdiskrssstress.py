@@ -6,7 +6,7 @@ pytestmark = pytest.mark.slow
 
 
 def _rssstress(tmp_path, num_obs: int, *, num_dim: int = 10, query_n: int = 50):
-    from ops.stress import DiskRssStressConfig, rss_stress
+    from ops.stress_disk import DiskRssStressConfig, rss_stress
 
     work_dir = tmp_path / f"enn_disk_rss_{num_obs}"
     return rss_stress(
@@ -17,7 +17,7 @@ def _rssstress(tmp_path, num_obs: int, *, num_dim: int = 10, query_n: int = 50):
 
 
 def _rssceiling(num_dim: int):
-    from ops.stress import DEFAULT_SHARD_MAX_ROWS, rss_bytes2
+    from ops.stress_disk import DEFAULT_SHARD_MAX_ROWS, rss_bytes2
 
     return rss_bytes2(num_dim=num_dim, shard_max_rows=DEFAULT_SHARD_MAX_ROWS)
 

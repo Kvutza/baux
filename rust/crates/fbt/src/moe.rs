@@ -18,7 +18,7 @@ mod resources;
 use resources::*;
 
 mod weight_stats;
-use weight_stats::{checkpoint_layout, load_checkpoint, save_checkpoint};
+use weight_stats::{load_checkpoint, save_checkpoint};
 
 mod initialization;
 use initialization::Mhc4Initialization;
@@ -39,27 +39,21 @@ mod candidate;
 pub mod program;
 use candidate::*;
 
-#[path = "heldout/causal.rs"]
-mod causal;
-#[path = "heldout/forward_probe.rs"]
+pub mod bayes_op;
+pub mod enn_pull;
 pub mod forward_probe;
-#[path = "heldout/long.rs"]
 mod long;
-#[path = "heldout/matrix.rs"]
-mod matrix;
+pub mod serve;
 
 mod objective;
 use objective::*;
 
-#[path = "heldout/optimization.rs"]
 mod optimization;
 use optimization::*;
-#[path = "heldout/round.rs"]
 mod round;
 use round::*;
 
 mod architecture;
-#[path = "heldout/benchmarks.rs"]
 mod benchmarks;
 use benchmarks::*;
 
@@ -68,103 +62,61 @@ mod validation;
 use architecture::ResidualArchitecture;
 use validation::*;
 
-#[path = "heldout/experiment.rs"]
 pub mod experiment;
 
-#[path = "updates.rs"]
 mod updates;
 use updates::UpdateLog;
 
 #[cfg(test)]
-#[path = "ablation.rs"]
-mod ablation;
-
-#[cfg(test)]
-#[path = "loss_tests.rs"]
 mod loss_tests;
 
 #[cfg(test)]
 mod mhc_reference;
 
 #[cfg(test)]
-#[path = "mhc/adjoint.rs"]
 mod mhc_adjoint;
 
-#[path = "routing.rs"]
 pub(crate) mod routing;
 pub(crate) use routing::grad as routing_grad;
 
 #[cfg(test)]
-#[path = "routing/adjoint.rs"]
 mod routing_adjoint;
 
-#[path = "mhc/grad.rs"]
 mod mhc_grad;
 
-#[path = "mhc/train_grad.rs"]
 mod train_grad;
 
-#[path = "train.rs"]
 mod train;
 
-#[path = "generation/alignment.rs"]
 mod gen_alignment;
 
-#[path = "block.rs"]
 mod block_decode;
-#[path = "contrast.rs"]
 mod code_contrast;
-#[path = "code_environment.rs"]
 mod code_environment;
-#[path = "decode.rs"]
 pub(crate) mod decode;
-#[path = "block/diffusion.rs"]
 mod diffusion;
-#[path = "generation/checkpoint.rs"]
 mod gen_checkpoint;
-#[path = "generation/finish.rs"]
 mod gen_finish;
-#[path = "generation/journal.rs"]
 mod gen_journal;
-#[path = "generation/metrics.rs"]
 mod gen_metrics;
-#[path = "generation/oracle.rs"]
 mod gen_oracle;
-#[path = "generation/pool.rs"]
 mod gen_pool;
-#[path = "generation/protocol.rs"]
 mod gen_protocol;
-#[path = "generation/record.rs"]
 mod gen_record;
-#[path = "generation/reward.rs"]
 mod gen_reward;
-#[path = "generation/rounds.rs"]
 mod gen_rounds;
-#[path = "generation/setup.rs"]
 mod gen_setup;
-#[path = "generation.rs"]
 pub mod generation;
-#[path = "reward.rs"]
 mod generation_reward;
-#[path = "heldout.rs"]
 mod heldout;
-#[path = "generation/muon.rs"]
 mod muon_train;
-#[path = "scorer/readout.rs"]
 mod readout;
-#[path = "reconstruction.rs"]
 mod reconstruction;
-#[path = "scorer.rs"]
 mod scorer;
-#[path = "scorer/replay.rs"]
 mod scorer_replay;
-#[path = "scorer/trace.rs"]
 mod scorer_trace;
-#[path = "block/stats.rs"]
 mod stats;
-#[path = "block/target.rs"]
 mod target;
-#[path = "block/window.rs"]
 mod window;
 
 const ROWS: u32 = 8192;
@@ -180,7 +132,6 @@ const KV_HEADS: u32 = 1;
 const HEAD_DIM: u32 = WIDTH / QUERY_HEADS;
 const QKV_WIDTH: u32 = baux::semantics::shape::QKV_WIDTH as u32;
 const ROPE_PAIRS: u32 = HEAD_DIM / 2;
-const ROPE_HEADS: u32 = QUERY_HEADS + KV_HEADS;
 const ROPE_BASE: f64 = 10_000.0;
 const MAX_CONTEXT: u32 = 8192;
 const PISA_BLOCK: u32 = 64;
@@ -306,13 +257,11 @@ struct Pipelines {
     residual_rms: ComputePipelineState,
     feedback_fuse_rms: ComputePipelineState,
     mhc_replicate: ComputePipelineState,
-    mhc_predict: ComputePipelineState,
     mhc_predict_rows: ComputePipelineState,
     mhc_mix_rms: ComputePipelineState,
     mhc_update: ComputePipelineState,
     combine_mhc: ComputePipelineState,
     mhc_mean_rms: ComputePipelineState,
-    rope: ComputePipelineState,
 }
 
 struct TensorOpsPipelines {
@@ -323,7 +272,6 @@ struct TensorOpsPipelines {
     materialize_down: ComputePipelineState,
     qkv: ComputePipelineState,
     output_projection: ComputePipelineState,
-    qkv_wide: ComputePipelineState,
     qkv_rope: ComputePipelineState,
     output_projection_wide: ComputePipelineState,
     readout: ComputePipelineState,
@@ -397,11 +345,10 @@ impl Stage {
 #[derive(Clone, Copy)]
 struct BoControl<'a> {
     length: crate::trust_region::TRLengthConfig,
-    enn: crate::config::ResidentEnnConfig,
+    enn: crate::config::DeviceEnnConfig,
     proposal_seed: u64,
     acquisition_seed: u64,
     perturbation: crate::ProposalDistribution,
-    shape: crate::config::TrustRegionShape,
     paired_objective: bool,
     objective_reference: crate::config::ObjectiveReference,
     kernel_trial: Option<&'a crate::config::KernelTrial>,
@@ -419,11 +366,10 @@ impl BoControl<'_> {
                 acquisition: Some(crate::config::AcquisitionConfig::Thompson),
                 ..Default::default()
             }
-            .resident_enn(acquisition_seed)?,
+            .device_enn(acquisition_seed)?,
             proposal_seed: 0x6a09_e667_f3bc_c909,
             acquisition_seed,
             perturbation,
-            shape: crate::config::TrustRegionShape::TensorFamilyStatic,
             paired_objective: false,
             objective_reference: crate::config::ObjectiveReference::MovingIncumbent,
             kernel_trial: None,

@@ -120,13 +120,13 @@ fn compare(outputs: &[TensorBuffer], expected: &[Vec<f32>]) -> Result<f32, Strin
     Ok(error)
 }
 
-fn policy(radius: f32, seed: u64) -> Result<crate::config::ResidentEnnConfig, String> {
+fn policy(radius: f32, seed: u64) -> Result<crate::config::DeviceEnnConfig, String> {
     let mut ask = baux::trials::RoundConfig::default();
     ask.proposal.radius = radius;
     ask.surrogate.neighbors = 1;
     ask.acquisition.seed = seed;
-    Ok(crate::config::ResidentEnnConfig {
-        pool: baux::procedural_pool::ProceduralPoolConfig::default().resolve_resident()?,
+    Ok(crate::config::DeviceEnnConfig {
+        pool: baux::procedural_pool::ProceduralPoolConfig::default().resolve_device()?,
         ask,
         num_candidates: 1,
         num_samples: 1,
@@ -135,6 +135,18 @@ fn policy(radius: f32, seed: u64) -> Result<crate::config::ResidentEnnConfig, St
         distance_metric: crate::config::Dissimilarity::Euclidean,
         local_scale_neighbors: 8,
     })
+}
+
+fn check_lease(search: &Region, proposal: &metalopt::Proposal) -> Result<(), String> {
+    for error in [
+        search.clone().cancel_round(proposal).err(),
+        search.clone().tell_modeled(proposal, 0.0, 0.0).err(),
+    ] {
+        if !error.is_some_and(|error| error.contains("still leased")) {
+            return Err("parameter mutation did not reject the active lease".into());
+        }
+    }
+    Ok(())
 }
 
 fn round(
@@ -161,22 +173,13 @@ fn round(
     if handle != weights.as_ptr().cast() || offset != 0 {
         return Err("parameter import copied or shifted the row".into());
     }
-    // Hold an explicit alias so this check cannot race with fast completion.
     let alias = input.clone();
     let pending = model.submit(input, &batch.resident)?;
-    for error in [
-        model.search.clone().cancel_round(&proposal).err(),
-        model.search.clone().tell_modeled(&proposal, 0.0, 0.0).err(),
-    ] {
-        if !error.is_some_and(|error| error.contains("still leased")) {
-            return Err("parameter mutation did not reject the active lease".into());
-        }
-    }
+    check_lease(&model.search, &proposal)?;
     drop(alias);
     let outputs = pending.wait()?;
     let observation = model.observe(&outputs, &batch.mask)?;
     let forward_seconds = started.elapsed().as_secs_f64() - proposal_seconds;
-    let gpu_seconds = model.gpu_seconds()?;
     let tell = Instant::now();
     let (search, decision) = if initializing {
         model
@@ -189,66 +192,61 @@ fn round(
             .clone()
             .tell_modeled(&proposal, observation.reward, observation.variance)?
     };
-    model.search = search;
-    let (search, synced) = model.search.clone().sync()?;
+    let (search, synced) = search.sync()?;
     model.search = search;
     if synced != [decision.accepted] {
         return Err("resident decision failed to settle".into());
     }
     let tell_seconds = tell.elapsed().as_secs_f64();
     let round_seconds = started.elapsed().as_secs_f64();
-    // Audit only after the complete uninterrupted optimizer round. Settlement
-    // rotates retained allocations; it does not modify this candidate's bytes.
     let audit = Instant::now();
     let error = compare(&outputs, &reference(model, &weights, batch)?)?;
-    let audit_seconds = audit.elapsed().as_secs_f64();
     Ok((
         json!({"seed": seed, "initializing": initializing, "changed_parameters": changed,
         "selected": proposal.index, "predicted_mean": proposal.predicted_mean,
         "reward": observation.reward, "variance": observation.variance,
         "scored_tokens": observation.scored_tokens, "sequence_nlls": observation.sequence_nlls,
         "accepted": decision.accepted, "numerical": decision.numerical.label(),
-        "history": model.search.history(), "forward_gpu_seconds": gpu_seconds,
+        "history": model.search.history(), "forward_gpu_seconds": model.gpu_seconds()?,
         "proposal_seconds": proposal_seconds, "forward_wall_seconds": forward_seconds,
         "tell_seconds": tell_seconds, "round_seconds": round_seconds,
-        "audit_seconds": audit_seconds, "parity_max_abs": error,
+        "audit_seconds": audit.elapsed().as_secs_f64(), "parity_max_abs": error,
         "parameter_allocation_identical": true, "lease_rejected_mutation": true}),
         outputs,
     ))
+}
+
+fn run_forward(source: &str, output: &Path) -> Result<(), String> {
+    let config: ForwardConfig =
+        baux::artifact::toml::from_str(source).map_err(|e| e.to_string())?;
+    if config.version != 1 || config.samples == 0 || config.experiment != "resident-forward" {
+        return Err("resident-forward requires version 1 and positive samples".into());
+    }
+    let report = crate::moe::forward_probe::run_backend(
+        config.context,
+        config.samples,
+        config.profile,
+        &output.join("forward.json"),
+        config.backend,
+    )?;
+    let bytes = baux::artifact::json::pretty_vec(&report).map_err(|e| e.to_string())?;
+    fs::write(output.join("forward.json"), &bytes).map_err(|e| e.to_string())?;
+    fs::write(output.join("result.json"), bytes).map_err(|e| e.to_string())?;
+    let mut stream = fs::File::create(output.join("rounds.jsonl")).map_err(|e| e.to_string())?;
+    for measurement in report["measurements"]
+        .as_seq()
+        .ok_or("resident-forward measurements are missing")?
+    {
+        baux::artifact::json::write_line(&mut stream, measurement).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn run(path: &Path, output: &Path) -> Result<(), String> {
     let source = fs::read_to_string(path).map_err(|e| e.to_string())?;
     let value: Value = baux::artifact::toml::from_str(&source).map_err(|e| e.to_string())?;
     if value["experiment"].as_str() == Some("resident-forward") {
-        let config: ForwardConfig =
-            baux::artifact::toml::from_str(&source).map_err(|e| e.to_string())?;
-        if config.version != 1 || config.samples == 0 {
-            return Err("resident-forward requires version 1 and positive samples".into());
-        }
-        if config.experiment != "resident-forward" {
-            return Err("invalid resident-forward experiment".into());
-        }
-        let report = crate::moe::forward_probe::run_backend(
-            config.context,
-            config.samples,
-            config.profile,
-            &output.join("forward.json"),
-            config.backend,
-        )?;
-        let bytes = baux::artifact::json::pretty_vec(&report).map_err(|e| e.to_string())?;
-        fs::write(output.join("forward.json"), &bytes).map_err(|e| e.to_string())?;
-        fs::write(output.join("result.json"), bytes).map_err(|e| e.to_string())?;
-        let mut stream =
-            fs::File::create(output.join("rounds.jsonl")).map_err(|e| e.to_string())?;
-        for measurement in report["measurements"]
-            .as_seq()
-            .ok_or("resident-forward measurements are missing")?
-        {
-            baux::artifact::json::write_line(&mut stream, measurement)
-                .map_err(|e| e.to_string())?;
-        }
-        return Ok(());
+        return run_forward(&source, output);
     }
     let config: Config = baux::artifact::toml::from_str(&source).map_err(|e| e.to_string())?;
     if config.version != 1 || config.experiment != "resident-program" || config.rounds == 0 {

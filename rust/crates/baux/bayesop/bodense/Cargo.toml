@@ -1,0 +1,28 @@
+[package]
+name = "bodense"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+belief.workspace = true
+boexec.workspace = true
+bolow.workspace = true
+executor.workspace = true
+fuse.workspace = true
+ops.workspace = true
+plan.workspace = true
+baux-semantics.workspace = true
+synth.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+cpu.workspace = true
+hlo.workspace = true
+tileir.workspace = true
+msl.workspace = true

@@ -1,11 +1,108 @@
 //! Configuration surface used directly by the ask/tell optimizer.
 
-use deser::{Deserialize, Serialize};
+use std::path::PathBuf;
 
-use crate::candidates::CandidateSampler;
+use deser::{Deserialize, Serialize};
+use ndarray::Array2;
+
+use crate::error::ENNError;
+use crate::knn::driver::IndexDriver;
+use crate::layout::{EnnStorage, MetricLearning};
 use crate::proposal_distribution::CoordSystem;
-use crate::surrogate::ENNSurrogateConfig;
+use crate::semantics::optimizer::{KrigConfig, SignedCoresetConfig};
 use crate::trust_region::TrustRegionConfig;
+
+/// Sampling construction used to generate bounded candidates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[deser(rename_all = "snake_case")]
+pub enum CandidateSampler {
+    /// Sobol quasi-random sequence.
+    Sobol,
+    /// Uniform random sampling.
+    #[default]
+    Uniform,
+    /// RAASP (Random Axis-Aligned Subspace Perturbation; Rashidi,
+    /// Johnstonbaugh, and Gao, AISTATS 2024, PMLR 238:3502-3510; Regis and
+    /// Shoemaker, Eng. Optim. 45(5):529-555, 2013).
+    #[deser(rename = "raasp")]
+    RAASP,
+}
+
+/// Upstream candidate random variable alias.
+pub type CandidateRV = CandidateSampler;
+
+#[derive(Debug, Clone)]
+pub struct ENNSurrogateConfig {
+    pub k: i32,
+    pub scale_x: bool,
+    pub num_candidates: usize,
+    pub num_samples: usize,
+    pub infer_aleatoric_variance: bool,
+    pub epistemic_scale: f64,
+    pub aleatoric_scale: f64,
+    pub y_scale: Option<f64>,
+    pub adapt_neighbors: bool,
+    pub index_driver: IndexDriver,
+    pub storage: EnnStorage,
+    pub work_dir: Option<PathBuf>,
+    pub y_bounds: Option<Array2<f64>>,
+    pub metric_learning: MetricLearning,
+    pub tied_dims: Vec<Vec<usize>>,
+    pub unscaled_dims: Vec<usize>,
+    pub geometry: crate::semantics::neighbor::DistanceMetric,
+    pub stiefel: Option<crate::semantics::stiefel::Stiefel>,
+    pub affine: Option<crate::semantics::affine::Affine>,
+    pub stiefel_rank: Option<usize>,
+    pub calibrate_alpha: Option<f64>,
+}
+
+impl Default for ENNSurrogateConfig {
+    fn default() -> Self {
+        Self {
+            k: 10,
+            scale_x: false,
+            num_candidates: 30,
+            num_samples: 10,
+            infer_aleatoric_variance: true,
+            epistemic_scale: 1.0,
+            aleatoric_scale: 0.0,
+            y_scale: None,
+            adapt_neighbors: false,
+            index_driver: IndexDriver::Exact,
+            storage: EnnStorage::InMemory,
+            work_dir: None,
+            y_bounds: None,
+            metric_learning: MetricLearning::None,
+            tied_dims: Vec::new(),
+            unscaled_dims: Vec::new(),
+            geometry: crate::semantics::neighbor::DistanceMetric::Euclidean,
+            stiefel: None,
+            affine: None,
+            stiefel_rank: None,
+            calibrate_alpha: None,
+        }
+    }
+}
+
+impl ENNSurrogateConfig {
+    pub fn validate(&self, num_dim: usize) -> Result<(), ENNError> {
+        crate::metric_weights::validate_tied(&self.tied_dims, num_dim)?;
+        if self.unscaled_dims.iter().any(|&d| d >= num_dim) {
+            return Err(ENNError::InvalidParameter(
+                "unscaled_dims contains out-of-range dimension".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Non-myopic two-step Bellman fantasy lookahead parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LookaheadSpec {
+    pub beta: f64,
+    pub num_fantasies: usize,
+    pub num_batches: usize,
+}
 
 /// Optimizer configuration decomposed by role.
 #[derive(Debug, Clone)]
@@ -14,6 +111,7 @@ pub struct OptimizerConfig {
     pub trust_region: TrustRegionConfig,
     pub candidates: CandidateConfig,
     pub acquisition: AcquisitionConfig,
+    pub lookahead: Option<LookaheadSpec>,
     pub noise_aware: bool,
     pub failure_tolerance_dim: Option<f64>,
 }
@@ -25,6 +123,7 @@ impl Default for OptimizerConfig {
             trust_region: TrustRegionConfig::default(),
             candidates: CandidateConfig::default(),
             acquisition: AcquisitionConfig::default(),
+            lookahead: None,
             noise_aware: false,
             failure_tolerance_dim: None,
         }
@@ -32,14 +131,48 @@ impl Default for OptimizerConfig {
 }
 
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum SurrogateConfig {
     ENN(ENNSurrogateConfig),
+    Krig(KrigConfig),
+    SignedCoreset(SignedCoresetConfig),
     None,
 }
 
 impl Default for SurrogateConfig {
     fn default() -> Self {
         SurrogateConfig::ENN(ENNSurrogateConfig::default())
+    }
+}
+
+impl SurrogateConfig {
+    pub fn validate(&self, num_dim: usize) -> Result<(), ENNError> {
+        match self {
+            Self::ENN(enn) => enn.validate(num_dim),
+            Self::Krig(krig) => krig
+                .validate()
+                .map(|_| ())
+                .map_err(|e| ENNError::InvalidParameter(e.to_string())),
+            Self::SignedCoreset(coreset) => coreset
+                .validate()
+                .map(|_| ())
+                .map_err(|e| ENNError::InvalidParameter(e.to_string())),
+            Self::None => Ok(()),
+        }
+    }
+
+    pub fn from_name(name: &str) -> Result<Self, ENNError> {
+        match name.trim() {
+            "enn" => Ok(Self::ENN(ENNSurrogateConfig::default())),
+            "krig" | "kriging" | "lagp" => Ok(Self::Krig(KrigConfig::default())),
+            "signed-coreset" | "signed_coreset" | "coreset" => {
+                Ok(Self::SignedCoreset(SignedCoresetConfig::default()))
+            }
+            "none" | "zero" => Ok(Self::None),
+            other => Err(ENNError::InvalidParameter(format!(
+                "unknown surrogate family '{other}'; expected 'enn', 'krig', 'signed-coreset', or 'none'"
+            ))),
+        }
     }
 }
 
@@ -138,6 +271,37 @@ pub fn turbo_enn() -> OptimizerConfig {
             ..CandidateConfig::default()
         },
         acquisition: AcquisitionConfig::UCB { beta: 1.0 },
+        lookahead: None,
+        noise_aware: false,
+        failure_tolerance_dim: None,
+    }
+}
+
+pub fn turbo_krig() -> OptimizerConfig {
+    OptimizerConfig {
+        surrogate: SurrogateConfig::Krig(KrigConfig::default()),
+        trust_region: TrustRegionConfig::default(),
+        candidates: CandidateConfig {
+            candidate_rv: CandidateSampler::RAASP,
+            ..CandidateConfig::default()
+        },
+        acquisition: AcquisitionConfig::UCB { beta: 1.0 },
+        lookahead: None,
+        noise_aware: false,
+        failure_tolerance_dim: None,
+    }
+}
+
+pub fn turbo_coreset() -> OptimizerConfig {
+    OptimizerConfig {
+        surrogate: SurrogateConfig::SignedCoreset(SignedCoresetConfig::default()),
+        trust_region: TrustRegionConfig::default(),
+        candidates: CandidateConfig {
+            candidate_rv: CandidateSampler::RAASP,
+            ..CandidateConfig::default()
+        },
+        acquisition: AcquisitionConfig::UCB { beta: 1.0 },
+        lookahead: None,
         noise_aware: false,
         failure_tolerance_dim: None,
     }
@@ -152,6 +316,7 @@ pub fn turbo_zero() -> OptimizerConfig {
             ..CandidateConfig::default()
         },
         acquisition: AcquisitionConfig::Random,
+        lookahead: None,
         noise_aware: false,
         failure_tolerance_dim: None,
     }
@@ -173,6 +338,7 @@ pub fn lhd_only() -> OptimizerConfig {
             tied_dims: Vec::new(),
         },
         acquisition: AcquisitionConfig::Random,
+        lookahead: None,
         noise_aware: false,
         failure_tolerance_dim: None,
     }

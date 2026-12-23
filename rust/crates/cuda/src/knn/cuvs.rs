@@ -16,9 +16,9 @@ use super::cuvs_ffi::{
     cuvsResources_t,
 };
 use super::dlpack::{DLDataType, DlMatrix2D};
-use super::{CudaIndex, CudaResult, cuda_error, next_capacity};
+use super::{CudaIndex, CudaResult, cuda_error, next_capacity, zeros};
 
-pub const CUVS_MAX_K: usize = baux_cuda_device::POST_MAX_K;
+pub const CUVS_MAX_K: usize = cudadev::POST_MAX_K;
 const CAGRA_MIN_ROWS: usize = 128;
 
 pub fn is_available() -> bool {
@@ -92,6 +92,7 @@ impl Drop for CuvsIndex {
 pub struct CuvsState {
     api: &'static CuvsApi,
     res: cuvsResources_t,
+    stream: cuda_core::sys::CUstream,
     i64_capacity: usize,
     indices_i64: DeviceBuffer<i64>,
 }
@@ -116,10 +117,11 @@ impl CuvsState {
             let _ = unsafe { (api.cuvsResourcesDestroy)(res) };
             return Err(err);
         }
-        let indices_i64 = DeviceBuffer::zeroed(stream, 1).map_err(cuda_error)?;
+        let indices_i64 = zeros(stream, 1)?;
         Ok(Self {
             api,
             res,
+            stream: stream.cu_stream(),
             i64_capacity: 1,
             indices_i64,
         })
@@ -222,7 +224,7 @@ impl CuvsState {
             .ok_or("cuVS output neighbor count overflow")?;
         if total_neighbors > self.i64_capacity {
             let cap = next_capacity(total_neighbors)?;
-            self.indices_i64 = DeviceBuffer::zeroed(stream, cap).map_err(cuda_error)?;
+            self.indices_i64 = zeros(stream, cap)?;
             self.i64_capacity = cap;
         }
 
@@ -402,7 +404,10 @@ fn build_brute_force(
 impl Drop for CuvsState {
     fn drop(&mut self) {
         if self.res != 0 {
-            let _ = unsafe { (self.api.cuvsResourcesDestroy)(self.res) };
+            unsafe {
+                let _ = cuda_core::sys::cuStreamSynchronize(self.stream);
+                let _ = (self.api.cuvsResourcesDestroy)(self.res);
+            }
         }
     }
 }

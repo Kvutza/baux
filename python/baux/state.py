@@ -1,85 +1,41 @@
-"""Immutable, forkable `OptimizerState` value token backed by persistent Rust optimizer."""
+"""Immutable, forkable `OptimizerState` backed by a persistent Rust optimizer."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Any
+from functools import partial
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
-from numpy.random import Generator
 
+from ._seed import DeviceLike, SeedLike, _foldseed, _normdev, _readonly, _resolveseed
 from .bo import Telemetry, _plan
-from .pytree import PyTreeSpec
-from .turbo.config import OptimizerConfig
-from .turbo.config.encode import encode
-from .turbo.config.surrogate import ExternalSurrogate, GaussianProcess
-from .turbo.config.trust_region import RegionalSearchPolicy
+from .config.encode import encode
+from .config.optimizer import OptimizerConfig
+from .pytree import PyTreeSpec, pytree_bounds
+from .region import RegionalSearchPolicy
+from .surrogate import ENNSurrogate, ExternalSurrogate, GaussianProcess
 
-_MASK64 = (1 << 64) - 1
+if TYPE_CHECKING:
+    from .bx import BayesOptimizer as RustOptimizer
+    from .bx import Key as RustKey
 
-
-def _foldseed(seed: int, salt: int) -> int:
-    z = (int(seed) ^ ((int(salt) + 0x9E3779B97F4A7C15) & _MASK64)) & _MASK64
-    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _MASK64
-    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _MASK64
-    return int((z ^ (z >> 31)) & ((1 << 63) - 1))
+    class FbtState(Protocol):
+        def digest(self) -> str: ...
 
 
-def _resolveseed(
-    seed: Any = None, key: Any = None, default_bytes: bytes | None = None
-) -> int:
-    src = key if key is not None else seed
-    if src is None:
-        from . import _rust
-
-        k = (
-            _rust.Key()
-            if default_bytes is None
-            else _rust.Key.from_bytes(default_bytes)
-        )
-        return int(k.seed()) & ((1 << 63) - 1)
-    if isinstance(src, (bytes, bytearray)):
-        from . import _rust
-
-        return int(_rust.Key.from_bytes(bytes(src)).seed()) & ((1 << 63) - 1)
-    if isinstance(src, Generator):
-        return int(src.integers(2**63 - 1))
-    if hasattr(src, "key"):
-        src = src.key
-    if hasattr(src, "seed") and callable(src.seed):
-        return int(src.seed()) & ((1 << 63) - 1)
-    return int(src) & ((1 << 63) - 1)
-
-
-def _readonly(arr: Any, dtype: Any = float) -> np.ndarray:
-    out = np.array(arr, dtype=dtype, copy=True)
-    out.flags.writeable = False
-    return out
-
-
-def _normdev(device: Any) -> str:
-    if isinstance(device, str):
-        name = device.strip().lower()
-    elif hasattr(device, "kind") and isinstance(device.kind, str):
-        name = device.kind.strip().lower()
-    else:
-        raise TypeError(f"device must be a str or Device, got {type(device)!r}")
-    if name == "":
-        name = "auto"
-    if name not in ("cpu", "metal", "cuda", "auto"):
-        raise ValueError(
-            f"unsupported device {device!r}; expected 'cpu', 'metal', 'cuda', or 'auto'"
-        )
-    return name
+def _callprovider(provider: Callable[[], object], slot: int, gen: int) -> object:
+    del slot, gen
+    return provider()
 
 
 def _makeinner(
     bounds: np.ndarray,
     config: OptimizerConfig,
     seed: int,
-    device: Any = "cpu",
-) -> Any:
+    device: DeviceLike = "cpu",
+) -> RustOptimizer:
     from . import _rust
 
     dev = _normdev(device)
@@ -89,7 +45,8 @@ def _makeinner(
         resolved = _rust.Device("auto").kind if dev == "auto" and _rust.Device else dev
         if resolved != "cpu":
             raise ValueError(
-                f"Python GP / custom surrogate callbacks require device='cpu', got {resolved!r}"
+                "Python GP / custom surrogate callbacks require device='cpu', "
+                f"got {resolved!r}"
             )
     plan = _plan(config)
     n = 10 if config.init.num_init is None else int(config.init.num_init)
@@ -98,15 +55,15 @@ def _makeinner(
         if isinstance(config.trust_region, RegionalSearchPolicy)
         else 1
     )
-    provider: Callable[[], Any] | None = None
+    provider: Callable[[], object] | None = None
     if isinstance(config.trust_region, RegionalSearchPolicy):
         if isinstance(config.surrogate, ExternalSurrogate):
             provider = config.surrogate.factory
         elif isinstance(config.surrogate, GaussianProcess):
-            from .turbo.gp import Surrogate
+            from ._gp import Surrogate as _GpSurrogate
 
-            provider = Surrogate
-    gp_factory = (lambda slot, gen: provider()) if provider is not None else None
+            provider = _GpSurrogate
+    gp_factory = partial(_callprovider, provider) if provider is not None else None
     return _rust.create_optimizer(
         bounds,
         plan.kind,
@@ -124,7 +81,7 @@ def _makeinner(
 
 @dataclass(frozen=True)
 class OptimizerState:
-    """Immutable, forkable value token representing the full state of a baux optimizer."""
+    """Immutable, forkable value token holding the full state of a baux optimizer."""
 
     dim: int
     bounds: np.ndarray
@@ -140,7 +97,7 @@ class OptimizerState:
     pending_ids: tuple[int, ...] | None
     ingestion_failure: str | None
     telemetry: Telemetry
-    _opt: Any
+    _opt: RustOptimizer
     device: str = "cpu"
 
     @property
@@ -158,8 +115,6 @@ class OptimizerState:
     @property
     def lengthscales(self) -> np.ndarray | None:
         """Read-only per-dimension surrogate lengthscales, if supported."""
-        if not hasattr(self._opt, "lengthscales"):
-            return None
         ls = self._opt.lengthscales()
         return None if ls is None else _readonly(ls).reshape(-1)
 
@@ -171,12 +126,12 @@ class OptimizerState:
 
     @property
     def best_x(self) -> np.ndarray | None:
-        """Read-only best observed parameter vector, or `None` if no observations exist."""
+        """Read-only best observed parameter vector, or `None` when empty."""
         inc = self._opt.incumbent_x()
         return None if inc is None else _readonly(inc)
 
     @property
-    def best_params(self) -> Any:
+    def best_params(self) -> object:
         """Best observed parameters decoded through `spec`, or `best_x` if unspec'd."""
         inc = self.best_x
         if inc is None or self.spec is None:
@@ -189,52 +144,46 @@ class OptimizerState:
         y = self.y_obs
         if y.size > 0:
             return float(np.max(y[:, 0]))
-        if hasattr(self._opt, "best_y"):
-            val = self._opt.best_y()
-            return None if val is None else float(val)
-        return None
+        val = self._opt.best_y()
+        return None if val is None else float(val)
 
     def digest(self) -> str:
         """Return the 64-character hexadecimal BLAKE3 state digest."""
-        if hasattr(self._opt, "digest_host"):
-            return str(
-                self._opt.digest_host(
-                    int(self.seed), int(self.epoch), bool(self.identified)
-                )
+        return str(
+            self._opt.digest_host(
+                int(self.seed), int(self.epoch), bool(self.identified)
             )
-        return str(self._opt.digest_hex())
+        )
 
     @property
-    def key(self) -> Any:
+    def key(self) -> RustKey:
         """Deterministic PRNG `Key` derived from this state's BLAKE3 digest."""
         from . import _rust
 
         return _rust.Key.from_bytes(bytes.fromhex(self.digest()))
 
-    def fork(self, key: Any = None, *, seed: Any = None) -> OptimizerState:
-        """Return an independent copy of this state with an optional new `key` or `seed`."""
+    def fork(
+        self, key: SeedLike | None = None, *, seed: SeedLike | None = None
+    ) -> OptimizerState:
+        """Return an independent state copy with an optional new `key` or `seed`."""
         src = key if key is not None else seed
         new_seed = self.seed if src is None else _resolveseed(src)
-        new_opt = self._opt.fork() if hasattr(self._opt, "fork") else self._opt
-        return replace(
-            self,
-            seed=new_seed,
-            _opt=new_opt,
-        )
+        return replace(self, seed=new_seed, _opt=self._opt.fork())
+
+    def shares_slabs(self, other: OptimizerState) -> bool:
+        """Return whether `self` and `other` share all sealed `ImLog` slabs."""
+        return bool(self._opt.shares_slabs(other._opt))
 
     def freeze(self) -> bytes:
         """Serialize this state into a portable binary checkpoint."""
         return freeze(self)
 
     def thaw(self, data: bytes) -> OptimizerState:
-        """Restore an `OptimizerState` from a binary checkpoint using this state as a template."""
+        """Restore an `OptimizerState` from bytes using this state as a template."""
         return thaw(self, data)
 
 
-def _snapshot(
-    prev: OptimizerState,
-    inner: Any,
-) -> OptimizerState:
+def _snapshot(prev: OptimizerState, inner: RustOptimizer) -> OptimizerState:
     t = inner.telemetry()
     telem = Telemetry(
         dt_fit=t.dt_fit,
@@ -258,36 +207,27 @@ def _snapshot(
         tr_length=float(inner.tr_length()),
         init_progress=inner.init_progress(),
         pending_ids=pending,
-        ingestion_failure=getattr(inner, "ingestion_failure", None),
+        ingestion_failure=inner.ingestion_failure,
         telemetry=telem,
         _opt=inner,
         device=prev.device,
     )
 
 
-def digest(state: OptimizerState) -> str:
+def digest(state: OptimizerState | FbtState) -> str:
     """Return the 64-character lowercase hexadecimal BLAKE3 digest of `state`."""
     return state.digest()
 
 
 def freeze(state: OptimizerState) -> bytes:
     """Serialize `state` into a portable binary checkpoint."""
-    view = state._opt
-    if hasattr(view, "freeze_host"):
-        pairs: list[tuple[int, int]] = []
-        try:
-            return bytes(
-                view.freeze_host(
-                    int(state.seed), int(state.epoch), bool(state.identified), pairs
-                )
-            )
-        except TypeError:
-            return bytes(
-                view.freeze_host(
-                    int(state.seed), int(state.epoch), bool(state.identified)
-                )
-            )
-    return bytes(view.freeze())
+    if not isinstance(state, OptimizerState):
+        raise TypeError(f"freeze expects OptimizerState, got {type(state).__name__}")
+    return bytes(
+        state._opt.freeze_host(
+            int(state.seed), int(state.epoch), bool(state.identified), []
+        )
+    )
 
 
 def thaw(state: OptimizerState, data: bytes) -> OptimizerState:
@@ -297,20 +237,24 @@ def thaw(state: OptimizerState, data: bytes) -> OptimizerState:
     raw = bytes(data)
     if len(raw) == 0:
         raise ValueError("checkpoint data is empty")
-    inner = state._opt
-    if hasattr(inner, "thaw_host"):
-        next_opt, (raw_seed, raw_epoch, raw_ident, raw_map) = inner.thaw_host(raw)
-        del raw_map
-        seed, epoch, identified = raw_seed, raw_epoch, raw_ident
-    elif hasattr(inner, "thaw"):
-        next_opt = inner.thaw(raw)
-        seed, epoch, identified = state.seed, state.epoch, state.identified
-    else:
-        raise ValueError("optimizer does not support checkpoint restoration")
-
+    next_opt, (seed, epoch, identified, _) = state._opt.thaw_host(
+        raw,
+        default_seed=int(state.seed),
+        default_epoch=int(state.epoch),
+        default_identified=bool(state.identified),
+    )
     if bool(identified) != bool(state.identified):
         raise ValueError("frozen state regional mode does not match template state")
+    return _thawstate(state, next_opt, int(seed), int(epoch), bool(identified))
 
+
+def _thawstate(
+    state: OptimizerState,
+    next_opt: RustOptimizer,
+    seed: int,
+    epoch: int,
+    identified: bool,
+) -> OptimizerState:
     t = next_opt.telemetry()
     telem = Telemetry(
         dt_fit=t.dt_fit,
@@ -325,24 +269,103 @@ def thaw(state: OptimizerState, data: bytes) -> OptimizerState:
         dim=state.dim,
         bounds=state.bounds,
         config=state.config,
-        seed=int(seed),
-        epoch=int(epoch),
+        seed=seed,
+        epoch=epoch,
         spec=state.spec,
-        identified=bool(identified),
+        identified=identified,
         num_observations=int(next_opt.num_observations()),
         num_regions=int(next_opt.num_regions()),
         tr_length=float(next_opt.tr_length()),
         init_progress=next_opt.init_progress(),
         pending_ids=pending,
-        ingestion_failure=getattr(next_opt, "ingestion_failure", None),
+        ingestion_failure=next_opt.ingestion_failure,
         telemetry=telem,
         _opt=next_opt,
         device=state.device,
     )
 
 
+def _checkbounds(bounds: np.ndarray) -> np.ndarray:
+    if bounds.ndim != 2 or bounds.shape[1] != 2:
+        raise ValueError(f"bounds must have shape (d, 2), got {bounds.shape}")
+    if not np.isfinite(bounds).all() or np.any(bounds[:, 0] >= bounds[:, 1]):
+        raise ValueError("bounds must be finite and strictly increasing")
+    return bounds
+
+
+def _parsedomain(
+    domain: object, low: object, high: object
+) -> tuple[PyTreeSpec | None, np.ndarray]:
+    if isinstance(domain, PyTreeSpec):
+        return domain, _checkbounds(domain.bounds)
+    if isinstance(domain, np.ndarray) or (
+        isinstance(domain, (list, tuple))
+        and len(domain) > 0
+        and isinstance(domain[0], (list, tuple, np.ndarray))
+        and len(domain[0]) == 2
+        and not isinstance(domain[0], dict)
+    ):
+        return None, _checkbounds(_readonly(domain))
+    spec = pytree_bounds(domain, low=low, high=high)
+    return spec, _checkbounds(spec.bounds)
+
+
+def _applytied(cfg: OptimizerConfig, spec: PyTreeSpec | None) -> OptimizerConfig:
+    if spec is None or not spec.tied_dims:
+        return cfg
+    if cfg.candidates.tied_dims is None:
+        cfg = replace(cfg, candidates=replace(cfg.candidates, tied_dims=spec.tied_dims))
+    if isinstance(cfg.surrogate, ENNSurrogate) and cfg.surrogate.tied_dims is None:
+        cfg = replace(cfg, surrogate=replace(cfg.surrogate, tied_dims=spec.tied_dims))
+    return cfg
+
+
+def _seedbytes(
+    spec: PyTreeSpec | None, bounds: np.ndarray, cfg: OptimizerConfig
+) -> bytes:
+    prefix = (
+        spec.key.seed().to_bytes(8, "little")
+        if spec is not None
+        else np.ascontiguousarray(bounds, dtype=float).tobytes()
+    )
+    return prefix + repr(cfg).encode("utf-8")
+
+
+def _buildstate(
+    bounds: np.ndarray,
+    cfg: OptimizerConfig,
+    base_seed: int,
+    dev: str,
+    spec: PyTreeSpec | None,
+) -> OptimizerState:
+    inner = _makeinner(bounds, cfg, base_seed, device=dev)
+    t = inner.telemetry()
+    raw_pending = inner.pending_ids()
+    return OptimizerState(
+        dim=int(bounds.shape[0]),
+        bounds=bounds,
+        config=cfg,
+        seed=base_seed,
+        epoch=0,
+        spec=spec,
+        identified=isinstance(cfg.trust_region, RegionalSearchPolicy),
+        num_observations=int(inner.num_observations()),
+        num_regions=int(inner.num_regions()),
+        tr_length=float(inner.tr_length()),
+        init_progress=inner.init_progress(),
+        pending_ids=None if not raw_pending else tuple(int(i) for i in raw_pending),
+        ingestion_failure=inner.ingestion_failure,
+        telemetry=Telemetry(
+            t.dt_fit, t.dt_sel, t.dt_gen, t.dt_tell, int(t.num_candidates)
+        ),
+        _opt=inner,
+        device=str(inner.device()),
+    )
+
+
 __all__ = [
     "OptimizerState",
+    "_buildstate",
     "_foldseed",
     "_makeinner",
     "_normdev",

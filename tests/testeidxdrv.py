@@ -20,29 +20,28 @@ def _enn(train_x, *, index_driver=NeighborIndex.FLAT, work_dir=None):
 
 def test_001():
     assert set(NeighborIndex) == set(INDEX_NAMES.keys())
-    assert INDEX_NAMES[NeighborIndex.FLAT] == "exact"
-    assert INDEX_NAMES[NeighborIndex.USEARCH] == "usearch"
-    assert INDEX_NAMES[NeighborIndex.BPANN_DISK] == "bpann_disk"
-    assert INDEX_NAMES[NeighborIndex.METAL] == "metal"
-    assert INDEX_NAMES[NeighborIndex.OPENCL] == "opencl"
-    assert INDEX_NAMES[NeighborIndex.CUDA] == "cuda"
-    assert "AGX" not in NeighborIndex.__members__
-    assert "agx" not in INDEX_NAMES.values()
+    expected = {
+        NeighborIndex.FLAT: "exact",
+        NeighborIndex.USEARCH: "usearch",
+        NeighborIndex.BPANN_DISK: "bpann_disk",
+        NeighborIndex.METAL: "metal",
+        NeighborIndex.CUDA: "cuda",
+    }
+    assert all(INDEX_NAMES[k] == v for k, v in expected.items())
+    assert "AGX" not in NeighborIndex.__members__ and "agx" not in INDEX_NAMES.values()
 
 
-@pytest.mark.parametrize("driver", ["agx", "AGX", "Agx"])
+@pytest.mark.parametrize("driver", ["agx", "AGX", "Agx", "opencl", "ocl"])
 def test_002(driver):
     with pytest.raises(ValueError, match="Unknown index_driver"):
         RustENN(np.zeros((2, 1)), np.zeros((2, 1)), index_driver=driver)
+    bounds = np.array([[0.0, 1.0]])
+    config = OptimizerConfig(surrogate=ENNSurrogate(index_driver=driver))
     with pytest.raises(ValueError, match="Unknown index_driver"):
-        bounds = np.array([[0.0, 1.0]])
-        config = OptimizerConfig(surrogate=ENNSurrogate(index_driver=driver))
-        state = baux.init(bounds, config, seed=0)
-        state, batch = baux.ask(state)
-        state, _ = baux.tell(state, batch, np.zeros((len(batch), 1)))
+        baux.init(bounds, config, seed=0)
 
 
-@pytest.mark.parametrize("index_driver", [NeighborIndex.METAL, NeighborIndex.OPENCL])
+@pytest.mark.parametrize("index_driver", [NeighborIndex.METAL])
 def test_003(index_driver):
     train_x = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [2.0, 2.0]], dtype=float)
     query = np.array([[0.1, 0.2], [1.1, 0.1]], dtype=float)
@@ -54,7 +53,6 @@ def test_003(index_driver):
             "index is unavailable",
             "index is unsupported",
             "no default Metal device found",
-            "no OpenCL GPU or CPU device found",
         )
         if any(message in str(error) for message in unavailable):
             pytest.skip(str(error))
@@ -144,7 +142,6 @@ def test_008():
 def test_009(tmp_path):
     work_dir = tmp_path / "persist"
     train_x = np.array([[0.0, 0.0], [1.0, 0.0]], dtype=float)
-    np.zeros((2, 1), dtype=float)
     model = _enn(
         train_x,
         index_driver=NeighborIndex.BPANN_DISK,
@@ -159,7 +156,7 @@ def test_009(tmp_path):
 
 
 def test_010(tmp_path):
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
 
     rng = np.random.default_rng(42)
     d = 3
@@ -199,7 +196,7 @@ def test_010(tmp_path):
 
 def test_011(tmp_path):
     """Reopen must not trust placeholder empty train_y column count for num_outputs."""
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
 
     work_dir = tmp_path / "enn_disk_reopen_num_metrics"
     train_x = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]], dtype=float)
@@ -302,7 +299,7 @@ def test_014(tmp_path):
     """
     import json
 
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
 
     rng = np.random.default_rng(17)
     d = 32
@@ -388,7 +385,7 @@ def test_016(tmp_path, driver):
 def test_017(tmp_path):
     from baux import Device
     from baux.config import OptimizerConfig
-    from baux.enn.enn_params import ENNParams
+    from baux.enn.posterior_flags import ENNParams
     from baux.index import DistanceMetric, NeighborIndex, Storage
     from baux.region import (
         MorboTrustRegion,

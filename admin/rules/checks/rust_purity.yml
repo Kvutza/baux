@@ -1,0 +1,472 @@
+id: no-pure-mutself
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
+  - rust/crates/baux/semantics/src/abi.rs
+  - rust/crates/baux/semantics/src/affine.rs
+  - rust/crates/baux/semantics/src/bayes_op.rs
+  - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
+  - rust/crates/baux/semantics/src/categorical.rs
+  - rust/crates/baux/semantics/src/dispatch.rs
+  - rust/crates/baux/semantics/src/float.rs
+  - rust/crates/baux/semantics/src/float/**/*.rs
+  - rust/crates/baux/semantics/src/hazard.rs
+  - rust/crates/baux/semantics/src/hnet.rs
+  - rust/crates/baux/semantics/src/hnet/**/*.rs
+  - rust/crates/baux/semantics/src/key.rs
+  - rust/crates/baux/semantics/src/memory.rs
+  - rust/crates/baux/semantics/src/mhc4.rs
+  - rust/crates/baux/semantics/src/mhc4/**/*.rs
+  - rust/crates/baux/semantics/src/morbo.rs
+  - rust/crates/baux/semantics/src/muon.rs
+  - rust/crates/baux/semantics/src/muon/**/*.rs
+  - rust/crates/baux/semantics/src/neighbor.rs
+  - rust/crates/baux/semantics/src/neighbor/**/*.rs
+  - rust/crates/baux/semantics/src/optimizer/**/*.rs
+  - rust/crates/baux/semantics/src/pool.rs
+  - rust/crates/baux/semantics/src/proposal.rs
+  - rust/crates/baux/semantics/src/real.rs
+  - rust/crates/baux/semantics/src/recurrence.rs
+  - rust/crates/baux/semantics/src/shape.rs
+  - rust/crates/baux/semantics/src/stiefel.rs
+  - rust/crates/baux/semantics/src/tensor.rs
+  - rust/crates/baux/semantics/src/ybounds.rs
+  - rust/crates/tokamak/src/ppo.rs
+ignores:
+  - '**/*test*.rs'
+  - '**/checks.rs'
+  - '**/parity.rs'
+  - rust/crates/baux/src/apple_gpu/**
+  - rust/crates/baux/src/apple_gpu.rs
+  - rust/crates/baux/src/backend/**
+  - rust/crates/baux/src/backend.rs
+  - rust/crates/baux/src/bin/**
+  - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
+  - rust/crates/baux/src/checkpoint.rs
+  - rust/crates/baux/src/config/**
+  - rust/crates/baux/src/config.rs
+  - rust/crates/baux/src/device.rs
+  - rust/crates/baux/src/device_posterior.rs
+  - rust/crates/baux/src/disk_bpann/**
+  - rust/crates/baux/src/disk_bpann.rs
+  - rust/crates/baux/src/experimental.rs
+  - rust/crates/baux/src/extraction.rs
+  - rust/crates/baux/src/file_config.rs
+  - rust/crates/baux/src/forward_program/**
+  - rust/crates/baux/src/forward_program.rs
+  - rust/crates/baux/src/index.rs
+  - rust/crates/baux/src/knn/**
+  - rust/crates/baux/src/lib.rs
+  - rust/crates/baux/portable/src/**
+  - rust/crates/baux/src/prelude.rs
+  - rust/crates/baux/src/scratch.rs
+  - rust/crates/baux/src/search.rs
+  - rust/crates/baux/src/shm_slab.rs
+  - rust/crates/baux/src/snapshot_io.rs
+  - rust/crates/baux/src/tensor_store.rs
+  - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
+  - rust/crates/baux/src/traits/**
+  - rust/crates/baux/src/trials.rs
+  - rust/crates/baux/src/unified_mem.rs
+  - rust/crates/baux/src/webgpu.rs
+message: Pure core and FBIP modules forbid public `&mut self`; take `self` by value and return the updated value (`#[must_use]`), reusing owned storage through private or crate-internal `&mut` helpers when useful.
+rule:
+  kind: self_parameter
+  regex: '^&'
+  has:
+    kind: mutable_specifier
+  inside:
+    kind: function_item
+    stopBy: end
+    has:
+      kind: visibility_modifier
+      regex: '^pub$'
+  not:
+    any:
+      - matches: in-cfg-test
+      - matches: in-drop-impl
+      - matches: in-iter-impl
+---
+id: no-pure-rngcore
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
+  - rust/crates/baux/semantics/src/abi.rs
+  - rust/crates/baux/semantics/src/affine.rs
+  - rust/crates/baux/semantics/src/bayes_op.rs
+  - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
+  - rust/crates/baux/semantics/src/categorical.rs
+  - rust/crates/baux/semantics/src/dispatch.rs
+  - rust/crates/baux/semantics/src/float.rs
+  - rust/crates/baux/semantics/src/float/**/*.rs
+  - rust/crates/baux/semantics/src/hazard.rs
+  - rust/crates/baux/semantics/src/hnet.rs
+  - rust/crates/baux/semantics/src/hnet/**/*.rs
+  - rust/crates/baux/semantics/src/key.rs
+  - rust/crates/baux/semantics/src/memory.rs
+  - rust/crates/baux/semantics/src/mhc4.rs
+  - rust/crates/baux/semantics/src/mhc4/**/*.rs
+  - rust/crates/baux/semantics/src/morbo.rs
+  - rust/crates/baux/semantics/src/muon.rs
+  - rust/crates/baux/semantics/src/muon/**/*.rs
+  - rust/crates/baux/semantics/src/neighbor.rs
+  - rust/crates/baux/semantics/src/neighbor/**/*.rs
+  - rust/crates/baux/semantics/src/optimizer/**/*.rs
+  - rust/crates/baux/semantics/src/pool.rs
+  - rust/crates/baux/semantics/src/proposal.rs
+  - rust/crates/baux/semantics/src/real.rs
+  - rust/crates/baux/semantics/src/recurrence.rs
+  - rust/crates/baux/semantics/src/shape.rs
+  - rust/crates/baux/semantics/src/stiefel.rs
+  - rust/crates/baux/semantics/src/tensor.rs
+  - rust/crates/baux/semantics/src/ybounds.rs
+  - rust/crates/tokamak/src/ppo.rs
+ignores:
+  - '**/*test*.rs'
+  - '**/checks.rs'
+  - '**/parity.rs'
+  - rust/crates/baux/src/apple_gpu/**
+  - rust/crates/baux/src/apple_gpu.rs
+  - rust/crates/baux/src/backend/**
+  - rust/crates/baux/src/backend.rs
+  - rust/crates/baux/src/bin/**
+  - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
+  - rust/crates/baux/src/checkpoint.rs
+  - rust/crates/baux/src/config/**
+  - rust/crates/baux/src/config.rs
+  - rust/crates/baux/src/device.rs
+  - rust/crates/baux/src/device_posterior.rs
+  - rust/crates/baux/src/disk_bpann/**
+  - rust/crates/baux/src/disk_bpann.rs
+  - rust/crates/baux/src/experimental.rs
+  - rust/crates/baux/src/extraction.rs
+  - rust/crates/baux/src/file_config.rs
+  - rust/crates/baux/src/forward_program/**
+  - rust/crates/baux/src/forward_program.rs
+  - rust/crates/baux/src/index.rs
+  - rust/crates/baux/src/knn/**
+  - rust/crates/baux/src/lib.rs
+  - rust/crates/baux/portable/src/**
+  - rust/crates/baux/src/prelude.rs
+  - rust/crates/baux/src/scratch.rs
+  - rust/crates/baux/src/search.rs
+  - rust/crates/baux/src/shm_slab.rs
+  - rust/crates/baux/src/snapshot_io.rs
+  - rust/crates/baux/src/tensor_store.rs
+  - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
+  - rust/crates/baux/src/traits/**
+  - rust/crates/baux/src/trials.rs
+  - rust/crates/baux/src/unified_mem.rs
+  - rust/crates/baux/src/webgpu.rs
+message: Pure core and FBIP modules forbid mutable `RngCore`; pass an immutable `Key` / `Prng` value instead.
+rule:
+  any:
+    - kind: identifier
+      regex: '^RngCore$'
+    - kind: type_identifier
+      regex: '^RngCore$'
+  not:
+    matches: in-cfg-test
+---
+id: no-pure-unsafe
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
+  - rust/crates/baux/semantics/src/abi.rs
+  - rust/crates/baux/semantics/src/affine.rs
+  - rust/crates/baux/semantics/src/bayes_op.rs
+  - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
+  - rust/crates/baux/semantics/src/categorical.rs
+  - rust/crates/baux/semantics/src/dispatch.rs
+  - rust/crates/baux/semantics/src/float.rs
+  - rust/crates/baux/semantics/src/float/**/*.rs
+  - rust/crates/baux/semantics/src/hazard.rs
+  - rust/crates/baux/semantics/src/hnet.rs
+  - rust/crates/baux/semantics/src/hnet/**/*.rs
+  - rust/crates/baux/semantics/src/key.rs
+  - rust/crates/baux/semantics/src/memory.rs
+  - rust/crates/baux/semantics/src/mhc4.rs
+  - rust/crates/baux/semantics/src/mhc4/**/*.rs
+  - rust/crates/baux/semantics/src/morbo.rs
+  - rust/crates/baux/semantics/src/muon.rs
+  - rust/crates/baux/semantics/src/muon/**/*.rs
+  - rust/crates/baux/semantics/src/neighbor.rs
+  - rust/crates/baux/semantics/src/neighbor/**/*.rs
+  - rust/crates/baux/semantics/src/optimizer/**/*.rs
+  - rust/crates/baux/semantics/src/pool.rs
+  - rust/crates/baux/semantics/src/proposal.rs
+  - rust/crates/baux/semantics/src/real.rs
+  - rust/crates/baux/semantics/src/recurrence.rs
+  - rust/crates/baux/semantics/src/shape.rs
+  - rust/crates/baux/semantics/src/stiefel.rs
+  - rust/crates/baux/semantics/src/tensor.rs
+  - rust/crates/baux/semantics/src/ybounds.rs
+ignores:
+  - '**/*test*.rs'
+  - '**/checks.rs'
+  - '**/parity.rs'
+  - rust/crates/baux/src/apple_gpu/**
+  - rust/crates/baux/src/apple_gpu.rs
+  - rust/crates/baux/src/backend/**
+  - rust/crates/baux/src/backend.rs
+  - rust/crates/baux/src/bin/**
+  - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
+  - rust/crates/baux/src/checkpoint.rs
+  - rust/crates/baux/src/config/**
+  - rust/crates/baux/src/config.rs
+  - rust/crates/baux/src/device.rs
+  - rust/crates/baux/src/device_posterior.rs
+  - rust/crates/baux/src/disk_bpann/**
+  - rust/crates/baux/src/disk_bpann.rs
+  - rust/crates/baux/src/experimental.rs
+  - rust/crates/baux/src/extraction.rs
+  - rust/crates/baux/src/file_config.rs
+  - rust/crates/baux/src/forward_program/**
+  - rust/crates/baux/src/forward_program.rs
+  - rust/crates/baux/src/index.rs
+  - rust/crates/baux/src/knn/**
+  - rust/crates/baux/src/lib.rs
+  - rust/crates/baux/portable/src/**
+  - rust/crates/baux/src/prelude.rs
+  - rust/crates/baux/metalopt/src/**
+  - rust/crates/baux/metalopt/src/lib.rs
+  - rust/crates/baux/src/scratch.rs
+  - rust/crates/baux/src/search.rs
+  - rust/crates/baux/src/shm_slab.rs
+  - rust/crates/baux/src/snapshot_io.rs
+  - rust/crates/baux/src/tensor_store.rs
+  - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
+  - rust/crates/baux/src/traits/**
+  - rust/crates/baux/src/trials.rs
+  - rust/crates/baux/src/unified_mem.rs
+  - rust/crates/baux/src/webgpu.rs
+message: Pure core modules forbid `unsafe`; keep unsafe FFI/GPU code isolated to dedicated adapter modules.
+rule:
+  any:
+    - kind: unsafe_block
+    - kind: function_modifiers
+      regex: '\bunsafe\b'
+    - kind: impl_item
+      regex: '^unsafe\b'
+      not:
+        regex: 'cuda_core::DeviceCopy'
+  not:
+    matches: in-cfg-test
+---
+id: no-pure-celllock
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
+  - rust/crates/baux/semantics/src/abi.rs
+  - rust/crates/baux/semantics/src/affine.rs
+  - rust/crates/baux/semantics/src/bayes_op.rs
+  - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
+  - rust/crates/baux/semantics/src/categorical.rs
+  - rust/crates/baux/semantics/src/dispatch.rs
+  - rust/crates/baux/semantics/src/float.rs
+  - rust/crates/baux/semantics/src/float/**/*.rs
+  - rust/crates/baux/semantics/src/hazard.rs
+  - rust/crates/baux/semantics/src/hnet.rs
+  - rust/crates/baux/semantics/src/hnet/**/*.rs
+  - rust/crates/baux/semantics/src/key.rs
+  - rust/crates/baux/semantics/src/memory.rs
+  - rust/crates/baux/semantics/src/mhc4.rs
+  - rust/crates/baux/semantics/src/mhc4/**/*.rs
+  - rust/crates/baux/semantics/src/morbo.rs
+  - rust/crates/baux/semantics/src/muon.rs
+  - rust/crates/baux/semantics/src/muon/**/*.rs
+  - rust/crates/baux/semantics/src/neighbor.rs
+  - rust/crates/baux/semantics/src/neighbor/**/*.rs
+  - rust/crates/baux/semantics/src/optimizer/**/*.rs
+  - rust/crates/baux/semantics/src/pool.rs
+  - rust/crates/baux/semantics/src/proposal.rs
+  - rust/crates/baux/semantics/src/real.rs
+  - rust/crates/baux/semantics/src/recurrence.rs
+  - rust/crates/baux/semantics/src/shape.rs
+  - rust/crates/baux/semantics/src/stiefel.rs
+  - rust/crates/baux/semantics/src/tensor.rs
+  - rust/crates/baux/semantics/src/ybounds.rs
+ignores:
+  - '**/*test*.rs'
+  - '**/checks.rs'
+  - '**/parity.rs'
+  - rust/crates/baux/src/apple_gpu/**
+  - rust/crates/baux/src/apple_gpu.rs
+  - rust/crates/baux/src/backend/**
+  - rust/crates/baux/src/backend.rs
+  - rust/crates/baux/src/bin/**
+  - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
+  - rust/crates/baux/src/checkpoint.rs
+  - rust/crates/baux/src/config/**
+  - rust/crates/baux/src/config.rs
+  - rust/crates/baux/src/device.rs
+  - rust/crates/baux/src/device_posterior.rs
+  - rust/crates/baux/src/disk_bpann/**
+  - rust/crates/baux/src/disk_bpann.rs
+  - rust/crates/baux/src/experimental.rs
+  - rust/crates/baux/src/extraction.rs
+  - rust/crates/baux/src/file_config.rs
+  - rust/crates/baux/src/forward_program/**
+  - rust/crates/baux/src/forward_program.rs
+  - rust/crates/baux/src/index.rs
+  - rust/crates/baux/src/knn/**
+  - rust/crates/baux/src/lib.rs
+  - rust/crates/baux/portable/src/**
+  - rust/crates/baux/src/prelude.rs
+  - rust/crates/baux/metalopt/src/**
+  - rust/crates/baux/metalopt/src/lib.rs
+  - rust/crates/baux/src/scratch.rs
+  - rust/crates/baux/src/search.rs
+  - rust/crates/baux/src/shm_slab.rs
+  - rust/crates/baux/src/snapshot_io.rs
+  - rust/crates/baux/src/tensor_store.rs
+  - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
+  - rust/crates/baux/src/traits/**
+  - rust/crates/baux/src/trials.rs
+  - rust/crates/baux/src/unified_mem.rs
+  - rust/crates/baux/src/webgpu.rs
+message: Pure core modules forbid interior mutability, locks, atomics, and global lazy cells (`Mutex`, `RefCell`, `Atomic*`, `OnceLock`, `LazyLock`).
+rule:
+  any:
+    - kind: identifier
+      regex: '^(Mutex|RwLock|RefCell|UnsafeCell|AtomicBool|AtomicUsize|AtomicU64|AtomicU32|AtomicI64|AtomicI32|AtomicPtr|OnceLock|LazyLock)$'
+    - kind: type_identifier
+      regex: '^(Mutex|RwLock|RefCell|UnsafeCell|AtomicBool|AtomicUsize|AtomicU64|AtomicU32|AtomicI64|AtomicI32|AtomicPtr|OnceLock|LazyLock)$'
+  not:
+    matches: in-cfg-test
+---
+id: no-pure-stdsidefx
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/src/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
+  - rust/crates/baux/semantics/src/abi.rs
+  - rust/crates/baux/semantics/src/affine.rs
+  - rust/crates/baux/semantics/src/bayes_op.rs
+  - rust/crates/baux/semantics/src/bayes_op/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
+  - rust/crates/baux/semantics/src/categorical.rs
+  - rust/crates/baux/semantics/src/dispatch.rs
+  - rust/crates/baux/semantics/src/float.rs
+  - rust/crates/baux/semantics/src/float/**/*.rs
+  - rust/crates/baux/semantics/src/hazard.rs
+  - rust/crates/baux/semantics/src/hnet.rs
+  - rust/crates/baux/semantics/src/hnet/**/*.rs
+  - rust/crates/baux/semantics/src/key.rs
+  - rust/crates/baux/semantics/src/memory.rs
+  - rust/crates/baux/semantics/src/mhc4.rs
+  - rust/crates/baux/semantics/src/mhc4/**/*.rs
+  - rust/crates/baux/semantics/src/morbo.rs
+  - rust/crates/baux/semantics/src/muon.rs
+  - rust/crates/baux/semantics/src/muon/**/*.rs
+  - rust/crates/baux/semantics/src/neighbor.rs
+  - rust/crates/baux/semantics/src/neighbor/**/*.rs
+  - rust/crates/baux/semantics/src/optimizer/**/*.rs
+  - rust/crates/baux/semantics/src/pool.rs
+  - rust/crates/baux/semantics/src/proposal.rs
+  - rust/crates/baux/semantics/src/real.rs
+  - rust/crates/baux/semantics/src/recurrence.rs
+  - rust/crates/baux/semantics/src/shape.rs
+  - rust/crates/baux/semantics/src/stiefel.rs
+  - rust/crates/baux/semantics/src/tensor.rs
+  - rust/crates/baux/semantics/src/ybounds.rs
+ignores:
+  - '**/*test*.rs'
+  - '**/checks.rs'
+  - '**/parity.rs'
+  - rust/crates/baux/src/apple_gpu/**
+  - rust/crates/baux/src/apple_gpu.rs
+  - rust/crates/baux/src/backend/**
+  - rust/crates/baux/src/backend.rs
+  - rust/crates/baux/src/bin/**
+  - rust/crates/baux/src/capability.rs
+  - rust/crates/baux/optcore/src/checkpoint.rs
+  - rust/crates/baux/optcore/src/file_config.rs
+  - rust/crates/baux/optcore/src/forward_program/**
+  - rust/crates/baux/optcore/src/forward_program.rs
+  - rust/crates/baux/optcore/src/scratch.rs
+  - rust/crates/baux/optcore/src/snapshot_io.rs
+  - rust/crates/baux/src/checkpoint.rs
+  - rust/crates/baux/src/config/**
+  - rust/crates/baux/src/config.rs
+  - rust/crates/baux/src/device.rs
+  - rust/crates/baux/src/device_posterior.rs
+  - rust/crates/baux/src/disk_bpann/**
+  - rust/crates/baux/src/disk_bpann.rs
+  - rust/crates/baux/src/experimental.rs
+  - rust/crates/baux/src/extraction.rs
+  - rust/crates/baux/src/file_config.rs
+  - rust/crates/baux/src/forward_program/**
+  - rust/crates/baux/src/forward_program.rs
+  - rust/crates/baux/src/index.rs
+  - rust/crates/baux/src/knn/**
+  - rust/crates/baux/src/lib.rs
+  - rust/crates/baux/portable/src/**
+  - rust/crates/baux/src/prelude.rs
+  - rust/crates/baux/metalopt/src/**
+  - rust/crates/baux/metalopt/src/lib.rs
+  - rust/crates/baux/src/scratch.rs
+  - rust/crates/baux/src/search.rs
+  - rust/crates/baux/src/shm_slab.rs
+  - rust/crates/baux/src/snapshot_io.rs
+  - rust/crates/baux/src/tensor_store.rs
+  - rust/crates/baux/autotune/src/trace.rs
+  - rust/crates/baux/autotune/tunecore/src/trace.rs
+  - rust/crates/baux/src/traits/**
+  - rust/crates/baux/src/trials.rs
+  - rust/crates/baux/src/unified_mem.rs
+  - rust/crates/baux/src/webgpu.rs
+message: Pure core modules forbid wall-clock time, filesystem, stdio, env, and process side effects (`std::{fs,io,env,process,time::Instant,time::SystemTime}`).
+rule:
+  any:
+    - kind: scoped_identifier
+      regex: '^std::(fs|io|env|process|time::Instant|time::SystemTime)(\b|$)'
+    - kind: scoped_type_identifier
+      regex: '^std::(fs|io|env|process|time::Instant|time::SystemTime)(\b|$)'
+    - kind: scoped_use_list
+      regex: '^std::(fs|io|env|process|time)\b'
+    - kind: use_declaration
+      regex: 'use\s+std::(fs|io|env|process|time::(Instant|SystemTime))\b'
+  not:
+    matches: in-cfg-test

@@ -13,12 +13,13 @@ try:
     from optuna.trial import TrialState
 except ModuleNotFoundError as exc:
     raise ModuleNotFoundError(
-        'Optuna adapter requires optional extra; install with `pip install "baux[optuna]"`',
+        "Optuna adapter requires optional extra; "
+        'install with `pip install "baux[optuna]"`',
         name=exc.name,
     ) from exc
 
 from ._trials import Loop, Space
-from .turbo.config import OptimizerConfig
+from .config.optimizer import OptimizerConfig
 
 
 class Sampler(BaseSampler):

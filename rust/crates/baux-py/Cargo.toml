@@ -16,7 +16,7 @@ readme = false
 workspace = true
 
 [lib]
-name = "baux_rust"
+name = "bx"
 crate-type = ["cdylib", "rlib"]
 
 [build-dependencies]
@@ -24,21 +24,32 @@ baux = { workspace = true, default-features = false }
 
 [dependencies]
 baux = { workspace = true, default-features = false }
+baux-autotune = { workspace = true, default-features = false }
+baux-bayesop = { workspace = true, default-features = false }
+baux-engine = { workspace = true, default-features = false }
+executor = { workspace = true, default-features = false }
+uop = { workspace = true, default-features = false }
 ndarray = { workspace = true }
 numpy = { workspace = true }
 pyo3 = { workspace = true }
-rand = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+metalopt = { workspace = true, optional = true }
 metal = { version = "0.33.0", optional = true }
 
 [features]
 default = ["host-db", "disk-bpann"]
 host-db = ["baux/host-db"]
 disk-bpann = ["baux/disk-bpann"]
-cuda = ["baux/cuda"]
-native-flame = ["cuda", "baux/native-flame"]
-metal = ["baux/metal", "dep:metal"]
+cuda = ["baux/cuda", "baux-engine/cuda"]
+metal = [
+  "baux/metal",
+  "baux-autotune/metal",
+  "baux-engine/metal",
+  "dep:metalopt",
+  "metalopt/metal",
+  "dep:metal",
+]
 usearch = ["baux/usearch"]
 usearch-native = ["baux/usearch-native"]
 usearch-numkong = ["baux/usearch-numkong"]

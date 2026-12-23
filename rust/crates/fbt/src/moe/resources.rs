@@ -1,10 +1,8 @@
 use super::*;
 pub(super) use crate::apple_gpu::{gpu_interval, gpu_seconds, thread_group};
 pub(super) use crate::fbt_mps::{Matmul, Matrix};
-pub(super) use crate::resident_metal::{
-    ControllerInfo, NoisyDecision, ParamBlock, ProgramAddress, Proposals, SearchState,
-};
 pub(super) use metal::MTLSize;
+pub(super) use metalopt::{Block, ControllerInfo, Outcome, ProgramAddress, Proposal, Region};
 use rand::{Rng, SeedableRng};
 use rand_distr::{Distribution, StandardNormal};
 
@@ -191,13 +189,11 @@ impl Pipelines {
             residual_rms: utility("fbt_moe_residual_rms")?,
             feedback_fuse_rms: utility("fbt_moe_feedback_fuse_rms")?,
             mhc_replicate: utility("fbt_mhc_replicate")?,
-            mhc_predict: utility("fbt_mhc_predict")?,
             mhc_predict_rows: utility("fbt_mhc_predict_rows")?,
             mhc_mix_rms: utility("fbt_mhc_mix_rms")?,
             mhc_update: utility("fbt_mhc_update_rows")?,
             combine_mhc: utility("combine_mhc")?,
             mhc_mean_rms: utility("fbt_mhc_mean_rms")?,
-            rope: utility("fbt_moe_rope")?,
         })
     }
 }
@@ -246,12 +242,6 @@ impl TensorOpsPipelines {
                 source,
                 "Metal 4 TensorOps attention output projection",
                 "fbt_model_tensorops_output_projection",
-                &[],
-            )?,
-            qkv_wide: runtime.metal4_precise(
-                source,
-                "Metal 4 TensorOps wide QKV projection",
-                "fbt_model_tensorops_qkv_wide",
                 &[],
             )?,
             qkv_rope: runtime.metal4_precise(source, "QKV with RoPE epilogue", "qkv_rope", &[])?,
@@ -436,7 +426,7 @@ impl CandidateWeights {
             ModelInitialization::Gpt2 => Self::normal(runtime, seed, false, architecture),
             ModelInitialization::Megatron => Self::normal(runtime, seed, true, architecture),
             ModelInitialization::XavierUniform => Self::xavier(runtime, seed, architecture),
-            ModelInitialization::PisaMhc4 => Self::mhc4_weights(runtime, seed, architecture)?,
+            ModelInitialization::Mhc4 => Self::mhc4_weights(runtime, seed, architecture)?,
         })
     }
 

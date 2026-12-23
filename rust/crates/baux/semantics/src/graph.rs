@@ -1,5 +1,7 @@
 //! Backend-independent operation vocabulary; not a numerical equivalence proof.
 
+use alloc::vec::Vec;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SemanticOp {
     PatchEncode,

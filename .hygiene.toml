@@ -1,0 +1,14 @@
+# Public-tree hygiene policy enforced by `./baux check`.
+
+[text]
+allow_exact = [
+  "README.md",
+  "forest/theme/LICENSES/CC0-1.0.txt",
+  "forest/theme/LICENSES/MIT.txt",
+  "forest/theme/LICENSES/OFL-1.1.txt",
+  "tests/cli/drills_test.md",
+  "tests/cli/toolchain_test.md",
+]
+allow_prefixes = [
+  "admin/",
+]

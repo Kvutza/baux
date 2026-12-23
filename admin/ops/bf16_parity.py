@@ -3,7 +3,9 @@
 import gc
 import math
 import struct
+import sys
 from functools import partial, reduce
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
@@ -14,18 +16,12 @@ from numpy import array_equal as arr_eq
 from numpy import concatenate as cat
 from numpy.testing import assert_allclose as allclose
 
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ops.correlated_cpu import f32, mix64
+
 MASK64, MAX_F32, F32, F64 = (1 << 64) - 1, 3.4028234663852886e38, np.float32, np.float64
-
-
-def f32(value: float) -> float:
-    return struct.unpack("<f", struct.pack("<f", value))[0]
-
-
-def mix64(value: int) -> int:
-    value = (value + 0x9E3779B97F4A7C15) & MASK64
-    value = ((value ^ (value >> 30)) * 0xBF58476D1CE4E5B9) & MASK64
-    value = ((value ^ (value >> 27)) * 0x94D049BB133111EB) & MASK64
-    return (value ^ (value >> 31)) & MASK64
 
 
 def sign(seed: int, key: int, element: int) -> float:
@@ -51,14 +47,10 @@ def _drawpt(s, q, m, ctx):
 
 
 def draw_expected(indices, weights, l2, means, errors, seeds):
-    ctx, q_r, m_r = (
-        (indices, weights, l2, means, errors),
-        range(means.shape[0]),
-        range(means.shape[1]),
-    )
+    ctx = (indices, weights, l2, means, errors)
+    q_r, m_r = range(means.shape[0]), range(means.shape[1])
     return np.array(
-        [[[_drawpt(s, q, m, ctx) for m in m_r] for q in q_r] for s in seeds],
-        dtype=np.float64,
+        [[[_drawpt(s, q, m, ctx) for m in m_r] for q in q_r] for s in seeds], dtype=F64
     )
 
 
@@ -103,12 +95,9 @@ def cpu_values(base, leaves, terms):
 def cpu_seedvalues(base, leaves, seed, radius):
     return [
         encode(
-            f32(
-                decode(base[off + i])
-                + f32(f32(f32(sc) * f32(radius)) * sign(seed, k, i))
-            )
+            f32(decode(base[o + i]) + f32(f32(f32(s) * f32(radius)) * sign(seed, k, i)))
         )
-        for k, off, ln, sc in leaves
+        for k, o, ln, s in leaves
         for i in range(ln)
     ]
 
@@ -132,7 +121,7 @@ def check_descriptions(proposals, batch, base_bits, leaves, radius):
             and math.isfinite(score)
             and obs_r == f32(radius)
             and len(changes) == len(leaves)
-            and np.array_equal(actual[arm], exp)
+            and arr_eq(actual[arm], exp)
         )
         for (_, off, ln, _), (changed, squared) in zip(leaves, changes):
             deltas = [
@@ -141,8 +130,7 @@ def check_descriptions(proposals, batch, base_bits, leaves, radius):
             sq_sum = reduce(lambda a, d: f32(a + f32(d * d)), deltas, 0.0)
             assert (
                 changed == sum(exp[i] != base_bits[i] for i in range(off, off + ln))
-                and np.testing.assert_allclose(squared, sq_sum, rtol=3.0e-6, atol=0.0)
-                is None
+                and allclose(squared, sq_sum, rtol=3.0e-6, atol=0.0) is None
             )
     return actual
 
@@ -498,14 +486,12 @@ def main() -> None:
     )
     _checkbuf(base, (bits := _uints(base).tolist()), leaves)
     proposals = check_search(base, len(bits), leaves)
-    check_singlesearch()
-    check_export()
-    check_knn()
+    check_singlesearch(), check_export(), check_knn()
     print(
         f"BF16_PARITY ok=true exact={len(bits)} proposals={proposals} "
         "leases=true noise=true profile=true validation=true knn=true weighted=true "
-        "batch=true draws=true conditional=true device_tell=true "
-        "nearest=true describe=true single_arm=true read_best=true failure_tolerance=true "
+        "batch=true draws=true conditional=true device_tell=true nearest=true "
+        "describe=true single_arm=true read_best=true failure_tolerance=true "
         "mutation_rejected=true"
     )
 

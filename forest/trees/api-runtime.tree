@@ -1,7 +1,7 @@
 \title{Runtime and integrations}
 \meta{toc}{false}
 
-\p{Inspect available hardware backends and operation support with \code{capabilities}, or pick a device with \code{Device}. Optional integrations require their corresponding extras and explicit imports.}
+\p{Inspect available hardware backends (CPU, [Apple Metal 4 / MPP](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api), [NVIDIA PTX / CUDA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html), and WebGPU) and operation support with \code{capabilities}, or pick a device with \code{Device}. Optional integrations require their corresponding extras and explicit imports.}
 
 \<section>[id]{baux.capabilities}[class]{api-entry}[data-symbol]{baux.capabilities}[data-kind]{function}[data-module]{baux.runtime}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.capabilities}](api-runtime.html#baux.capabilities)}}

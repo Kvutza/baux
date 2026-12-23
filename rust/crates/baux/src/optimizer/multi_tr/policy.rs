@@ -19,9 +19,9 @@ pub use baux::semantics::optimizer::portfolio::{
 };
 use baux::semantics::optimizer::portfolio::{contains_ball, contains_box};
 use ndarray::{Array1, ArrayView1};
-use rand::RngCore;
 
 use super::MultiTrustRegionState;
+use crate::hash::Prng;
 use crate::trust_region::TrustRegionError;
 
 impl MultiTrustRegionState {
@@ -31,18 +31,19 @@ impl MultiTrustRegionState {
     pub fn choose_center(
         &self,
         region: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<Array1<f64>, TrustRegionError> {
+        rng: Prng,
+    ) -> Result<(Array1<f64>, Prng), TrustRegionError> {
         if region >= self.num_regions {
             return Err(TrustRegionError::InvalidParameter(
                 "restart region is out of bounds".into(),
             ));
         }
         let policy = self.config.restart_center_policy;
-        let mut best = self.draw_center(rng);
+        let (mut best, mut rng) = self.draw_center(rng);
         let mut best_distance = self.nearest_distance(region, &best);
         for _ in 1..policy.candidates {
-            let candidate = self.draw_center(rng);
+            let (candidate, next_rng) = self.draw_center(rng);
+            rng = next_rng;
             if policy.selection == RestartCenterSelection::Maximin {
                 let distance = self.nearest_distance(region, &candidate);
                 if distance > best_distance {
@@ -51,11 +52,17 @@ impl MultiTrustRegionState {
                 }
             }
         }
-        Ok(best)
+        Ok((best, rng))
     }
 
-    fn draw_center(&self, rng: &mut dyn RngCore) -> Array1<f64> {
-        Array1::from_shape_fn(self.num_dim, |_| rand::Rng::gen_range(rng, 0.0..1.0))
+    fn draw_center(&self, mut rng: Prng) -> (Array1<f64>, Prng) {
+        let mut vals = Vec::with_capacity(self.num_dim);
+        for _ in 0..self.num_dim {
+            let (next, v) = rng.range_f64(0.0, 1.0);
+            rng = next;
+            vals.push(v);
+        }
+        (Array1::from(vals), rng)
     }
 
     fn nearest_distance(&self, region: usize, candidate: &Array1<f64>) -> f64 {
@@ -117,8 +124,8 @@ impl MultiTrustRegionState {
 #[cfg(test)]
 mod tests {
     use ndarray::array;
-    use rand::{Rng, RngCore, SeedableRng, rngs::StdRng};
 
+    use crate::hash::Prng;
     use crate::optimizer::{MultiTrustRegionConfig, MultiTrustRegionState};
     use crate::trust_region::TRLengthConfig;
 
@@ -127,22 +134,21 @@ mod tests {
     #[test]
     fn restartpolicy() {
         let centers = array![[0.1, 0.1], [0.8, 0.8]];
-        let mut initial = StdRng::seed_from_u64(7);
+        let initial = Prng::from_seed(7);
         let mut config = MultiTrustRegionConfig::new(2, TRLengthConfig::default());
         config.restart_center_policy = RestartCenterPolicy {
             candidates: 64,
             selection: RestartCenterSelection::First,
         };
-        let first =
-            MultiTrustRegionState::new(2, config.clone(), Some(&centers.view()), &mut initial)
-                .unwrap();
+        let (first, initial) =
+            MultiTrustRegionState::new(2, config.clone(), Some(&centers.view()), initial).unwrap();
         config.restart_center_policy.selection = RestartCenterSelection::Maximin;
-        let maximin =
-            MultiTrustRegionState::new(2, config, Some(&centers.view()), &mut initial).unwrap();
-        let mut left = StdRng::seed_from_u64(11);
-        let mut right = StdRng::seed_from_u64(11);
-        let uniform = first.choose_center(0, &mut left).unwrap();
-        let distant = maximin.choose_center(0, &mut right).unwrap();
+        let (maximin, initial) =
+            MultiTrustRegionState::new(2, config, Some(&centers.view()), initial).unwrap();
+        let left = Prng::from_seed(11);
+        let right = Prng::from_seed(11);
+        let (uniform, left) = first.choose_center(0, left).unwrap();
+        let (distant, right) = maximin.choose_center(0, right).unwrap();
         let distance = |point: &ndarray::Array1<f64>| {
             point
                 .iter()
@@ -151,25 +157,28 @@ mod tests {
                 .sum::<f64>()
         };
         assert!(distance(&distant) >= distance(&uniform));
-        assert_eq!(left.next_u64(), right.next_u64());
+        assert_eq!(left.next_u64().1, right.next_u64().1);
 
-        let mut baseline = StdRng::seed_from_u64(13);
-        let mut sampled = StdRng::seed_from_u64(13);
-        let expected = ndarray::Array1::from_shape_fn(2, |_| baseline.gen_range(0.0..1.0));
+        let baseline = Prng::from_seed(13);
+        let sampled = Prng::from_seed(13);
+        let (baseline, e0) = baseline.range_f64(0.0, 1.0);
+        let (baseline, e1) = baseline.range_f64(0.0, 1.0);
+        let expected = ndarray::Array1::from_vec(vec![e0, e1]);
         let mut one = MultiTrustRegionConfig::new(2, TRLengthConfig::default());
         one.restart_center_policy = RestartCenterPolicy::default();
-        let state =
-            MultiTrustRegionState::new(2, one, Some(&centers.view()), &mut initial).unwrap();
-        assert_eq!(state.choose_center(0, &mut sampled).unwrap(), expected);
-        assert_eq!(sampled.next_u64(), baseline.next_u64());
+        let (state, _) =
+            MultiTrustRegionState::new(2, one, Some(&centers.view()), initial).unwrap();
+        let (got, sampled) = state.choose_center(0, sampled).unwrap();
+        assert_eq!(got, expected);
+        assert_eq!(sampled.next_u64().1, baseline.next_u64().1);
     }
 
     #[test]
     fn balancedallocation() {
-        let mut rng = StdRng::seed_from_u64(1);
+        let rng = Prng::from_seed(1);
         let mut config = MultiTrustRegionConfig::new(3, TRLengthConfig::default());
         config.allocation_policy = AllocationPolicy::LeastTrials;
-        let state = MultiTrustRegionState::new(1, config, None, &mut rng).unwrap();
+        let (state, _) = MultiTrustRegionState::new(1, config, None, rng).unwrap();
         let plan = state
             .allocate_with(5, &array![100.0, -5.0, 0.0].view())
             .unwrap();
@@ -189,16 +198,16 @@ mod tests {
 
     #[test]
     fn balancedhistory() {
-        let mut rng = StdRng::seed_from_u64(1);
+        let rng = Prng::from_seed(1);
         let mut config = MultiTrustRegionConfig::new(3, TRLengthConfig::default());
         config.allocation_policy = AllocationPolicy::LeastTrials;
-        let mut state = MultiTrustRegionState::new(1, config, None, &mut rng).unwrap();
+        let (mut state, _) = MultiTrustRegionState::new(1, config, None, rng).unwrap();
         let utility = array![100.0, -5.0, 0.0];
         for expected in [0, 1, 2, 0, 1, 2] {
             let plan = state.allocate_with(1, &utility.view()).unwrap();
             assert_eq!(plan.len(), 1);
             assert_eq!(plan[0].region, expected);
-            state.ledger.observe(expected, &[0.0], 0.0).unwrap();
+            state.ledger = state.ledger.observe(expected, &[0.0], 0.0).unwrap();
         }
     }
 }

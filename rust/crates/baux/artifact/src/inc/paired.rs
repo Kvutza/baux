@@ -86,7 +86,7 @@ fn iqr(sorted: &[f64]) -> f64 {
     if n < 2 {
         return 0.0;
     }
-    let (lower, upper) = if n % 2 == 0 {
+    let (lower, upper) = if n.is_multiple_of(2) {
         (&sorted[..n / 2], &sorted[n / 2..])
     } else {
         (&sorted[..n / 2], &sorted[n / 2 + 1..])
@@ -176,7 +176,11 @@ fn summarize_arm(
     let mut diffs = Vec::with_capacity(common_reps.len());
     let (mut wins, mut ties, mut losses_cnt) = (0, 0, 0);
     for (i, &r) in common_reps.iter().enumerate() {
-        let trace = arm.traces.iter().find(|t| t.rep == r).unwrap();
+        let trace = arm
+            .traces
+            .iter()
+            .find(|t| t.rep == r)
+            .expect("common_reps are present in every arm's traces");
         let l = trace.loss_curve[h_idx];
         inits.push(trace.init_loss);
         losses.push(l);
@@ -243,7 +247,7 @@ pub fn paired_report(
                 .traces
                 .iter()
                 .find(|t| t.rep == r)
-                .unwrap()
+                .expect("common_reps are present in every arm's traces")
                 .loss_curve[h_idx]
         })
         .collect();
@@ -252,7 +256,12 @@ pub fn paired_report(
         let mut min_i = f64::INFINITY;
         let mut max_i = f64::NEG_INFINITY;
         for arm in arms {
-            let init_val = arm.traces.iter().find(|t| t.rep == r).unwrap().init_loss;
+            let init_val = arm
+                .traces
+                .iter()
+                .find(|t| t.rep == r)
+                .expect("common_reps are present in every arm's traces")
+                .init_loss;
             min_i = min_i.min(init_val);
             max_i = max_i.max(init_val);
         }
@@ -296,20 +305,6 @@ pub fn paired_report(
     })
 }
 
-pub fn active_cells(report: &PairedReport, prune_lcb: bool, z_alpha: f64) -> BTreeSet<String> {
-    if !prune_lcb || report.common_reps.len() < 3 {
-        return report.arms.iter().map(|a| a.cell_id.clone()).collect();
-    }
-    let mut active = BTreeSet::new();
-    active.insert(report.baseline_cell_id.clone());
-    for arm in &report.arms {
-        if arm.cell_id == report.baseline_cell_id {
-            continue;
-        }
-        let ucb = arm.delta_vs_base_mean + z_alpha * arm.delta_vs_base_sem;
-        if ucb >= 0.0 {
-            active.insert(arm.cell_id.clone());
-        }
-    }
-    active
+pub fn active_cells(report: &PairedReport) -> BTreeSet<String> {
+    report.arms.iter().map(|a| a.cell_id.clone()).collect()
 }

@@ -1,4 +1,4 @@
-"""Shared fakes for turbo-enn stress tests (keeps concrete types out of the test module)."""
+"""Shared fakes for turbo-enn stress tests (decouples concrete types from tests)."""
 
 from __future__ import annotations
 
@@ -68,8 +68,8 @@ def collect_sizes(
     seed_chunk: int | None = None,
 ) -> list[int]:
     """Run ``enn_stress2`` with recording fakes; return tell batch sizes."""
-    from baux.turbo.config.surrogate import NeighborIndex
-    from ops.stress import enn_stress2
+    from baux.surrogate import NeighborIndex
+    from ops.stress_turbo import enn_stress2
 
     opt = RecordingTurboOpt()
     kwargs: dict = {

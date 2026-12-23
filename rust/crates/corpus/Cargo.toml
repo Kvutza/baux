@@ -10,10 +10,10 @@ publish = false
 workspace = true
 
 [dependencies]
-arrow-array = "54.3"
+arrow-array = "60.2"
 futures = "0.3"
-opendal = { version = "0.54.1", features = ["services-http", "services-fs"] }
-parquet = { version = "54.3", default-features = false, features = [
+opendal = { version = "0.60.0", features = ["services-http", "services-fs"] }
+parquet = { version = "60.2", default-features = false, features = [
   "async",
   "arrow",
   "snap",
@@ -22,7 +22,7 @@ parquet = { version = "54.3", default-features = false, features = [
 tokenizers = { version = "0.23.1", default-features = false, features = [
   "fancy-regex",
 ] }
-parquet_opendal = "0.6"
+parquet_opendal = "0.11"
 deser.workspace = true
 baux.workspace = true
 sha2 = "0.10"

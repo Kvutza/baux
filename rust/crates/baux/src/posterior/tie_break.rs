@@ -1,8 +1,17 @@
 use ndarray::ArrayView1;
 
+use crate::distance::squared_l2;
 use crate::model::ENN;
 
-use super::neighbor_dist::row_query;
+pub(crate) fn row_query(model: &ENN, x_row: ArrayView1<f64>) -> Vec<f64> {
+    let n_train = model.num_obs();
+    (0..n_train)
+        .map(|j| {
+            let t = model.rows().row_x(j).expect("row_x");
+            squared_l2(x_row, t.view(), model.scale_x, model.x_scale.view())
+        })
+        .collect()
+}
 
 pub(crate) type PoolTieScratch = (Vec<(f64, i64)>, Vec<(f64, i64)>);
 
@@ -133,7 +142,7 @@ fn resolve_cutoff(pairs: &mut [(f64, i64)], k: usize) {
 fn try_pool(
     pairs: &mut Vec<(f64, i64)>,
     k: usize,
-    _faiss_pool_size: usize,
+    faiss_pool_size: usize,
     below: &mut Vec<(f64, i64)>,
     at_cut: &mut Vec<(f64, i64)>,
 ) -> bool {
@@ -153,7 +162,7 @@ fn try_pool(
             std::cmp::Ordering::Greater => {}
         }
     }
-    if below.len() + at_cut.len() <= k {
+    if below.len() + at_cut.len() <= k || below.len() + at_cut.len() >= faiss_pool_size {
         return false;
     }
     at_cut.sort_by_key(|p| p.1);
@@ -229,7 +238,7 @@ mod tests {
     use crate::model::ENN;
     use ndarray::array;
 
-    use super::super::neighbor_dist::row_query;
+    use super::row_query;
 
     #[test]
     fn faiss_tie() {

@@ -14,7 +14,6 @@ type model_backend = Native | Tvm
 
 type ('a, 'b) buffer = {
   allocation : allocation;
-  kind : ('a, 'b) kind;
   dimensions : int list;
   dtype : int;
 }
@@ -144,7 +143,7 @@ let tensor ?dtype kind dimensions =
     pack =
       (function
       | allocation :: rest ->
-          ({ allocation; kind; dimensions; dtype = code dtype }, rest)
+          ({ allocation; dimensions; dtype = code dtype }, rest)
       | [] -> invalid_arg "missing resident tensor");
     read =
       (fun value ->

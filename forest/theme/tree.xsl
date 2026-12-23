@@ -102,6 +102,7 @@
 <xsl:call-template name="docs-link"><xsl:with-param name="addr" select="'api-configuration'"/><xsl:with-param name="route" select="'api-configuration.html'"/><xsl:with-param name="label" select="'Configuration'"/></xsl:call-template>
 <xsl:call-template name="docs-link"><xsl:with-param name="addr" select="'api-objects'"/><xsl:with-param name="route" select="'api-objects.html'"/><xsl:with-param name="label" select="'In-place interfaces'"/></xsl:call-template>
 <xsl:call-template name="docs-link"><xsl:with-param name="addr" select="'api-runtime'"/><xsl:with-param name="route" select="'api-runtime.html'"/><xsl:with-param name="label" select="'Runtime and integrations'"/></xsl:call-template>
+<xsl:call-template name="docs-link"><xsl:with-param name="addr" select="'api-experiments'"/><xsl:with-param name="route" select="'api-experiments.html'"/><xsl:with-param name="label" select="'Experiments'"/></xsl:call-template>
 <li class="nav-label">More</li>
 <xsl:call-template name="docs-link"><xsl:with-param name="addr" select="'baux-0004'"/><xsl:with-param name="route" select="'simulation.html'"/><xsl:with-param name="label" select="'Examples'"/></xsl:call-template>
 <xsl:call-template name="docs-link"><xsl:with-param name="addr" select="'repl'"/><xsl:with-param name="route" select="'repl.html'"/><xsl:with-param name="label" select="'REPL'"/></xsl:call-template>
@@ -127,6 +128,7 @@
 <xsl:call-template name="docs-index"><xsl:with-param name="addr" select="'api-configuration'"/><xsl:with-param name="route" select="'api-configuration.html'"/><xsl:with-param name="label" select="'Configuration'"/></xsl:call-template>
 <xsl:call-template name="docs-index"><xsl:with-param name="addr" select="'api-objects'"/><xsl:with-param name="route" select="'api-objects.html'"/><xsl:with-param name="label" select="'In-place interfaces'"/></xsl:call-template>
 <xsl:call-template name="docs-index"><xsl:with-param name="addr" select="'api-runtime'"/><xsl:with-param name="route" select="'api-runtime.html'"/><xsl:with-param name="label" select="'Runtime and integrations'"/></xsl:call-template>
+<xsl:call-template name="docs-index"><xsl:with-param name="addr" select="'api-experiments'"/><xsl:with-param name="route" select="'api-experiments.html'"/><xsl:with-param name="label" select="'Experiments'"/></xsl:call-template>
 <xsl:call-template name="docs-index"><xsl:with-param name="addr" select="'baux-0004'"/><xsl:with-param name="route" select="'simulation.html'"/><xsl:with-param name="label" select="'Examples'"/></xsl:call-template>
 <xsl:call-template name="docs-index"><xsl:with-param name="addr" select="'repl'"/><xsl:with-param name="route" select="'repl.html'"/><xsl:with-param name="label" select="'REPL'"/></xsl:call-template>
 <xsl:call-template name="docs-index"><xsl:with-param name="addr" select="'baux-0002'"/><xsl:with-param name="route" select="'baux-0002.html'"/><xsl:with-param name="label" select="'References'"/></xsl:call-template>

@@ -6,7 +6,7 @@
   (language c)
   (names bridge)
   (flags (:standard -std=c11 -I%{env:BAUX_PROGRAM_LIB=.})))
- (c_library_flags -L%{env:BAUX_PROGRAM_LIB=.} -lbaux_program -lbaux_iree
+ (c_library_flags -L%{env:BAUX_PROGRAM_LIB=.} -lbaux_program -lbaux_portable -lbaux_iree
   -Wl,-rpath,%{env:BAUX_PROGRAM_LIB=.}))
 
 (executable

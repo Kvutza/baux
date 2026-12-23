@@ -7,11 +7,11 @@ fn stored_formats() {
     publish(root.path(), &row).unwrap();
     let output = Path::new(&row.output);
     let bytes = fs::read(output.join("run.cbor")).unwrap();
-    let decoded: Record = baux::artifact::cbor::from_slice(&bytes).unwrap();
+    let decoded: Record = crate::artifact::cbor::from_slice(&bytes).unwrap();
     assert_eq!(json::to_vec(&decoded).unwrap(), json::to_vec(&row).unwrap());
     assert!(!output.join("run.json").exists());
     let saved: Value =
-        baux::artifact::cbor::from_slice(&fs::read(output.join("provenance.cbor")).unwrap())
+        crate::artifact::cbor::from_slice(&fs::read(output.join("provenance.cbor")).unwrap())
             .unwrap();
     assert_eq!(saved, graph(&[row]));
 }
@@ -65,7 +65,7 @@ fn legacy_catalogue() {
     let table = tx.open_table(RUNS).unwrap();
     let raw = table.get("old").unwrap().unwrap();
     assert_eq!(
-        baux::artifact::cbor::from_slice::<Record>(raw.value())
+        crate::artifact::cbor::from_slice::<Record>(raw.value())
             .unwrap()
             .id,
         "old"
@@ -118,7 +118,7 @@ fn invalid_records() {
     trailing.push(0);
     assert!(codec::decode(&trailing).is_err());
     row.schema = 2;
-    assert!(codec::decode(&baux::artifact::cbor::to_vec(&row).unwrap()).is_err());
+    assert!(codec::decode(&crate::artifact::cbor::to_vec(&row).unwrap()).is_err());
     let manifests = root.path().join("manifests");
     fs::create_dir(&manifests).unwrap();
     fs::write(manifests.join("wrong.cbor"), bytes).unwrap();
@@ -153,8 +153,8 @@ fn numeric_fidelity() {
         absent: None,
         zero: Some(0),
     };
-    let bytes = baux::artifact::cbor::to_vec(&numbers).unwrap();
-    let decoded: Numbers = baux::artifact::cbor::from_slice(&bytes).unwrap();
+    let bytes = crate::artifact::cbor::to_vec(&numbers).unwrap();
+    let decoded: Numbers = crate::artifact::cbor::from_slice(&bytes).unwrap();
     assert_eq!(decoded.integer, u64::MAX);
     assert_eq!(decoded.signed, i64::MIN);
     for (actual, expected) in decoded.floats.iter().zip(&numbers.floats).take(5) {
@@ -165,7 +165,7 @@ fn numeric_fidelity() {
     assert_eq!(decoded.zero, Some(0));
     let value = json!({"null": null, "zero": 0});
     let decoded: Value =
-        baux::artifact::cbor::from_slice(&baux::artifact::cbor::to_vec(&value).unwrap()).unwrap();
+        crate::artifact::cbor::from_slice(&crate::artifact::cbor::to_vec(&value).unwrap()).unwrap();
     assert!(decoded.get("missing").is_none());
     assert!(decoded["null"].is_null());
     assert_eq!(decoded["zero"].as_u64(), Some(0));
@@ -176,8 +176,8 @@ fn map_order() {
     let a: Value = json::from_slice(br#"{"long":1,"a":2,"nested":{"z":3,"b":4}}"#).unwrap();
     let b: Value = json::from_slice(br#"{"nested":{"b":4,"z":3},"a":2,"long":1}"#).unwrap();
     assert_eq!(
-        baux::artifact::cbor::to_vec(&a).unwrap(),
-        baux::artifact::cbor::to_vec(&b).unwrap()
+        crate::artifact::cbor::to_vec(&a).unwrap(),
+        crate::artifact::cbor::to_vec(&b).unwrap()
     );
 }
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     AcquisitionKind,
     ENNSurrogate,
     SurrogateFit,

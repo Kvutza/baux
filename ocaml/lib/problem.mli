@@ -31,22 +31,6 @@ val evaluate : t -> point -> float#
 
 val within_bounds : t -> point -> bool
 
-module Prepared : sig
-  type problem := t
-  type t : value mod contended portable
-
-  val create : problem -> point iarray -> t
-  (** Validates once and packs pairs of candidates, coordinate by coordinate. An
-      odd final candidate is duplicated into the unused lane. *)
-
-  val length : t -> int
-  val pairs : t -> int
-  val scalar : t -> int -> float#
-
-  val simd : t -> int -> float64x2#
-  (** Evaluate one packed pair. Indices are checked. *)
-end
-
 module Packed : sig
   val scalar : t -> floatarray -> offset:int -> float#
 

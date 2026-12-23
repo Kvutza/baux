@@ -1,3 +1,7 @@
+export_file(name = "hnet.lock.toml", visibility = ["PUBLIC"])
+export_file(name = "muon.lock.toml", visibility = ["PUBLIC"])
+export_file(name = "polar_express.lock.toml", visibility = ["PUBLIC"])
+
 sh_test(
     name = "coverage_check",
     test = "check.sh",

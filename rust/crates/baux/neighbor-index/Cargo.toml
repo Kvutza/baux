@@ -1,0 +1,36 @@
+[package]
+name = "baux-neighbor-index"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Disk-backed and in-memory nearest-neighbor index for baux"
+readme = false
+
+[lib]
+name = "index"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+wire.workspace = true
+deser.workspace = true
+memmap2 = { version = "0.9", optional = true }
+ndarray.workspace = true
+rand = "0.8"
+rayon = "1.10"
+thiserror.workspace = true
+
+[features]
+default = ["disk-bpann"]
+disk-bpann = ["dep:memmap2"]
+
+[dev-dependencies]
+rand_chacha = "0.3"
+tempfile = "3"

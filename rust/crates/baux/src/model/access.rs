@@ -17,6 +17,14 @@ impl<'a> EnnIndexAccess<'a> {
     }
 
     pub fn ensure_sync(&self) -> Result<(), ENNError> {
+        if self.model.backend.defers_search()
+            || !self
+                .model
+                .backend
+                .needs_sync(self.model.scale_x, &self.model.x_scale)
+        {
+            return Ok(());
+        }
         let _ = self
             .model
             .backend
@@ -26,10 +34,8 @@ impl<'a> EnnIndexAccess<'a> {
     }
 
     pub fn memory_bytes(&self) -> Result<usize, ENNError> {
-        if !self.model.backend.defers_search() {
-            self.ensure_sync()?;
-        }
-        self.model.backend.index_bytes()
+        let synced = self.model.synced_backend()?;
+        synced.index_bytes()
     }
 
     pub fn is_stale(&self) -> bool {
@@ -54,10 +60,8 @@ impl<'a> EnnIndexAccess<'a> {
         search_k: i32,
         exclude_nearest: bool,
     ) -> Result<(Array2<f64>, Array2<i64>), ENNError> {
-        if !self.model.backend.defers_search() {
-            self.ensure_sync()?;
-        }
-        self.model.backend.search(x, search_k, exclude_nearest)
+        let synced = self.model.synced_backend()?;
+        synced.search(x, search_k, exclude_nearest)
     }
 }
 
@@ -89,6 +93,20 @@ impl<'a> EnnRowAccess<'a> {
 }
 
 impl ENN {
+    pub(crate) fn synced_backend(
+        &self,
+    ) -> Result<std::borrow::Cow<'_, crate::backend::EnnBackend>, ENNError> {
+        if self.backend.defers_search() || !self.backend.needs_sync(self.scale_x, &self.x_scale) {
+            Ok(std::borrow::Cow::Borrowed(&self.backend))
+        } else {
+            Ok(std::borrow::Cow::Owned(
+                self.backend
+                    .clone()
+                    .ensure_sync(self.scale_x, &self.x_scale)?,
+            ))
+        }
+    }
+
     pub fn index_access(&self) -> EnnIndexAccess<'_> {
         EnnIndexAccess::new(self)
     }

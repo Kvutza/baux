@@ -1,9 +1,8 @@
 use super::{InitStrategy, Strategy, select_arms, select_indices};
 use crate::config::{AcquisitionConfig, lhd_only, turbo_enn, turbo_zero};
+use crate::hash::Prng;
 use crate::optimizer::BayesOptimizer;
 use ndarray::array;
-use rand::SeedableRng;
-use rand::rngs::StdRng;
 
 #[test]
 fn test_selectbyindices() {
@@ -21,16 +20,15 @@ fn test_selectbyindices() {
 #[test]
 fn test_002() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(7);
+    let rng = Prng::from_seed(7);
     let strategy = Strategy::init(InitStrategy::Random, 4);
-    let optimizer = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, &mut rng).unwrap();
-    let (optimizer, x) = optimizer.ask(2, &mut rng).unwrap();
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, rng).unwrap();
+    let (optimizer, x, rng) = optimizer.ask(2, rng).unwrap();
     assert_eq!(x.nrows(), 2);
     assert!(optimizer.init_progress().is_some());
     let y = array![[1.0], [0.5]];
-    let optimizer = optimizer
-        .tell(&x.view(), &y.view(), None, &mut rng)
-        .unwrap();
+    let (optimizer, _) = optimizer.tell(&x.view(), &y.view(), None, rng).unwrap();
     let (done, total) = optimizer.init_progress().unwrap();
     assert_eq!(done, 2);
     assert_eq!(total, 4);
@@ -39,19 +37,20 @@ fn test_002() {
 #[test]
 fn natural_roundtrip() {
     let bounds = array![[2.0, 4.0], [10.0, 20.0]];
-    let mut rng = StdRng::seed_from_u64(7);
+    let rng = Prng::from_seed(7);
     let strategy = Strategy::init(InitStrategy::Random, 4);
-    let optimizer = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, &mut rng).unwrap();
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, rng).unwrap();
 
-    let (optimizer, x) = optimizer.ask_natural(2, &mut rng).unwrap();
+    let (optimizer, x, rng) = optimizer.ask_natural(2, rng).unwrap();
     assert!(
         x.rows()
             .into_iter()
             .all(|row| { (2.0..=4.0).contains(&row[0]) && (10.0..=20.0).contains(&row[1]) })
     );
     let y = array![[1.0], [0.5]];
-    let optimizer = optimizer
-        .tell_natural(&x.view(), &y.view(), None, &mut rng)
+    let (optimizer, _) = optimizer
+        .tell_natural(&x.view(), &y.view(), None, rng)
         .unwrap();
     let stored = optimizer.x_obs().unwrap();
     assert_eq!(stored.shape(), x.shape());
@@ -63,76 +62,68 @@ fn natural_roundtrip() {
 #[test]
 fn test_003() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(11);
+    let rng = Prng::from_seed(11);
     let strategy = Strategy::hybrid(InitStrategy::LHD, 2);
-    let optimizer = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, &mut rng).unwrap();
-    let (optimizer, x0) = optimizer.ask(2, &mut rng).unwrap();
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, rng).unwrap();
+    let (optimizer, x0, rng) = optimizer.ask(2, rng).unwrap();
     let y0 = array![[0.1], [0.2]];
-    let optimizer = optimizer
-        .tell(&x0.view(), &y0.view(), None, &mut rng)
-        .unwrap();
+    let (optimizer, rng) = optimizer.tell(&x0.view(), &y0.view(), None, rng).unwrap();
     assert!(optimizer.init_progress().is_none());
-    let (optimizer, x1) = optimizer.ask(2, &mut rng).unwrap();
+    let (optimizer, x1, rng) = optimizer.ask(2, rng).unwrap();
     assert_eq!(x1.nrows(), 2);
     let y1 = array![[0.3], [0.4]];
-    let _optimizer = optimizer
-        .tell(&x1.view(), &y1.view(), None, &mut rng)
-        .unwrap();
+    let (_optimizer, _) = optimizer.tell(&x1.view(), &y1.view(), None, rng).unwrap();
 }
 
 #[test]
 fn test_004() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(13);
-    let optimizer =
-        BayesOptimizer::new_strategy(bounds, lhd_only(), Strategy::turbo(), &mut rng).unwrap();
+    let rng = Prng::from_seed(13);
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(bounds, lhd_only(), Strategy::turbo(), rng).unwrap();
 
-    let (optimizer, x) = optimizer.ask(2, &mut rng).unwrap();
+    let (optimizer, x, rng) = optimizer.ask(2, rng).unwrap();
     let y = array![[1.0], [1.1]];
-    let optimizer = optimizer
-        .tell(&x.view(), &y.view(), None, &mut rng)
-        .unwrap();
+    let (optimizer, _) = optimizer.tell(&x.view(), &y.view(), None, rng).unwrap();
     assert!(optimizer.tr_length() > 0.0);
 }
 
 #[test]
 fn test_strategyinitlhdpath() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(31);
+    let rng = Prng::from_seed(31);
     let strategy = Strategy::init(InitStrategy::LHD, 3);
-    let optimizer = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, &mut rng).unwrap();
-    let (optimizer, x) = optimizer.ask(2, &mut rng).unwrap();
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, rng).unwrap();
+    let (optimizer, x, rng) = optimizer.ask(2, rng).unwrap();
     let y = array![[0.2], [0.1]];
-    let optimizer = optimizer
-        .tell(&x.view(), &y.view(), None, &mut rng)
-        .unwrap();
+    let (optimizer, _) = optimizer.tell(&x.view(), &y.view(), None, rng).unwrap();
     assert_eq!(optimizer.init_progress().unwrap(), (2, 3));
 }
 
 #[test]
 fn variance_stable() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(37);
-    let optimizer =
-        BayesOptimizer::new_strategy(bounds, turbo_zero(), Strategy::turbo(), &mut rng).unwrap();
+    let rng = Prng::from_seed(37);
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(bounds, turbo_zero(), Strategy::turbo(), rng).unwrap();
     let x = array![[0.2, 0.3]];
     let y = array![[1.0]];
     let yvar = array![[0.1]];
-    let optimizer = optimizer
-        .tell(&x.view(), &y.view(), Some(&yvar.view()), &mut rng)
+    let (optimizer, rng) = optimizer
+        .tell(&x.view(), &y.view(), Some(&yvar.view()), rng)
         .unwrap();
-    let error = optimizer
-        .tell(&x.view(), &y.view(), None, &mut rng)
-        .unwrap_err();
+    let error = optimizer.tell(&x.view(), &y.view(), None, rng).unwrap_err();
     assert!(error.to_string().contains("y_var must be provided"));
 }
 
 #[test]
 fn failed_variance() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(38);
-    let optimizer =
-        BayesOptimizer::new_strategy(bounds, turbo_zero(), Strategy::turbo(), &mut rng).unwrap();
+    let rng = Prng::from_seed(38);
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(bounds, turbo_zero(), Strategy::turbo(), rng).unwrap();
     let x = array![[0.2, 0.3]];
     let invalid_y = array![[1.0, 2.0]];
     let invalid_yvar = array![[0.1, 0.1]];
@@ -143,22 +134,17 @@ fn failed_variance() {
             &x.view(),
             &invalid_y.view(),
             Some(&invalid_yvar.view()),
-            &mut rng,
+            rng.clone(),
         )
         .is_err()
     );
     let valid_y = array![[1.0]];
     let valid_yvar = array![[0.1]];
-    let optimizer = optimizer
-        .tell(
-            &x.view(),
-            &valid_y.view(),
-            Some(&valid_yvar.view()),
-            &mut rng,
-        )
+    let (optimizer, rng) = optimizer
+        .tell(&x.view(), &valid_y.view(), Some(&valid_yvar.view()), rng)
         .unwrap();
     let error = optimizer
-        .tell(&x.view(), &array![[1.0]].view(), None, &mut rng)
+        .tell(&x.view(), &array![[1.0]].view(), None, rng)
         .unwrap_err();
     assert!(error.to_string().contains("y_var must be provided"));
 }
@@ -167,64 +153,61 @@ fn failed_variance() {
 fn test_006() {
     let x_cand = array![[0.1, 0.1], [0.9, 0.9], [0.5, 0.5], [0.2, 0.8]];
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(41);
+    let rng = Prng::from_seed(41);
 
     let mut cfg_random = turbo_zero();
     cfg_random.acquisition = AcquisitionConfig::Random;
-    let opt_random =
-        BayesOptimizer::new_strategy(bounds.clone(), cfg_random, Strategy::turbo(), &mut rng)
-            .unwrap();
-    let out_random = select_arms(&opt_random, &x_cand.view(), 2, &mut rng).unwrap();
+    let (opt_random, rng) =
+        BayesOptimizer::new_strategy(bounds.clone(), cfg_random, Strategy::turbo(), rng).unwrap();
+    let (out_random, rng) = select_arms(&opt_random, &x_cand.view(), 2, rng).unwrap();
     assert_eq!(out_random.nrows(), 2);
 
     let mut cfg_ucb = turbo_enn();
     cfg_ucb.acquisition = AcquisitionConfig::UCB { beta: 1.0 };
-    let opt_ucb =
-        BayesOptimizer::new_strategy(bounds.clone(), cfg_ucb, Strategy::turbo(), &mut rng).unwrap();
+    let (opt_ucb, rng) =
+        BayesOptimizer::new_strategy(bounds.clone(), cfg_ucb, Strategy::turbo(), rng).unwrap();
     let x_fit = array![[0.0, 0.0], [1.0, 1.0], [0.2, 0.8], [0.8, 0.2]];
     let y_fit = array![[0.0], [1.0], [0.5], [0.4]];
-    let opt_ucb = opt_ucb
-        .tell(&x_fit.view(), &y_fit.view(), None, &mut rng)
+    let (opt_ucb, rng) = opt_ucb
+        .tell(&x_fit.view(), &y_fit.view(), None, rng)
         .unwrap();
-    let out_ucb = select_arms(&opt_ucb, &x_cand.view(), 2, &mut rng).unwrap();
+    let (out_ucb, rng) = select_arms(&opt_ucb, &x_cand.view(), 2, rng).unwrap();
     assert_eq!(out_ucb.nrows(), 2);
 
     let mut cfg_ts = turbo_enn();
     cfg_ts.acquisition = AcquisitionConfig::Thompson;
-    let opt_ts =
-        BayesOptimizer::new_strategy(bounds.clone(), cfg_ts, Strategy::turbo(), &mut rng).unwrap();
-    let opt_ts = opt_ts
-        .tell(&x_fit.view(), &y_fit.view(), None, &mut rng)
+    let (opt_ts, rng) =
+        BayesOptimizer::new_strategy(bounds.clone(), cfg_ts, Strategy::turbo(), rng).unwrap();
+    let (opt_ts, rng) = opt_ts
+        .tell(&x_fit.view(), &y_fit.view(), None, rng)
         .unwrap();
-    let out_ts = select_arms(&opt_ts, &x_cand.view(), 2, &mut rng).unwrap();
+    let (out_ts, rng) = select_arms(&opt_ts, &x_cand.view(), 2, rng).unwrap();
     assert_eq!(out_ts.nrows(), 2);
 
     let mut cfg_pareto = turbo_enn();
     cfg_pareto.acquisition = AcquisitionConfig::Pareto;
-    let opt_pareto =
-        BayesOptimizer::new_strategy(bounds, cfg_pareto, Strategy::turbo(), &mut rng).unwrap();
-    let opt_pareto = opt_pareto
-        .tell(&x_fit.view(), &y_fit.view(), None, &mut rng)
+    let (opt_pareto, rng) =
+        BayesOptimizer::new_strategy(bounds, cfg_pareto, Strategy::turbo(), rng).unwrap();
+    let (opt_pareto, rng) = opt_pareto
+        .tell(&x_fit.view(), &y_fit.view(), None, rng)
         .unwrap();
-    let out_pareto = select_arms(&opt_pareto, &x_cand.view(), 2, &mut rng).unwrap();
+    let (out_pareto, _) = select_arms(&opt_pareto, &x_cand.view(), 2, rng).unwrap();
     assert_eq!(out_pareto.nrows(), 2);
 }
 
 #[test]
 fn fork_isolation() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(101);
+    let rng = Prng::from_seed(101);
     let strategy = Strategy::hybrid(InitStrategy::Random, 4);
-    let opt = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, &mut rng).unwrap();
+    let (opt, rng) = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, rng).unwrap();
 
     let fork_a = opt.fork().unwrap();
     let fork_b = opt.fork().unwrap();
 
-    let (fork_a, x_a) = fork_a.ask(2, &mut rng).unwrap();
+    let (fork_a, x_a, rng) = fork_a.ask(2, rng).unwrap();
     let y_a = array![[0.5], [0.6]];
-    let fork_a = fork_a
-        .tell(&x_a.view(), &y_a.view(), None, &mut rng)
-        .unwrap();
+    let (fork_a, _) = fork_a.tell(&x_a.view(), &y_a.view(), None, rng).unwrap();
 
     assert_eq!(fork_a.obs_count(), 2);
     assert_eq!(fork_b.obs_count(), 0);
@@ -238,18 +221,16 @@ fn fork_isolation() {
 #[test]
 fn restart_isolation() {
     let bounds = array![[0.0, 10.0], [0.0, 10.0]];
-    let mut rng = StdRng::seed_from_u64(42);
-    let strategy = Strategy::experimental(2, 2, 2, &mut rng).unwrap();
-    let opt = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, &mut rng).unwrap();
+    let rng = Prng::from_seed(42);
+    let (strategy, rng) = Strategy::experimental(2, 2, 2, rng).unwrap();
+    let (opt, rng) = BayesOptimizer::new_strategy(bounds, turbo_zero(), strategy, rng).unwrap();
 
-    let (opt, x) = opt.ask_natural(2, &mut rng).unwrap();
+    let (opt, x, rng) = opt.ask_natural(2, rng).unwrap();
     let y = array![[1.0], [2.0]];
-    let opt = opt
-        .tell_natural(&x.view(), &y.view(), None, &mut rng)
-        .unwrap();
+    let (opt, rng) = opt.tell_natural(&x.view(), &y.view(), None, rng).unwrap();
 
     let center = array![5.0, 5.0];
-    let (opt, ids) = opt.restart_natural(0, &center.view(), &mut rng).unwrap();
+    let (opt, ids, _) = opt.restart_natural(0, &center.view(), rng).unwrap();
     assert!(ids.is_empty());
 
     let fork = opt.fork().unwrap();

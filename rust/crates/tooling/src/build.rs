@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -30,49 +29,45 @@ impl BuildSystem {
     }
 
     pub fn build_native(self, root: &Path) -> Result<(), String> {
-        let mut command = match self {
+        let command = match self {
             Self::Buck2 => {
-                let mut cmd = Command::new("./admin/tools/buck2w");
+                let mut cmd = buck2_cmd(root);
                 cmd.args([
                     "build",
                     "//rust/crates/baux:baux",
-                    "//rust/crates/runner:baux-runner",
+                    "//rust/crates/cli:baux",
                     "--local-only",
                     "--console",
-                    "simple",
-                    "-v",
-                    "2",
+                    "auto",
                 ]);
                 cmd
             }
             Self::Bazel => {
                 let mut cmd = Command::new("bazel");
-                cmd.args(["build", "//:cpu", "//:gpu", "--config=constrained"]);
+                cmd.current_dir(root)
+                    .args(["build", "//:cpu", "//:gpu", "--config=constrained"]);
                 cmd
             }
         };
-        command.current_dir(root);
         crate::execute(command)
     }
 
     pub fn test_all(self, root: &Path) -> Result<(), String> {
-        let mut command = match self {
+        let command = match self {
             Self::Buck2 => {
-                let mut cmd = Command::new("./admin/tools/buck2w");
+                let mut cmd = buck2_cmd(root);
                 cmd.args([
                     "test",
                     "//admin/buck2/tests:all",
                     "--local-only",
                     "--console",
-                    "simple",
-                    "-v",
-                    "2",
+                    "auto",
                 ]);
                 cmd
             }
             Self::Bazel => {
                 let mut cmd = Command::new("bazel");
-                cmd.args([
+                cmd.current_dir(root).args([
                     "test",
                     "//:check",
                     "--config=release",
@@ -81,7 +76,6 @@ impl BuildSystem {
                 cmd
             }
         };
-        command.current_dir(root);
         crate::execute(command)
     }
 
@@ -90,21 +84,21 @@ impl BuildSystem {
             println!("o|test: no impacted test targets to run.");
             return Ok(());
         }
-        let mut command = match self {
+        let command = match self {
             Self::Buck2 => {
-                let mut cmd = Command::new("./admin/tools/buck2w");
-                cmd.args(["test", "--local-only", "--console", "simple", "-v", "2"]);
+                let mut cmd = buck2_cmd(root);
+                cmd.args(["test", "--local-only", "--console", "auto"]);
                 cmd.args(targets);
                 cmd
             }
             Self::Bazel => {
                 let mut cmd = Command::new("bazel");
-                cmd.args(["test", "--config=release", "--config=constrained"]);
+                cmd.current_dir(root)
+                    .args(["test", "--config=release", "--config=constrained"]);
                 cmd.args(targets);
                 cmd
             }
         };
-        command.current_dir(root);
         crate::execute(command)
     }
 
@@ -129,26 +123,15 @@ impl BuildSystem {
     }
 
     pub fn run_command(self, root: &Path, target: &str, args: &[String]) -> Command {
-        let isolation = std::env::var("BUCK_ISOLATION_DIR").unwrap_or_else(|_| "dev".to_string());
         let mut command = match self {
             Self::Buck2 => {
-                let mut command = Command::new("./admin/tools/buck2w");
-                command.args([
-                    "--isolation-dir",
-                    &isolation,
-                    "run",
-                    "--console",
-                    "simple",
-                    "-v",
-                    "2",
-                    target,
-                    "--",
-                ]);
+                let mut command = buck2_cmd(root);
+                command.args(["run", "--console", "auto", target, "--"]);
                 command
             }
             Self::Bazel => {
                 let mut command = Command::new("bazel");
-                command.args([
+                command.current_dir(root).args([
                     "run",
                     "--config=release",
                     "--config=constrained",
@@ -158,9 +141,16 @@ impl BuildSystem {
                 command
             }
         };
-        command.current_dir(root).args(args);
+        command.args(args);
         command
     }
+}
+
+fn buck2_cmd(root: &Path) -> Command {
+    let isolation = std::env::var("BUCK_ISOLATION_DIR").unwrap_or_else(|_| "dev".to_string());
+    let mut cmd = Command::new("./admin/tools/buck2w");
+    cmd.current_dir(root).args(["--isolation-dir", &isolation]);
+    cmd
 }
 
 fn buck_artifact(root: &Path, target: &str) -> Result<BuiltArtifact, String> {
@@ -168,19 +158,8 @@ fn buck_artifact(root: &Path, target: &str) -> Result<BuiltArtifact, String> {
     println!(
         "o|exec: ./admin/tools/buck2w --isolation-dir {isolation} build {target} --show-full-output"
     );
-    let output = Command::new("./admin/tools/buck2w")
-        .current_dir(root)
-        .args([
-            "--isolation-dir",
-            &isolation,
-            "build",
-            "--console",
-            "simple",
-            "-v",
-            "2",
-            target,
-            "--show-full-output",
-        ])
+    let output = buck2_cmd(root)
+        .args(["build", "--console", "auto", target, "--show-full-output"])
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|error| format!("start buck2: {error}"))?;

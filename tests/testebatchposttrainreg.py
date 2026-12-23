@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import baux
 import numpy as np
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 
 
 def _userdata(rng: np.random.Generator):
@@ -16,7 +16,7 @@ def _userdata(rng: np.random.Generator):
 
 
 def test_001():
-    """posterior(x_train)[i] must match posterior(x_train[i:i+1]) for reported scenario."""
+    """posterior(x_train)[i] matches posterior(x_train[i:i+1]) on reported case."""
     rng = np.random.default_rng(42)
     train_x, train_y = _userdata(rng)
     model = baux.enn_init(train_x, train_y, train_yvar=None)
@@ -34,7 +34,7 @@ def test_001():
 
 
 def test_002():
-    """k=10, n=20, d=1, epistemic=80, aleatoric=0 on x_train (reported mismatch scenario)."""
+    """k=10, n=20, d=1, epistemic=80, aleatoric=0 on x_train mismatch scenario."""
     rng = np.random.default_rng(42)
     train_x, train_y = _userdata(rng)
     model = baux.enn_init(train_x, train_y, train_yvar=None)
@@ -55,7 +55,7 @@ def test_002():
 
 
 def test_003():
-    """Shared-neighbor batch path on x_train must match row-wise posterior (fit LOO flags)."""
+    """Shared-neighbor batch path on x_train matches row-wise posterior (LOO)."""
     rng = np.random.default_rng(17)
     n, d = 12, 3
     train_x = rng.standard_normal((n, d))

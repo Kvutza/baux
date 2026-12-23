@@ -1,3 +1,4 @@
+load("@prelude//:native.bzl", "native")
 load("@prelude//rust:cargo_package.bzl", "cargo")
 load("@prelude//rust:cargo_buildscript.bzl", _buildscript_run = "buildscript_run")
 load("//admin/buck2:python.bzl", "PYTHON_VERSION")
@@ -11,30 +12,74 @@ _PYO3_CONFIG = {
 
 _PYO3_CONFIG_WASM32 = "696d706c656d656e746174696f6e3d43507974686f6e0a76657273696f6e3d332e31320a7368617265643d747275650a706f696e7465725f77696474683d33320a6275696c645f666c6167733d0a73757070726573735f6275696c645f7363726970745f6c696e6b5f6c696e65733d747275650a"
 
-_FAST_DEV_FLAGS = select({
-    "root//:release-mode": [],
-    "root//:wasm32-emscripten": [],
-    "DEFAULT": ["-Zthreads=8", "-Ccodegen-units=16"],
+_DEV_INCREMENTAL = select({
+    "root//:release-mode": False,
+    "root//:wasm32-emscripten": False,
+    "DEFAULT": True,
 })
 
+_DEV_LINK_FLAGS = select({
+    "root//:release-mode": [],
+    "root//:wasm32-emscripten": [],
+    "root//:macos-arm64": ["-Clink-arg=-Wl,-no_deduplicate"],
+    "DEFAULT": [],
+})
+
+_APP_LINT_FLAGS = [
+    "-Ddead_code",
+    "-Dunused_imports",
+    "-Dunused_variables",
+    "-Dunused_mut",
+    "-Dunreachable_code",
+]
+
+_CUDA_ENABLED = read_config("baux", "cuda", "") == "1"
+
 def app_rust_library(name, rustc_flags = None, **kwargs):
-    flags = (rustc_flags or []) + _FAST_DEV_FLAGS
-    # Final cdylib links use LTO; proc macros must never receive -Clto.
+    flags = (rustc_flags or []) + _APP_LINT_FLAGS
+    incremental_enabled = kwargs.pop("incremental_enabled", _DEV_INCREMENTAL)
+    # Final cdylib links use LTO except CUDA builds whose device rlibs omit LLVM bitcode.
     if kwargs.get("dlopen_enable", False):
-        flags = flags + select({
-            "root//:release-mode": ["-Clto=thin"],
-            "DEFAULT": [],
-        })
-    cargo.rust_library(
+        if not _CUDA_ENABLED:
+            flags = flags + select({
+                "root//:release-mode": ["-Clto=thin"],
+                "DEFAULT": [],
+            })
+        cargo.rust_library(
+            name = name,
+            incremental_enabled = incremental_enabled,
+            rustc_flags = flags,
+            **kwargs
+        )
+        return
+    native.rust_library(
         name = name,
+        incremental_enabled = incremental_enabled,
         rustc_flags = flags,
         **kwargs
     )
 
 def app_rust_binary(name, rustc_flags = None, **kwargs):
-    cargo.rust_binary(
+    incremental_enabled = kwargs.pop("incremental_enabled", _DEV_INCREMENTAL)
+    native.rust_binary(
         name = name,
-        rustc_flags = (rustc_flags or []) + _FAST_DEV_FLAGS,
+        incremental_enabled = incremental_enabled,
+        rustc_flags = (rustc_flags or []) + _DEV_LINK_FLAGS + _APP_LINT_FLAGS,
+        **kwargs
+    )
+
+def app_rust_test(name, rustc_flags = None, **kwargs):
+    incremental_enabled = kwargs.pop("incremental_enabled", _DEV_INCREMENTAL)
+    link_style = kwargs.pop("link_style", "shared")
+    rpath = kwargs.pop("rpath", True)
+    runtime_dependency_handling = kwargs.pop("runtime_dependency_handling", "symlink")
+    native.rust_test(
+        name = name,
+        incremental_enabled = incremental_enabled,
+        link_style = link_style,
+        rpath = rpath,
+        runtime_dependency_handling = runtime_dependency_handling,
+        rustc_flags = (rustc_flags or []) + _DEV_LINK_FLAGS,
         **kwargs
     )
 
@@ -69,7 +114,7 @@ def reindeer_rust_library(
             "root//:macos-arm64": orig_deps,
             "DEFAULT": non_metal_deps,
         })
-    elif crate in ("cuda_device", "deser", "rand"):
+    elif crate in ("adler2", "cuda_device", "deser", "miniz_oxide", "rand"):
         rustc_flags = (rustc_flags or []) + [
             "-Zalways-encode-mir",
             "-Csymbol-mangling-version=v0",

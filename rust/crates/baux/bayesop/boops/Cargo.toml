@@ -1,0 +1,23 @@
+[package]
+name = "boops"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+boexec.workspace = true
+executor.workspace = true
+ops.workspace = true
+plan.workspace = true
+baux-semantics.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+belief.workspace = true
+msl.workspace = true
+tileir.workspace = true

@@ -339,7 +339,6 @@ mod tests {
     fn metamorphic_edges() {
         // For every valid limit pair and row count, skip-edge build iff
         // skip-refine search.
-        let base = BpannTuning::default();
         let pairs = [
             (1usize, 1usize),
             (1, 10),

@@ -1,14 +1,23 @@
 //! Unified segment-based acquisition selection over candidate pools.
 
 use ndarray::{Array2, ArrayView2, s};
-use rand::RngCore;
-use rand::seq::SliceRandom;
 
 use crate::acquisition::{ParetoAcquisition, RandomAcquisition, UCBAcquisition};
 use crate::config::AcquisitionConfig;
+use crate::enn_math::argmax_tie;
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::optimizer::{BayesOptimizer, TrustRegionState};
-use crate::util::argmax_tie;
+
+fn random_scores(n: usize, mut rng: Prng) -> (Vec<f64>, Prng) {
+    let mut scores = Vec::with_capacity(n);
+    for _ in 0..n {
+        let (next_rng, v) = rng.range_f64(0.0, 1.0);
+        rng = next_rng;
+        scores.push(v);
+    }
+    (scores, rng)
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct CandidateSegment {
@@ -27,80 +36,13 @@ fn single_segment(nrows: usize, num_arms: usize) -> [CandidateSegment; 1] {
     }]
 }
 
-#[allow(dead_code)]
-pub(super) fn select_random(
-    x_cand: &ArrayView2<f64>,
-    num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<Array2<f64>, ENNError> {
-    let indices = random_segments(&single_segment(x_cand.nrows(), num_arms), rng)?;
-    Ok(select_indices(x_cand, &indices))
-}
-
-/// Select arms via Thompson sampling (posterior draw).
-#[allow(dead_code)]
-pub(super) fn select_thompson(
-    optimizer: &BayesOptimizer,
-    surrogate: &(dyn crate::surrogate::Surrogate + Send + Sync),
-    x_cand: &ArrayView2<f64>,
-    num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<Array2<f64>, ENNError> {
-    let indices = thompson_segments(
-        optimizer,
-        surrogate,
-        x_cand,
-        &single_segment(x_cand.nrows(), num_arms),
-        rng,
-    )?;
-    Ok(select_indices(x_cand, &indices))
-}
-
-/// Select arms via UCB (upper confidence bound).
-#[allow(dead_code)]
-pub(super) fn select_ucb(
-    optimizer: &BayesOptimizer,
-    surrogate: &(dyn crate::surrogate::Surrogate + Send + Sync),
-    x_cand: &ArrayView2<f64>,
-    num_arms: usize,
-    beta: f64,
-    rng: &mut dyn RngCore,
-) -> Result<Array2<f64>, ENNError> {
-    let indices = ucb_segments(
-        optimizer,
-        surrogate,
-        x_cand,
-        &single_segment(x_cand.nrows(), num_arms),
-        beta,
-        rng,
-    )?;
-    Ok(select_indices(x_cand, &indices))
-}
-
-/// Select arms via Pareto frontier.
-#[allow(dead_code)]
-pub(super) fn select_pareto(
-    surrogate: &(dyn crate::surrogate::Surrogate + Send + Sync),
-    x_cand: &ArrayView2<f64>,
-    num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<Array2<f64>, ENNError> {
-    let indices = pareto_segments(
-        surrogate,
-        x_cand,
-        &single_segment(x_cand.nrows(), num_arms),
-        rng,
-    )?;
-    Ok(select_indices(x_cand, &indices))
-}
-
 /// Select fixed arm counts from candidate segments after one surrogate pass.
 pub(super) fn select_segment(
     optimizer: &BayesOptimizer,
     candidates: &ArrayView2<f64>,
     segments: &[CandidateSegment],
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    mut rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     if let TrustRegionState::Multi { state, .. } = optimizer.trust_region() {
         let mut chosen = Vec::new();
         for segment in segments {
@@ -124,7 +66,7 @@ pub(super) fn select_segment(
             let surrogate = model.or(global);
             let acquisition = state.acquisition_for(segment.region, optimizer.config().acquisition);
             let local = candidates.slice(s![segment.start..segment.end, ..]);
-            let indices = select_with(
+            let (indices, next_rng) = select_with(
                 optimizer,
                 surrogate,
                 &local,
@@ -132,9 +74,10 @@ pub(super) fn select_segment(
                 acquisition,
                 rng,
             )?;
+            rng = next_rng;
             chosen.extend(indices.into_iter().map(|index| segment.start + index));
         }
-        return Ok(chosen);
+        return Ok((chosen, rng));
     }
     let global = optimizer.surrogate().filter(|surrogate| {
         optimizer.posterior.obs_count() > 0
@@ -150,107 +93,26 @@ pub(super) fn select_segment(
     )
 }
 
-/// Select `num_arms` winners jointly across all regional candidate segments
-/// (TuRBO-m).
-#[allow(dead_code)]
-pub(super) fn select_joint(
-    optimizer: &BayesOptimizer,
-    candidates: &ArrayView2<f64>,
-    segments: &[CandidateSegment],
-    num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(Vec<usize>, Vec<CandidateSegment>), ENNError> {
-    let TrustRegionState::Multi { state, .. } = optimizer.trust_region() else {
-        unreachable!("select_joint requires TrustRegionState::Multi");
-    };
-    let mut scored = Vec::with_capacity(candidates.nrows());
-    for segment in segments {
-        let local = candidates.slice(s![segment.start..segment.end, ..]);
-        let scores = score_segment(optimizer, state, segment.region, &local, rng)?;
-        for (offset, score) in scores.into_iter().enumerate() {
-            scored.push((score, segment.region, segment.start + offset));
-        }
-    }
-    scored.shuffle(rng);
-    scored.sort_by(|left, right| {
-        use baux::semantics::optimizer::surrogate::BetterScore;
-        BetterScore(right.0).cmp(&BetterScore(left.0))
-    });
-    let chosen = &scored[..num_arms.min(scored.len())];
-    let mut indices = Vec::with_capacity(chosen.len());
-    let mut winners = Vec::new();
-    for segment in segments {
-        let group: Vec<usize> = chosen
-            .iter()
-            .filter(|&&(_, region, _)| region == segment.region)
-            .map(|&(_, _, idx)| idx)
-            .collect();
-        if !group.is_empty() {
-            winners.push(CandidateSegment {
-                start: segment.start,
-                end: segment.end,
-                arms: group.len(),
-                region: segment.region,
-            });
-            indices.extend(group);
-        }
-    }
-    Ok((indices, winners))
-}
-
-fn score_segment(
-    optimizer: &BayesOptimizer,
-    state: &crate::optimizer::MultiTrustRegionState,
-    region: usize,
-    local: &ArrayView2<f64>,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<f64>, ENNError> {
-    let model = optimizer
-        .local_models
-        .as_ref()
-        .map(|models| {
-            if region >= models.slot_count() {
-                return Err(ENNError::InvalidParameter(
-                    "regional model slot is missing".into(),
-                ));
-            }
-            Ok(models.model(region))
-        })
-        .transpose()?
-        .flatten();
-    let global = optimizer.surrogate().filter(|surrogate| {
-        optimizer.posterior.obs_count() > 0
-            || surrogate.observation_count().is_some_and(|count| count > 0)
-    });
-    let surrogate = model.or(global);
-    let acquisition = state.acquisition_for(region, optimizer.config().acquisition);
-    score_with(optimizer, surrogate, local, acquisition, rng)
-}
-
 fn score_with(
     optimizer: &BayesOptimizer,
     surrogate: Option<&(dyn crate::surrogate::Surrogate + Send + Sync)>,
     local: &ArrayView2<f64>,
     acquisition: AcquisitionConfig,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<f64>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<f64>, Prng), ENNError> {
     let n = local.nrows();
     let Some(surrogate) = surrogate else {
-        return Ok((0..n)
-            .map(|_| rand::Rng::gen_range(&mut *rng, 0.0..1.0))
-            .collect());
+        return Ok(random_scores(n, rng));
     };
     match acquisition {
-        AcquisitionConfig::Random => Ok((0..n)
-            .map(|_| rand::Rng::gen_range(&mut *rng, 0.0..1.0))
-            .collect()),
+        AcquisitionConfig::Random => Ok(random_scores(n, rng)),
         AcquisitionConfig::Thompson => {
-            let samples = surrogate.sample(local, 1, rng)?;
+            let (samples, rng) = surrogate.sample(local, 1, rng)?;
             if optimizer.trust_region().is_morbo() {
                 let scores = morbo_samples(optimizer, &samples, 1, n)?;
-                return Ok(scores.to_vec());
+                return Ok((scores.to_vec(), rng));
             }
-            Ok((0..n).map(|i| samples[[0, i, 0]]).collect())
+            Ok(((0..n).map(|i| samples[[0, i, 0]]).collect(), rng))
         }
         AcquisitionConfig::UCB { beta } => {
             let pred = surrogate.predict(local)?;
@@ -260,15 +122,21 @@ fn score_with(
                     .trust_region()
                     .morbo_scalarize(&values.view(), false)
                     .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-                return Ok(scores.to_vec());
+                return Ok((scores.to_vec(), rng));
             }
-            Ok((0..n)
-                .map(|i| pred.mu[[i, 0]] + beta * pred.se[[i, 0]])
-                .collect())
+            Ok((
+                (0..n)
+                    .map(|i| pred.mu[[i, 0]] + beta * pred.se[[i, 0]])
+                    .collect(),
+                rng,
+            ))
         }
         AcquisitionConfig::Pareto => {
             let pred = surrogate.predict(local)?;
-            Ok((0..n).map(|i| pred.mu[[i, 0]] + pred.se[[i, 0]]).collect())
+            Ok((
+                (0..n).map(|i| pred.mu[[i, 0]] + pred.se[[i, 0]]).collect(),
+                rng,
+            ))
         }
     }
 }
@@ -279,8 +147,8 @@ fn select_with(
     candidates: &ArrayView2<f64>,
     segments: &[CandidateSegment],
     acquisition: AcquisitionConfig,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let Some(surrogate) = surrogate else {
         return random_segments(segments, rng);
     };
@@ -298,16 +166,17 @@ fn select_with(
 
 pub(super) fn random_segments(
     segments: &[CandidateSegment],
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    mut rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let mut selected = Vec::new();
     for segment in segments {
-        let local = RandomAcquisition
+        let (local, next_rng) = RandomAcquisition
             .select(segment.end - segment.start, segment.arms, rng)
             .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
+        rng = next_rng;
         selected.extend(local.into_iter().map(|index| segment.start + index));
     }
-    Ok(selected)
+    Ok((selected, rng))
 }
 
 fn morbo_samples(
@@ -336,20 +205,20 @@ pub(super) fn thompson_segments(
     surrogate: &(dyn crate::surrogate::Surrogate + Send + Sync),
     candidates: &ArrayView2<f64>,
     segments: &[CandidateSegment],
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let max_arms = segments.iter().map(|s| s.arms).max().unwrap_or(1);
-    let samples = surrogate.sample(candidates, max_arms, rng)?;
+    let (samples, rng) = surrogate.sample(candidates, max_arms, rng)?;
     pick_thompson(optimizer, &samples, candidates.nrows(), segments, rng)
 }
 
-fn pick_thompson(
+pub(super) fn pick_thompson(
     optimizer: &BayesOptimizer,
     samples: &ndarray::Array3<f64>,
     n_cand: usize,
     segments: &[CandidateSegment],
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    mut rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let max_arms = segments.iter().map(|s| s.arms).max().unwrap_or(1);
     if optimizer.trust_region().is_morbo() {
         let flat_scores = morbo_samples(optimizer, samples, max_arms, n_cand)?;
@@ -365,11 +234,13 @@ fn pick_thompson(
                         values[prev] = f64::NEG_INFINITY;
                     }
                 }
-                local.push(argmax_tie(&values, rng));
+                let (idx, next_rng) = argmax_tie(&values, rng);
+                rng = next_rng;
+                local.push(idx);
             }
             selected.extend(local.into_iter().map(|index| segment.start + index));
         }
-        return Ok(selected);
+        return Ok((selected, rng));
     }
     let mut selected = Vec::new();
     for segment in segments {
@@ -383,11 +254,13 @@ fn pick_thompson(
                     values[prev] = f64::NEG_INFINITY;
                 }
             }
-            local.push(argmax_tie(&values, rng));
+            let (idx, next_rng) = argmax_tie(&values, rng);
+            rng = next_rng;
+            local.push(idx);
         }
         selected.extend(local.into_iter().map(|index| segment.start + index));
     }
-    Ok(selected)
+    Ok((selected, rng))
 }
 
 pub(super) fn ucb_segments(
@@ -396,19 +269,19 @@ pub(super) fn ucb_segments(
     candidates: &ArrayView2<f64>,
     segments: &[CandidateSegment],
     beta: f64,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let prediction = surrogate.predict(candidates)?;
     pick_ucb(optimizer, &prediction, segments, beta, rng)
 }
 
-fn pick_ucb(
+pub(super) fn pick_ucb(
     optimizer: &BayesOptimizer,
     prediction: &crate::surrogate::SurrogatePrediction,
     segments: &[CandidateSegment],
     beta: f64,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    mut rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     if optimizer.trust_region().is_morbo() {
         let values = &prediction.mu + &(&prediction.se * beta);
         let scores = optimizer
@@ -417,35 +290,37 @@ fn pick_ucb(
             .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
         let mut selected = Vec::new();
         for segment in segments {
-            let mut local = (segment.start..segment.end).collect::<Vec<_>>();
-            local.shuffle(rng);
+            let (next_rng, mut local) =
+                rng.shuffle((segment.start..segment.end).collect::<Vec<_>>());
+            rng = next_rng;
             local.sort_by(|&left, &right| {
                 use baux::semantics::optimizer::surrogate::BetterScore;
                 BetterScore(scores[right]).cmp(&BetterScore(scores[left]))
             });
             selected.extend(local.into_iter().take(segment.arms));
         }
-        return Ok(selected);
+        return Ok((selected, rng));
     }
     let ucb = UCBAcquisition::new(beta);
     let mut selected = Vec::new();
     for segment in segments {
         let mu = prediction.mu.slice(s![segment.start..segment.end, 0]);
         let sigma = prediction.se.slice(s![segment.start..segment.end, 0]);
-        let local = ucb
+        let (local, next_rng) = ucb
             .select(&mu, &sigma, segment.arms, rng)
             .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
+        rng = next_rng;
         selected.extend(local.into_iter().map(|index| segment.start + index));
     }
-    Ok(selected)
+    Ok((selected, rng))
 }
 
 pub(super) fn pareto_segments(
     surrogate: &(dyn crate::surrogate::Surrogate + Send + Sync),
     candidates: &ArrayView2<f64>,
     segments: &[CandidateSegment],
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let prediction = surrogate.predict(candidates)?;
     pick_pareto(&prediction, segments, rng)
 }
@@ -453,12 +328,12 @@ pub(super) fn pareto_segments(
 fn pick_pareto(
     prediction: &crate::surrogate::SurrogatePrediction,
     segments: &[CandidateSegment],
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    mut rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let pareto = ParetoAcquisition::new();
     let mut selected = Vec::new();
     for segment in segments {
-        let local = pareto
+        let (local, next_rng) = pareto
             .select(
                 &prediction.mu.slice(s![segment.start..segment.end, ..]),
                 &prediction.se.slice(s![segment.start..segment.end, ..]),
@@ -466,77 +341,80 @@ fn pick_pareto(
                 rng,
             )
             .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
+        rng = next_rng;
         selected.extend(local.into_iter().map(|index| segment.start + index));
     }
-    Ok(selected)
+    Ok((selected, rng))
 }
 
-#[allow(dead_code)]
 fn enn_select<P: crate::posterior::PullPool + ?Sized>(
     optimizer: &BayesOptimizer,
     enn: &crate::surrogate::ENNSurrogate,
     pool: &P,
     num_arms: usize,
     acquisition: AcquisitionConfig,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<usize>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<usize>, Prng), ENNError> {
     let n = pool.num_candidates();
     let seg = single_segment(n, num_arms);
     match acquisition {
         AcquisitionConfig::Random => random_segments(&seg, rng),
         AcquisitionConfig::Thompson => {
-            let samples = crate::posterior::sample_pool(enn, pool, num_arms.max(1), rng)?;
+            let (samples, rng) = crate::surrogate::sample_pool(enn, pool, num_arms.max(1), rng)?;
             pick_thompson(optimizer, &samples, n, &seg, rng)
         }
         AcquisitionConfig::UCB { beta } => {
-            let pred = crate::posterior::predict_pool(enn, pool)?;
+            let pred = crate::surrogate::predict_pool(enn, pool)?;
             pick_ucb(optimizer, &pred, &seg, beta, rng)
         }
         AcquisitionConfig::Pareto => {
-            let pred = crate::posterior::predict_pool(enn, pool)?;
+            let pred = crate::surrogate::predict_pool(enn, pool)?;
             pick_pareto(&pred, &seg, rng)
         }
     }
 }
 
-#[allow(dead_code)]
 fn enn_score<P: crate::posterior::PullPool + ?Sized>(
     optimizer: &BayesOptimizer,
     enn: &crate::surrogate::ENNSurrogate,
     pool: &P,
     acquisition: AcquisitionConfig,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<f64>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<f64>, Prng), ENNError> {
     let n = pool.num_candidates();
     match acquisition {
-        AcquisitionConfig::Random => Ok((0..n)
-            .map(|_| rand::Rng::gen_range(&mut *rng, 0.0..1.0))
-            .collect()),
+        AcquisitionConfig::Random => Ok(random_scores(n, rng)),
         AcquisitionConfig::Thompson => {
-            let samples = crate::posterior::sample_pool(enn, pool, 1, rng)?;
+            let (samples, rng) = crate::surrogate::sample_pool(enn, pool, 1, rng)?;
             if optimizer.trust_region().is_morbo() {
                 let scores = morbo_samples(optimizer, &samples, 1, n)?;
-                return Ok(scores.to_vec());
+                return Ok((scores.to_vec(), rng));
             }
-            Ok((0..n).map(|i| samples[[0, i, 0]]).collect())
+            Ok(((0..n).map(|i| samples[[0, i, 0]]).collect(), rng))
         }
         AcquisitionConfig::UCB { beta } => {
-            let pred = crate::posterior::predict_pool(enn, pool)?;
+            let pred = crate::surrogate::predict_pool(enn, pool)?;
             if optimizer.trust_region().is_morbo() {
                 let values = &pred.mu + &(&pred.se * beta);
                 let scores = optimizer
                     .trust_region()
                     .morbo_scalarize(&values.view(), false)
                     .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-                return Ok(scores.to_vec());
+                return Ok((scores.to_vec(), rng));
             }
-            Ok((0..n)
-                .map(|i| pred.mu[[i, 0]] + beta * pred.se[[i, 0]])
-                .collect())
+            Ok((
+                (0..n)
+                    .map(|i| pred.mu[[i, 0]] + beta * pred.se[[i, 0]])
+                    .collect(),
+                rng,
+            ))
         }
         AcquisitionConfig::Pareto => {
-            let pred = crate::posterior::predict_pool(enn, pool)?;
-            Ok((0..n).map(|i| pred.mu[[i, 0]] + pred.se[[i, 0]]).collect())
+            let pred = crate::surrogate::predict_pool(enn, pool)?;
+            Ok((
+                (0..n).map(|i| pred.mu[[i, 0]] + pred.se[[i, 0]]).collect(),
+                rng,
+            ))
         }
     }
 }
@@ -545,25 +423,29 @@ fn enn_score<P: crate::posterior::PullPool + ?Sized>(
 /// Materializes ONLY the `num_arms` winning rows for built-in ENN and
 /// surrogate-free modes, falling back to a single batch call only for external
 /// Python/custom surrogates.
-#[allow(dead_code)]
 pub(super) fn pool_arms<P: crate::posterior::PullPool + ?Sized>(
     optimizer: &BayesOptimizer,
     pool: &P,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<Array2<f64>, ENNError> {
+    rng: Prng,
+) -> Result<(Array2<f64>, Prng), ENNError> {
     let n = pool.num_candidates();
     let acq = optimizer.config().acquisition;
     let has_fitted = optimizer.surrogate().is_some_and(|s| {
         optimizer.posterior.obs_count() > 0 || s.observation_count().is_some_and(|c| c > 0)
     });
     if !has_fitted || matches!(acq, AcquisitionConfig::Random) {
-        let indices = random_segments(&single_segment(n, num_arms), rng)?;
-        return Ok(crate::posterior::materialize_selected(pool, &indices));
+        let (indices, rng) = random_segments(&single_segment(n, num_arms), rng)?;
+        return Ok((crate::posterior::materialize_selected(pool, &indices), rng));
     }
     if let Some(enn) = optimizer.posterior.enn() {
-        let indices = enn_select(optimizer, enn, pool, num_arms, acq, rng)?;
-        return Ok(crate::posterior::materialize_selected(pool, &indices));
+        if let Some(spec) = optimizer.config().lookahead {
+            let (indices, rng) =
+                super::lookahead::select_lookahead(optimizer, enn, pool, num_arms, spec, rng)?;
+            return Ok((crate::posterior::materialize_selected(pool, &indices), rng));
+        }
+        let (indices, rng) = enn_select(optimizer, enn, pool, num_arms, acq, rng)?;
+        return Ok((crate::posterior::materialize_selected(pool, &indices), rng));
     }
     let all_indices: Vec<usize> = (0..n).collect();
     let dense = crate::posterior::materialize_selected(pool, &all_indices);
@@ -571,15 +453,14 @@ pub(super) fn pool_arms<P: crate::posterior::PullPool + ?Sized>(
 }
 
 /// Zero-materialization per-region arm selection over a [`PullPool`].
-#[allow(dead_code)]
 pub(super) fn pool_region<P: crate::posterior::PullPool + ?Sized>(
     optimizer: &BayesOptimizer,
     state: &crate::optimizer::MultiTrustRegionState,
     region: usize,
     pool: &P,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<Array2<f64>, ENNError> {
+    rng: Prng,
+) -> Result<(Array2<f64>, Prng), ENNError> {
     let n = pool.num_candidates();
     let acquisition = state.acquisition_for(region, optimizer.config().acquisition);
     if let Some(models) = optimizer.local_models.as_ref() {
@@ -589,17 +470,18 @@ pub(super) fn pool_region<P: crate::posterior::PullPool + ?Sized>(
             ));
         }
         if let Some(local_enn) = models.enn_model(region) {
-            let indices = enn_select(optimizer, local_enn, pool, num_arms, acquisition, rng)?;
-            return Ok(crate::posterior::materialize_selected(pool, &indices));
+            let (indices, rng) =
+                enn_select(optimizer, local_enn, pool, num_arms, acquisition, rng)?;
+            return Ok((crate::posterior::materialize_selected(pool, &indices), rng));
         }
         if let Some(local_ext) = models.model(region) {
             if matches!(acquisition, AcquisitionConfig::Random) {
-                let indices = random_segments(&single_segment(n, num_arms), rng)?;
-                return Ok(crate::posterior::materialize_selected(pool, &indices));
+                let (indices, rng) = random_segments(&single_segment(n, num_arms), rng)?;
+                return Ok((crate::posterior::materialize_selected(pool, &indices), rng));
             }
             let all_indices: Vec<usize> = (0..n).collect();
             let dense = crate::posterior::materialize_selected(pool, &all_indices);
-            let indices = select_with(
+            let (indices, rng) = select_with(
                 optimizer,
                 Some(local_ext),
                 &dense.view(),
@@ -607,23 +489,23 @@ pub(super) fn pool_region<P: crate::posterior::PullPool + ?Sized>(
                 acquisition,
                 rng,
             )?;
-            return Ok(select_indices(&dense.view(), &indices));
+            return Ok((select_indices(&dense.view(), &indices), rng));
         }
     }
     let global_fitted = optimizer.surrogate().filter(|s| {
         optimizer.posterior.obs_count() > 0 || s.observation_count().is_some_and(|c| c > 0)
     });
     if global_fitted.is_none() || matches!(acquisition, AcquisitionConfig::Random) {
-        let indices = random_segments(&single_segment(n, num_arms), rng)?;
-        return Ok(crate::posterior::materialize_selected(pool, &indices));
+        let (indices, rng) = random_segments(&single_segment(n, num_arms), rng)?;
+        return Ok((crate::posterior::materialize_selected(pool, &indices), rng));
     }
     if let Some(global_enn) = optimizer.posterior.enn() {
-        let indices = enn_select(optimizer, global_enn, pool, num_arms, acquisition, rng)?;
-        return Ok(crate::posterior::materialize_selected(pool, &indices));
+        let (indices, rng) = enn_select(optimizer, global_enn, pool, num_arms, acquisition, rng)?;
+        return Ok((crate::posterior::materialize_selected(pool, &indices), rng));
     }
     let all_indices: Vec<usize> = (0..n).collect();
     let dense = crate::posterior::materialize_selected(pool, &all_indices);
-    let indices = select_with(
+    let (indices, rng) = select_with(
         optimizer,
         global_fitted,
         &dense.view(),
@@ -631,18 +513,17 @@ pub(super) fn pool_region<P: crate::posterior::PullPool + ?Sized>(
         acquisition,
         rng,
     )?;
-    Ok(select_indices(&dense.view(), &indices))
+    Ok((select_indices(&dense.view(), &indices), rng))
 }
 
 /// Zero-materialization per-region candidate scoring for `JointAcquisition`.
-#[allow(dead_code)]
 pub(super) fn pool_scores<P: crate::posterior::PullPool + ?Sized>(
     optimizer: &BayesOptimizer,
     state: &crate::optimizer::MultiTrustRegionState,
     region: usize,
     pool: &P,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<f64>, ENNError> {
+    rng: Prng,
+) -> Result<(Vec<f64>, Prng), ENNError> {
     let n = pool.num_candidates();
     let acquisition = state.acquisition_for(region, optimizer.config().acquisition);
     if let Some(models) = optimizer.local_models.as_ref() {
@@ -656,9 +537,7 @@ pub(super) fn pool_scores<P: crate::posterior::PullPool + ?Sized>(
         }
         if let Some(local_ext) = models.model(region) {
             if matches!(acquisition, AcquisitionConfig::Random) {
-                return Ok((0..n)
-                    .map(|_| rand::Rng::gen_range(&mut *rng, 0.0..1.0))
-                    .collect());
+                return Ok(random_scores(n, rng));
             }
             let all_indices: Vec<usize> = (0..n).collect();
             let dense = crate::posterior::materialize_selected(pool, &all_indices);
@@ -669,9 +548,7 @@ pub(super) fn pool_scores<P: crate::posterior::PullPool + ?Sized>(
         optimizer.posterior.obs_count() > 0 || s.observation_count().is_some_and(|c| c > 0)
     });
     if global_fitted.is_none() || matches!(acquisition, AcquisitionConfig::Random) {
-        return Ok((0..n)
-            .map(|_| rand::Rng::gen_range(&mut *rng, 0.0..1.0))
-            .collect());
+        return Ok(random_scores(n, rng));
     }
     if let Some(global_enn) = optimizer.posterior.enn() {
         return enn_score(optimizer, global_enn, pool, acquisition, rng);
@@ -686,15 +563,15 @@ pub(super) fn select_arms(
     optimizer: &BayesOptimizer,
     x_cand: &ArrayView2<f64>,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<Array2<f64>, ENNError> {
-    let indices = select_segment(
+    rng: Prng,
+) -> Result<(Array2<f64>, Prng), ENNError> {
+    let (indices, rng) = select_segment(
         optimizer,
         x_cand,
         &single_segment(x_cand.nrows(), num_arms),
         rng,
     )?;
-    Ok(select_indices(x_cand, &indices))
+    Ok((select_indices(x_cand, &indices), rng))
 }
 
 /// Select rows by indices.
@@ -713,8 +590,6 @@ mod tests {
     use crate::optimizer_config::{OptimizerConfig, SurrogateConfig};
     use crate::surrogate::{BoxedSurrogate, Surrogate, SurrogatePrediction};
     use ndarray::{Array1, Axis, array};
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
     use std::sync::{Arc, Mutex};
 
     struct CallModel {
@@ -729,9 +604,9 @@ mod tests {
             _: &ArrayView2<f64>,
             _: &ArrayView2<f64>,
             _: Option<&ArrayView2<f64>>,
-            _: &mut dyn RngCore,
-        ) -> Result<BoxedSurrogate, ENNError> {
-            Ok(self)
+            rng: Prng,
+        ) -> Result<(BoxedSurrogate, Prng), ENNError> {
+            Ok((self, rng))
         }
 
         fn with_append(
@@ -739,9 +614,9 @@ mod tests {
             _: &ArrayView2<f64>,
             _: &ArrayView2<f64>,
             _: Option<&ArrayView2<f64>>,
-            _: &mut dyn RngCore,
-        ) -> Result<BoxedSurrogate, ENNError> {
-            Ok(self)
+            rng: Prng,
+        ) -> Result<(BoxedSurrogate, Prng), ENNError> {
+            Ok((self, rng))
         }
 
         fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
@@ -756,8 +631,8 @@ mod tests {
             &self,
             x: &ArrayView2<f64>,
             num_samples: usize,
-            _: &mut dyn RngCore,
-        ) -> Result<ndarray::Array3<f64>, ENNError> {
+            rng: Prng,
+        ) -> Result<(ndarray::Array3<f64>, Prng), ENNError> {
             self.calls.lock().unwrap()[self.slot][1] += 1;
             let mut samples = ndarray::Array3::zeros((num_samples, x.nrows(), 1));
             for sample in 0..num_samples {
@@ -765,7 +640,7 @@ mod tests {
                     samples[[sample, row, 0]] = x[[row, 0]];
                 }
             }
-            Ok(samples)
+            Ok((samples, rng))
         }
 
         fn lengthscales(&self) -> Option<Array1<f64>> {
@@ -790,31 +665,29 @@ mod tests {
     }
 
     fn multi_optimizer(config: crate::optimizer::MultiTrustRegionConfig) -> BayesOptimizer {
-        let mut rng = StdRng::seed_from_u64(29);
-        let strategy_state = StrategyState::configured(1, config, 0, &mut rng).unwrap();
-        BayesOptimizer::new_strategy(
+        let rng = Prng::from_seed(29);
+        let (strategy_state, rng) = StrategyState::configured(1, config, 0, rng).unwrap();
+        let (opt, _) = BayesOptimizer::new_strategy(
             array![[0.0, 1.0]],
             OptimizerConfig {
                 surrogate: SurrogateConfig::None,
                 ..Default::default()
             },
             Strategy::Experimental(strategy_state),
-            &mut rng,
+            rng,
         )
-        .unwrap()
+        .unwrap();
+        opt
     }
 
     #[test]
     fn empty_local() {
-        let mut rng = StdRng::seed_from_u64(19);
-        let strategy = Strategy::Experimental(StrategyState::new(1, 1, 0, &mut rng).unwrap());
-        let optimizer = BayesOptimizer::new_strategy(
-            array![[0.0, 1.0]],
-            crate::turbo_enn(),
-            strategy,
-            &mut rng,
-        )
-        .unwrap();
+        let rng = Prng::from_seed(19);
+        let (state, rng) = StrategyState::new(1, 1, 0, rng).unwrap();
+        let strategy = Strategy::Experimental(state);
+        let (optimizer, rng) =
+            BayesOptimizer::new_strategy(array![[0.0, 1.0]], crate::turbo_enn(), strategy, rng)
+                .unwrap();
         let candidates = array![[0.2], [0.8]];
         let segments = [CandidateSegment {
             start: 0,
@@ -823,7 +696,7 @@ mod tests {
             region: 0,
         }];
         // The global ENN is also unfitted. Falling back to it would error.
-        let selected = select_segment(&optimizer, &candidates.view(), &segments, &mut rng).unwrap();
+        let (selected, _) = select_segment(&optimizer, &candidates.view(), &segments, rng).unwrap();
         assert_eq!(selected.len(), 1);
         assert!(selected[0] < 2);
     }
@@ -869,7 +742,7 @@ mod tests {
             &optimizer,
             &candidates.view(),
             &segments,
-            &mut StdRng::seed_from_u64(31),
+            Prng::from_seed(31),
         )
         .unwrap();
         assert_eq!(*calls.lock().unwrap(), [[1, 0], [0, 1]]);
@@ -878,12 +751,12 @@ mod tests {
     #[test]
     fn globalfallback() {
         let calls = Arc::new(Mutex::new([[0, 0]; 2]));
-        let mut rng = StdRng::seed_from_u64(37);
-        let optimizer = BayesOptimizer::new_surrogate(
+        let rng = Prng::from_seed(37);
+        let (optimizer, rng) = BayesOptimizer::new_surrogate(
             array![[0.0, 1.0]],
             OptimizerConfig {
                 surrogate: SurrogateConfig::None,
-                acquisition: AcquisitionConfig::UCB { beta: 0.0 },
+                acquisition: AcquisitionConfig::UCB { beta: 1.0 },
                 ..Default::default()
             },
             Strategy::turbo(),
@@ -892,7 +765,7 @@ mod tests {
                 observations: 1,
                 calls: Arc::clone(&calls),
             }),
-            &mut rng,
+            rng,
         )
         .unwrap();
         let candidates = array![[0.1], [0.9]];
@@ -902,13 +775,13 @@ mod tests {
             arms: 1,
             region: 0,
         }];
-        select_segment(&optimizer, &candidates.view(), &segment, &mut rng).unwrap();
+        let (_, rng) = select_segment(&optimizer, &candidates.view(), &segment, rng).unwrap();
         assert_eq!(*calls.lock().unwrap(), [[1, 0], [0, 0]]);
 
         let mut config = crate::optimizer::MultiTrustRegionConfig::new(1, Default::default());
         config.region_acquisitions[0] = Some(AcquisitionConfig::Thompson);
         let optimizer = multi_optimizer(config);
-        let selected = select_segment(&optimizer, &candidates.view(), &segment, &mut rng).unwrap();
+        let (selected, _) = select_segment(&optimizer, &candidates.view(), &segment, rng).unwrap();
         assert_eq!(selected.len(), 1);
         assert!(selected[0] < candidates.nrows());
     }
@@ -917,9 +790,9 @@ mod tests {
     fn emptylocalglobal() {
         let mut multi = crate::optimizer::MultiTrustRegionConfig::new(1, Default::default());
         multi.region_acquisitions[0] = Some(AcquisitionConfig::UCB { beta: 0.0 });
-        let mut rng = StdRng::seed_from_u64(41);
-        let strategy =
-            Strategy::Experimental(StrategyState::configured(1, multi, 0, &mut rng).unwrap());
+        let rng = Prng::from_seed(41);
+        let (state, rng) = StrategyState::configured(1, multi, 0, rng).unwrap();
+        let strategy = Strategy::Experimental(state);
         let global_calls = Arc::new(Mutex::new([[0, 0]; 2]));
         let local_calls = Arc::new(Mutex::new([[0, 0]; 2]));
         let local_factory: RegionalModelFactory = {
@@ -932,7 +805,7 @@ mod tests {
                 }) as Box<dyn Surrogate + Send + Sync>)
             })
         };
-        let optimizer = BayesOptimizer::new_regional(
+        let (optimizer, rng) = BayesOptimizer::new_regional(
             array![[0.0, 1.0]],
             OptimizerConfig {
                 surrogate: SurrogateConfig::None,
@@ -945,7 +818,7 @@ mod tests {
                 calls: Arc::clone(&global_calls),
             }),
             local_factory,
-            &mut rng,
+            rng,
         )
         .unwrap();
         let candidates = array![[0.1], [0.9]];
@@ -955,7 +828,7 @@ mod tests {
             arms: 1,
             region: 0,
         }];
-        select_segment(&optimizer, &candidates.view(), &segment, &mut rng).unwrap();
+        select_segment(&optimizer, &candidates.view(), &segment, rng).unwrap();
         assert_eq!(*global_calls.lock().unwrap(), [[1, 0], [0, 0]]);
         assert_eq!(*local_calls.lock().unwrap(), [[0, 0], [0, 0]]);
     }

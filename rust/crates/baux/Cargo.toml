@@ -12,9 +12,6 @@ description = "Black-box optimization library"
 readme = false
 include = [
   "src/**",
-  "semantics/src/**",
-  "neighbor-index/src/**",
-  "artifact/src/**",
   "examples/**",
   "tests/**",
   "Cargo.toml",
@@ -27,7 +24,15 @@ workspace = true
 
 [dependencies]
 anstream = "1.0"
-anstyle = "1.0"
+baux-artifact.workspace = true
+bo.workspace = true
+leaf.workspace = true
+msl.workspace = true
+uop.workspace = true
+baux-neighbor-index.workspace = true
+baux-semantics.workspace = true
+optcore.workspace = true
+wire.workspace = true
 charming = { version = "=0.6.0", default-features = false, optional = true }
 deser.workspace = true
 deser-cbor = "=0.9.1"
@@ -39,7 +44,6 @@ kuva = { version = "=0.6.0", default-features = false, optional = true }
 memmap2 = { version = "0.9", optional = true }
 ndarray = { workspace = true }
 rand = "0.8"
-rand_distr = { workspace = true }
 rayon = "1.10"
 redb = { version = "=2.6.4", optional = true }
 sha2 = "0.10"
@@ -48,6 +52,7 @@ thiserror = { workspace = true }
 usearch = { version = "2.26", optional = true, default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+baux-portable.workspace = true
 metal = { version = "0.33.0", optional = true }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
@@ -55,12 +60,10 @@ cuda-core = { workspace = true, optional = true }
 
 [features]
 default = ["host-db", "disk-bpann"]
-host-db = ["dep:redb", "dep:charming", "dep:kuva"]
-disk-bpann = ["dep:memmap2"]
-buck2-test-data = []
+host-db = ["baux-artifact/host-db", "dep:redb", "dep:charming", "dep:kuva"]
+disk-bpann = ["baux-neighbor-index/disk-bpann", "dep:memmap2"]
 cuda = ["dep:cuda-core"]
 extraction = []
-native-flame = ["cuda"]
 metal = ["dep:metal"]
 usearch = ["dep:usearch"]
 usearch-native = []

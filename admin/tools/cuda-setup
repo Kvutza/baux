@@ -1,10 +1,10 @@
 #!/bin/sh
 set -eu
 
-revision=6abfaa091e29a6275c1943895bfbc97efa306e98
+revision=55fa80345539beebb59a657c2c4498cb591bf224
 rust_toolchain=nightly-2026-08-28
 llvm_major=21
-cuda_root=${CUDA_HOME:-/usr/local/cuda-13.0}
+cuda_root=${CUDA_HOME:-/usr/local/cuda-13.3}
 workspace=${BAUX_CUDA_OXIDE_WORKSPACE:-/content/cuda-oxide}
 cargo_home=${CARGO_HOME:-"$HOME/.cargo"}
 
@@ -20,9 +20,9 @@ command -v nvidia-smi >/dev/null 2>&1 || fail "requires an NVIDIA runtime"
 
 if [ ! -x "$cuda_root/bin/nvcc" ]; then
     apt-get update
-    apt-get install -y --no-install-recommends cuda-toolkit-13-0
+    apt-get install -y --no-install-recommends cuda-toolkit-13-3
 fi
-[ -x "$cuda_root/bin/nvcc" ] || fail "could not install CUDA 13.0 at $cuda_root"
+[ -x "$cuda_root/bin/nvcc" ] || fail "could not install CUDA 13.3 at $cuda_root"
 
 if [ ! -x "/usr/bin/clang-$llvm_major" ] || [ ! -x "/usr/bin/llc-$llvm_major" ]; then
     apt-get update

@@ -203,11 +203,9 @@ fn test_pruning() {
     ];
     let report = paired_report("env_test", 5, &arms).unwrap();
 
-    let active = active_cells(&report, true, 2.0);
+    let active = active_cells(&report);
+    assert_eq!(active.len(), 3);
     assert!(active.contains("base"));
     assert!(active.contains("good"));
-    assert!(!active.contains("dom"));
-
-    let all = active_cells(&report, false, 2.0);
-    assert_eq!(all.len(), 3);
+    assert!(active.contains("dom"));
 }

@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.benchdtsel import run_benchmark
+from admin.ops.benchdtsel import run_benchmark
 
 
 def assert_ci2() -> None:

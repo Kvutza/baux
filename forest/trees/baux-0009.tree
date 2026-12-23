@@ -8,7 +8,7 @@
   \title{Multi-Region & Async Search}
 
   \p{
-    [baux.regions](api-pipelines.html#baux.regions) sets \code{origin_only} or \code{ellipsoid_ball} incumbent sharing across centers. [baux.complete](docs.html#baux.complete), [baux.cancel](docs.html#baux.cancel), and [baux.import_observations](docs.html#baux.import_observations) reconcile worker \code{AskId} tickets cleanly across restarts.
+    [baux.regions](api-pipelines.html#baux.regions) sets \code{box_contain}, \code{origin_only}, or \code{ellipsoid_ball} incumbent sharing across centers. [baux.complete](docs.html#baux.complete), [baux.cancel](docs.html#baux.cancel), and [baux.import_observations](docs.html#baux.import_observations) reconcile worker \code{AskId} tickets cleanly across restarts.
   }
 }
 
@@ -79,5 +79,25 @@ rollouts_b = baux.pmap(
 )
 assert rollouts_live == rollouts_a == rollouts_b and len(set(rollouts_live)) == 4
 print(f"Verified BLAKE3 digest={baux.digest(s_live)[:16]}... parity across 4 forked rollouts")
+  }
+}
+
+\subtree{
+  \title{Pure Core, Capabilities & GPU Targets}
+
+  \p{
+    Inside the Rust engine, value-passing transitions execute in place when uniquely owned rather than copying state on every step. The persistent chunked observation log \code{ImLog} and regional history buffers rely on \code{Arc::make_mut} to update the active 64-byte-aligned tail slab in place whenever \code{strong_count == 1} while preserving #{O(1)} structural sharing across forked branches—the Rust analogue of Perceus reference-counted reuse ([[RXdL21]](https://doi.org/10.1145/3453483.3454032)) and fully in-place functional programming ([[LLS23]](https://doi.org/10.1145/3607840)).
+  }
+
+  \p{
+    Compile-time affine and modal discipline guards state transitions and randomness across host and accelerator paths. \code{AffineKey} and \code{ProposalTicket} opt out of \code{Copy} and \code{Clone} to enforce single-use PRNG splitting and single-resolution ask/tell tickets across \code{TypedOptimizer} phase markers (\code{Warmup}, \code{Ready}, \code{Pending}), drawing on linear multiplicity arrows ([[BBN+18]](https://doi.org/10.1145/3158093)) and uniqueness/locality modes ([[LWD+24]](https://doi.org/10.1145/3674642)), which also underpin the OxCaml benchmark evaluator.
+  }
+
+  \p{
+    Static purity checks forbid \code{&mut self}, \code{unsafe}, interior mutability, and ambient I/O across \code{baux::semantics} and pure optimizer modules so unsafe FFI and command encoding stay confined to backend adapters—following RustBelt's semantic encapsulation of unsafe abstractions ([[JJKD18]](https://doi.org/10.1145/3158154)) and GhostCell's separation of access permissions from underlying storage ([[YDJD21]](https://doi.org/10.1145/3473597)), mirrored at the GPU dispatch boundary by \code{baux::semantics::hazard} span-conflict checks. Keeping \code{baux::semantics} free of raw-pointer aliasing lets the same Rust core translate into pure functional Lean definitions via Charon/Aeneas ([[HP22]](https://doi.org/10.1145/3547647)).
+  }
+
+  \p{
+    Device adapters lower these pure semantics directly onto hardware ISAs: Apple Silicon builds target the [Metal 4 Core API](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api) and [Metal Performance Primitives](https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf) (\code{mpp::tensor_ops}) for resident tiled GEMM and readout kernels, while NVIDIA builds compile \code{baux::semantics} and device kernels to the [NVIDIA PTX ISA](https://docs.nvidia.com/cuda/parallel-thread-execution/index.html) (see [Runtime and integrations](api-runtime.html#baux.capabilities) and [Resident objects](api-objects.html#baux.Region)).
   }
 }

@@ -1,0 +1,14 @@
+load("//admin/buck2:component.bzl", "component")
+
+_DEV_OPT = select({
+    "root//:release-mode": [],
+    "DEFAULT": ["-Copt-level=2"],
+})
+
+component(
+    deps = [
+        "//rust/crates/baux/semantics:semantics",
+    ],
+    name = "uop",
+    rustc_flags = _DEV_OPT,
+)

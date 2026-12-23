@@ -313,6 +313,82 @@ pub struct TensorView {
     range: Range<usize>,
 }
 
+impl TensorView {
+    pub fn range(&self) -> Range<usize> {
+        self.range.clone()
+    }
+}
+
+pub fn parse_safetensors(
+    bytes: &[u8],
+) -> Result<(BTreeMap<String, String>, Vec<TensorView>), String> {
+    if bytes.len() < SAFETENSORS_PREFIX {
+        return Err("Safetensors buffer is shorter than its header prefix".into());
+    }
+    let header_len = usize::try_from(u64::from_le_bytes(
+        bytes[..SAFETENSORS_PREFIX].try_into().unwrap(),
+    ))
+    .map_err(|_| "Safetensors header length exceeds usize")?;
+    let data_start = SAFETENSORS_PREFIX
+        .checked_add(header_len)
+        .ok_or("Safetensors header range overflow")?;
+    if data_start > bytes.len() {
+        return Err("Safetensors header exceeds the buffer".into());
+    }
+    let root: BTreeMap<String, Value> = baux::artifact::json::from_slice(&bytes[8..data_start])
+        .map_err(|error| format!("invalid Safetensors header: {error}"))?;
+    let mut tensors = Vec::new();
+    let mut metadata = BTreeMap::new();
+    let mut ranges = Vec::new();
+    for (name, value) in root {
+        if name == "__metadata__" {
+            metadata = baux::artifact::json::from_value(value)
+                .map_err(|error| format!("invalid Safetensors metadata: {error}"))?;
+            continue;
+        }
+        let header: SafeTensorHeader = baux::artifact::json::from_value(value)
+            .map_err(|error| format!("invalid tensor {name:?}: {error}"))?;
+        let dtype = DType::parse(&header.dtype)?;
+        let elements = header.shape.iter().try_fold(1usize, |count, &dimension| {
+            count.checked_mul(dimension).ok_or("tensor shape overflow")
+        })?;
+        let expected = elements
+            .checked_mul(dtype.bytes())
+            .ok_or("tensor byte length overflow")?;
+        let [start, end] = header.data_offsets;
+        if start > end || end - start != expected {
+            return Err(format!("invalid data range for tensor {name:?}"));
+        }
+        let absolute_start = data_start
+            .checked_add(start)
+            .ok_or("tensor offset overflow")?;
+        let absolute_end = data_start
+            .checked_add(end)
+            .ok_or("tensor offset overflow")?;
+        if absolute_end > bytes.len() {
+            return Err(format!("tensor {name:?} exceeds the buffer"));
+        }
+        ranges.push((start, end, name.clone()));
+        tensors.push(TensorView {
+            name,
+            dtype,
+            shape: header.shape,
+            range: absolute_start..absolute_end,
+        });
+    }
+    ranges.sort_unstable_by_key(|range| range.0);
+    for pair in ranges.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return Err(format!(
+                "Safetensors data overlap between {:?} and {:?}",
+                pair[0].2, pair[1].2
+            ));
+        }
+    }
+    tensors.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    Ok((metadata, tensors))
+}
+
 pub struct SafeTensors {
     map: Mmap,
     tensors: Vec<TensorView>,
@@ -325,71 +401,7 @@ impl SafeTensors {
         // SAFETY: the map is read-only and retained for every returned view.
         let map = unsafe { MmapOptions::new().map(&file) }
             .map_err(|error| format!("map {}: {error}", path.display()))?;
-        if map.len() < SAFETENSORS_PREFIX {
-            return Err("Safetensors file is shorter than its header prefix".into());
-        }
-        let header_len = usize::try_from(u64::from_le_bytes(
-            map[..SAFETENSORS_PREFIX].try_into().unwrap(),
-        ))
-        .map_err(|_| "Safetensors header length exceeds usize")?;
-        let data_start = SAFETENSORS_PREFIX
-            .checked_add(header_len)
-            .ok_or("Safetensors header range overflow")?;
-        if data_start > map.len() {
-            return Err("Safetensors header exceeds the file".into());
-        }
-        let root: BTreeMap<String, Value> =
-            baux::artifact::json::from_slice(&map[8..data_start])
-                .map_err(|error| format!("invalid Safetensors header: {error}"))?;
-        let mut tensors = Vec::new();
-        let mut metadata = BTreeMap::new();
-        let mut ranges = Vec::new();
-        for (name, value) in root {
-            if name == "__metadata__" {
-                metadata = baux::artifact::json::from_value(value)
-                    .map_err(|error| format!("invalid Safetensors metadata: {error}"))?;
-                continue;
-            }
-            let header: SafeTensorHeader = baux::artifact::json::from_value(value)
-                .map_err(|error| format!("invalid tensor {name:?}: {error}"))?;
-            let dtype = DType::parse(&header.dtype)?;
-            let elements = header.shape.iter().try_fold(1usize, |count, &dimension| {
-                count.checked_mul(dimension).ok_or("tensor shape overflow")
-            })?;
-            let expected = elements
-                .checked_mul(dtype.bytes())
-                .ok_or("tensor byte length overflow")?;
-            let [start, end] = header.data_offsets;
-            if start > end || end - start != expected {
-                return Err(format!("invalid data range for tensor {name:?}"));
-            }
-            let absolute_start = data_start
-                .checked_add(start)
-                .ok_or("tensor offset overflow")?;
-            let absolute_end = data_start
-                .checked_add(end)
-                .ok_or("tensor offset overflow")?;
-            if absolute_end > map.len() {
-                return Err(format!("tensor {name:?} exceeds the file"));
-            }
-            ranges.push((start, end, name.clone()));
-            tensors.push(TensorView {
-                name,
-                dtype,
-                shape: header.shape,
-                range: absolute_start..absolute_end,
-            });
-        }
-        ranges.sort_unstable_by_key(|range| range.0);
-        for pair in ranges.windows(2) {
-            if pair[0].1 > pair[1].0 {
-                return Err(format!(
-                    "Safetensors data overlap between {:?} and {:?}",
-                    pair[0].2, pair[1].2
-                ));
-            }
-        }
-        tensors.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        let (metadata, tensors) = parse_safetensors(&map)?;
         Ok(Self {
             map,
             tensors,
@@ -417,11 +429,10 @@ impl SafeTensors {
     }
 }
 
-pub fn write_safetensors(
-    path: &Path,
+fn safetensors_header<'a>(
     metadata: BTreeMap<String, String>,
-    tensors: &[TensorData<'_>],
-) -> Result<(), String> {
+    tensors: &'a [TensorData<'a>],
+) -> Result<(Vec<u8>, Vec<&'a TensorData<'a>>, usize), String> {
     if tensors.is_empty() {
         return Err("cannot write an empty Safetensors file".into());
     }
@@ -435,8 +446,11 @@ pub fn write_safetensors(
     );
     let mut offset = 0usize;
     for tensor in &sorted {
-        if tensor.name.is_empty() || !names.insert(tensor.name) {
-            return Err(format!("empty or duplicate tensor name {:?}", tensor.name));
+        if tensor.name.is_empty() || tensor.name == "__metadata__" || !names.insert(tensor.name) {
+            return Err(format!(
+                "invalid or duplicate tensor name {:?}",
+                tensor.name
+            ));
         }
         let elements = tensor.shape.iter().try_fold(1usize, |count, &dimension| {
             count.checked_mul(dimension).ok_or("tensor shape overflow")
@@ -468,6 +482,29 @@ pub fn write_safetensors(
     let mut header = baux::artifact::json::to_vec(&root).map_err(|error| error.to_string())?;
     let padding = (8 - header.len() % 8) % 8;
     header.resize(header.len() + padding, b' ');
+    Ok((header, sorted, offset))
+}
+
+pub fn encode_safetensors(
+    metadata: BTreeMap<String, String>,
+    tensors: &[TensorData<'_>],
+) -> Result<Vec<u8>, String> {
+    let (header, sorted, data_bytes) = safetensors_header(metadata, tensors)?;
+    let mut out = Vec::with_capacity(SAFETENSORS_PREFIX + header.len() + data_bytes);
+    out.extend_from_slice(&(header.len() as u64).to_le_bytes());
+    out.extend_from_slice(&header);
+    for tensor in sorted {
+        out.extend_from_slice(tensor.bytes);
+    }
+    Ok(out)
+}
+
+pub fn write_safetensors(
+    path: &Path,
+    metadata: BTreeMap<String, String>,
+    tensors: &[TensorData<'_>],
+) -> Result<(), String> {
+    let (header, sorted, _) = safetensors_header(metadata, tensors)?;
     let file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -521,6 +558,30 @@ mod tests {
         assert_eq!(mapped.tensor("weights").unwrap().1, first);
         assert_eq!(mapped.tensor("tokens").unwrap().1, second);
         assert_eq!(mapped.metadata()["format"], "baux");
+
+        let encoded = encode_safetensors(
+            BTreeMap::from([("format".into(), "baux".into())]),
+            &[
+                TensorData {
+                    name: "weights",
+                    dtype: DType::F16,
+                    shape: &[2],
+                    bytes: &first,
+                },
+                TensorData {
+                    name: "tokens",
+                    dtype: DType::U8,
+                    shape: &[3],
+                    bytes: &second,
+                },
+            ],
+        )
+        .unwrap();
+        let (meta, views) = parse_safetensors(&encoded).unwrap();
+        assert_eq!(meta["format"], "baux");
+        assert_eq!(views.len(), 2);
+        let w = views.iter().find(|v| v.name == "weights").unwrap();
+        assert_eq!(&encoded[w.range()], &first);
     }
 
     #[test]

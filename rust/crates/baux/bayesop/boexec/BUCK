@@ -1,0 +1,13 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    deps = [
+        "//rust/crates/baux/semantics:semantics",
+    ],
+    name = "boexec",
+    test_deps = [
+        "//rust/crates/baux/ir/cpu:cpu",
+        "//rust/crates/baux/ir/ops:ops",
+        "//rust/crates/baux/ir/uop:uop",
+    ],
+)

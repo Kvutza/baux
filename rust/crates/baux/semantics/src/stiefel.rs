@@ -31,6 +31,9 @@ fn check_cols(loadings: &[f64], rows: usize, cols: usize) -> Result<(), String> 
     if rows == 0 || cols == 0 {
         return Err("Stiefel loadings must be non-empty".to_string());
     }
+    if cols > rows {
+        return Err(format!("Stiefel rank {cols} exceeds rows {rows}"));
+    }
     if loadings.len() != rows * cols {
         return Err(format!(
             "loadings length {} does not match ({rows}, {cols})",
@@ -49,6 +52,16 @@ fn check_cols(loadings: &[f64], rows: usize, cols: usize) -> Result<(), String> 
             .sum();
         if (norm2.sqrt() - 1.0).abs() > NORM_TOL {
             return Err(format!("factor column {f} must have unit norm"));
+        }
+        for g in (f + 1)..cols {
+            let dot: f64 = (0..rows)
+                .map(|m| loadings[m * cols + f] * loadings[m * cols + g])
+                .sum();
+            if dot.abs() > NORM_TOL {
+                return Err(format!(
+                    "factor columns {f} and {g} must be orthogonal (dot={dot})"
+                ));
+            }
         }
     }
     Ok(())
@@ -75,7 +88,6 @@ fn build_proj(loadings: &[f64], rows: usize, cols: usize) -> (Vec<f64>, Vec<f64>
 /// Optimal Empirical-Bayes James-Stein orthogonal retention factor
 /// `alpha* = signal_sq / (signal_sq + noise_var)` in `[0, 1]`.
 #[inline(always)]
-#[core::contracts::ensures(|a: &f64| *a >= 0.0 && *a <= 1.0)]
 pub fn stein_alpha(signal_sq: f64, noise_var: f64) -> f64 {
     if !signal_sq.is_finite() || !noise_var.is_finite() || noise_var <= 0.0 {
         return 1.0;

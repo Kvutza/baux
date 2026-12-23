@@ -1,7 +1,9 @@
 edition = "2024"
 unstable_features = true
 max_width = 100
+error_on_line_overflow = true
 wrap_comments = true
 format_code_in_doc_comments = true
 format_macro_matchers = true
 format_macro_bodies = true
+ignore = ["rust/fixups/cuda-bindings/cuda/fixtures"]

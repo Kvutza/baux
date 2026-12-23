@@ -1,3 +1,5 @@
+load("@prelude//:native.bzl", "native")
+
 # LLVM binaries: hermeticbuild/hermetic-llvm, release llvm-22.1.8-1.
 # Linux executables are statically linked against musl, independent of host glibc.
 _LLVM = {
@@ -118,3 +120,56 @@ def native_archives():
             sdk = True,
             visibility = ["PUBLIC"],
         )
+
+# Hermetic CPython bundles (astral-sh/python-build-standalone 20261211,
+# install_only) consumed as test interpreters via //admin/buck2/pythondeps
+# testenv genrules. Pins are per-ABI x platform triples.
+_PYTHON_BUNDLES = {
+    "3.12": ("3.12.16", {
+        "aarch64-apple-darwin": "d23c2f686408b109ed02e3ad3aa23cbd7dcc2da2cc98b52a7992f1b368a74d97",
+        "aarch64-unknown-linux-gnu": "8a128b065cf47c8bc1a1d2174b590e5a0243f0d9fb70387b006d78129f4934a1",
+        "x86_64-unknown-linux-gnu": "cd959f38722c05b785b263c2514ef9fae32ee0f216de415986e673d6af73dda7",
+    }),
+    "3.13": ("3.13.18", {
+        "aarch64-apple-darwin": "137a78fae17e63f1e099bb4efb721bcdd71325ad56bb2d548611a641e794f26f",
+        "aarch64-unknown-linux-gnu": "59aac76a6fee75a5f3cfc02176f345cd1b92c2efface53d172c44844cb698d7a",
+        "x86_64-unknown-linux-gnu": "edb354775570823a7f1e9beb417e53fa74463e194540178808eb6392bce02277",
+    }),
+    "3.14": ("3.14.11", {
+        "aarch64-apple-darwin": "a1dc7f402ad6c4939b080bf2d63ba9cd2b1a47d33d21402cec1f97c58a5d89f6",
+        "aarch64-unknown-linux-gnu": "5416bb5c6e1cb853ef869b20773c46a42ae5b89c32b3d5290b2b897d908311b1",
+        "x86_64-unknown-linux-gnu": "f6950575f0de7fd0ef59a93842fbaa104d1261b72c5264e03ca36bd5ffb08b09",
+    }),
+    "3.15": ("3.15.3", {
+        "aarch64-apple-darwin": "6481800a99099ac2ec9fb995eb5ac4e44fd978d810219dfcce38a44e1cf20927",
+        "aarch64-unknown-linux-gnu": "786cb313810cb278545221609c69a71f199291d39e3ffa34101d6d739fb9ac31",
+        "x86_64-unknown-linux-gnu": "26f40486b03841eb86fe056e5e8d264b6f54d9ce7f6159dd50f81e37b5a7684d",
+    }),
+}
+
+_BUNDLE_PLATFORMS = {
+    "osx-arm64": "aarch64-apple-darwin",
+    "linux-x86_64": "x86_64-unknown-linux-gnu",
+    "linux-aarch64": "aarch64-unknown-linux-gnu",
+}
+
+def python_bundles():
+    for version, (full, triples) in _PYTHON_BUNDLES.items():
+        short = version.replace(".", "")
+        for plat, triple in _BUNDLE_PLATFORMS.items():
+            archive = "python-" + short + "-" + plat + "-archive"
+            native.http_archive(
+                name = archive,
+                urls = ["https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-" + full + "%2B20261211-" + triple + "-install_only.tar.gz"],
+                sha256 = triples[triple],
+                strip_prefix = "python",
+            )
+            native.python_runtime_bundle(
+                name = "py" + short + "-" + plat,
+                include = "include/python" + version,
+                install_root = ":" + archive,
+                py_bin = "bin/python" + version,
+                py_version = version,
+                stdlib = "lib/python" + version,
+                visibility = ["PUBLIC"],
+            )

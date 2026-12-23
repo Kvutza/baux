@@ -210,12 +210,14 @@ fn plan_name(plan: KnnPlan) -> &'static str {
     }
 }
 
+type SearchTiming = (Duration, Array2<f64>, Array2<i64>);
+
 fn run_many(
     indices: &[&KnnIndex],
     query: &Array2<f64>,
     k: usize,
     rounds: usize,
-) -> Result<Vec<(Duration, Array2<f64>, Array2<i64>)>, String> {
+) -> Result<Vec<SearchTiming>, String> {
     for index in indices {
         index.search(&query.view(), k).map_err(|e| e.to_string())?;
     }

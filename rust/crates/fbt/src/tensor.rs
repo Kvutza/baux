@@ -6,11 +6,14 @@
 //! data: only the row count varies (chunk tiles vs. single-token steps); column
 //! counts are model constants. Views never allocate, read back, or submit.
 //!
-//! Access modes follow the OxCaml / DeepInfer discipline:
+//! Access modes follow the OxCaml / DeepInfer discipline (`[LWD+24]`,
+//! `BauxResearch.Semantics.Kernel`):
 //! - [`View`] is `Copy` and represents a shared read-only view.
-//! - [`Out`] is move-only (`!Copy`, `#[must_use]`) and marks a write
-//!   destination (`view.out()`), consumed by [`Dispatch::write`]. It does not
-//!   prove that another view cannot alias that destination.
+//! - [`Out`] is move-only (`!Copy`, `#[must_use]`) and marks an exclusive write
+//!   destination (`view.out()`), consumed by [`Dispatch::write`].
+//! - [`Dispatch::bind`] enforces intra-dispatch non-aliasing across all bound
+//!   slots via `baux::semantics::hazard::conflict`, rejecting RAW/WAR/WAW byte
+//!   overlaps while permitting shared reads.
 //!
 //! [`Dispatch`] binds views to consecutive kernel slots and declares, per slot,
 //! whether the kernel reads or writes it. That declaration decides which
@@ -100,14 +103,13 @@ impl<'a, T: Element> View<'a, T> {
             baux::semantics::memory::span_end(buffer.length(), offset, bytes).is_some(),
             "GPU view exceeds its buffer"
         );
-        let view = Self {
+        Self {
             buffer,
             offset,
             rows,
             cols,
             element: PhantomData,
-        };
-        view
+        }
     }
 
     /// A slice of a buffer starting at `offset` with explicit shape `(rows,
@@ -199,16 +201,6 @@ pub(crate) struct Span<'a> {
     end: u64,
 }
 
-impl<'a> Span<'a> {
-    /// True when both spans reside in the same Metal buffer and their byte
-    /// ranges intersect.
-    #[inline(always)]
-    pub(crate) fn overlaps(self, other: Self) -> bool {
-        std::ptr::eq(self.buffer, other.buffer)
-            && baux::semantics::memory::overlaps(self.start, self.end, other.start, other.end)
-    }
-}
-
 /// Which resources a dispatch fences once it is encoded.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fence {
@@ -264,15 +256,48 @@ impl<'a> Dispatch<'a> {
         }
     }
 
-    fn bind<T: Element>(mut self, view: View<'a, T>, written: bool) -> Self {
+    fn bind_raw(mut self, buffer: &'a BufferRef, offset: u64, bytes: u64, written: bool) -> Self {
         let slot = self.slot as usize;
         assert!(slot < SLOTS, "GPU dispatch has too many argument slots");
-        let resource: &ResourceRef = view.buffer;
+        let end = offset.checked_add(bytes).expect("GPU buffer span overflow");
+        assert!(end <= buffer.length(), "GPU buffer span exceeds allocation");
+        let resource: &ResourceRef = buffer;
+        let span = Span {
+            buffer,
+            start: offset,
+            end,
+        };
+        let new_acc = baux::semantics::hazard::Access {
+            buffer: std::ptr::from_ref(resource) as usize as u64,
+            start: span.start,
+            end: span.end,
+            write: written,
+        };
+        for prev in 0..slot {
+            if let Some(ps) = self.spans[prev] {
+                let p_res: &ResourceRef = ps.buffer;
+                let old_acc = baux::semantics::hazard::Access {
+                    buffer: std::ptr::from_ref(p_res) as usize as u64,
+                    start: ps.start,
+                    end: ps.end,
+                    write: self.written[prev],
+                };
+                assert!(
+                    !baux::semantics::hazard::conflict(old_acc, new_acc),
+                    "intra-dispatch GPU buffer alias between slots {prev} and {slot}"
+                );
+            }
+        }
         self.bound[slot] = Some(resource);
-        self.spans[slot] = Some(view.span());
+        self.spans[slot] = Some(span);
         self.written[slot] = written;
         self.slot += 1;
         self
+    }
+
+    fn bind<T: Element>(self, view: View<'a, T>, written: bool) -> Self {
+        let span = view.span();
+        self.bind_raw(span.buffer, span.start, span.end - span.start, written)
     }
 
     /// The kernel only reads this slot.
@@ -446,17 +471,21 @@ mod tests {
             }))
             .is_err()
         );
-        assert!(!view.window(2, 0).span().overlaps(view.span()));
+        let empty = view.window(2, 0).span();
+        assert_eq!(empty.start, empty.end);
+        assert!(!baux::semantics::memory::overlaps(
+            empty.start,
+            empty.end,
+            view.span().start,
+            view.span().end,
+        ));
         assert_eq!(view.window(4, 0).span().end, buffer.length());
     }
 
     #[test]
     fn bound_launch() {
         let runtime = crate::apple_gpu::Runtime::shared().unwrap();
-        let source = "#include <metal_stdlib>\nusing namespace metal;\nkernel void first(device \
-                      uint *out [[buffer(0)]], constant uint &x [[buffer(1)]]) { out[0] = x + 1u; \
-                      }\nkernel void second(device uint *out [[buffer(0)]], constant uint &x \
-                      [[buffer(1)]]) { out[0] = x + 2u; }";
+        let source = include_str!("bound.metal");
         let first = runtime.precise(source, "bound", "first").unwrap();
         let second = runtime.precise(source, "bound", "second").unwrap();
         let a = runtime.buffer::<u32>(1);
@@ -519,5 +548,37 @@ mod tests {
         }
         drop(wave);
         encoder.end_encoding();
+    }
+
+    #[test]
+    fn alias_reject() {
+        let runtime = match crate::apple_gpu::Runtime::shared() {
+            Ok(runtime) => runtime,
+            Err(error) if error.contains("no default Metal device found") => return,
+            Err(error) => panic!("{error}"),
+        };
+        let src = include_str!("alias.metal");
+        let pipe = runtime.precise(src, "alias", "k").unwrap();
+        let buf = runtime.buffer::<u32>(8);
+        let cmd = runtime.queue.new_command_buffer();
+        let enc = cmd.new_compute_command_encoder();
+        // Shared reads on the same span are legal.
+        let ok = Dispatch::new(enc, &pipe, Fence::None)
+            .read(View::<U32>::new(&buf, 0, 4, 1))
+            .read(View::<U32>::new(&buf, 0, 4, 1));
+        std::mem::drop(ok);
+        // Overlapping read + write on the same span must panic.
+        let hit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = Dispatch::new(enc, &pipe, Fence::None)
+                .read(View::<U32>::new(&buf, 0, 4, 1))
+                .write(View::<U32>::new(&buf, 8, 4, 1).out());
+        }));
+        assert!(hit.is_err(), "overlapping read/write must be rejected");
+        // Disjoint sub-spans of the same buffer are legal.
+        let disj = Dispatch::new(enc, &pipe, Fence::None)
+            .read(View::<U32>::new(&buf, 0, 4, 1))
+            .write(View::<U32>::new(&buf, 16, 4, 1).out());
+        std::mem::drop(disj);
+        enc.end_encoding();
     }
 }

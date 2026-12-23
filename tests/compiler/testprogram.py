@@ -205,19 +205,22 @@ def test_pending(backend, device):
         calls[0].wait()
 
 
-@pytest.mark.parametrize("backend", ["iree", "xla", "tvm"])
 @pytest.mark.parametrize(
-    "dtype",
+    ("dtype", "backend"),
     [
-        "bool",
-        "int32",
-        "int64",
-        "uint32",
-        "uint64",
-        "float16",
-        "bfloat16",
-        "float32",
-        "float64",
+        (dtype, backend)
+        for dtype in (
+            "bool",
+            "int32",
+            "int64",
+            "uint32",
+            "uint64",
+            "float16",
+            "bfloat16",
+            "float32",
+            "float64",
+        )
+        for backend in ("iree", "xla", "tvm")
     ],
 )
 def test_storage(dtype, backend):

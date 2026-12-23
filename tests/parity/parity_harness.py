@@ -23,7 +23,7 @@ from .parity_types import ParityReport
 
 
 def run_harness() -> ParityReport:
-    from baux.turbo.config import (
+    from baux.config import (
         AcquisitionKind,
         ENNSurrogate,
         SurrogateFit,

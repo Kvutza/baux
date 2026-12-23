@@ -6,7 +6,6 @@ const OBJECTIVE_BLOCKS: usize = ROWS as usize / OBJECTIVE_BLOCK;
 pub(super) struct PairedStats {
     pub(super) mean: f32,
     pub(super) variance: f32,
-    pub(super) blocks: [f32; OBJECTIVE_BLOCKS],
 }
 
 #[derive(Clone, Copy)]
@@ -108,11 +107,7 @@ pub(super) fn paired_improvement(
     .sum::<f32>()
         / 2.0;
     let (_, variance) = mean_variance(&blocks);
-    PairedStats {
-        mean,
-        variance,
-        blocks,
-    }
+    PairedStats { mean, variance }
 }
 
 #[cfg(test)]
@@ -149,7 +144,6 @@ mod objective_tests {
         let response = paired_improvement(&candidate, &incumbent);
         assert_eq!(response.mean, 2.0);
         assert_eq!(response.variance, 0.0);
-        assert_eq!(response.blocks, [1.0; OBJECTIVE_BLOCKS]);
     }
 }
 
@@ -157,8 +151,8 @@ mod objective_tests {
 pub(super) fn optimization_record(
     round: u32,
     initializing: bool,
-    proposal: &Proposals,
-    decision: NoisyDecision,
+    proposal: &Proposal,
+    decision: Outcome,
     trust_region: ControllerInfo,
     wall_seconds: f64,
     optimizer_seconds: f64,

@@ -145,3 +145,27 @@ fn q_1() {
     metal.search(&query.view(), 16).unwrap();
     assert_ne!(metal.plan(), "gram");
 }
+
+#[test]
+fn test_split() {
+    let train = Array2::from_shape_fn((2050, 33), |(row, col)| {
+        ((row * 17 + col * 11) % 1009) as f64 / 1009.0
+    });
+    let query = Array2::from_shape_fn((17, 33), |(row, col)| {
+        ((row * 13 + col * 19 + 3) % 1013) as f64 / 1013.0
+    });
+    let exact = KnnIndex::new(&train.view(), IndexDriver::Exact).unwrap();
+    let metal = match KnnIndex::with_plan(&train.view(), IndexDriver::Metal, KnnPlan::Split) {
+        Ok(index) => index,
+        Err(error) if metal_unavailable(&error.to_string()) => return,
+        Err(error) => panic!("{error}"),
+    };
+    for k in [16, 48] {
+        let expected = exact.search(&query.view(), k).unwrap();
+        let actual = metal.search(&query.view(), k).unwrap();
+        assert_eq!(actual.1, expected.1, "split k={k}");
+        for (a, e) in actual.0.iter().zip(expected.0.iter()) {
+            assert!((a - e).abs() < 1.0e-4, "k={k}: {a} != {e}");
+        }
+    }
+}

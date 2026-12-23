@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use memmap2::Mmap;
 use ndarray::{Array2, ArrayView2, Axis};
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::residency::{Residency, ResidencyPolicy};
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::residency::{Residency, ResidencyPolicy};
 
 pub const GROW_ROWS: usize = 64;
 
@@ -38,13 +38,8 @@ impl Drop for TempFileGuard {
 
 fn slice_bytes(slice: &[f64]) -> &[u8] {
     // SAFETY: f64 has no uninitialized bytes, and casting &[f64] to &[u8] with
-    // length = slice.len() * 8 is safe and valid for the lifetime of slice.
-    unsafe {
-        std::slice::from_raw_parts(
-            slice.as_ptr() as *const u8,
-            slice.len() * std::mem::size_of::<f64>(),
-        )
-    }
+    // length = size_of_val(slice) is safe and valid for the lifetime of slice.
+    unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, std::mem::size_of_val(slice)) }
 }
 
 struct MmapBase {
@@ -66,11 +61,9 @@ pub struct MmapColumnStore {
 
 pub type MmapStore = MmapColumnStore;
 
-const _: () = {
+const _: fn() = || {
     fn assert_sync<T: Send + Sync + Clone>() {}
-    fn check() {
-        assert_sync::<MmapColumnStore>();
-    }
+    assert_sync::<MmapColumnStore>();
 };
 
 impl MmapColumnStore {
@@ -142,13 +135,8 @@ impl MmapColumnStore {
             .map_err(|e| BpannError::InvalidParameter(e.to_string()))?
             .len();
         let row_bytes = ncols * std::mem::size_of::<f64>();
-        let nrows = known_nrows.unwrap_or_else(|| {
-            if row_bytes > 0 {
-                (len as usize) / row_bytes
-            } else {
-                0
-            }
-        });
+        let nrows =
+            known_nrows.unwrap_or_else(|| (len as usize).checked_div(row_bytes).unwrap_or(0));
         if known_nrows.is_some() && nrows * row_bytes > len as usize {
             return Err(BpannError::InvalidParameter(format!(
                 "known_nrows {nrows} exceeds train file bytes {len}"
@@ -206,7 +194,7 @@ impl MmapColumnStore {
         self
     }
 
-    pub fn append(mut self, rows: &ArrayView2<f64>) -> Result<Self, BpannError> {
+    pub fn append(self, rows: &ArrayView2<f64>) -> Result<Self, BpannError> {
         if rows.nrows() == 0 {
             return Ok(self);
         }
@@ -224,70 +212,21 @@ impl MmapColumnStore {
             .unwrap_or(0);
 
         if self.delta.is_empty() && file_exists && file_len == expected_prefix_bytes {
-            let offset = expected_prefix_bytes as u64;
-            if let Some(parent) = self.path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-            }
-            let mut file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create(true)
-                .open(&self.path)
-                .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-
-            let flat_vec: Vec<f64>;
-            let slice: &[f64] = if let Some(src) = rows.as_slice() {
-                src
-            } else {
-                let mut flat = Vec::with_capacity(rows.nrows() * self.ncols);
-                for row in rows.axis_iter(Axis(0)) {
-                    flat.extend(row.iter().copied());
-                }
-                flat_vec = flat;
-                &flat_vec
-            };
-            let bytes = slice_bytes(slice);
-
-            file.seek(SeekFrom::Start(offset))
-                .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-            file.write_all(bytes)
-                .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-            file.flush()
-                .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-
-            drop(self.base.take());
-
-            let mmap = unsafe {
-                Mmap::map(&file).map_err(|e| BpannError::InvalidParameter(e.to_string()))?
-            };
-            let budget = self.residency.budget();
-            self.residency = Arc::new(Residency::new(mmap.len(), budget));
-            self.base = Some(Arc::new(MmapBase {
-                file,
-                mmap,
-                nrows: new_nrows,
-            }));
-            self.nrows = new_nrows;
-            Ok(self)
+            append_mapped(self, rows, expected_prefix_bytes as u64, new_nrows)
         } else {
-            let n = rows.nrows() * self.ncols;
-            let delta = Arc::make_mut(&mut self.delta);
-            delta.reserve(n);
-            if let Some(src) = rows.as_slice() {
-                delta.extend_from_slice(src);
-            } else {
-                for row in rows.axis_iter(Axis(0)) {
-                    delta.extend(row.iter().copied());
-                }
-            }
-            self.nrows = new_nrows;
-            Ok(self)
+            Ok(append_delta(self, rows, new_nrows))
         }
     }
 
     pub fn mmap_append(self, rows: &ArrayView2<f64>) -> Result<Self, BpannError> {
         self.append(rows)
+    }
+
+    /// Advise the OS to drop faulted pages in place without remapping.
+    pub fn forget_pages(&self) {
+        if let Some(base) = self.base.as_ref() {
+            self.residency.forget(&base.mmap);
+        }
     }
 
     /// Drop faulted/dirty pages from process RSS while keeping the file
@@ -387,15 +326,15 @@ impl MmapColumnStore {
                 .open(&tmp_path)
                 .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
 
-            if let Some(ref base) = self.base {
-                if base_rows > 0 {
-                    let base_bytes = base_rows * row_bytes;
-                    assert!(base_bytes <= base.mmap.len());
-                    let bytes = &base.mmap[..base_bytes];
-                    tmp_file
-                        .write_all(bytes)
-                        .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-                }
+            if let Some(ref base) = self.base
+                && base_rows > 0
+            {
+                let base_bytes = base_rows * row_bytes;
+                assert!(base_bytes <= base.mmap.len());
+                let bytes = &base.mmap[..base_bytes];
+                tmp_file
+                    .write_all(bytes)
+                    .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
             }
 
             let delta_bytes = slice_bytes(&self.delta);
@@ -435,6 +374,77 @@ impl MmapColumnStore {
         self.lineage = Arc::new(());
         Ok(self)
     }
+}
+
+fn append_mapped(
+    mut store: MmapColumnStore,
+    rows: &ArrayView2<f64>,
+    offset: u64,
+    new_nrows: usize,
+) -> Result<MmapColumnStore, BpannError> {
+    if let Some(parent) = store.path.parent() {
+        fs::create_dir_all(parent).map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&store.path)
+        .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
+
+    let flat_vec: Vec<f64>;
+    let slice: &[f64] = if let Some(src) = rows.as_slice() {
+        src
+    } else {
+        let mut flat = Vec::with_capacity(rows.nrows() * store.ncols);
+        for row in rows.axis_iter(Axis(0)) {
+            flat.extend(row.iter().copied());
+        }
+        flat_vec = flat;
+        &flat_vec
+    };
+    let bytes = slice_bytes(slice);
+
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
+    file.write_all(bytes)
+        .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
+    file.flush()
+        .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
+
+    drop(store.base.take());
+
+    let mmap =
+        unsafe { Mmap::map(&file).map_err(|e| BpannError::InvalidParameter(e.to_string()))? };
+    let budget = store.residency.budget();
+    store.residency = Arc::new(Residency::new(mmap.len(), budget));
+    store.base = Some(Arc::new(MmapBase {
+        file,
+        mmap,
+        nrows: new_nrows,
+    }));
+    store.nrows = new_nrows;
+    Ok(store)
+}
+
+fn append_delta(
+    mut store: MmapColumnStore,
+    rows: &ArrayView2<f64>,
+    new_nrows: usize,
+) -> MmapColumnStore {
+    let n = rows.nrows() * store.ncols;
+    let delta = Arc::make_mut(&mut store.delta);
+    delta.reserve(n);
+    if let Some(src) = rows.as_slice() {
+        delta.extend_from_slice(src);
+    } else {
+        for row in rows.axis_iter(Axis(0)) {
+            delta.extend(row.iter().copied());
+        }
+    }
+    store.nrows = new_nrows;
+    store
 }
 
 #[cfg(test)]

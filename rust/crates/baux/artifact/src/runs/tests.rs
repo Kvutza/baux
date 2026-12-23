@@ -130,6 +130,31 @@ fn shared_catalogue() {
 }
 
 #[test]
+fn test_gitdir() {
+    let repo = tempfile::tempdir().unwrap();
+    fs::create_dir_all(repo.path().join(".git/worktrees/wt")).unwrap();
+    fs::write(repo.path().join(".git/worktrees/wt/commondir"), "../..\n").unwrap();
+    let wt = tempfile::tempdir().unwrap();
+    fs::write(
+        wt.path().join(".git"),
+        format!(
+            "gitdir: {}\n",
+            repo.path().join(".git/worktrees/wt").display()
+        ),
+    )
+    .unwrap();
+    let expected = repo
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(".cache/baux/evidence");
+    assert_eq!(directory(repo.path()).unwrap(), expected);
+    assert_eq!(directory(wt.path()).unwrap(), expected);
+    let empty = tempfile::tempdir().unwrap();
+    assert!(directory(empty.path()).is_err());
+}
+
+#[test]
 fn writer_process() {
     let Ok(path) = std::env::var("BAUX_TEST_CATALOG_ROOT") else {
         return;
@@ -229,7 +254,7 @@ fn hostreport() {
     }]});
     fs::write(
         Path::new(&row.output).join("regional.cbor"),
-        baux::artifact::cbor::to_vec(&report).unwrap(),
+        crate::artifact::cbor::to_vec(&report).unwrap(),
     )
     .unwrap();
     finish(root.path(), &mut row, &Ok(())).unwrap();
@@ -271,7 +296,7 @@ fn provenance() {
 
 #[test]
 fn gpu_provenance() {
-    use baux::artifact::gpu::{Backend, Kind, Recipe, Stage};
+    use crate::artifact::gpu::{Backend, Kind, Recipe, Stage};
     let root = root();
     let row = record(root.path(), "gpu", 100, "task");
     let output = Path::new(&row.output).join("gpu");
@@ -287,7 +312,7 @@ fn gpu_provenance() {
         options: vec![],
         constants: vec![],
     };
-    let receipt = baux::artifact::gpu::record(&output, &recipe, b"source", None).unwrap();
+    let receipt = crate::artifact::gpu::record(&output, &recipe, b"source", None).unwrap();
     let captured = graph(std::slice::from_ref(&row));
     let id = format!("gpu:{}", receipt.id);
     assert_eq!(
@@ -310,8 +335,8 @@ fn gpu_provenance() {
     assert!(broken["nodes"].get(id.as_str()).is_none());
 }
 
-fn capture_gpu(row: &Record, entry: &str) -> baux::artifact::gpu::Receipt {
-    use baux::artifact::gpu::{Backend, Kind, Recipe, Stage};
+fn capture_gpu(row: &Record, entry: &str) -> crate::artifact::gpu::Receipt {
+    use crate::artifact::gpu::{Backend, Kind, Recipe, Stage};
     let recipe = Recipe {
         backend: Backend::Metal,
         device: "device".into(),
@@ -324,7 +349,7 @@ fn capture_gpu(row: &Record, entry: &str) -> baux::artifact::gpu::Receipt {
         options: vec![],
         constants: vec![],
     };
-    baux::artifact::gpu::record(
+    crate::artifact::gpu::record(
         &Path::new(&row.output).join("gpu"),
         &recipe,
         entry.as_bytes(),
@@ -391,9 +416,9 @@ fn seal_damage() {
     capture_gpu(&row, "first");
     finish(root.path(), &mut row, &Err("worker failed".into())).unwrap();
     let path = Path::new(&row.output).join("gpu-seal.cbor");
-    let mut seal: GpuSeal = baux::artifact::cbor::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut seal: GpuSeal = crate::artifact::cbor::from_slice(&fs::read(&path).unwrap()).unwrap();
     seal.payload.ids.clear();
-    let damaged = baux::artifact::cbor::to_vec(&seal).unwrap();
+    let damaged = crate::artifact::cbor::to_vec(&seal).unwrap();
     fs::write(&path, &damaged).unwrap();
     assert!(gpu_records(&row).err().unwrap().contains("digest mismatch"));
     assert!(finish(root.path(), &mut row, &Err("worker failed".into())).is_err());
@@ -475,7 +500,7 @@ fn pretrain_comparison() {
     .unwrap();
     fs::write(
         Path::new(&row1.output).join("validation.cbor"),
-        baux::artifact::cbor::to_vec(&json!({
+        crate::artifact::cbor::to_vec(&json!({
             "measurements": [{"round": 0, "nll": 12.48}, {"round": 2, "nll": 12.46}]
         }))
         .unwrap(),
@@ -576,7 +601,7 @@ fn tokamak_comparison() {
     .unwrap();
     fs::write(
         Path::new(&row_a.output).join("tokamak.cbor"),
-        baux::artifact::cbor::to_vec(&json!({
+        crate::artifact::cbor::to_vec(&json!({
             "traces": [
                 {"round": 1, "mean_tracking_error": 94.0, "sem_tracking_error": 1.2, "mean_best_score": 6.0, "sem_best_score": 1.2},
                 {"round": 2, "mean_tracking_error": 4.6, "sem_tracking_error": 0.4, "mean_best_score": 95.4, "sem_best_score": 0.4}

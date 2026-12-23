@@ -1,1 +1,6 @@
 buildscript.run = false
+overlay = "."
+
+[env]
+OUT_DIR = "../../../../../../../../rust/fixups/cuda-bindings/cuda/fixtures"
+CUTILE_RESOLVED_CUDA_TOOLKIT_PATH = "/usr/local/cuda"

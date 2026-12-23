@@ -1,0 +1,23 @@
+[package]
+name = "cpu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Reference kernel evaluation and code generation"
+readme = false
+
+[lints]
+workspace = true
+
+[dependencies]
+baux-semantics.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+bo.workspace = true
+ops.workspace = true

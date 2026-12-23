@@ -1,0 +1,70 @@
+id: no-self-baux
+language: Rust
+severity: error
+files:
+  - rust/crates/**/*.rs
+ignores:
+  # Frozen legacy identity aliases; never add new entries.
+  - rust/crates/baux/src/lib.rs
+  - rust/crates/baux/semantics/src/lib.rs
+  - rust/crates/baux/semantics/src/host.rs
+  - rust/crates/baux/semantics/src/semcore.rs
+  - rust/crates/baux/semantics/src/semmodel.rs
+  - rust/crates/baux/semantics/src/semopt.rs
+  - rust/crates/baux/semantics/src/semmisc.rs
+  - rust/crates/cuda/src/lib.rs
+  - rust/crates/cuda/device/src/lib.rs
+message: Do not declare `extern crate self as baux;` in new crates; import the real unprefixed crate name directly.
+rule:
+  kind: extern_crate_declaration
+  regex: 'extern\s+crate\s+self\s+as\s+baux\s*;'
+---
+id: no-lib-glob
+language: Rust
+severity: error
+files:
+  - rust/crates/**/*.rs
+message: Do not wildcard re-export (`pub use ...::*;`); list explicit items.
+rule:
+  kind: use_declaration
+  regex: '^pub\s+use\s+.*\*'
+---
+id: no-mod-bauxir
+language: Rust
+severity: error
+files:
+  - rust/crates/**/*.rs
+message: Do not introduce `mod baux_ir` shims; import the real IR crate directly.
+rule:
+  kind: mod_item
+  has:
+    field: name
+    kind: identifier
+    regex: '^baux_ir$'
+---
+id: no-core-dyn
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/semantics/src/**/*.rs
+  - rust/crates/baux/bayesop/**/*.rs
+  - rust/crates/baux/optcore/src/**/*.rs
+  - rust/crates/baux/leaf/src/**/*.rs
+  - rust/crates/baux/artifact/wire/src/**/*.rs
+  - rust/crates/baux/ir/uop/src/**/*.rs
+  - rust/crates/baux/ir/ops/src/**/*.rs
+  - rust/crates/baux/ir/plan/src/**/*.rs
+  - rust/crates/baux/ir/tiles/src/**/*.rs
+  - rust/crates/baux/ir/tilebc/src/**/*.rs
+  - rust/crates/baux/ir/tileir/src/**/*.rs
+ignores:
+  - '**/*test*.rs'
+  - '**/checks.rs'
+  - '**/parity.rs'
+  # Frozen legacy dyn Trait sites; never add new entries.
+  - rust/crates/baux/optcore/src/surrogate_api.rs
+message: Forbid `dyn` trait objects in T0-T1 Aeneas/Charon core crates; use static associated-type traits.
+rule:
+  kind: dynamic_type
+  not:
+    matches: in-cfg-test

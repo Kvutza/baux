@@ -2,12 +2,25 @@
 
 #![allow(clippy::too_many_arguments, clippy::type_complexity)]
 
-use crate::py_device::{apply_metric, metric_dict, parse_storage, py_flags, resolve_driver};
+mod enn_base;
+pub use enn_base::EnnBase;
+
+use crate::py_device::{apply_metric, parse_storage, py_flags, resolve_driver};
 use baux::traits::PosteriorComputation;
-use numpy::{IntoPyArray, PyArray2, PyArrayDyn, PyReadonlyArray2};
+use enn_base::{parse_dist, parse_tail};
+use numpy::{IntoPyArray, PyArrayDyn, PyReadonlyArray2};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use pyo3::types::{PyDict, PyTuple};
 use std::path::PathBuf;
+
+fn owned2(view: ndarray::ArrayView2<f64>) -> ndarray::Array2<f64> {
+    if view.is_empty() {
+        ndarray::Array2::zeros((view.shape()[0], view.shape()[1]))
+    } else {
+        view.to_owned()
+    }
+}
 
 pub(crate) type PosteriorPyOut<'py> = (
     Bound<'py, PyArrayDyn<f64>>,
@@ -17,26 +30,23 @@ pub(crate) type PosteriorPyOut<'py> = (
     Option<Bound<'py, PyArrayDyn<i64>>>,
 );
 
-type PyRows<'py> = (
-    Bound<'py, PyArray2<f64>>,
-    Bound<'py, PyArray2<f64>>,
-    Option<Bound<'py, PyArray2<f64>>>,
-);
-
 /// Python wrapper for ENN
-#[pyclass(name = "ENN", frozen)]
-#[derive(Clone)]
-pub struct PyENN {
-    pub(crate) inner: baux::ENN,
-    pub(crate) driver: baux::IndexDriver,
+#[pyclass(name = "ENN", extends = EnnBase, frozen)]
+pub struct PyENN;
+
+fn wrap_enn(inner: baux::ENN, driver: baux::IndexDriver) -> PyClassInitializer<PyENN> {
+    PyClassInitializer::from(EnnBase { inner, driver }).add_subclass(PyENN)
 }
 
 #[pymethods]
 impl PyENN {
     /// Device FP32 queries in; independent device posterior snapshot out.
-    #[pyo3(signature=(x,k_neighbors,epistemic_scale,aleatoric_scale,exclude_nearest=false,observation_noise=false,tie_mode=1))]
+    #[pyo3(signature = (
+        x, k_neighbors, epistemic_scale, aleatoric_scale,
+        exclude_nearest=false, observation_noise=false, tie_mode=1
+    ))]
     fn device_posterior(
-        &self,
+        slf: PyRef<'_, Self>,
         x: &Bound<'_, PyAny>,
         k_neighbors: i32,
         epistemic_scale: f64,
@@ -45,6 +55,7 @@ impl PyENN {
         observation_noise: bool,
         tie_mode: u8,
     ) -> PyResult<crate::py_posterior::PyDevicePosterior> {
+        let base = slf.as_super();
         let (device, index): (i32, i32) = x.call_method0("__dlpack_device__")?.extract()?;
         if index != 0 {
             return Err(PyValueError::new_err(
@@ -52,7 +63,7 @@ impl PyENN {
             ));
         }
         let input = crate::dlpack::Input::posterior(x, device)?;
-        if input.shape.len() != 2 || input.shape[1] != self.inner.num_dim() {
+        if input.shape.len() != 2 || input.shape[1] != base.inner.num_dim() {
             return Err(PyValueError::new_err(
                 "device queries must have shape (queries, dimensions)",
             ));
@@ -63,7 +74,7 @@ impl PyENN {
         // SAFETY: validated DLPack dtype, shape and device. Input retains the
         // producer allocation until native compute and its copies complete.
         let posterior = unsafe {
-            self.inner.device_posterior(
+            base.inner.device_posterior(
                 input.pointer,
                 input.offset,
                 device,
@@ -77,7 +88,11 @@ impl PyENN {
     }
 
     #[new]
-    #[pyo3(signature = (train_x, train_y, train_yvar=None, scale_x=false, index_driver="Exact", work_dir=None, enn_storage=None, y_bounds=None, device=None, index=None, storage=None, metric=None, config_path=None))]
+    #[pyo3(signature = (
+        train_x, train_y, train_yvar=None, scale_x=false, index_driver="Exact",
+        work_dir=None, enn_storage=None, y_bounds=None, device=None, index=None,
+        *extra, **kwargs
+    ))]
     fn new(
         train_x: PyReadonlyArray2<f64>,
         train_y: PyReadonlyArray2<f64>,
@@ -89,72 +104,59 @@ impl PyENN {
         y_bounds: Option<PyReadonlyArray2<f64>>,
         device: Option<&Bound<'_, PyAny>>,
         index: Option<&str>,
-        storage: Option<&str>,
-        metric: Option<&Bound<'_, PyAny>>,
-        config_path: Option<&str>,
-    ) -> PyResult<Self> {
+        extra: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<PyClassInitializer<Self>> {
+        let tail = parse_tail(extra, kwargs)?;
         let driver = resolve_driver(index_driver, device, index)?;
-        let storage = parse_storage(enn_storage, storage, work_dir, driver)?;
+        let storage = parse_storage(enn_storage, tail.storage.as_deref(), work_dir, driver)?;
         let work_dir = work_dir.map(PathBuf::from);
-        if driver == baux::IndexDriver::BpAnnDisk || config_path.is_some() {
-            baux::file_config::load_config(config_path.map(std::path::Path::new))
+        if driver == baux::IndexDriver::BpAnnDisk || tail.config_path.is_some() {
+            baux::file_config::load_config(tail.config_path.as_deref().map(std::path::Path::new))
                 .map_err(PyValueError::new_err)?;
         }
         let model = baux::ENN::new_options(
-            train_x.as_array().to_owned(),
-            train_y.as_array().to_owned(),
-            train_yvar.map(|v| v.as_array().to_owned()),
+            owned2(train_x.as_array()),
+            owned2(train_y.as_array()),
+            train_yvar.map(|v| owned2(v.as_array())),
             baux::ModelOptions {
                 scale_x,
                 driver,
                 storage,
                 work_dir,
-                y_bounds: y_bounds.map(|v| v.as_array().to_owned()),
+                y_bounds: y_bounds.map(|v| owned2(v.as_array())),
             },
         )
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        let model = apply_metric(model, metric, scale_x)?;
-        Ok(Self {
-            inner: model,
-            driver,
-        })
-    }
-
-    #[getter]
-    fn device(&self) -> &'static str {
-        match self.driver {
-            baux::IndexDriver::Metal => "metal",
-            baux::IndexDriver::Cuda | baux::IndexDriver::Cuvs | baux::IndexDriver::CuvsCagra => {
-                "cuda"
-            }
-            baux::IndexDriver::OpenCl => "opencl",
-            baux::IndexDriver::WebGpu => "webgpu",
-            _ => "cpu",
-        }
+        let model = apply_metric(model, tail.metric.as_ref(), scale_x)?;
+        Ok(wrap_enn(model, driver))
     }
 
     #[pyo3(signature = (x, y, yvar=None))]
     fn add(
-        &self,
+        slf: PyRef<'_, Self>,
+        py: Python<'_>,
         x: PyReadonlyArray2<f64>,
         y: PyReadonlyArray2<f64>,
         yvar: Option<PyReadonlyArray2<f64>>,
-    ) -> PyResult<Self> {
+    ) -> PyResult<Py<Self>> {
+        let base = slf.as_super();
         let yvar_arr = yvar.as_ref().map(|v| v.as_array());
-        let inner = self
+        let inner = base
             .inner
             .clone()
             .add(&x.as_array(), &y.as_array(), yvar_arr.as_ref())
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(Self {
-            inner,
-            driver: self.driver,
-        })
+        Py::new(py, wrap_enn(inner, base.driver))
     }
 
-    #[pyo3(signature = (x=None, y=None, yvar=None, stiefel=None, affine=None, metric=None, local_k=None))]
+    #[pyo3(signature = (
+        x=None, y=None, yvar=None, stiefel=None,
+        affine=None, metric=None, local_k=None
+    ))]
     fn append_cow(
-        &self,
+        slf: PyRef<'_, Self>,
+        py: Python<'_>,
         x: Option<PyReadonlyArray2<f64>>,
         y: Option<PyReadonlyArray2<f64>>,
         yvar: Option<PyReadonlyArray2<f64>>,
@@ -162,16 +164,17 @@ impl PyENN {
         affine: Option<(Vec<f64>, Vec<f64>, Vec<f64>)>,
         metric: Option<&str>,
         local_k: Option<usize>,
-    ) -> PyResult<Self> {
+    ) -> PyResult<Py<Self>> {
+        let base = slf.as_super();
         let mut inner = match (x, y) {
             (Some(xa), Some(ya)) => {
                 let yvar_arr = yvar.as_ref().map(|v| v.as_array());
-                self.inner
+                base.inner
                     .clone()
                     .add(&xa.as_array(), &ya.as_array(), yvar_arr.as_ref())
                     .map_err(|e| PyValueError::new_err(e.to_string()))?
             }
-            (None, None) => self.inner.clone(),
+            (None, None) => base.inner.clone(),
             _ => return Err(PyValueError::new_err("x and y must both be provided")),
         };
         if let Some(loadings) = stiefel {
@@ -192,68 +195,51 @@ impl PyENN {
         if let Some(m) = metric {
             inner = inner.with_geometry(parse_dist(m, local_k)?);
         }
-        Ok(Self {
-            inner,
-            driver: self.driver,
-        })
+        Py::new(py, wrap_enn(inner, base.driver))
     }
 
-    fn ensure_sync(&self) -> PyResult<Self> {
-        let inner = self
+    fn ensure_sync(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
+        let base = slf.as_super();
+        let inner = base
             .inner
             .clone()
             .ensure_sync()
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(Self {
-            inner,
-            driver: self.driver,
-        })
+        Py::new(py, wrap_enn(inner, base.driver))
     }
 
-    fn schedule_flush(&self) -> PyResult<Self> {
-        let inner = self
+    fn schedule_flush(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
+        let base = slf.as_super();
+        let inner = base
             .inner
             .clone()
             .schedule_flush()
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(Self {
-            inner,
-            driver: self.driver,
-        })
+        Py::new(py, wrap_enn(inner, base.driver))
     }
 
-    fn persist_index(&self) -> PyResult<Self> {
-        let inner = self
+    fn persist_index(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
+        let base = slf.as_super();
+        let inner = base
             .inner
             .clone()
             .persist_index()
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(Self {
-            inner,
-            driver: self.driver,
-        })
+        Py::new(py, wrap_enn(inner, base.driver))
     }
 
-    fn fork(&self) -> Self {
-        self.clone()
-    }
-
-    fn index_bytes(&self) -> PyResult<usize> {
-        self.inner
-            .index_access()
-            .memory_bytes()
-            .map_err(|e| PyValueError::new_err(e.to_string()))
-    }
-
-    #[getter]
-    fn y_bounds<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray2<f64>> {
-        self.inner.y_bounds().clone().into_pyarray(py)
+    fn fork(slf: PyRef<'_, Self>, py: Python<'_>) -> PyResult<Py<Self>> {
+        let base = slf.as_super();
+        Py::new(py, wrap_enn(base.inner.clone(), base.driver))
     }
 
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (x, k_neighbors, epistemic_scale, aleatoric_scale, exclude_nearest=false, observation_noise=false, tie_mode=1))]
+    #[pyo3(signature = (
+        x, k_neighbors, epistemic_scale, aleatoric_scale,
+        exclude_nearest=false, observation_noise=false, tie_mode=1
+    ))]
     fn posterior<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x: PyReadonlyArray2<f64>,
         k_neighbors: i32,
@@ -266,7 +252,8 @@ impl PyENN {
         let params = baux::ENNParams::new(k_neighbors, epistemic_scale, aleatoric_scale)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let flags = py_flags(tie_mode, exclude_nearest, observation_noise);
-        let out = self
+        let out = slf
+            .as_super()
             .inner
             .posterior(&x.as_array(), &params, &flags)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -281,9 +268,12 @@ impl PyENN {
 
     /// Batch posterior with multiple parameter sets.
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    #[pyo3(signature = (x, k_values, epistemic_scales, aleatoric_scales, exclude_nearest=false, observation_noise=false, tie_mode=1))]
+    #[pyo3(signature = (
+        x, k_values, epistemic_scales, aleatoric_scales,
+        exclude_nearest=false, observation_noise=false, tie_mode=1
+    ))]
     fn batch_posterior<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x: PyReadonlyArray2<f64>,
         k_values: Vec<i32>,
@@ -298,7 +288,6 @@ impl PyENN {
         Bound<'py, PyArrayDyn<f64>>,
         Bound<'py, PyArrayDyn<f64>>,
     )> {
-        // Build params list
         let n_params = k_values.len();
         if epistemic_scales.len() != n_params || aleatoric_scales.len() != n_params {
             return Err(PyValueError::new_err(
@@ -316,7 +305,8 @@ impl PyENN {
 
         let flags = py_flags(tie_mode, exclude_nearest, observation_noise);
 
-        let out = self
+        let out = slf
+            .as_super()
             .inner
             .batch_posterior(&x.as_array(), &paramss, &flags)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -330,9 +320,12 @@ impl PyENN {
 
     /// Posterior function draw - sample from posterior predictive.
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    #[pyo3(signature = (x, k_neighbors, epistemic_scale, aleatoric_scale, function_seeds, exclude_nearest=false, observation_noise=false, tie_mode=1))]
+    #[pyo3(signature = (
+        x, k_neighbors, epistemic_scale, aleatoric_scale, function_seeds,
+        exclude_nearest=false, observation_noise=false, tie_mode=1
+    ))]
     fn posterior_draw<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x: PyReadonlyArray2<f64>,
         k_neighbors: i32,
@@ -346,7 +339,8 @@ impl PyENN {
         let params = baux::ENNParams::new(k_neighbors, epistemic_scale, aleatoric_scale)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let flags = py_flags(tie_mode, exclude_nearest, observation_noise);
-        let (draws, idx) = self
+        let (draws, idx) = slf
+            .as_super()
             .inner
             .posterior_draw(&x.as_array(), &params, &function_seeds, &flags)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -355,9 +349,12 @@ impl PyENN {
 
     /// Conditional posterior with what-if scenarios.
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature = (x_whatif, y_whatif, x, k_neighbors, epistemic_scale, aleatoric_scale, exclude_nearest=false, observation_noise=false, tie_mode=1))]
+    #[pyo3(signature = (
+        x_whatif, y_whatif, x, k_neighbors, epistemic_scale, aleatoric_scale,
+        exclude_nearest=false, observation_noise=false, tie_mode=1
+    ))]
     fn conditional_posterior<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x_whatif: PyReadonlyArray2<f64>,
         y_whatif: PyReadonlyArray2<f64>,
@@ -372,7 +369,8 @@ impl PyENN {
         let params = baux::ENNParams::new(k_neighbors, epistemic_scale, aleatoric_scale)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let flags = py_flags(tie_mode, exclude_nearest, observation_noise);
-        let out = self
+        let out = slf
+            .as_super()
             .inner
             .conditional_posterior(
                 &x_whatif.as_array(),
@@ -393,9 +391,12 @@ impl PyENN {
 
     /// Conditional posterior function draw.
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-    #[pyo3(signature = (x_whatif, y_whatif, x, k_neighbors, epistemic_scale, aleatoric_scale, function_seeds, exclude_nearest=false, observation_noise=false, tie_mode=1))]
+    #[pyo3(signature = (
+        x_whatif, y_whatif, x, k_neighbors, epistemic_scale, aleatoric_scale, function_seeds,
+        exclude_nearest=false, observation_noise=false, tie_mode=1
+    ))]
     fn conditional_draw<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x_whatif: PyReadonlyArray2<f64>,
         y_whatif: PyReadonlyArray2<f64>,
@@ -411,7 +412,8 @@ impl PyENN {
         let params = baux::ENNParams::new(k_neighbors, epistemic_scale, aleatoric_scale)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         let flags = py_flags(tie_mode, exclude_nearest, observation_noise);
-        let (draws, idx) = self
+        let (draws, idx) = slf
+            .as_super()
             .inner
             .conditional_draw(
                 &x_whatif.as_array(),
@@ -428,13 +430,14 @@ impl PyENN {
     /// Get k nearest neighbors for query points.
     #[pyo3(signature = (x, k, exclude_nearest=false))]
     fn neighbors<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x: PyReadonlyArray2<f64>,
         k: i32,
         exclude_nearest: bool,
     ) -> PyResult<Bound<'py, PyArrayDyn<usize>>> {
-        let result = self
+        let result = slf
+            .as_super()
             .inner
             .neighbors(&x.as_array(), k, exclude_nearest)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
@@ -444,13 +447,14 @@ impl PyENN {
     #[allow(clippy::type_complexity)]
     #[pyo3(signature = (x, search_k, exclude_nearest=false))]
     fn nearest_neighbors<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x: PyReadonlyArray2<f64>,
         search_k: i32,
         exclude_nearest: bool,
     ) -> PyResult<(Bound<'py, PyArrayDyn<f64>>, Bound<'py, PyArrayDyn<i64>>)> {
-        let (dist2s, idx) = self
+        let (dist2s, idx) = slf
+            .as_super()
             .inner
             .index_access()
             .nearest_neighbors(&x.as_array(), search_k, exclude_nearest)
@@ -464,14 +468,15 @@ impl PyENN {
     #[allow(clippy::type_complexity)]
     #[pyo3(signature = (x, search_k, exclude_nearest=false, tie_neighbors=true))]
     fn posterior_neighbors<'py>(
-        &self,
+        slf: PyRef<'_, Self>,
         py: Python<'py>,
         x: PyReadonlyArray2<f64>,
         search_k: i32,
         exclude_nearest: bool,
         tie_neighbors: bool,
     ) -> PyResult<(Bound<'py, PyArrayDyn<f64>>, Bound<'py, PyArrayDyn<i64>>)> {
-        let (dist2s, idx) = self
+        let (dist2s, idx) = slf
+            .as_super()
             .inner
             .index_access()
             .posterior_neighbors(&x.as_array(), search_k, exclude_nearest, tie_neighbors)
@@ -480,107 +485,5 @@ impl PyENN {
             dist2s.into_dyn().into_pyarray(py),
             idx.into_dyn().into_pyarray(py),
         ))
-    }
-
-    fn __len__(&self) -> usize {
-        self.inner.len()
-    }
-
-    #[getter]
-    fn num_outputs(&self) -> usize {
-        self.inner.num_outputs()
-    }
-
-    #[getter]
-    fn num_dim(&self) -> usize {
-        self.inner.num_dim()
-    }
-
-    #[getter]
-    fn diagonal_metric<'py>(
-        &self,
-        py: Python<'py>,
-    ) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
-        metric_dict(py, &self.inner)
-    }
-
-    fn train_rows<'py>(&self, py: Python<'py>, indices: Vec<usize>) -> PyResult<PyRows<'py>> {
-        let (x, y, yvar) = self
-            .inner
-            .natural_rows(&indices)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok((
-            x.into_pyarray(py),
-            y.into_pyarray(py),
-            yvar.map(|a| a.into_pyarray(py)),
-        ))
-    }
-
-    fn x_obs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        let n = self.inner.len();
-        if n == 0 {
-            return Ok(ndarray::Array2::<f64>::zeros((0, self.inner.num_dim())).into_pyarray(py));
-        }
-        let indices: Vec<usize> = (0..n).collect();
-        let (x, _, _) = self
-            .inner
-            .natural_rows(&indices)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(x.into_pyarray(py))
-    }
-
-    fn y_obs<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        let n = self.inner.len();
-        if n == 0 {
-            return Ok(
-                ndarray::Array2::<f64>::zeros((0, self.inner.num_outputs())).into_pyarray(py)
-            );
-        }
-        let indices: Vec<usize> = (0..n).collect();
-        let (_, y, _) = self
-            .inner
-            .natural_rows(&indices)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(y.into_pyarray(py))
-    }
-
-    fn yvar_obs<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyArray2<f64>>>> {
-        let n = self.inner.len();
-        if n == 0 {
-            return Ok(None);
-        }
-        let indices: Vec<usize> = (0..n).collect();
-        let (_, _, yvar) = self
-            .inner
-            .natural_rows(&indices)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(yvar.map(|a| a.into_pyarray(py)))
-    }
-
-    fn row_y<'py>(&self, py: Python<'py>, i: usize) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        let row = self
-            .inner
-            .natural_y(i)
-            .map_err(|e| PyValueError::new_err(e.to_string()))?;
-        Ok(row.insert_axis(ndarray::Axis(0)).into_pyarray(py))
-    }
-}
-
-fn parse_dist(
-    metric: &str,
-    local_k: Option<usize>,
-) -> PyResult<baux::semantics::neighbor::DistanceMetric> {
-    use baux::semantics::neighbor::DistanceMetric;
-    let k = local_k.unwrap_or(8).max(1);
-    match metric.to_ascii_lowercase().as_str() {
-        "euclidean" | "l2" | "squared_l2" => Ok(DistanceMetric::Euclidean),
-        "conformal" => Ok(DistanceMetric::Conformal { local_k: k }),
-        "hyperbolic" | "poincare" | "halfspace" => Ok(DistanceMetric::Hyperbolic { local_k: k }),
-        "wasserstein" | "ot" | "scale-transport" | "scale_transport" => {
-            Ok(DistanceMetric::Wasserstein { local_k: k })
-        }
-        _ => Err(PyValueError::new_err(format!(
-            "Unknown distance metric: {metric}"
-        ))),
     }
 }

@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 from baux._rust import ENN as _RustENN
 from baux.enn.enn_fit import subsample_loglik
-from baux.enn.enn_params import ENNParams
 from baux.enn.enn_state import ENNState
+from baux.enn.posterior_flags import ENNParams
 
 if not hasattr(_RustENN, "x_obs"):
     _RustENN.x_obs = lambda self: self.train_rows(list(range(len(self))))[0]
@@ -27,9 +27,7 @@ def _fitmodel(
     num_samples: int = 10,
     rng: Any = None,
     seed: int | None = None,
-    key: Any = None,
-    warm: ENNParams | None = None,
-    infer_aleatoric: bool = True,
+    **extra: Any,
 ) -> ENNParams:
     fit_seed = seed if seed is not None else rng
     return baux.fit(
@@ -37,10 +35,8 @@ def _fitmodel(
         k=k,
         num_candidates=num_candidates,
         num_samples=num_samples,
-        infer_aleatoric=infer_aleatoric,
-        key=key,
         seed=fit_seed,
-        warm=warm,
+        **extra,
     )
 
 

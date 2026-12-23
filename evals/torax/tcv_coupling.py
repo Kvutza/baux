@@ -1,4 +1,4 @@
-"""Couples the 19 TCV coil actions and plasma current to the TORAX core transport simulator.
+"""Couples 19 TCV coil actions and plasma current to TORAX core transport.
 
 Academic & Open-Source Attribution:
 - David Pfau et al., "Wasserstein Policy Optimization", ICML 2025, arXiv:2505.00663
@@ -78,7 +78,7 @@ class PolicyLayers:
 
     @classmethod
     def kaiming_bounds(cls) -> np.ndarray:
-        """Per-parameter Kaiming uniform intervals [-bound, +bound] derived from MLP_LAYERS."""
+        """Per-parameter Kaiming uniform intervals [-bound, +bound] for MLP_LAYERS."""
         bounds = np.empty((TOTAL_PARAMS, 2), dtype=np.float64)
         offset = 0
         for fan_in, fan_out in MLP_LAYERS:
@@ -95,7 +95,7 @@ class PolicyLayers:
 
     @classmethod
     def sample_kaiming(cls, rng: np.random.Generator) -> np.ndarray:
-        """Sample a flat parameter vector from the layer-wise Kaiming uniform initializer."""
+        """Sample a flat parameter vector from layer-wise Kaiming uniform bounds."""
         bounds = cls.kaiming_bounds()
         return rng.uniform(bounds[:, 0], bounds[:, 1])
 

@@ -167,11 +167,13 @@ pub fn dominates<T: Real>(left: &[T], right: &[T]) -> bool {
         return false;
     }
     let mut strictly_better = false;
+    let mut dominated = true;
     for m in 0..cols {
         let a = left[m];
         let b = right[m];
         if a.is_nan() {
-            return false;
+            dominated = false;
+            break;
         }
         if b.is_nan() {
             strictly_better = true;
@@ -179,11 +181,12 @@ pub fn dominates<T: Real>(left: &[T], right: &[T]) -> bool {
         }
         let ord = a.total_cmp(&b);
         if ord.is_lt() {
-            return false;
+            dominated = false;
+            break;
         }
         strictly_better |= ord.is_gt();
     }
-    strictly_better
+    dominated && strictly_better
 }
 
 /// Zero-allocation non-dominated sorting (NDS) writing 0-based Pareto front
@@ -198,7 +201,10 @@ pub fn nds_ranks<T: Real>(objectives: &[T], rows: usize, cols: usize, out_ranks:
     }
     let mut assigned = 0usize;
     let mut front = 0u32;
-    while assigned < n {
+    for _round in 0..n {
+        if assigned >= n {
+            break;
+        }
         let pending_tag = u32::MAX - 1;
         let mut progressed = false;
         for i in 0..n {
@@ -260,19 +266,21 @@ pub fn pareto_select<T: Real>(
     let prio_key = key.fold(TAG_PARETO);
     let mut count = 0usize;
     let mut front = 0u32;
-    while count < k && (front as usize) <= n {
-        let mut front_size = 0usize;
-        for &r in ranks_scratch.iter().take(n) {
-            if r == front {
-                front_size += 1;
-            }
+    for _front_iter in 0..=n {
+        if count >= k {
+            break;
         }
+        let front_size = ranks_scratch
+            .iter()
+            .take(n)
+            .filter(|&&r| r == front)
+            .count();
         if front_size == 0 {
             front += 1;
             continue;
         }
         if count + front_size <= k {
-            for (idx, &r) in ranks_scratch.iter().enumerate().take(n) {
+            for (idx, &r) in ranks_scratch.iter().take(n).enumerate() {
                 if r == front {
                     out_selected[count] = idx;
                     count += 1;
@@ -284,7 +292,7 @@ pub fn pareto_select<T: Real>(
                 let mut best_idx = 0usize;
                 let mut best_prio = 0u64;
                 let mut found = false;
-                for (idx, &r) in ranks_scratch.iter().enumerate().take(n) {
+                for (idx, &r) in ranks_scratch.iter().take(n).enumerate() {
                     if r != front {
                         continue;
                     }

@@ -3,13 +3,13 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     OptimizerConfig,
     turbo_enn,
     turbo_one,
     turbo_zero,
 )
-from enn_helpers import sphere_objective
+from enn_fixtures import sphere_objective
 
 
 def _unit(x: np.ndarray, bounds: np.ndarray) -> np.ndarray:

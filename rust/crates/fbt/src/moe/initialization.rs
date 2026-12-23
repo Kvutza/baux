@@ -18,7 +18,7 @@ impl std::ops::Deref for Mhc4Initialization {
 impl Mhc4Initialization {
     pub(super) fn new(architecture: ResidualArchitecture) -> Result<Self, String> {
         if !architecture.is_mhc4() {
-            return Err("pisa-mhc4 initialization requires model pisa-mhc4-v1".into());
+            return Err("mhc4 initialization requires model mhc4 or hnet".into());
         }
 
         Ok(Self {
@@ -236,25 +236,18 @@ impl CandidateWeights {
     pub(super) fn block_scale(
         &self,
         policy: Option<Mhc4Initialization>,
-        shape: crate::config::TrustRegionShape,
         family: &str,
-        expert: Option<usize>,
         initial_rms: f64,
-    ) -> Result<(f32, f32), String> {
-        let multiplier = if shape != crate::config::TrustRegionShape::Scalar {
-            baux::semantics::mhc4::expert_multiplier(family, expert)
-        } else {
-            1.0
-        };
+    ) -> Result<f32, String> {
         if let Some(policy) = policy {
-            return Ok((policy.proposal_scale(family)? * multiplier, multiplier));
+            return policy.proposal_scale(family);
         }
         let floor = if matches!(family, "mhc_attention_control" | "mhc_moe_control") {
             0.02
         } else {
             1e-6
         };
-        Ok((initial_rms.max(floor) as f32 * multiplier, multiplier))
+        Ok(initial_rms.max(floor) as f32)
     }
 
     pub(super) fn mhc4_weights(
@@ -307,7 +300,7 @@ impl CandidateWeights {
 
         Ok(Self {
             architecture,
-            initialization: crate::config::ModelInitialization::PisaMhc4,
+            initialization: crate::config::ModelInitialization::Mhc4,
             router,
             qkv,
             output,

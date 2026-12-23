@@ -10,59 +10,16 @@ import pytest
 
 
 def _loadmodule():
-    import baux
-    import baux.turbo.config as _tc
-
-    had_acq = "AcquisitionKind" in baux.__dict__
-    had_turbo = "turbo_enn" in baux.__dict__
-    had_opt = "create_optimizer" in baux.__dict__
-
-    try:
-        for name in ("AcquisitionKind", "turbo_enn"):
-            if not hasattr(baux, name) and hasattr(_tc, name):
-                setattr(baux, name, getattr(_tc, name))
-
-        def _makeopt(*, bounds, config, rng=None):
-            class _FunctionalOptimizer:
-                def __init__(self, bounds, config, rng):
-                    seed = (
-                        int(rng.integers(0, 2**31))
-                        if isinstance(rng, np.random.Generator)
-                        else (rng if rng is not None else 0)
-                    )
-                    self.state = baux.init(bounds, config=config, seed=seed)
-
-                def ask(self, num_arms):
-                    self.state, batch = baux.ask(self.state, num_arms)
-                    return getattr(batch, "points", batch)
-
-                def tell(self, x, y):
-                    self.state, _ = baux.tell(self.state, x, y)
-
-                def telemetry(self):
-                    return getattr(self.state, "telemetry", None)
-
-            return _FunctionalOptimizer(bounds, config, rng)
-
-        baux.__dict__["create_optimizer"] = _makeopt
-
-        script_path = (
-            pathlib.Path(__file__).resolve().parents[1] / "scripts" / "benchdtsel.py"
-        )
-        spec = importlib.util.spec_from_file_location("benchdtsel", script_path)
-        assert spec is not None and spec.loader is not None
-        sys.modules.pop("benchdtsel", None)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = module
-        spec.loader.exec_module(module)
-        return module
-    finally:
-        if not had_acq:
-            baux.__dict__.pop("AcquisitionKind", None)
-        if not had_turbo:
-            baux.__dict__.pop("turbo_enn", None)
-        if not had_opt:
-            baux.__dict__.pop("create_optimizer", None)
+    script_path = (
+        pathlib.Path(__file__).resolve().parents[1] / "admin" / "ops" / "benchdtsel.py"
+    )
+    spec = importlib.util.spec_from_file_location("benchdtsel", script_path)
+    assert spec is not None and spec.loader is not None
+    sys.modules.pop("benchdtsel", None)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_001():
@@ -108,6 +65,14 @@ def test_004(capsys):
     assert "p95=" in out
 
 
+class _FakeState:
+    def __init__(self, bounds, config, seed, telemetry):
+        self.bounds = bounds
+        self.config = config
+        self.seed = seed
+        self.telemetry = telemetry
+
+
 def test_005(monkeypatch, capsys):
     import baux
 
@@ -118,13 +83,6 @@ def test_005(monkeypatch, capsys):
         dt_gen = 0.002
         dt_fit = 0.003
 
-    class FakeState:
-        def __init__(self, bounds, config, seed):
-            self.bounds = bounds
-            self.config = config
-            self.seed = seed
-            self.telemetry = FakeTelemetry()
-
     init_calls = []
     ask_calls = []
     tell_calls = []
@@ -134,7 +92,7 @@ def test_005(monkeypatch, capsys):
         assert config["num_init"] == 2
         assert seed is not None
         init_calls.append((domain, config, seed))
-        return FakeState(domain, config, seed)
+        return _FakeState(domain, config, seed, FakeTelemetry())
 
     def fake_ask(state, num_arms):
         ask_calls.append(num_arms)
@@ -212,23 +170,38 @@ def test_006():
         module.run_benchmark(["--num-obs", "0", "--num-dim", "2"])
 
 
+def _exerciseadapter(init_calls, ask_calls, tell_calls) -> None:
+    module = _loadmodule()
+    bounds = np.array([[0.0, 1.0], [0.0, 1.0]])
+    opt = module.create_optimizer(bounds=bounds, config={"num_init": 2}, rng=123)
+    assert len(init_calls) == 1
+    pts = opt.ask(2)
+    assert pts.shape == (2, 2)
+    assert len(ask_calls) == 1
+    opt.tell(pts, np.array([0.5, 0.6]))
+    assert len(tell_calls) == 1
+    assert opt.telemetry() == "fake_telemetry"
+
+
+def _restorebaux(baux_mod, orig, had) -> None:
+    baux_mod.__dict__["init"], baux_mod.__dict__["ask"], baux_mod.__dict__["tell"] = (
+        orig
+    )
+    for key, existed in zip(
+        ("create_optimizer", "AcquisitionKind", "turbo_enn"), had, strict=True
+    ):
+        if not existed:
+            baux_mod.__dict__.pop(key, None)
+
+
 def test_funcadapter():
     import baux
 
-    class FakeState:
-        def __init__(self, bounds, config, seed):
-            self.bounds = bounds
-            self.config = config
-            self.seed = seed
-            self.telemetry = "fake_telemetry"
-
-    init_calls = []
-    ask_calls = []
-    tell_calls = []
+    init_calls, ask_calls, tell_calls = [], [], []
 
     def fake_init(domain, config=None, *, seed=None, **kwargs):
         init_calls.append((domain, config, seed))
-        return FakeState(domain, config, seed)
+        return _FakeState(domain, config, seed, "fake_telemetry")
 
     def fake_ask(state, num_arms):
         ask_calls.append(num_arms)
@@ -238,37 +211,12 @@ def test_funcadapter():
         tell_calls.append((x, y))
         return state, y
 
-    # Force-resolve lazy attributes via attribute access first
-    orig_init = baux.init
-    orig_ask = baux.ask
-    orig_tell = baux.tell
-
-    had_opt = "create_optimizer" in baux.__dict__
-    had_acq = "AcquisitionKind" in baux.__dict__
-    had_turbo = "turbo_enn" in baux.__dict__
-
-    baux.__dict__["init"] = fake_init
-    baux.__dict__["ask"] = fake_ask
-    baux.__dict__["tell"] = fake_tell
-
+    orig = (baux.init, baux.ask, baux.tell)
+    had = tuple(
+        k in baux.__dict__ for k in ("create_optimizer", "AcquisitionKind", "turbo_enn")
+    )
+    baux.__dict__.update(init=fake_init, ask=fake_ask, tell=fake_tell)
     try:
-        module = _loadmodule()
-        bounds = np.array([[0.0, 1.0], [0.0, 1.0]])
-        opt = module.create_optimizer(bounds=bounds, config={"num_init": 2}, rng=123)
-        assert len(init_calls) == 1
-        pts = opt.ask(2)
-        assert pts.shape == (2, 2)
-        assert len(ask_calls) == 1
-        opt.tell(pts, np.array([0.5, 0.6]))
-        assert len(tell_calls) == 1
-        assert opt.telemetry() == "fake_telemetry"
+        _exerciseadapter(init_calls, ask_calls, tell_calls)
     finally:
-        baux.__dict__["init"] = orig_init
-        baux.__dict__["ask"] = orig_ask
-        baux.__dict__["tell"] = orig_tell
-        if not had_opt:
-            baux.__dict__.pop("create_optimizer", None)
-        if not had_acq:
-            baux.__dict__.pop("AcquisitionKind", None)
-        if not had_turbo:
-            baux.__dict__.pop("turbo_enn", None)
+        _restorebaux(baux, orig, had)

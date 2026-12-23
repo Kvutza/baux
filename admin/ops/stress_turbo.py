@@ -28,7 +28,7 @@ except OSError:
     pass
 
 import baux
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.index import NeighborIndex
 from ops.stress_disk import (
     DURATION_S_FMT,
     PROPOSAL_SCALE_NS,
@@ -53,7 +53,7 @@ class TurboEnnRoundResult:
 
 
 def enn_stops(num_obs: int, num_ask: int) -> tuple[int, ...]:
-    """Return NUM_ASK exponentially spaced cumulative observation stops in [1, NUM_OBS]."""
+    """Return NUM_ASK exponentially spaced observation stops in [1, NUM_OBS]."""
     if num_obs < 1:
         raise ValueError("num_obs must be >= 1")
     if num_ask < 1:
@@ -82,13 +82,10 @@ def enn_config(
     num_init: int = TURBO_ENN_NUM_INIT,
 ):
     """Build turbo_enn config matching compare's single-metric Ackley path."""
-    from baux.turbo.config import (
-        AcquisitionKind,
-        ENNSurrogate,
-        SurrogateFit,
-        TurboTrustRegion,
-        turbo_enn,
-    )
+    from baux.config.acquisition import AcquisitionKind
+    from baux.config.presets import turbo_enn
+    from baux.region import TurboTrustRegion
+    from baux.surrogate import ENNSurrogate, SurrogateFit
 
     if num_init < 1:
         raise ValueError("num_init must be >= 1")
@@ -146,7 +143,7 @@ def _initturborun(
     options: dict[str, Any],
 ) -> tuple[Any, Any, np.ndarray, int]:
     import baux
-    from baux.benchmarks import Ackley
+    from baux.benchmarks.ackley import Ackley
 
     seed_chunk = options.get("seed_chunk")
     if seed_chunk is None:
@@ -178,6 +175,22 @@ def _initturborun(
     return opt, ackley, bounds_arr, int(seed_chunk)
 
 
+def _askstep(opt: Any, num_arms: int = 1) -> tuple[Any, np.ndarray]:
+    if isinstance(opt, baux.OptimizerState):
+        opt, batch = baux.ask(opt, num_arms=num_arms)
+        return opt, np.asarray(batch.points, dtype=float)
+    pts = opt.ask(num_arms=num_arms)
+    return opt, np.asarray(pts, dtype=float)
+
+
+def _tellstep(opt: Any, x: np.ndarray, y: np.ndarray) -> Any:
+    if isinstance(opt, baux.OptimizerState):
+        opt, _ = baux.tell(opt, x, y)
+        return opt
+    res = opt.tell(x, y)
+    return opt if res is None else res
+
+
 def enn_stress2(
     index_driver: NeighborIndex,
     num_dim: int,
@@ -206,7 +219,7 @@ def enn_stress2(
         opt = enn_n(opt, ackley, bounds_arr, gap, rng=dgp_rng, chunk=seed_chunk)
         tell_s = time.perf_counter() - t0
         t_ask0 = time.perf_counter()
-        opt, _ = baux.ask(opt, num_arms=1)
+        opt, _ = _askstep(opt, num_arms=1)
         ask_s = time.perf_counter() - t_ask0
         yield TurboEnnRoundResult(
             n=stop, iter_s=ask_s + tell_s, ask_s=ask_s, tell_s=tell_s
@@ -257,22 +270,21 @@ def enn_n(
         if y.ndim == 1:
             y = y.reshape(-1, 1)
         assert y.shape == (take, 1), f"expected y shape ({take}, 1), got {y.shape}"
-        opt, _ = baux.tell(opt, x, y)
+        opt = _tellstep(opt, x, y)
     return opt
 
 
 def _timedround(opt, objective) -> tuple[float, float, Any]:
     """Run one ask → eval → tell round; return (ask_s, tell_s, opt)."""
     t0 = time.perf_counter()
-    opt, batch = baux.ask(opt, num_arms=1)
+    opt, x = _askstep(opt, num_arms=1)
     ask_s = time.perf_counter() - t0
-    x = batch.points
     y = np.asarray(objective(x), dtype=float)
     if y.ndim == 1:
         y = y.reshape(-1, 1)
     assert y.shape == (1, 1), f"expected y shape (1, 1), got {y.shape}"
     t_tell0 = time.perf_counter()
-    opt, _ = baux.tell(opt, x, y)
+    opt = _tellstep(opt, x, y)
     tell_s = time.perf_counter() - t_tell0
     return ask_s, tell_s, opt
 
@@ -374,7 +386,7 @@ def run_stress3(
     if seed_chunk < 1:
         raise ValueError("seed_chunk must be >= 1")
     grid = proposal_ns(max_n)
-    from baux.benchmarks import Ackley
+    from baux.benchmarks.ackley import Ackley
 
     objective = options.get("objective")
     ackley = (
@@ -383,7 +395,7 @@ def run_stress3(
         else objective
     )
     bounds = np.array([ackley.bounds] * num_dim, dtype=float)
-    factory = options.get("optimizer_factory")
+    factory = options.get("presets")
     for n in grid:
         opt = _makepropopt(index_driver, bounds, work_dir, n, seed, factory)
         opt = enn_n(

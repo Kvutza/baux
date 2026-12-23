@@ -3,11 +3,8 @@ from __future__ import annotations
 import tomllib
 
 import pytest
-from baux.turbo.optimizer_fixtures import (
-    EXPECTED_OPTIMIZER_FIXTURE_NAMES,
-    assert_invariants,
-    load_fixture,
-)
+from baux._fixtures.catalog import EXPECTED_OPTIMIZER_FIXTURE_NAMES
+from baux._fixtures.replay import assert_invariants, load_fixture
 
 try:
     load_fixture(EXPECTED_OPTIMIZER_FIXTURE_NAMES[0])

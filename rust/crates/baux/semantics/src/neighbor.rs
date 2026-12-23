@@ -23,25 +23,28 @@
 
 /// Resident observation capacity, shared by host state and device scratch.
 pub const MAX_HISTORY: usize = 128;
-#[cfg(cabi_parity)]
-#[path = "real.rs"]
-pub mod real;
-#[cfg(not(cabi_parity))]
 pub use super::real::Real;
-#[cfg(cabi_parity)]
-pub use real::Real;
 
+#[path = "neighbor/certify.rs"]
+mod certify;
 #[path = "neighbor/query.rs"]
 pub mod query;
+#[path = "neighbor/scale.rs"]
+mod scale;
 #[path = "neighbor/simd.rs"]
 pub mod simd;
+pub(super) use certify::rank_pool;
+pub use certify::{
+    MetricBound, PoolBound, certify_metric, certify_topk, is_certified, refine_bound, refine_metric,
+};
 pub use query::Posterior;
+pub use scale::{RadiiTable, ScaleTable, characteristic_distance, local_scales};
 pub use simd::{
     MetricKind, ard_dist, certify_const, eval_metric, refine_const, simd_dot, simd_l2, simd_scaled,
 };
 
 /// Posterior variance law for precision-weighted neighbor estimation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, core::marker::ConstParamTy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum UncertaintyLaw {
     /// Inverse total precision `1 / sum(w_i)` plus precision-weighted
     /// observation noise.
@@ -56,12 +59,17 @@ pub enum UncertaintyLaw {
 
 impl UncertaintyLaw {
     #[inline(always)]
-    pub const fn code(self) -> u32 {
+    pub const fn tag(self) -> u8 {
         match self {
             Self::InversePrecision => 0,
             Self::BiasVariance => 1,
             Self::Geometric => 2,
         }
+    }
+
+    #[inline(always)]
+    pub const fn code(self) -> u32 {
+        self.tag() as u32
     }
 
     #[inline(always)]
@@ -128,14 +136,15 @@ impl<T: Real, const CAP: usize> TopK<T, CAP> {
     /// the current `k`-th worst entry under `(dist, index)` lexicographic
     /// order.
     #[inline]
-    pub fn push(&mut self, dist: T, index: u32) {
+    #[must_use]
+    pub fn push(mut self, dist: T, index: u32) -> Self {
         if self.cap == 0 || !dist.is_finite() || dist < T::ZERO {
-            return;
+            return self;
         }
         if self.len == self.cap {
             let worst = self.items[self.len - 1];
             if dist > worst.0 || (dist == worst.0 && index >= worst.1) {
-                return;
+                return self;
             }
         }
         let mut pos = if self.len < self.cap {
@@ -155,14 +164,16 @@ impl<T: Real, const CAP: usize> TopK<T, CAP> {
             }
         }
         self.items[pos] = (dist, index);
+        self
     }
 
     /// Merge another [`TopK`] tile summary into `self`.
     #[inline]
-    pub fn merge(&mut self, other: &Self) {
+    pub fn merge(mut self, other: &Self) -> Self {
         for &(dist, idx) in other.as_slice() {
-            self.push(dist, idx);
+            self = self.push(dist, idx);
         }
+        self
     }
 }
 
@@ -227,15 +238,11 @@ pub fn region_bounds<T: Real>(
 
 /// Pairwise local-scale dissimilarity transformation applied to stored and
 /// queried rows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[cfg_attr(not(cabi_parity), derive(deser::Serialize, deser::Deserialize))]
-#[cfg_attr(
-    not(cabi_parity),
-    deser(
-        tag = "kind",
-        rename_all = "kebab-case",
-        rename_all_fields = "kebab-case"
-    )
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, deser::Serialize, deser::Deserialize)]
+#[deser(
+    tag = "kind",
+    rename_all = "kebab-case",
+    rename_all_fields = "kebab-case"
 )]
 pub enum Dissimilarity {
     #[default]
@@ -246,7 +253,7 @@ pub enum Dissimilarity {
     Hyperbolic {
         local_k: usize,
     },
-    #[cfg_attr(not(cabi_parity), deser(alias = "scale-transport"))]
+    #[deser(alias = "scale-transport")]
     Wasserstein {
         local_k: usize,
     },
@@ -255,6 +262,33 @@ pub enum Dissimilarity {
 /// Compatibility alias; non-Euclidean variants are symmetric dissimilarities
 /// and do not satisfy the triangle inequality.
 pub type DistanceMetric = Dissimilarity;
+
+impl Dissimilarity {
+    #[inline(always)]
+    pub const fn kind(self) -> MetricKind {
+        MetricKind::from_metric(self)
+    }
+
+    #[inline(always)]
+    pub const fn tag(self) -> u8 {
+        self.kind().tag()
+    }
+
+    #[inline(always)]
+    pub const fn code(self) -> u32 {
+        self.kind().code()
+    }
+
+    #[inline(always)]
+    pub const fn scale_k(self) -> usize {
+        match self {
+            Self::Euclidean => 1,
+            Self::Conformal { local_k }
+            | Self::Hyperbolic { local_k }
+            | Self::Wasserstein { local_k } => local_k,
+        }
+    }
+}
 
 /// Append until full, then replace the oldest observation other than the
 /// incumbent. Slots retain their order: Thompson draws follow identities,
@@ -339,87 +373,54 @@ pub fn metric_delta(metric: DistanceMetric, sq_dist: f64, scale_a: f64, scale_b:
     }
 }
 
-/// Per-row `k`th off-diagonal squared distance (floored at `1e-12`) for an
-/// `n x n` distance matrix.
-pub fn local_scales(n: usize, k: usize, dist_at: impl Fn(usize, usize) -> f64) -> Vec<f64> {
-    (0..n)
-        .map(|row| {
-            let mut values = (0..n)
-                .filter(|&col| col != row)
-                .map(|col| dist_at(row, col))
-                .filter(|&d| d > 0.0)
-                .collect::<Vec<_>>();
-            if values.is_empty() {
-                1.0e-12
-            } else {
-                values.sort_by(f64::total_cmp);
-                values[k.min(values.len()) - 1].max(1.0e-12)
-            }
-        })
-        .collect()
-}
-
-/// Mean positive finite off-diagonal squared distance across an `n x n`
-/// distance matrix, floored at `1e-12` (fallback `1.0`).
-pub fn characteristic_distance(n: usize, dist_at: impl Fn(usize, usize) -> f64) -> f64 {
-    let mut sum = 0.0_f64;
-    let mut count = 0usize;
-    for row in 0..n {
-        for col in 0..n {
-            let d = dist_at(row, col);
-            if row != col && d.is_finite() && d > 0.0 {
-                sum += d;
-                count += 1;
-            }
-        }
-    }
-    if count > 0 {
-        (sum / count as f64).max(1.0e-12)
-    } else {
-        1.0
-    }
-}
-
 /// Draw `(epistemic, aleatoric)` variance scale candidates from the canonical
 /// log-uniform hyperparameter prior (`10^[-3, 3] / d_scale` and `10^[-6, 0]`).
-#[cfg(not(cabi_parity))]
-pub fn draw_scales<R: rand::Rng + ?Sized>(
+pub fn draw_scales(
     num_candidates: usize,
     d_scale: f64,
     infer_aleatoric: bool,
-    rng: &mut R,
-) -> Vec<(f64, f64)> {
+    mut rng: super::random::Prng,
+) -> (Vec<(f64, f64)>, super::random::Prng) {
     if num_candidates == 0 {
-        return Vec::new();
+        return (Vec::new(), rng);
     }
     let d_scale = if d_scale.is_finite() && d_scale > 0.0 {
         d_scale.max(1.0e-12)
     } else {
         1.0
     };
-    let epi: Vec<f64> = (0..num_candidates)
-        .map(|_| 10.0_f64.powf(rng.gen_range(-3.0..=3.0)) / d_scale)
-        .collect();
+    let mut epi = Vec::with_capacity(num_candidates);
+    for _ in 0..num_candidates {
+        let (next, exp) = rng.closed_f64(-3.0, 3.0);
+        rng = next;
+        epi.push(10.0_f64.powf(exp) / d_scale);
+    }
     let ale: Vec<f64> = if infer_aleatoric {
-        (0..num_candidates)
-            .map(|_| 10.0_f64.powf(rng.gen_range(-6.0..=0.0)))
-            .collect()
+        let mut out = Vec::with_capacity(num_candidates);
+        for _ in 0..num_candidates {
+            let (next, exp) = rng.closed_f64(-6.0, 0.0);
+            rng = next;
+            out.push(10.0_f64.powf(exp));
+        }
+        out
     } else {
         vec![0.0; num_candidates]
     };
-    epi.into_iter().zip(ale).collect()
+    (epi.into_iter().zip(ale).collect(), rng)
 }
 
 /// Sample `count` distinct row indices from `0..n` without replacement (or all
 /// `0..n` in order when `count >= n`).
-#[cfg(not(cabi_parity))]
-pub fn sampled_rows<R: rand::Rng + ?Sized>(n: usize, count: usize, rng: &mut R) -> Vec<usize> {
+pub fn sampled_rows(
+    n: usize,
+    count: usize,
+    rng: super::random::Prng,
+) -> (Vec<usize>, super::random::Prng) {
     if count >= n {
-        (0..n).collect()
+        ((0..n).collect(), rng)
     } else {
-        rand::seq::index::sample(rng, n, count)
-            .into_iter()
-            .collect()
+        let (next, indices) = rng.sample_indices(n, count);
+        (indices, next)
     }
 }
 
@@ -433,7 +434,8 @@ pub struct Prefix {
 
 impl Prefix {
     #[inline(always)]
-    pub fn push(&mut self, rank: u32, distance: f64, epistemic: f64, noise: f64) {
+    #[must_use]
+    pub fn push(mut self, rank: u32, distance: f64, epistemic: f64, noise: f64) -> Self {
         let precision = 1.0 / (1.0e-9 + epistemic * distance + noise).max(1.0e-12);
         self.weight += precision;
         self.noise += precision * precision * noise;
@@ -443,128 +445,8 @@ impl Prefix {
             self.best = risk;
             self.count = rank;
         }
+        self
     }
-}
-
-/// Analytical boundary parameters for certifying an `f32` candidate pool in
-/// `f64`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PoolBound {
-    /// Unrefined `f32` boundary distance `b_32` (radius of the `(k + extra)`-th
-    /// candidate).
-    pub b32: f64,
-    /// Worst-case `f32 -> f64` coordinate/scale quantization drift `eps_scale`.
-    pub eps_scale: f64,
-}
-
-/// Certified squared-distance lower bound `b_64^2 = max(0, b_32 - eps_scale)^2`
-/// on any omitted point outside an `f32` candidate pool.
-#[inline(always)]
-pub fn refine_bound(bound: PoolBound) -> f64 {
-    if !bound.b32.is_finite() {
-        return f64::INFINITY;
-    }
-    let b64 = (bound.b32 - bound.eps_scale.max(0.0)).max(0.0);
-    b64 * b64
-}
-
-/// Return true if the `k`-th refined `f64` squared distance `d2_k` is certified
-/// not to exceed the analytical lower bound of any unvisited point.
-#[inline(always)]
-pub fn is_certified(d2_k: f64, bound: PoolBound) -> bool {
-    d2_k.is_finite() && d2_k <= refine_bound(bound)
-}
-
-/// Analytical boundary parameters for certifying a non-Euclidean
-/// `DistanceMetric` candidate pool in `f64`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct MetricBound {
-    pub pool: PoolBound,
-    pub s_query: f64,
-    pub s_min: f64,
-    pub s_max: f64,
-}
-
-/// Certified lower bound on `metric_delta(metric, d^2, s_query, s)` over all
-/// omitted points (`d^2 >= refine_bound(bound.pool)`) and training scales
-/// `s in [s_min, s_max]`.
-#[inline(always)]
-pub fn refine_metric(metric: DistanceMetric, bound: MetricBound) -> f64 {
-    let b64_sq = refine_bound(bound.pool);
-    if !b64_sq.is_finite() {
-        return f64::INFINITY;
-    }
-    let sq = bound.s_query.max(1.0e-12);
-    let s_min = bound.s_min.max(1.0e-12);
-    let s_max = bound.s_max.max(s_min);
-    match metric {
-        DistanceMetric::Euclidean => b64_sq,
-        DistanceMetric::Conformal { .. } => conformal_delta(b64_sq, sq, s_max),
-        DistanceMetric::Hyperbolic { .. } => {
-            let s_star = (b64_sq + sq * sq).sqrt().clamp(s_min, s_max);
-            halfspace_delta(b64_sq, sq, s_star)
-        }
-        DistanceMetric::Wasserstein { .. } => {
-            let diff = sq - sq.clamp(s_min, s_max);
-            b64_sq.max(0.0) / (sq * s_max).max(1.0e-12).sqrt() + diff * diff
-        }
-    }
-}
-
-pub(super) fn rank_pool(candidates: &[(f64, i64)], nonneg: bool) -> Vec<(f64, i64)> {
-    let mut valid: Vec<(f64, i64)> = candidates
-        .iter()
-        .copied()
-        .filter(|&(d, idx)| idx >= 0 && d.is_finite() && (!nonneg || d >= 0.0))
-        .collect();
-    valid.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.total_cmp(&b.0)));
-    valid.dedup_by_key(|pair| pair.1);
-    valid.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    valid
-}
-
-/// Refine a candidate pool `(delta_64, index)` under `metric`, sort finite
-/// nonnegative candidates with deterministic index tie-breaking, and return
-/// `Some(top_k)` iff `top[k - 1].0 <= refine_metric(metric, bound)`.
-pub fn certify_metric(
-    metric: DistanceMetric,
-    candidates: &[(f64, i64)],
-    k: usize,
-    bound: MetricBound,
-) -> Option<Vec<(f64, i64)>> {
-    if k == 0 {
-        return Some(Vec::new());
-    }
-    let mut valid = rank_pool(candidates, true);
-    if valid.len() < k {
-        return (!bound.pool.b32.is_finite()).then_some(valid);
-    }
-    if valid[k - 1].0 > refine_metric(metric, bound) {
-        return None;
-    }
-    valid.truncate(k);
-    Some(valid)
-}
-
-/// Refine a candidate pool `(d2_64, index)` in `f64`, sort with deterministic
-/// tie-breaking by index, and return `Some(top_k)` iff the margin bound holds.
-pub fn certify_topk(
-    candidates: &[(f64, i64)],
-    k: usize,
-    bound: PoolBound,
-) -> Option<Vec<(f64, i64)>> {
-    if k == 0 {
-        return Some(Vec::new());
-    }
-    let mut valid = rank_pool(candidates, false);
-    if valid.len() < k {
-        return (!bound.b32.is_finite()).then_some(valid);
-    }
-    if !is_certified(valid[k - 1].0, bound) {
-        return None;
-    }
-    valid.truncate(k);
-    Some(valid)
 }
 
 #[cfg(test)]
@@ -575,12 +457,12 @@ mod tests {
     fn bias_noise() {
         let mut noisy = Prefix::default();
         for rank in 1..=8 {
-            noisy.push(rank, 1.0, 0.0, 1.0);
+            noisy = noisy.push(rank, 1.0, 0.0, 1.0);
         }
         assert_eq!(noisy.count, 8);
-        let mut sep = Prefix::default();
-        sep.push(1, 0.0, 1.0, 0.01);
-        sep.push(2, 100.0, 1.0, 0.01);
+        let sep = Prefix::default()
+            .push(1, 0.0, 1.0, 0.01)
+            .push(2, 100.0, 1.0, 0.01);
         assert_eq!(sep.count, 1);
         let horo = halfspace_delta(4.0, 2.0, 2.0);
         assert!((horo - 0.5).abs() < 1.0e-6);

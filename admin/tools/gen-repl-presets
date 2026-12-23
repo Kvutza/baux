@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import difflib
 import sys
 import tomllib
@@ -97,15 +96,23 @@ def generate_ml() -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="Generate admin/ui/py_presets.ml from examples/repl/"
-    )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Check if admin/ui/py_presets.ml is up to date",
-    )
-    args = parser.parse_args()
+    # Bare-python3 tool (stdlib only): hand-parse argv per repo policy.
+    check = False
+    for arg in sys.argv[1:]:
+        if arg == "--check":
+            check = True
+        elif arg in ("-h", "--help"):
+            sys.stdout.write(
+                "usage: gen-repl-presets [--check]\n\n"
+                "Generate admin/ui/py_presets.ml from examples/repl/\n"
+            )
+            return 0
+        else:
+            sys.stderr.write(
+                f"gen-repl-presets: unknown argument {arg!r}\n"
+                "usage: gen-repl-presets [--check]\n"
+            )
+            return 2
 
     try:
         content = generate_ml()
@@ -113,7 +120,7 @@ def main() -> int:
         sys.stderr.write(f"Error generating presets: {e}\n")
         return 1
 
-    if args.check:
+    if check:
         if not TARGET_ML.is_file():
             sys.stderr.write(
                 f"Error: {TARGET_ML} does not exist. Run ./admin/tools/gen-repl-presets\n"

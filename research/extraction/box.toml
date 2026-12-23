@@ -1,24 +1,28 @@
-pin_sha256 = "7548bd54a9f2d88a91df4bdc873aa6ebf0a3b9f4f087c4176354e3722f6f17e2"
-adapter_sha256 = "b2c57bdb15a20b83f1992e2b484c72adb54cc610b8e5dedc2de0cf199e0d3a74"
-meaning = "Function equality under shared dependency parameters; no native binding"
 
 [local]
-source_sha256 = "6329dc02ab8f5cc30c0ab3eef27d96d249ccf74981e163a8beb64e1898330b95"
-generated_sha256 = "5a90d0958362c7750096bce472f91e4ce0f1884aa17f3d9ff54326de5f1aa448"
+source_sha256 = "4b26168e8ee014785a2b071cd2a1748717f62381b345fffa66c32424b729f927"
+generated_sha256 = "f198c12e050f12c1567a11de9beda4a3fe7cced21630dd667eb1d07d13806a2d"
 tools = """
-aeneas_base=e62dd83d133d9043e7d3628096838b7430f36565
-charon=de8736f7c995ac54dc490345cef9ea5143c06c62
-aeneas_binary_sha256=ce6587b5a67ce6673e3dcf1926fbdd7ec2ccec6c948fbf6f7194ae7d3e08c5e8
-charon_binary_sha256=8d8b999c7e0f58afa0fd9d0ecd25d6953563a44bda4167b3d84469a51e8977e2
+aeneas_base=8f4466db9f0d59267b8e76b54473a21a005cf7be
+charon=61c67516e7752daf6b4dd403a030d90efbb0b8eb
+aeneas_binary_sha256=4d8b40154198bc778b8f73d6684d3aa4fa40ab260607ffa4b311c56e439363d0
+charon_binary_sha256=41931531f0050832f259a040c433a79aced7333031f0d7f53b87298a42a7f019
 source=semantics
-float_patch_sha256=6ff1b653717c1102d68cfd4cf052b42cc5c16ef0f5ec792f3cf11a7d3cf48a1a
-float_builder_sha256=8647fe336be68442d78fcf44ac46779a61e6afaead576b1e98a37c5c3186d20c
+float_patch_sha256=3d87522eb4f25d8ea3819104aa653b1bd98d30f0e2ff938c8c50e584072d44ce
+float_builder_sha256=6a1537d5e836821ab47d0094aa1c91ae387d2e71847e330fa4ebfa673107c73f
 """
 
 [[local.target]]
 key = "aarch64-apple-darwin"
 
 [local.target.value]
+arch = "AArch64"
+vendor = "apple"
+os = "MacOs"
+env = "Unspecified"
+cfg_abi = "Unspecified"
+families = ["unix"]
+binary_format = "MachO"
 target_pointer_size = 8
 is_little_endian = true
 c_enum_smallest_repr_ty = "I32"
@@ -133,16 +137,16 @@ overflow_checks = true
 contract_checks = false
 
 [upstream]
-source_sha256 = "4e0450f6d0dc85d2a01c1d3961ea45f448f7baac294acff4c87538bf6e86a78b"
-generated_sha256 = "8efa107bdd29abe8a257cea8452f9f40693b8326c05442f733081273050dfbf0"
+source_sha256 = "9f90fdcb17a0f02ecd90cd0435fe9762da385cda127e7d2e95241d681621b9fa"
+generated_sha256 = "1dfd1e7869d8a8f7e4cc30405ab607c199b801c0a9909ce670c5785cff4d6d38"
 tools = """
-aeneas_base=e62dd83d133d9043e7d3628096838b7430f36565
-charon=de8736f7c995ac54dc490345cef9ea5143c06c62
-aeneas_binary_sha256=ce6587b5a67ce6673e3dcf1926fbdd7ec2ccec6c948fbf6f7194ae7d3e08c5e8
-charon_binary_sha256=8d8b999c7e0f58afa0fd9d0ecd25d6953563a44bda4167b3d84469a51e8977e2
+aeneas_base=8f4466db9f0d59267b8e76b54473a21a005cf7be
+charon=61c67516e7752daf6b4dd403a030d90efbb0b8eb
+aeneas_binary_sha256=4d8b40154198bc778b8f73d6684d3aa4fa40ab260607ffa4b311c56e439363d0
+charon_binary_sha256=41931531f0050832f259a040c433a79aced7333031f0d7f53b87298a42a7f019
 source=upstream
-float_patch_sha256=6ff1b653717c1102d68cfd4cf052b42cc5c16ef0f5ec792f3cf11a7d3cf48a1a
-float_builder_sha256=8647fe336be68442d78fcf44ac46779a61e6afaead576b1e98a37c5c3186d20c
+float_patch_sha256=3d87522eb4f25d8ea3819104aa653b1bd98d30f0e2ff938c8c50e584072d44ce
+float_builder_sha256=6a1537d5e836821ab47d0094aa1c91ae387d2e71847e330fa4ebfa673107c73f
 upstream_harness_sha256=34e4cd207f48b10a6b89afe6bc97e0ed2017a9dc57d247dfea619f2e4fadfaff
 """
 
@@ -150,6 +154,13 @@ upstream_harness_sha256=34e4cd207f48b10a6b89afe6bc97e0ed2017a9dc57d247dfea619f2e
 key = "aarch64-apple-darwin"
 
 [upstream.target.value]
+arch = "AArch64"
+vendor = "apple"
+os = "MacOs"
+env = "Unspecified"
+cfg_abi = "Unspecified"
+families = ["unix"]
+binary_format = "MachO"
 target_pointer_size = 8
 is_little_endian = true
 c_enum_smallest_repr_ty = "I32"
@@ -262,3 +273,24 @@ value = 4
 ub_checks = true
 overflow_checks = true
 contract_checks = false
+
+[branches."dsweet/agg_obs"]
+status = "verified"
+revision = "9be7d0f756bcdc96ceb4fa72bc490e484cd20587"
+tree = "a272ed734c740a157d2128eb32417ba6ca8baab9"
+source_sha256 = "9f90fdcb17a0f02ecd90cd0435fe9762da385cda127e7d2e95241d681621b9fa"
+generated_sha256 = "1dfd1e7869d8a8f7e4cc30405ab607c199b801c0a9909ce670c5785cff4d6d38"
+
+[branches."dsweet/take_2"]
+status = "verified"
+revision = "e7f5ee3de525a9f759ca69858bac9ef2388fa48a"
+tree = "02ebeacb28ac94322a6bb8e5059293671375142e"
+source_sha256 = "9f90fdcb17a0f02ecd90cd0435fe9762da385cda127e7d2e95241d681621b9fa"
+generated_sha256 = "1dfd1e7869d8a8f7e4cc30405ab607c199b801c0a9909ce670c5785cff4d6d38"
+
+[branches.main]
+status = "verified"
+revision = "3246c4e130fa641957f006b140a521056e1afcc8"
+tree = "02ebeacb28ac94322a6bb8e5059293671375142e"
+source_sha256 = "9f90fdcb17a0f02ecd90cd0435fe9762da385cda127e7d2e95241d681621b9fa"
+generated_sha256 = "1dfd1e7869d8a8f7e4cc30405ab607c199b801c0a9909ce670c5785cff4d6d38"

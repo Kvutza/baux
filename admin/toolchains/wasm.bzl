@@ -1,3 +1,4 @@
+load("@prelude//:native.bzl", "native")
 load(
     "@prelude//cxx:cxx_toolchain_types.bzl",
     "BinaryUtilitiesInfo",
@@ -19,7 +20,7 @@ load("@prelude//cxx:headers.bzl", "HeaderMode")
 load("@prelude//linking:link_info.bzl", "LinkStyle")
 load("@prelude//linking:lto.bzl", "LtoMode")
 load("@prelude//rust:rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
-load(":rust_pins.bzl", "RUST_DATE", "RUST_EDITION")
+load(":rust_pins.bzl", "RUST_DATE", "RUST_EDITION", "RUST_WASM")
 
 _EMSCRIPTEN_REV = "a4d4afb626c5010f6ccda4638b8d77579a63782e"
 
@@ -46,7 +47,7 @@ def wasm_archives():
     native.http_archive(
         name = "rust-std-nightly-wasm32-unknown-emscripten",
         urls = ["https://static.rust-lang.org/dist/{}/rust-std-nightly-wasm32-unknown-emscripten.tar.xz".format(RUST_DATE)],
-        sha256 = "919d66dfec3b023f85be716dd169e81bfb48634a9b5cbdac91003754fad1990b",
+        sha256 = RUST_WASM,
         strip_prefix = "rust-std-nightly-wasm32-unknown-emscripten/rust-std-wasm32-unknown-emscripten",
         visibility = ["PUBLIC"],
     )
@@ -150,20 +151,20 @@ def _wasm_cxx_toolchain_impl(ctx: AnalysisContext):
     py_bin = python.project("bin/python3")
     wrapper = ctx.attrs.wrapper
 
-    def _wrap(mode: str) -> RunInfo:
+    def wrap(mode: str) -> RunInfo:
         return RunInfo(args = cmd_args(py_bin, wrapper, sdk, mode, hidden = [python, sdk]))
 
-    cc = _wrap("cc")
-    cxx = _wrap("cxx")
+    cc = wrap("cc")
+    cxx = wrap("cxx")
     return [
         DefaultInfo(),
         CxxToolchainInfo(
             internal_tools = ctx.attrs._cxx_internal_tools[CxxInternalTools],
             linker_info = LinkerInfo(
-                linker = _wrap("ld"),
+                linker = wrap("ld"),
                 linker_flags = [],
                 post_linker_flags = [],
-                archiver = _wrap("ar"),
+                archiver = wrap("ar"),
                 archiver_type = "llvm",
                 archiver_supports_argfiles = True,
                 generate_linker_maps = False,
@@ -192,11 +193,11 @@ def _wasm_cxx_toolchain_impl(ctx: AnalysisContext):
             ),
             bolt_enabled = False,
             binary_utilities_info = BinaryUtilitiesInfo(
-                nm = _wrap("nm"),
-                objcopy = _wrap("objcopy"),
-                objdump = _wrap("objdump"),
-                ranlib = _wrap("ranlib"),
-                strip = _wrap("strip"),
+                nm = wrap("nm"),
+                objcopy = wrap("objcopy"),
+                objdump = wrap("objdump"),
+                ranlib = wrap("ranlib"),
+                strip = wrap("strip"),
                 dwp = None,
             ),
             cxx_compiler_info = CxxCompilerInfo(

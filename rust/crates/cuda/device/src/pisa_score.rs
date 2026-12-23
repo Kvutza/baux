@@ -39,28 +39,26 @@ unsafe fn intermediate_score(
     };
     let nodes = (leaves << 1) - 1;
     let tree = u64::from(sequence) * u64::from(nodes);
-    let mut grouped = 0.0;
+    let s0 = ((tree + u64::from(child_offset + (node << 1))) << 6) as usize;
+    let s1 = s0 + 64;
+    let dim = lane as usize;
+    let (k0a, k0b, k1a, k1b) = unsafe {
+        (
+            *pyramid.get_unchecked(s0 + dim),
+            *pyramid.get_unchecked(s0 + dim + 32),
+            *pyramid.get_unchecked(s1 + dim),
+            *pyramid.get_unchecked(s1 + dim + 32),
+        )
+    };
+    let mut grouped = 0.0_f32;
     let mut head = 0usize;
     while head < 8 {
-        let query_head = head << 6;
-        let mut child_score = [0.0_f32; 2];
-        let mut child = 0usize;
-        while child < 2 {
-            let summary =
-                ((tree + u64::from(child_offset + (node << 1) + child as u32)) << 6) as usize;
-            let dim = lane as usize;
-            let mut partial = unsafe {
-                query.add(query_head + dim).read() * *pyramid.get_unchecked(summary + dim)
-            };
-            partial += unsafe {
-                query.add(query_head + dim + 32).read() * *pyramid.get_unchecked(summary + dim + 32)
-            };
-            child_score[child] = warp::reduce_sum_f32(partial) * 0.125;
-            child += 1;
-        }
-        let maximum = child_score[0].max(child_score[1]);
-        grouped +=
-            maximum + ((child_score[0] - maximum).exp() + (child_score[1] - maximum).exp()).ln();
+        let qh = head << 6;
+        let (qa, qb) = unsafe { (query.add(qh + dim).read(), query.add(qh + dim + 32).read()) };
+        let c0 = warp::reduce_sum_f32(qa * k0a + qb * k0b) * 0.125;
+        let c1 = warp::reduce_sum_f32(qa * k1a + qb * k1b) * 0.125;
+        let maximum = c0.max(c1);
+        grouped += maximum + ((c0 - maximum).exp() + (c1 - maximum).exp()).ln();
         head += 1;
     }
     grouped
@@ -105,41 +103,34 @@ pub(crate) unsafe fn leaf_score(
 }
 
 #[inline(always)]
-pub(crate) unsafe fn shared_leaf_score(
+pub(crate) unsafe fn shared_pair(
     keys: *const f32,
     query: *const f32,
     key_slot: u32,
+    head0: usize,
     lane: u32,
-) -> f32 {
+) -> (f32, f32) {
     let key_base = key_slot as usize * 64 * PISA_SHARED_KEY_STRIDE;
-    let mut grouped = 0.0;
-    let mut head = 0usize;
-    while head < 8 {
-        let query_head = head << 6;
-        let mut logits = [0.0_f32; 2];
-        let mut token_slot = 0usize;
-        while token_slot < 2 {
-            let token = lane as usize + (token_slot << 5);
-            let mut score = 0.0;
-            let mut dim = 0usize;
-            while dim < 64 {
-                score += unsafe {
-                    query.add(query_head + dim).read()
-                        * keys
-                            .add(key_base + dim * PISA_SHARED_KEY_STRIDE + token)
-                            .read()
-                };
-                dim += 1;
-            }
-            logits[token_slot] = score * 0.125;
-            token_slot += 1;
-        }
-        let maximum = warp::reduce_max_f32(logits[0].max(logits[1]));
-        let total = warp::reduce_sum_f32((logits[0] - maximum).exp() + (logits[1] - maximum).exp());
-        grouped += maximum + total.ln();
-        head += 1;
+    let (q0, q1) = (head0 << 6, (head0 + 1) << 6);
+    let (mut a0, mut a1, mut b0, mut b1) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    let (t0, t1) = (lane as usize, lane as usize + 32);
+    let mut dim = 0usize;
+    while dim < 64 {
+        let (qv0, qv1) = unsafe { (query.add(q0 + dim).read(), query.add(q1 + dim).read()) };
+        let row = key_base + dim * PISA_SHARED_KEY_STRIDE;
+        let (kv0, kv1) = unsafe { (keys.add(row + t0).read(), keys.add(row + t1).read()) };
+        a0 += qv0 * kv0;
+        a1 += qv0 * kv1;
+        b0 += qv1 * kv0;
+        b1 += qv1 * kv1;
+        dim += 1;
     }
-    grouped
+    (a0, a1, b0, b1) = (a0 * 0.125, a1 * 0.125, b0 * 0.125, b1 * 0.125);
+    let m0 = warp::reduce_max_f32(a0.max(a1));
+    let s0 = warp::reduce_sum_f32((a0 - m0).exp() + (a1 - m0).exp());
+    let m1 = warp::reduce_max_f32(b0.max(b1));
+    let s1 = warp::reduce_sum_f32((b0 - m1).exp() + (b1 - m1).exp());
+    (m0 + s0.ln(), m1 + s1.ln())
 }
 
 #[inline(always)]
@@ -181,16 +172,20 @@ pub(crate) fn select_top(mut score: f32, node: u32, tid: u32) -> u32 {
     let mut slot = 0_u32;
     while slot < 8 {
         let mut best_score = score;
-        for mask in [8, 4, 2, 1] {
+        let mut mask = 8u32;
+        while mask > 0 {
             best_score = best_score.max(warp::shuffle_xor_f32(best_score, mask));
+            mask >>= 1;
         }
         let mut best_node = if score == best_score && best_score > f32::NEG_INFINITY {
             node
         } else {
             u32::MAX
         };
-        for mask in [8, 4, 2, 1] {
+        let mut mask = 8u32;
+        while mask > 0 {
             best_node = best_node.min(warp::shuffle_xor(best_node, mask));
+            mask >>= 1;
         }
         if tid == slot {
             my_chosen = best_node;

@@ -16,7 +16,7 @@ except ModuleNotFoundError as exc:
     ) from exc
 
 from ._trials import Loop, Space
-from .turbo.config import OptimizerConfig
+from .config.optimizer import OptimizerConfig
 
 
 def _space(experiment):

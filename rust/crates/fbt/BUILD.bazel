@@ -8,7 +8,10 @@ package(default_visibility = ["//visibility:public"])
 exports_files(["Cargo.toml"])
 
 FBT_SRCS = glob(
-    ["src/**/*.rs"],
+    [
+        "src/**/*.rs",
+        "fbtcore/src/**/*.rs",
+    ],
     exclude = ["src/bin/**"],
 )
 
@@ -44,7 +47,7 @@ rust_test(
         normal_dev = True,
         proc_macro_dev = True,
     ),
-    compile_data = FBT_SHADER_SRCS + ["//experiments:specs"],
+    compile_data = FBT_SHADER_SRCS,
     crate = ":fbt",
     deps = FBT_TEST_DEPS + [
         "//rust/crates/baux:baux_accelerators",

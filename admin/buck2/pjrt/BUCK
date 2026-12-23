@@ -2,11 +2,11 @@
 # Build provenance: nardi/cyxla d9640778d20561cc5e9d88442fe07ccd1366d505,
 # cyxla-pjrt-cpu/plugin.toml: JAX dc4af684446e65ee98eee8090e1ff6f8211473fb,
 # XLA d867969800d4a8fd045505eabc65e1e66f30794f. Matches jaxlib 0.12.0.1.
-http_file(
+http_archive(
     name = "cpu-wheel",
+    type = "zip",
     urls = ["https://files.pythonhosted.org/packages/91/b1/e0c0676914fedc49978122dfffd6d595633cf0414b24cb76df88f60e0154/cyxla_pjrt_cpu-0.12.0.1-py3-none-macosx_11_0_arm64.whl"],
     sha256 = "260d4e33eecbcaae488f31541737bd944b02e7496d775c84bd77d1ee6005103c",
-    out = "cpu.whl",
 )
 
 http_file(
@@ -17,40 +17,70 @@ http_file(
     visibility = ["PUBLIC"],
 )
 
-genrule(
-    name = "build",
-    srcs = ["build.sh", "probe.cc"],
-    outs = {"library": ["libpjrt_cpu.dylib"], "license": ["PJRT-LICENSE"], "probe": ["probe"]},
-    default_outs = ["libpjrt_cpu.dylib", "PJRT-LICENSE", "probe"],
-    cmd = 'sh "$SRCDIR/build.sh" "$(location :cpu-wheel)" "$(location :header)" "$SRCDIR/probe.cc" "$OUT"',
+prebuilt_cxx_library(
+    name = "header-lib",
+    exported_headers = {"pjrt_c_api.h": ":header"},
+    header_namespace = "",
+    header_only = True,
     target_compatible_with = ["prelude//os/constraints:macos"],
-    visibility = ["PUBLIC"],
+)
+
+genrule(
+    name = "wheel-files",
+    srcs = [":cpu-wheel"],
+    outs = {"library": ["libpjrt_cpu.dylib"], "license": ["PJRT-LICENSE"]},
+    default_outs = ["libpjrt_cpu.dylib"],
+    cmd = 'mkdir -p "$OUT" && cp "$(location :cpu-wheel)/cyxla_pjrt_cpu/libpjrt_cpu.dylib" "$OUT/libpjrt_cpu.dylib" && cp "$(location :cpu-wheel)/cyxla_pjrt_cpu-0.12.0.1.dist-info/licenses/LICENSE" "$OUT/PJRT-LICENSE"',
+    target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
 prebuilt_cxx_library(
     name = "cpu",
-    shared_lib = ":build[library]",
+    shared_lib = ":wheel-files[library]",
     soname = "libpjrt_cpu.dylib",
     preferred_linkage = "shared",
+    exported_deps = [":header-lib"],
+    visibility = ["PUBLIC"],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+cxx_binary(
+    name = "probe",
+    srcs = ["probe.cc"],
+    compiler_flags = ["-std=c++17", "-O2"],
+    linker_flags = ["-Wl,-rpath,@loader_path"],
+    link_style = "shared",
+    deps = [":cpu"],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+genrule(
+    name = "build",
+    outs = {"library": ["libpjrt_cpu.dylib"], "license": ["PJRT-LICENSE"], "probe": ["probe"]},
+    default_outs = ["libpjrt_cpu.dylib", "PJRT-LICENSE", "probe"],
+    cmd = 'mkdir -p "$OUT" && cp "$(location :wheel-files[library])" "$OUT/libpjrt_cpu.dylib" && cp "$(location :wheel-files[license])" "$OUT/PJRT-LICENSE" && cp "$(location :probe)" "$OUT/probe"',
+    target_compatible_with = ["prelude//os/constraints:macos"],
+    visibility = ["PUBLIC"],
+)
+
+cxx_library(
+    name = "runtime",
+    srcs = ["bridge.cc", "buffer.cc"],
+    headers = ["bridge.h"],
+    header_namespace = "",
+    compiler_flags = ["-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "-pedantic"],
+    linker_flags = ["-Wl,-install_name,@rpath/libbaux_pjrt.dylib", "-Wl,-rpath,@loader_path"],
+    soname = "libbaux_pjrt.dylib",
+    preferred_linkage = "shared",
+    exported_deps = [":cpu"],
     visibility = ["PUBLIC"],
     target_compatible_with = ["prelude//os/constraints:macos"],
 )
 
 genrule(
     name = "bridge",
-    srcs = ["bridge.sh", "bridge.h", "bridge.cc", "buffer.cc"],
     out = "libbaux_pjrt.dylib",
-    cmd = 'sh "$SRCDIR/bridge.sh" "$(location :build[library])" "$(location :header)" "$SRCDIR" "$OUT"',
-    visibility = ["PUBLIC"],
-    target_compatible_with = ["prelude//os/constraints:macos"],
-)
-
-prebuilt_cxx_library(
-    name = "runtime",
-    shared_lib = ":bridge",
-    soname = "libbaux_pjrt.dylib",
-    preferred_linkage = "shared",
-    exported_deps = [":cpu"],
+    cmd = 'cp "$(location :runtime[shared])" "$OUT"',
     visibility = ["PUBLIC"],
     target_compatible_with = ["prelude//os/constraints:macos"],
 )

@@ -20,6 +20,7 @@ const SKIP_PARTS: &[&str] = &[
     "dist",
     "docs",
     "examples",
+    "fixups",
     "target",
     "vendor",
 ];
@@ -266,22 +267,21 @@ fn check_rust(path: &Path, root: &Path, config: &Config, findings: &mut Vec<Find
 
         let in_trait = traits.iter().any(|&d| depth >= d);
 
-        if let Some((kind, name, is_pub, is_ext)) = parse_def(trimmed) {
-            if kind != "mod" && !(in_trait && kind == "fn") {
-                if (config.include_public || !is_pub)
-                    && bad_name(&name, config.max_underscores, is_ext)
-                {
-                    findings.push(Finding {
-                        path: rel.clone(),
-                        line: line_num,
-                        language: "rust".to_string(),
-                        kind: kind.to_string(),
-                        name: name.clone(),
-                        underscores: name.chars().filter(|&c| c == '_').count(),
-                        reason: make_reason(&name, kind, config.max_underscores, is_ext),
-                    });
-                }
-            }
+        if let Some((kind, name, is_pub, is_ext)) = parse_def(trimmed)
+            && kind != "mod"
+            && !(in_trait && kind == "fn")
+            && (config.include_public || !is_pub)
+            && bad_name(&name, config.max_underscores, is_ext)
+        {
+            findings.push(Finding {
+                path: rel.clone(),
+                line: line_num,
+                language: "rust".to_string(),
+                kind: kind.to_string(),
+                name: name.clone(),
+                underscores: name.chars().filter(|&c| c == '_').count(),
+                reason: make_reason(&name, kind, config.max_underscores, is_ext),
+            });
         }
 
         let open = raw.chars().filter(|&c| c == '{').count() as isize;
@@ -297,9 +297,10 @@ fn check_python(path: &Path, root: &Path, config: &Config, findings: &mut Vec<Fi
     };
     let rel = path.strip_prefix(root).unwrap_or(path);
     let rel_str = rel.to_string_lossy().to_string();
-    let is_src = rel.components().next().map_or(false, |c| {
-        c.as_os_str() == "src" || c.as_os_str() == "python"
-    });
+    let is_src = rel
+        .components()
+        .next()
+        .is_some_and(|c| c.as_os_str() == "src" || c.as_os_str() == "python");
 
     let mut prev_override = false;
     let mut in_quote = false;
@@ -387,14 +388,12 @@ fn parse_metal(line: &str) -> Option<(&'static str, &str)> {
     }
     let (rest, kind) = if let Some(r) = line.strip_prefix("constant ") {
         (r, "const")
-    } else if let Some(r) = line
-        .strip_prefix("static inline ")
-        .or_else(|| line.strip_prefix("inline "))
-        .or_else(|| line.strip_prefix("METAL_FUNC "))
-    {
-        (r, "fn")
     } else {
-        return None;
+        let r = line
+            .strip_prefix("static inline ")
+            .or_else(|| line.strip_prefix("inline "))
+            .or_else(|| line.strip_prefix("METAL_FUNC "))?;
+        (r, "fn")
     };
     let rest = rest.strip_prefix("const ").unwrap_or(rest).trim_start();
     let after_type = rest
@@ -435,6 +434,66 @@ fn check_metal(path: &Path, root: &Path, config: &Config, findings: &mut Vec<Fin
     }
 }
 
+fn quoted_val<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let trimmed = line.trim();
+    let rest = trimmed.strip_prefix(key)?.trim_start();
+    let rest = rest.strip_prefix('=')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(&rest[..end])
+}
+
+fn check_crate(path: &Path, root: &Path, findings: &mut Vec<Finding>) {
+    let rel = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .to_string();
+    if !rel.starts_with("rust/crates/") {
+        return;
+    }
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return;
+    };
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let is_toml = name == "Cargo.toml";
+    let mut in_lib = false;
+    for (idx, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        let val = if is_toml {
+            if trimmed.starts_with('[') {
+                in_lib = trimmed == "[lib]";
+                None
+            } else if in_lib {
+                quoted_val(trimmed, "name")
+            } else {
+                None
+            }
+        } else {
+            quoted_val(trimmed, "crate")
+        };
+        let Some(cname) = val else {
+            continue;
+        };
+        if cname.starts_with("baux_") || cname.contains('_') {
+            findings.push(Finding {
+                path: path
+                    .strip_prefix(root)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .to_string(),
+                line: idx + 1,
+                language: if is_toml { "toml" } else { "buck" }.to_string(),
+                kind: "crate".to_string(),
+                name: cname.to_string(),
+                underscores: cname.chars().filter(|&c| c == '_').count(),
+                reason: "new crate names must be unprefixed single words without underscores"
+                    .to_string(),
+            });
+        }
+    }
+}
+
 fn walk_path(path: &Path, root: &Path, config: &Config, findings: &mut Vec<Finding>) {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if SKIP_PARTS.contains(&name) {
@@ -459,6 +518,8 @@ fn walk_path(path: &Path, root: &Path, config: &Config, findings: &mut Vec<Findi
             check_python(path, root, config, findings);
         } else if ext == "metal" {
             check_metal(path, root, config, findings);
+        } else if name == "Cargo.toml" || name == "BUCK" {
+            check_crate(path, root, findings);
         }
     }
 }

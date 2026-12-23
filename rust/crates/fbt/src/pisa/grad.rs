@@ -66,7 +66,8 @@ fn packed_adjoint() -> Result<(), String> {
         use crate::apple_gpu::{Runtime, buffer_slice, slice_mut};
         let runtime = Runtime::shared()?;
         let pisa = Pisa::with_context(&runtime, 4096)?;
-        let blocks = slice_mut::<u32>(&pisa.blocks, 16)?;
+        // SAFETY: Test-local buffer initialization before command dispatch.
+        let blocks = unsafe { slice_mut::<u32>(&pisa.blocks, 16)? };
         blocks.fill(u32::MAX);
         blocks[0] = 0;
         blocks[8] = 0;

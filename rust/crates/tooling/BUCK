@@ -1,6 +1,6 @@
 load("//admin/buck2:baux_targets.bzl", "baux_program_targets")
-load("//admin/buck2:reindeer_rules.bzl", "app_rust_library")
-load("//admin:targets.bzl", "TOOLING_PROGRAMS", "RUST_EDITION")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
+load("//admin:targets.bzl", "RUST_EDITION", "TOOLING_CRATES", "TOOLING_PROGRAMS", "TOOLING_TEST_CRATES")
 
 filegroup(
     name = "source",
@@ -8,34 +8,27 @@ filegroup(
     visibility = ["PUBLIC"],
 )
 
+_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in TOOLING_CRATES]
+_TEST_DEPS = ["//rust/crates/baux/artifact:artifact"] + ["//rust:" + crate for crate in TOOLING_TEST_CRATES]
+
 app_rust_library(
     name = "tooling",
     srcs = glob(["src/**/*.rs"]),
-    crate = "baux_tooling",
+    crate = "tooling",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
-    deps = [
-        "//rust:clap",
-        "//rust:deser",
-        "//rust/crates/baux:baux-cli",
-    ],
+    deps = _DEPS,
     visibility = ["PUBLIC"],
 )
 
-rust_test(
+app_rust_test(
     name = "tooling-unit",
     srcs = glob(["src/**/*.rs"]),
-    crate = "baux_tooling",
+    crate = "tooling",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     visibility = ["//admin/buck2/tests:all"],
-    deps = [
-        "//rust:clap",
-        "//rust:deser",
-        "//rust/crates/baux:baux-cli",
-    ],
-    rpath = True,
-    runtime_dependency_handling = "symlink",
+    deps = _TEST_DEPS,
 )
 
 [baux_program_targets([program], RUST_EDITION, [program["root"]]) for program in TOOLING_PROGRAMS]

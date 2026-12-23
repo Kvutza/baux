@@ -1,47 +1,17 @@
-//! FP32 optimizer state, FP16 matrix storage, and FP32 tensor-core products.
+//! FP32 optimizer state, FP16 matrix storage, and Tensor Core (MMA + ldmatrix)
+//! fused Polar Express products compatible with `sm_75` (Turing) and newer.
 pub use baux::semantics::muon as spec;
-use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_contract, thread};
+use cuda_device::{DisjointSlice, cuda_module, kernel, launch_contract};
 pub use spec::{Polynomial, Shape, Step};
 
-fn half(bits: u16) -> f32 {
-    f16::from_bits(bits) as f32
-}
-fn bits(value: f32) -> u16 {
-    (value as f16).to_bits()
-}
-
-unsafe fn sum(values: *mut f32, tid: u32, value: f32) -> f32 {
-    unsafe {
-        values.add(tid as usize).write(value);
-    }
-    thread::sync_threads();
-    let mut stride = 128;
-    while stride != 0 {
-        if tid < stride {
-            unsafe {
-                values.add(tid as usize).write(
-                    values.add(tid as usize).read() + values.add((tid + stride) as usize).read(),
-                );
-            }
-        }
-        thread::sync_threads();
-        stride /= 2;
-    }
-    unsafe { values.read() }
-}
-
-unsafe fn tile_dot(left: *const f32, right: *const f32, ty: u32, tx: u32, limit: u32) -> f32 {
-    let mut acc = 0.0_f32;
-    let mut k = 0;
-    while k < limit {
-        unsafe {
-            acc +=
-                left.add((ty * 16 + k) as usize).read() * right.add((k * 16 + tx) as usize).read();
-        }
-        k += 1;
-    }
-    acc
-}
+mod apply;
+mod meq;
+mod meq_aux;
+mod mma;
+mod norm;
+mod polar;
+pub(crate) mod ptx;
+mod vs;
 
 #[cuda_module]
 pub mod updates {
@@ -55,14 +25,19 @@ pub mod updates {
         mut momentum: DisjointSlice<f32>,
         count: u32,
     ) {
-        let i = thread::blockIdx_x() * 256 + thread::threadIdx_x();
-        if i >= count {
-            return;
-        }
-        unsafe {
-            *master.get_unchecked_mut(i as usize) = half(weights[i as usize]);
-            *momentum.get_unchecked_mut(i as usize) = 0.0;
-        }
+        norm::init(weights, &mut master, &mut momentum, count);
+    }
+
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn adam_init(
+        weights: &[u16],
+        mut master: DisjointSlice<f32>,
+        mut first: DisjointSlice<f32>,
+        mut second: DisjointSlice<f32>,
+        count: u32,
+    ) {
+        norm::adam_init(weights, &mut master, &mut first, &mut second, count);
     }
 
     #[kernel(unchecked_indexing)]
@@ -74,243 +49,84 @@ pub mod updates {
         shape: Shape,
         step: Step,
     ) {
-        static mut SUMS: SharedArray<f32, 256> = SharedArray::UNINIT;
-        let group = thread::blockIdx_x();
-        let tid = thread::threadIdx_x();
-        let size = shape.rows * shape.cols;
-        let chunks = size.div_ceil(8192);
-        let matrix = group / chunks;
-        if matrix >= shape.batch {
-            return;
-        }
-        let first = (group % chunks) * 8192;
-        let mut value = 0.0;
-        let mut j = first + tid;
-        while j < (first + 8192).min(size) {
-            let i = (matrix * size + j) as usize;
-            unsafe {
-                let g = gradient.as_mut_ptr().add(i).read();
-                let m =
-                    step.momentum * momentum.as_mut_ptr().add(i).read() + (1.0 - step.momentum) * g;
-                momentum.as_mut_ptr().add(i).write(m);
-                let v = (1.0 - step.momentum) * g + step.momentum * m;
-                gradient.as_mut_ptr().add(i).write(v);
-                value += v * v;
-            }
-            j += 256;
-        }
-        let result = unsafe { sum(SharedArray::as_raw_mut_ptr(&raw mut SUMS), tid, value) };
-        if tid == 0 {
-            unsafe {
-                *partials.get_unchecked_mut(group as usize) = result;
-            }
-        }
+        norm::momentum(&mut gradient, &mut momentum, &mut partials, shape, step);
     }
 
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
     pub fn norm(partials: &[f32], mut norms: DisjointSlice<f32>, shape: Shape, step: Step) {
-        static mut SUMS: SharedArray<f32, 256> = SharedArray::UNINIT;
-        let matrix = thread::blockIdx_x();
-        let tid = thread::threadIdx_x();
-        if matrix >= shape.batch {
-            return;
-        }
-        let chunks = (shape.rows * shape.cols).div_ceil(8192);
-        let mut value = 0.0;
-        let mut i = tid;
-        while i < chunks {
-            value += partials[(matrix * chunks + i) as usize];
-            i += 256;
-        }
-        let result = unsafe { sum(SharedArray::as_raw_mut_ptr(&raw mut SUMS), tid, value) };
-        if tid == 0 {
-            unsafe {
-                *norms.get_unchecked_mut(matrix as usize) =
-                    1.0 / (1.01 * result.sqrt()).max(step.epsilon);
-            }
-        }
+        norm::norm(partials, &mut norms, shape, step);
     }
 
+    /// Coalesced vectorized normalize when `rows <= cols` (no transpose).
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn normalize(gradient: &[f32], norms: &[f32], mut x: DisjointSlice<u16>, shape: Shape) {
-        let i = thread::blockIdx_x() * 256 + thread::threadIdx_x();
-        let size = shape.rows * shape.cols;
-        if i >= size * shape.batch {
-            return;
-        }
-        let j = i % size;
-        let source = if shape.rows > shape.cols {
-            (j % shape.rows) * shape.cols + j / shape.rows
-        } else {
-            j
-        };
-        unsafe {
-            *x.get_unchecked_mut(i as usize) =
-                bits(gradient[((i / size) * size + source) as usize] * norms[(i / size) as usize]);
-        }
+    pub fn norm_wide(gradient: &[f32], norms: &[f32], mut x: DisjointSlice<u16>, shape: Shape) {
+        norm::norm_wide(gradient, norms, &mut x, shape);
     }
 
+    /// Bank-conflict-free 16×17 tiled shared-memory transpose + normalize when
+    /// `rows > cols`.
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn transpose(x: &[u16], mut transposed: DisjointSlice<u16>, shape: Shape) {
-        static mut TILE: SharedArray<u16, { 16 * 17 }> = SharedArray::UNINIT;
-        let tile = unsafe { SharedArray::as_raw_mut_ptr(&raw mut TILE) };
-        let tid = thread::threadIdx_x();
-        let cols = shape.cols.div_ceil(16);
-        let tiles = shape.rows.div_ceil(16) * cols;
-        let group = thread::blockIdx_x();
-        let batch = group / tiles;
-        if batch >= shape.batch {
-            return;
-        }
-        let row_tile = (group % tiles) / cols * 16;
-        let col_tile = (group % cols) * 16;
-        let row = row_tile + tid / 16;
-        let col = col_tile + tid % 16;
-        let base = batch * shape.rows * shape.cols;
-        let value = if row < shape.rows && col < shape.cols {
-            x[(base + row * shape.cols + col) as usize]
-        } else {
-            0
-        };
-        unsafe {
-            tile.add((tid / 16 * 17 + tid % 16) as usize).write(value);
-        }
-        thread::sync_threads();
-        let row = row_tile + tid % 16;
-        let col = col_tile + tid / 16;
-        if row < shape.rows && col < shape.cols {
-            unsafe {
-                *transposed.get_unchecked_mut((base + col * shape.rows + row) as usize) =
-                    tile.add((tid % 16 * 17 + tid / 16) as usize).read();
-            }
-        }
+    pub fn norm_tall(gradient: &[f32], norms: &[f32], mut x: DisjointSlice<u16>, shape: Shape) {
+        norm::norm_tall(gradient, norms, &mut x, shape);
     }
 
+    /// Fused Tensor Core symmetric Gram `A = X * X^T` (`mma.m16n8k8` +
+    /// `ldmatrix`). Consumes row-major `X` directly without any `transpose`
+    /// kernel or FP32 product buffer.
     #[kernel(unchecked_indexing)]
-    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn gemm(a: &[u16], b: &[u16], mut c: DisjointSlice<f32>, shape: Shape, inner: u32) {
-        static mut LEFT: SharedArray<f32, 256> = SharedArray::UNINIT;
-        static mut RIGHT: SharedArray<f32, 256> = SharedArray::UNINIT;
-        let left = unsafe { SharedArray::as_raw_mut_ptr(&raw mut LEFT) };
-        let right = unsafe { SharedArray::as_raw_mut_ptr(&raw mut RIGHT) };
-        let tid = thread::threadIdx_x();
-        let cols = shape.cols.div_ceil(16);
-        let tiles = shape.rows.div_ceil(16) * cols;
-        let group = thread::blockIdx_x();
-        let batch = group / tiles;
-        if batch >= shape.batch {
-            return;
-        }
-        let ty = tid / 16;
-        let tx = tid % 16;
-        let row = (group % tiles) / cols * 16 + ty;
-        let col = (group % cols) * 16 + tx;
-        let a_base = batch * shape.rows * inner;
-        let b_base = batch * inner * shape.cols;
-        let mut acc = 0.0_f32;
-        let mut start = 0;
-        while start < inner {
-            let av = if row < shape.rows && start + tx < inner {
-                half(a[(a_base + row * inner + start + tx) as usize])
-            } else {
-                0.0
-            };
-            let bv = if start + ty < inner && col < shape.cols {
-                half(b[(b_base + (start + ty) * shape.cols + col) as usize])
-            } else {
-                0.0
-            };
-            unsafe {
-                left.add(tid as usize).write(av);
-                right.add(tid as usize).write(bv);
-            }
-            thread::sync_threads();
-            acc += unsafe { tile_dot(left, right, ty, tx, (inner - start).min(16)) };
-            thread::sync_threads();
-            start += 16;
-        }
-        if row < shape.rows && col < shape.cols {
-            let out = (batch * shape.rows * shape.cols + row * shape.cols + col) as usize;
-            unsafe { *c.get_unchecked_mut(out) = acc };
-        }
+    #[launch_contract(domain = 1, block = (128, 1, 1), dynamic_shared = 0)]
+    pub fn gram(x: &[u16], mut out: DisjointSlice<u16>, shape: Shape) {
+        polar::gram(x, &mut out, shape);
     }
 
+    /// Fused Tensor Core symmetric polynomial `B = poly.b * A + poly.c * A^2`.
     #[kernel(unchecked_indexing)]
-    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn cast(product: &[f32], mut output: DisjointSlice<u16>, count: u32) {
-        let i = thread::blockIdx_x() * 256 + thread::threadIdx_x();
-        if i < count {
-            unsafe {
-                *output.get_unchecked_mut(i as usize) = bits(product[i as usize]);
-            }
-        }
+    #[launch_contract(domain = 1, block = (128, 1, 1), dynamic_shared = 0)]
+    pub fn poly(gram: &[u16], mut out: DisjointSlice<u16>, shape: Shape, c: Polynomial) {
+        polar::poly(gram, &mut out, shape, c);
     }
 
+    /// Fused Tensor Core Polar Express step `X_next = poly.a * X + B * X`.
     #[kernel(unchecked_indexing)]
-    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn polynomial(
-        gram: &[u16],
-        square: &[f32],
-        mut output: DisjointSlice<u16>,
-        count: u32,
-        c: Polynomial,
-    ) {
-        let i = thread::blockIdx_x() * 256 + thread::threadIdx_x();
-        if i < count {
-            unsafe {
-                *output.get_unchecked_mut(i as usize) =
-                    bits(c.b * half(gram[i as usize]) + c.c * square[i as usize]);
-            }
-        }
-    }
-
-    #[kernel(unchecked_indexing)]
-    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn axpy(
+    #[launch_contract(domain = 1, block = (128, 1, 1), dynamic_shared = 0)]
+    pub fn stepx(
+        poly_in: &[u16],
         x: &[u16],
-        product: &[f32],
         mut next: DisjointSlice<u16>,
-        count: u32,
+        shape: Shape,
         c: Polynomial,
     ) {
-        let i = thread::blockIdx_x() * 256 + thread::threadIdx_x();
-        if i < count {
-            unsafe {
-                *next.get_unchecked_mut(i as usize) =
-                    bits(c.a * half(x[i as usize]) + product[i as usize]);
-            }
-        }
+        polar::stepx(poly_in, x, &mut next, shape, c);
     }
 
+    /// Coalesced vectorized weight update when `rows <= cols`.
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn update(
+    pub fn upd_wide(
+        direction: &[u16],
+        mut master: DisjointSlice<f32>,
+        mut weights: DisjointSlice<u16>,
+        count: u32,
+        step: Step,
+    ) {
+        apply::upd_wide(direction, &mut master, &mut weights, count, step);
+    }
+
+    /// Bank-conflict-free 16×17 tiled transpose + weight update when `rows >
+    /// cols`.
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn upd_tall(
         direction: &[u16],
         mut master: DisjointSlice<f32>,
         mut weights: DisjointSlice<u16>,
         shape: Shape,
         step: Step,
     ) {
-        let i = thread::blockIdx_x() * 256 + thread::threadIdx_x();
-        let size = shape.rows * shape.cols;
-        if i >= size * shape.batch {
-            return;
-        }
-        let j = i % size;
-        let source = if shape.rows > shape.cols {
-            (j % shape.cols) * shape.rows + j / shape.cols
-        } else {
-            j
-        };
-        unsafe {
-            let value = (1.0 - step.rate * step.decay) * master.as_mut_ptr().add(i as usize).read()
-                - step.rate * step.scale * half(direction[((i / size) * size + source) as usize]);
-            *master.get_unchecked_mut(i as usize) = value;
-            *weights.get_unchecked_mut(i as usize) = bits(value);
-        }
+        apply::upd_tall(direction, &mut master, &mut weights, shape, step);
     }
 
     #[kernel(unchecked_indexing)]
@@ -324,22 +140,197 @@ pub mod updates {
         count: u32,
         step: Step,
     ) {
-        let i = thread::blockIdx_x() * 256 + thread::threadIdx_x();
-        if i >= count {
-            return;
-        }
-        let i = i as usize;
-        unsafe {
-            let g = gradient[i];
-            let m = step.momentum * first.as_mut_ptr().add(i).read() + (1.0 - step.momentum) * g;
-            let v = step.beta2 * second.as_mut_ptr().add(i).read() + (1.0 - step.beta2) * g * g;
-            *first.get_unchecked_mut(i) = m;
-            *second.get_unchecked_mut(i) = v;
-            let update = (m / step.bias1) / ((v / step.bias2).sqrt() + step.epsilon);
-            let value = (1.0 - step.rate * step.decay) * master.as_mut_ptr().add(i).read()
-                - step.rate * update;
-            *master.get_unchecked_mut(i) = value;
-            *weights.get_unchecked_mut(i) = bits(value);
-        }
+        apply::adam(
+            gradient,
+            &mut first,
+            &mut second,
+            &mut master,
+            &mut weights,
+            count,
+            step,
+        );
+    }
+
+    /// Variance-Adaptive Muon (`Muon-VS`, arXiv:2601.14603 Alg. 1): fused
+    /// centered online variance, Nesterov pre-NS scaling, and Frobenius chunk
+    /// partials with 128-bit streaming vector loads/stores.
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn vs_momentum(
+        mut gradient: DisjointSlice<f32>,
+        mut momentum: DisjointSlice<f32>,
+        mut variance: DisjointSlice<f32>,
+        mut partials: DisjointSlice<f32>,
+        shape: Shape,
+        step: Step,
+    ) {
+        vs::vs_mom(
+            &mut gradient,
+            &mut momentum,
+            &mut variance,
+            &mut partials,
+            shape,
+            step,
+        );
+    }
+
+    /// MeqMuon row RMS on wide Polar output `X` (`wide = (wm, wn, batch)`).
+    /// 8 warps per block = 1 warp per row; zero shared memory or barriers.
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_row_rms(x: &[u16], mut row_rms: DisjointSlice<f32>, wide: Shape) {
+        meq::row_rms(x, &mut row_rms, wide);
+    }
+
+    /// MeqMuon column RMS on wide Polar output `X` (coalesced unit stride
+    /// across columns).
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_col_rms(x: &[u16], mut col_rms: DisjointSlice<f32>, wide: Shape) {
+        meq::col_rms(x, &mut col_rms, wide);
+    }
+
+    /// Exact two-pass centered CV comparison (`delta = 1e-7`) per matrix.
+    /// Converts `row_rms` and `col_rms` in place to inverse RMS scales and
+    /// stores `axis_flags[batch]` (`1` = normalize wide rows, `0` = wide cols).
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_decide(
+        mut row_rms: DisjointSlice<f32>,
+        mut col_rms: DisjointSlice<f32>,
+        mut axis_flags: DisjointSlice<u32>,
+        orig: Shape,
+    ) {
+        meq::decide(&mut row_rms, &mut col_rms, &mut axis_flags, orig);
+    }
+
+    /// Equilibrated weight update when `rows <= cols`.
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn vs_upd_wide(
+        direction: &[u16],
+        row_inv: &[f32],
+        col_inv: &[f32],
+        axis_flags: &[u32],
+        mut master: DisjointSlice<f32>,
+        mut weights: DisjointSlice<u16>,
+        shape: Shape,
+        step: Step,
+    ) {
+        vs::vs_wide(
+            direction,
+            row_inv,
+            col_inv,
+            axis_flags,
+            &mut master,
+            &mut weights,
+            shape,
+            step,
+        );
+    }
+
+    /// Bank-conflict-free 16×17 tiled transpose + equilibrated weight update
+    /// when `rows > cols`.
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn vs_upd_tall(
+        direction: &[u16],
+        row_inv: &[f32],
+        col_inv: &[f32],
+        axis_flags: &[u32],
+        mut master: DisjointSlice<f32>,
+        mut weights: DisjointSlice<u16>,
+        shape: Shape,
+        step: Step,
+    ) {
+        vs::vs_tall(
+            direction,
+            row_inv,
+            col_inv,
+            axis_flags,
+            &mut master,
+            &mut weights,
+            shape,
+            step,
+        );
+    }
+
+    /// MeqMuon two-sided normalization for non-hidden 2D matrices `[rows,
+    /// cols]` (`[WIDTH, VOCAB]` readout): column RMS first, then row RMS.
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_aux_col_rms(
+        gradient: &[f32],
+        mut momentum: DisjointSlice<f32>,
+        mut col_inv: DisjointSlice<f32>,
+        shape: Shape,
+        step: Step,
+    ) {
+        meq_aux::col_rms(gradient, &mut momentum, &mut col_inv, shape, step);
+    }
+
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_aux_row_rms(
+        momentum: &[f32],
+        col_inv: &[f32],
+        mut row_inv: DisjointSlice<f32>,
+        shape: Shape,
+    ) {
+        meq_aux::row_rms(momentum, col_inv, &mut row_inv, shape);
+    }
+
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_aux_apply(
+        momentum: &[f32],
+        col_inv: &[f32],
+        row_inv: &[f32],
+        mut master: DisjointSlice<f32>,
+        mut weights: DisjointSlice<u16>,
+        shape: Shape,
+        step: Step,
+    ) {
+        meq_aux::apply(
+            momentum,
+            col_inv,
+            row_inv,
+            &mut master,
+            &mut weights,
+            shape,
+            step,
+        );
+    }
+
+    /// MeqMuon 1D global-RMS normalized momentum update.
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_vec_mom(
+        gradient: &[f32],
+        mut momentum: DisjointSlice<f32>,
+        mut partials: DisjointSlice<f32>,
+        count: u32,
+        step: Step,
+    ) {
+        meq_aux::vec_mom(gradient, &mut momentum, &mut partials, count, step);
+    }
+
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_vec_norm(partials: &[f32], mut norm: DisjointSlice<f32>, count: u32) {
+        meq_aux::vec_norm(partials, &mut norm, count);
+    }
+
+    #[kernel(unchecked_indexing)]
+    #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
+    pub fn meq_vec_apply(
+        momentum: &[f32],
+        norm: &[f32],
+        mut master: DisjointSlice<f32>,
+        mut weights: DisjointSlice<u16>,
+        count: u32,
+        step: Step,
+    ) {
+        meq_aux::vec_apply(momentum, norm, &mut master, &mut weights, count, step);
     }
 }

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::{AENEAS_REV, CHARON_REV, ExtractOpts};
+use super::ExtractOpts;
 
 fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
     fs::create_dir_all(destination)
@@ -62,16 +62,27 @@ fn file_sha(path: &Path) -> Result<String, String> {
     Ok(baux::artifact::blake3::sha256_hex(&bytes))
 }
 
-pub(super) fn tree_digest(root: &Path) -> Result<String, String> {
+pub(crate) fn tree_digest(root: &Path) -> Result<String, String> {
     let mut files = Vec::new();
     collect_files(root, root, &mut files)?;
-    files.sort();
+    let mut keyed: Vec<(String, PathBuf)> = files
+        .into_iter()
+        .map(|relative| {
+            let posix = relative
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            (posix, relative)
+        })
+        .collect();
+    keyed.sort_by(|(a, _), (b, _)| a.cmp(b));
     let mut framed = Vec::new();
-    for relative in files {
-        let name = relative.to_string_lossy().as_bytes().to_vec();
+    for (posix, relative) in keyed {
+        let name = posix.as_bytes();
         let bytes = fs::read(root.join(&relative)).map_err(|error| error.to_string())?;
         framed.extend_from_slice(&(name.len() as u64).to_le_bytes());
-        framed.extend_from_slice(&name);
+        framed.extend_from_slice(name);
         framed.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         framed.extend_from_slice(&bytes);
     }
@@ -94,10 +105,17 @@ fn copy_slice(source: &Path, destination: &Path) -> Result<String, String> {
 
 pub(super) fn local_slice(root: &Path, cache: &Path) -> Result<(PathBuf, String), String> {
     let destination = cache.join("local-slice");
-    let source_digest = copy_slice(&root.join("rust/crates/baux/src"), &destination)?;
+    if destination.exists() {
+        fs::remove_dir_all(&destination)
+            .map_err(|error| format!("cannot clear {}: {error}", destination.display()))?;
+    }
+    let destination_src = destination.join("src");
+    copy_tree(&root.join("rust/crates/baux/optcore/src"), &destination_src)?;
+    copy_tree(&root.join("rust/crates/baux/leaf/src"), &destination_src)?;
+    let source_digest = tree_digest(&destination_src)?;
     fs::copy(
         root.join("research/extraction/local/lib.rs"),
-        destination.join("src/lib.rs"),
+        destination_src.join("lib.rs"),
     )
     .map_err(|error| format!("cannot install local extraction root: {error}"))?;
     let manifest = fs::read_to_string(root.join("research/extraction/local/Cargo.toml.in"))
@@ -112,79 +130,41 @@ pub(super) fn semantics_slice(root: &Path, cache: &Path) -> Result<PathBuf, Stri
     copy_slice(&root.join("rust/crates/baux/semantics/src"), &destination)?;
     let lib_path = destination.join("src/lib.rs");
     let original = fs::read_to_string(&lib_path).map_err(|error| error.to_string())?;
-    fs::write(
-        &lib_path,
-        format!(
-            "#![allow(incomplete_features, internal_features)]\n\
-             #![feature(min_adt_const_params, adt_const_params, contracts, diagnostic_on_move, negative_impls, portable_simd)]\n\
-             {original}\n\
-             extern crate self as baux;\n\
-             pub use crate as semantics;\n"
-        ),
-    )
-    .map_err(|error| error.to_string())?;
+    if !original.contains("min_adt_const_params") {
+        fs::write(
+            &lib_path,
+            format!("#![feature(min_adt_const_params)]\n{original}"),
+        )
+        .map_err(|error| error.to_string())?;
+    }
     let _ = fs::copy(root.join("Cargo.lock"), destination.join("Cargo.lock"));
     fs::write(
         destination.join("Cargo.toml"),
-        "[workspace]\n\n[package]\nname = \"baux-semantics\"\nversion = \"0.0.1\"\nedition = \"2024\"\nrust-version = \"1.88\"\nlicense = \"MIT\"\npublish = false\n\n[dependencies]\ndeser = { version = \"=0.9.1\", features = [\"derive\"] }\nrand = \"0.8\"\n",
+        "[workspace]\n\n[package]\nname = \"baux-semantics\"\nversion = \"0.0.1\"\nedition = \"2024\"\nrust-version = \"1.88\"\nlicense = \"MIT\"\npublish = false\n\n[features]\ndefault = []\ncuda = []\ncuda-device = []\ncuda-host = []\n\n[dependencies]\ndeser = { version = \"=0.9.1\", features = [\"derive\"] }\nrand = \"0.8\"\n",
     )
     .map_err(|error| error.to_string())?;
     Ok(destination)
 }
 
-pub(super) fn resolve_tools(root: &Path, opts: &ExtractOpts) -> Result<(PathBuf, PathBuf), String> {
-    let tools = root.join(".cache/baux/tools/aeneas");
-    let mut aeneas = if let Ok(bin) = std::env::var("BAUX_AENEAS_BIN") {
-        PathBuf::from(bin)
+pub(super) fn resolve_tools(
+    root: &Path,
+    opts: &ExtractOpts,
+) -> Result<(tooling::extract_ext::ToolRevs, PathBuf, PathBuf), String> {
+    let revs = tooling::extract_ext::pinned_revs(root)?;
+    let aeneas = if opts.float_backend() {
+        tooling::extract_ext::build_float(root)?
     } else {
-        let native_bin = root.join("ocaml/extraction/bin/aeneas");
-        if native_bin.exists() {
-            native_bin
-        } else {
-            tools.join("bin/aeneas")
-        }
+        tooling::extract_ext::build_base(root)?
     };
-    let charon_root = tools.join("charon");
-    let mut charon = if let Ok(bin) = std::env::var("BAUX_CHARON_BIN") {
-        PathBuf::from(bin)
-    } else {
-        charon_root.join("bin/charon")
-    };
-    require_tool(&aeneas, "Aeneas", AENEAS_REV)?;
-    require_tool(&charon, "Charon", CHARON_REV)?;
-    if tools.join(".git").exists() {
-        require_revision(&tools, "Aeneas", AENEAS_REV)?;
-    }
-    if charon_root.join(".git").exists() {
-        require_revision(&charon_root, "Charon", CHARON_REV)?;
-    }
-    if opts.charon_callsite {
-        charon = baux_tooling::extract_ext::build_callsite(root)?;
-        require_tool(&charon, "Charon callsite extension", CHARON_REV)?;
-    }
-    if opts.float_backend() {
-        aeneas = if opts.dyn_traits {
-            baux_tooling::extract_ext::build_dyn(root)?
-        } else {
-            baux_tooling::extract_ext::build_float(root)?
-        };
-        require_tool(&aeneas, "Aeneas float extension", AENEAS_REV)?;
-    }
-    Ok((aeneas, charon))
+    let charon = tooling::extract_ext::build_charon(root)?;
+    require_tool(&aeneas, "Aeneas", &revs.aeneas)?;
+    require_tool(&charon, "Charon", &revs.charon)?;
+    Ok((revs, aeneas, charon))
 }
 
 fn probe_ext(root: &Path, opts: &ExtractOpts) -> Result<String, String> {
     let builder = root.join("rust/crates/tooling/src/extract_ext.rs");
-    let base = if opts.dyn_traits {
-        format!(
-            "float_patch_sha256={}\ndyn_patch_sha256={}\ndyn_dispatch_patch_sha256={}\ndyn_reborrow_patch_sha256={}\ndyn_builder_sha256={}\n",
-            file_sha(&root.join("research/extraction/aeneas-float.patch"))?,
-            file_sha(&root.join("research/extraction/aeneas-dyn.patch"))?,
-            file_sha(&root.join("research/extraction/aeneas-dyn-dispatch.patch"))?,
-            file_sha(&root.join("research/extraction/aeneas-dyn-reborrow.patch"))?,
-            file_sha(&builder)?,
-        )
-    } else if opts.floats {
+    let base = if opts.floats {
         format!(
             "float_patch_sha256={}\nfloat_builder_sha256={}\n",
             file_sha(&root.join("research/extraction/aeneas-float.patch"))?,
@@ -193,15 +173,7 @@ fn probe_ext(root: &Path, opts: &ExtractOpts) -> Result<String, String> {
     } else {
         String::new()
     };
-    if opts.charon_callsite {
-        Ok(format!(
-            "{base}charon_callsite_patch_sha256={}\ncharon_callsite_builder_sha256={}\n",
-            file_sha(&root.join("research/extraction/charon-callsite.patch"))?,
-            file_sha(&builder)?,
-        ))
-    } else {
-        Ok(base)
-    }
+    Ok(base)
 }
 
 fn jj_rev(root: &Path) -> Result<String, String> {
@@ -232,12 +204,6 @@ fn probe_source(
     opts: &ExtractOpts,
     slice_info: Option<&(PathBuf, String)>,
 ) -> Result<String, String> {
-    if opts.upstream {
-        return Ok(format!(
-            "upstream_harness_sha256={}\n",
-            file_sha(&root.join("research/extraction/enn_harness.rs"))?,
-        ));
-    }
     if opts.production {
         return Ok(format!(
             "local_revision={}\nproduction_source_tree_sha256={}\nproduction_manifest_sha256={}\nproduction_extraction_root_sha256={}\n",
@@ -264,6 +230,7 @@ pub(super) fn init_probe(
     root: &Path,
     cache: &Path,
     opts: &ExtractOpts,
+    revs: &tooling::extract_ext::ToolRevs,
     tools: (&Path, &Path),
     slice_info: Option<&(PathBuf, String)>,
 ) -> Result<Option<PathBuf>, String> {
@@ -293,10 +260,12 @@ pub(super) fn init_probe(
     }
     let extension = probe_ext(root, opts)?;
     let source_binding = probe_source(root, opts, slice_info)?;
+    let aeneas_rev = &revs.aeneas;
+    let charon_rev = &revs.charon;
     fs::write(
         path.join("toolchain.txt"),
         format!(
-            "aeneas_base={AENEAS_REV}\ncharon={CHARON_REV}\naeneas_binary_sha256={}\ncharon_binary_sha256={}\nsource={source_mode}\n{extension}{source_binding}",
+            "aeneas_base={aeneas_rev}\ncharon={charon_rev}\naeneas_binary_sha256={}\ncharon_binary_sha256={}\nsource={source_mode}\n{extension}{source_binding}",
             file_sha(tools.0)?,
             file_sha(tools.1)?,
         ),
@@ -309,13 +278,9 @@ pub(super) fn init_probe(
 pub(super) fn resolve_source(
     root: &Path,
     opts: &ExtractOpts,
-    probe_root: Option<&Path>,
+    _probe_root: Option<&Path>,
     slice_info: Option<&(PathBuf, String)>,
 ) -> Result<PathBuf, String> {
-    if opts.upstream {
-        let evidence = probe_root.ok_or("upstream extraction requires a probe")?;
-        return baux_tooling::enn_artifact::snapshot_upstream(root, evidence);
-    }
     if opts.production {
         return Ok(root.join("rust/crates/baux"));
     }
@@ -340,24 +305,8 @@ fn require_tool(path: &Path, name: &str, revision: &str) -> Result<(), String> {
     }
 }
 
-fn require_revision(path: &Path, name: &str, expected: &str) -> Result<(), String> {
-    let output = Command::new("git")
-        .current_dir(path)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .map_err(|error| format!("cannot inspect cached {name}: {error}"))?;
-    let actual = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-    if output.status.success() && actual == expected {
-        Ok(())
-    } else {
-        Err(format!(
-            "cached {name} is {actual}, but baux requires {expected}"
-        ))
-    }
-}
-
 pub(super) fn short_revision(revision: &str) -> &str {
-    &revision[..7]
+    &revision[..revision.len().min(7)]
 }
 
 pub(crate) fn compare_translation(lean_root: &Path, check_root: &Path) -> Result<(), String> {

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo.config import (
+from baux.config import (
     AcquisitionKind,
     CandidateConfig,
     CandidateSampler,
@@ -11,8 +11,8 @@ from baux.turbo.config import (
     UCBAcquisitionConfig,
     turbo_enn,
 )
-from baux.turbo.config.encode import encode
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.config.encode import encode
+from baux.surrogate import NeighborIndex
 
 
 @pytest.mark.parametrize(
@@ -35,6 +35,15 @@ def test_fitparams(samples, candidates):
         assert out["num_samples"] == samples
     if candidates is not None:
         assert out["num_candidates"] == candidates
+
+
+def test_aleatoric():
+    cfg = turbo_enn(
+        enn=ENNSurrogate(fit=SurrogateFit(infer_aleatoric_variance_scale=False))
+    )
+    assert encode(cfg)["infer_aleatoric"] is False
+    on = turbo_enn(enn=ENNSurrogate(fit=SurrogateFit()))
+    assert "infer_aleatoric" not in encode(on)
 
 
 def test_indexdriver():

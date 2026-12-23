@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo import config as cfg
-from baux.turbo.config import (
+from baux import config as cfg
+from baux.config import (
     CandidateConfig,
     CandidateSampler,
     HybridInit,
@@ -34,7 +34,7 @@ def test_turbotrconfigcustom():
 
 
 def test_002():
-    with pytest.raises(ValueError, match="length_init must be > 0"):
+    with pytest.raises(ValueError, match="length_init must be finite and > 0"):
         cfg.TrustRegionBounds(length_init=0)
     with pytest.raises(ValueError, match="length_min must be < length_max"):
         cfg.TrustRegionBounds(length_min=1.0, length_max=0.5)
@@ -69,7 +69,7 @@ def test_006():
 
 
 def test_007():
-    with pytest.raises(ValueError, match="alpha must be > 0"):
+    with pytest.raises(ValueError, match="alpha must be finite and > 0"):
         MorboTrustRegion(multi_objective=MultiObjectiveConfig(num_metrics=2, alpha=0))
 
 
@@ -131,6 +131,44 @@ def test_015():
 
 def test_notrconfig():
     assert NoTrustRegion().noise_aware is False
+
+
+def test_trlower():
+    """Every trust-region flavor lowers, and noise_aware reaches the engine."""
+    from dataclasses import replace
+
+    from baux.config import RegionalSearchPolicy, turbo_zero
+    from baux.config.encode import encode
+
+    base = turbo_zero()
+    noisy = [
+        NoTrustRegion(noise_aware=True),
+        TurboTrustRegion(noise_aware=True),
+        MorboTrustRegion(
+            multi_objective=MultiObjectiveConfig(num_metrics=2), noise_aware=True
+        ),
+    ]
+    for tr in noisy:
+        out = encode(replace(base, trust_region=tr))
+        assert out is not None and out["noise_aware"] is True
+    quiet = encode(replace(base, trust_region=NoTrustRegion()))
+    assert quiet is not None and "noise_aware" not in quiet
+    regions = encode(replace(base, trust_region=RegionalSearchPolicy()))
+    assert regions is not None and regions["region_controller"] == "turbo"
+
+
+def test_catint():
+    """A bare integer is a category only when a category equals it."""
+    from baux.pytree import Categorical
+
+    cat = Categorical(["alpha", "beta", "gamma"])
+    assert cat.encode("beta").tolist() == [0.0, 1.0, 0.0]
+    with pytest.raises(ValueError, match="unknown category"):
+        cat.encode(1)
+    ints = Categorical([0, 1, 2])
+    assert ints.encode(1).tolist() == [0.0, 1.0, 0.0]
+    with pytest.raises(ValueError, match="unknown category"):
+        ints.encode(7)
 
 
 def test_016():

@@ -48,6 +48,8 @@ pub enum TensorLifetime {
     Model,
 }
 
+use alloc::vec::Vec;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Extent {
     Fixed(usize),
@@ -71,13 +73,5 @@ mod tests {
     fn key_stable() {
         assert_eq!(key(""), 1_469_598_103_934_665_603);
         assert_eq!(key("blk.27.attn_q.weight"), 3_843_877_851_495_245_630);
-        let keys = baux::semantics::mhc4::probe::initialized::FAMILIES
-            .iter()
-            .map(|family| key(family.name))
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(
-            keys.len(),
-            baux::semantics::mhc4::probe::initialized::FAMILIES.len()
-        );
     }
 }

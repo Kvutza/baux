@@ -80,37 +80,30 @@ def toCell (columns : Usize) (bounds : Slice F64) (k : Nat) (v : F64) : F64 :=
 def fromCell (columns : Usize) (bounds : Slice F64) (k : Nat) (v : F64) : F64 :=
   fromSpec v (cellLow columns bounds k) (cellUp columns bounds k)
 
-theorem toPrefix (columns : Usize) (values bounds : Slice F64) (index : Usize)
+theorem toScan (columns : Usize) (values bounds : Slice F64) (index : Usize)
     (columnPos : 0 < columns.val)
     (boundsLen : bounds.val.length = columns.val * 2)
-    (hindex : index.val ≤ values.val.length) :
-    coordinate_flat.to_unit_loop columns values bounds index ⦃ result =>
+    (current : Slice F64) (currentIndex : Usize)
+    (hlen : current.val.length = values.val.length)
+    (hle1 : index.val ≤ currentIndex.val)
+    (hle2 : currentIndex.val ≤ values.val.length)
+    (hpre : ∀ (k : Nat) (_hk : k < values.val.length),
+      k < index.val → current[k]! = values[k]!)
+    (hmid : ∀ (k : Nat) (_hk : k < values.val.length),
+      index.val ≤ k → k < currentIndex.val →
+        current[k]! = toCell columns bounds k values[k]!)
+    (hsuf : ∀ (k : Nat) (_hk : k < values.val.length),
+      currentIndex.val ≤ k → current[k]! = values[k]!) :
+    coordinate_flat.to_unit_loop columns current bounds currentIndex ⦃ result =>
       result.val.length = values.val.length ∧
       (∀ (k : Nat) (_hk : k < values.val.length),
         k < index.val → result[k]! = values[k]!) ∧
       (∀ (k : Nat) (_hk : k < values.val.length),
         index.val ≤ k → result[k]! = toCell columns bounds k values[k]!) ⦄ := by
   unfold coordinate_flat.to_unit_loop
-  apply loop.spec_decr_nat
-    (measure := fun state => values.val.length - state.2.val)
-    (inv := fun state =>
-      state.1.val.length = values.val.length ∧
-      index.val ≤ state.2.val ∧
-      state.2.val ≤ values.val.length ∧
-      (∀ (k : Nat) (_hk : k < values.val.length),
-        k < index.val → state.1[k]! = values[k]!) ∧
-      (∀ (k : Nat) (_hk : k < values.val.length),
-        index.val ≤ k → k < state.2.val →
-          state.1[k]! = toCell columns bounds k values[k]!) ∧
-      (∀ (k : Nat) (_hk : k < values.val.length),
-        state.2.val ≤ k → state.1[k]! = values[k]!))
-  · intro state hInv
-    rcases state with ⟨current, currentIndex⟩
-    dsimp only at hInv
-    rcases hInv with ⟨hlen, hle1, hle2, hpre, hmid, hsuf⟩
-    simp only [coordinate_flat.to_unit_loop.body]
-    by_cases inside : currentIndex.val < current.val.length
+  · by_cases inside : currentIndex.val < current.val.length
     · simp [UScalar.lt_equiv, inside]
+      generalize hrec : coordinate_flat.to_unit_loop columns = rec
       have hInsideVal : currentIndex.val < values.val.length := by omega
       have hmod : currentIndex.val % columns.val < columns.val :=
         Nat.mod_lt _ columnPos
@@ -197,15 +190,28 @@ theorem toPrefix (columns : Usize) (values bounds : Slice F64) (index : Usize)
           have := index1_post; omega
         rw [Slice.getElem!_Nat_set_ne current currentIndex k _ hne]
         exact hsuf k hk (by have := index1_post; omega)
-      refine ⟨hsLen, hidx1, hidx2, hPre', hMid', hSuf', ?_⟩
-      have := index1_post
-      omega
+      subst hrec
+      exact toScan columns values bounds index columnPos boundsLen s index1
+        hsLen hidx1 hidx2 hPre' hMid' hSuf'
     · have outside : ¬currentIndex.val < values.val.length := by
         simpa [hlen] using inside
       simp [UScalar.lt_equiv, outside, hlen]
       exact ⟨hpre, fun k hk hge => hmid k hk hge (by omega)⟩
-  · dsimp only
-    refine ⟨rfl, le_rfl, hindex, fun _ _ _ => rfl, fun _ _ _ h => by omega, fun _ _ _ => rfl⟩
+termination_by values.val.length - currentIndex.val
+decreasing_by omega
+
+theorem toPrefix (columns : Usize) (values bounds : Slice F64) (index : Usize)
+    (columnPos : 0 < columns.val)
+    (boundsLen : bounds.val.length = columns.val * 2)
+    (hindex : index.val ≤ values.val.length) :
+    coordinate_flat.to_unit_loop columns values bounds index ⦃ result =>
+      result.val.length = values.val.length ∧
+      (∀ (k : Nat) (_hk : k < values.val.length),
+        k < index.val → result[k]! = values[k]!) ∧
+      (∀ (k : Nat) (_hk : k < values.val.length),
+        index.val ≤ k → result[k]! = toCell columns bounds k values[k]!) ⦄ :=
+  toScan columns values bounds index columnPos boundsLen values index rfl le_rfl
+    hindex (fun _ _ _ => rfl) (fun _ _ _ h => by omega) (fun _ _ _ => rfl)
 
 theorem toLoop (columns : Usize) (values bounds : Slice F64)
     (columnPos : 0 < columns.val)
@@ -227,58 +233,35 @@ theorem toNil (columns : Usize) (values bounds : Slice F64)
       ∀ (k : Nat) (_hk : k < values.val.length),
         result[k]! = toCell columns bounds k values[k]! ⦄ := by
   unfold coordinate_flat.to_unit_loop
-  apply loop.spec_decr_nat
-    (measure := fun state => values.val.length - state.2.val)
-    (inv := fun state => state.1.val.length = values.val.length)
-  · intro state sameLength
-    rcases state with ⟨current, currentIndex⟩
-    dsimp only at sameLength
-    simp only [coordinate_flat.to_unit_loop.body]
-    by_cases inside : currentIndex.val < current.val.length
-    · have : False := by
-        have := sameLength
-        have := hlen
-        omega
-      contradiction
-    · have outside : ¬currentIndex.val < values.val.length := by
-        simpa [sameLength] using inside
-      simp [UScalar.lt_equiv, outside, sameLength]
-      intro k hk
-      have := hlen
-      omega
-  · rfl
+  have outside : ¬0 < values.val.length := by omega
+  simp [UScalar.lt_equiv, outside]
+  intro k hk
+  omega
 
-theorem fromPrefix (columns : Usize) (values bounds : Slice F64) (index : Usize)
+theorem fromScan (columns : Usize) (values bounds : Slice F64) (index : Usize)
     (columnPos : 0 < columns.val)
     (boundsLen : bounds.val.length = columns.val * 2)
-    (hindex : index.val ≤ values.val.length) :
-    coordinate_flat.from_unit_loop columns values bounds index ⦃ result =>
+    (current : Slice F64) (currentIndex : Usize)
+    (hlen : current.val.length = values.val.length)
+    (hle1 : index.val ≤ currentIndex.val)
+    (hle2 : currentIndex.val ≤ values.val.length)
+    (hpre : ∀ (k : Nat) (_hk : k < values.val.length),
+      k < index.val → current[k]! = values[k]!)
+    (hmid : ∀ (k : Nat) (_hk : k < values.val.length),
+      index.val ≤ k → k < currentIndex.val →
+        current[k]! = fromCell columns bounds k values[k]!)
+    (hsuf : ∀ (k : Nat) (_hk : k < values.val.length),
+      currentIndex.val ≤ k → current[k]! = values[k]!) :
+    coordinate_flat.from_unit_loop columns current bounds currentIndex ⦃ result =>
       result.val.length = values.val.length ∧
       (∀ (k : Nat) (_hk : k < values.val.length),
         k < index.val → result[k]! = values[k]!) ∧
       (∀ (k : Nat) (_hk : k < values.val.length),
         index.val ≤ k → result[k]! = fromCell columns bounds k values[k]!) ⦄ := by
   unfold coordinate_flat.from_unit_loop
-  apply loop.spec_decr_nat
-    (measure := fun state => values.val.length - state.2.val)
-    (inv := fun state =>
-      state.1.val.length = values.val.length ∧
-      index.val ≤ state.2.val ∧
-      state.2.val ≤ values.val.length ∧
-      (∀ (k : Nat) (_hk : k < values.val.length),
-        k < index.val → state.1[k]! = values[k]!) ∧
-      (∀ (k : Nat) (_hk : k < values.val.length),
-        index.val ≤ k → k < state.2.val →
-          state.1[k]! = fromCell columns bounds k values[k]!) ∧
-      (∀ (k : Nat) (_hk : k < values.val.length),
-        state.2.val ≤ k → state.1[k]! = values[k]!))
-  · intro state hInv
-    rcases state with ⟨current, currentIndex⟩
-    dsimp only at hInv
-    rcases hInv with ⟨hlen, hle1, hle2, hpre, hmid, hsuf⟩
-    simp only [coordinate_flat.from_unit_loop.body]
-    by_cases inside : currentIndex.val < current.val.length
+  · by_cases inside : currentIndex.val < current.val.length
     · simp [UScalar.lt_equiv, inside]
+      generalize hrec : coordinate_flat.from_unit_loop columns = rec
       have hInsideVal : currentIndex.val < values.val.length := by omega
       have hmod : currentIndex.val % columns.val < columns.val :=
         Nat.mod_lt _ columnPos
@@ -365,15 +348,28 @@ theorem fromPrefix (columns : Usize) (values bounds : Slice F64) (index : Usize)
           have := index1_post; omega
         rw [Slice.getElem!_Nat_set_ne current currentIndex k _ hne]
         exact hsuf k hk (by have := index1_post; omega)
-      refine ⟨hsLen, hidx1, hidx2, hPre', hMid', hSuf', ?_⟩
-      have := index1_post
-      omega
+      subst hrec
+      exact fromScan columns values bounds index columnPos boundsLen s index1
+        hsLen hidx1 hidx2 hPre' hMid' hSuf'
     · have outside : ¬currentIndex.val < values.val.length := by
         simpa [hlen] using inside
       simp [UScalar.lt_equiv, outside, hlen]
       exact ⟨hpre, fun k hk hge => hmid k hk hge (by omega)⟩
-  · dsimp only
-    refine ⟨rfl, le_rfl, hindex, fun _ _ _ => rfl, fun _ _ _ h => by omega, fun _ _ _ => rfl⟩
+termination_by values.val.length - currentIndex.val
+decreasing_by omega
+
+theorem fromPrefix (columns : Usize) (values bounds : Slice F64) (index : Usize)
+    (columnPos : 0 < columns.val)
+    (boundsLen : bounds.val.length = columns.val * 2)
+    (hindex : index.val ≤ values.val.length) :
+    coordinate_flat.from_unit_loop columns values bounds index ⦃ result =>
+      result.val.length = values.val.length ∧
+      (∀ (k : Nat) (_hk : k < values.val.length),
+        k < index.val → result[k]! = values[k]!) ∧
+      (∀ (k : Nat) (_hk : k < values.val.length),
+        index.val ≤ k → result[k]! = fromCell columns bounds k values[k]!) ⦄ :=
+  fromScan columns values bounds index columnPos boundsLen values index rfl le_rfl
+    hindex (fun _ _ _ => rfl) (fun _ _ _ h => by omega) (fun _ _ _ => rfl)
 
 theorem fromLoop (columns : Usize) (values bounds : Slice F64)
     (columnPos : 0 < columns.val)
@@ -395,50 +391,27 @@ theorem fromNil (columns : Usize) (values bounds : Slice F64)
       ∀ (k : Nat) (_hk : k < values.val.length),
         result[k]! = fromCell columns bounds k values[k]! ⦄ := by
   unfold coordinate_flat.from_unit_loop
-  apply loop.spec_decr_nat
-    (measure := fun state => values.val.length - state.2.val)
-    (inv := fun state => state.1.val.length = values.val.length)
-  · intro state sameLength
-    rcases state with ⟨current, currentIndex⟩
-    dsimp only at sameLength
-    simp only [coordinate_flat.from_unit_loop.body]
-    by_cases inside : currentIndex.val < current.val.length
-    · have : False := by
-        have := sameLength
-        have := hlen
-        omega
-      contradiction
-    · have outside : ¬currentIndex.val < values.val.length := by
-        simpa [sameLength] using inside
-      simp [UScalar.lt_equiv, outside, sameLength]
-      intro k hk
-      have := hlen
-      omega
-  · rfl
+  have outside : ¬0 < values.val.length := by omega
+  simp [UScalar.lt_equiv, outside]
+  intro k hk
+  omega
 
-/-- The extracted in-place loop is total on every shape accepted by the Rust
-adapter and preserves the flat buffer extent. -/
 @[step] theorem toLoopSafe (columns : Usize) (values bounds : Slice F64) (index : Usize)
     (columnPos : 0 < columns.val)
     (boundsLen : bounds.val.length = columns.val * 2) :
     coordinate_flat.to_unit_loop columns values bounds index ⦃ result =>
       result.val.length = values.val.length ⦄ := by
   unfold coordinate_flat.to_unit_loop
-  apply loop.spec_decr_nat
-    (measure := fun state => state.1.val.length - state.2.val)
-    (inv := fun state => state.1.val.length = values.val.length)
-  · intro state sameLength
-    rcases state with ⟨current, currentIndex⟩
-    simp only [coordinate_flat.to_unit_loop.body]
-    by_cases inside : currentIndex.val < current.val.length
-    · simp [UScalar.lt_equiv, inside]
-      step*
-      simp only [extracted]
-      step*
-    · have outside : ¬currentIndex.val < values.val.length := by
-        simpa [sameLength] using inside
-      simp [UScalar.lt_equiv, outside, sameLength]
-  · rfl
+  by_cases inside : index.val < values.val.length
+  · simp [UScalar.lt_equiv, inside]
+    step*
+    simp only [extracted]
+    step*
+  · simp [UScalar.lt_equiv, inside]
+termination_by values.val.length - index.val
+decreasing_by
+  simp_all
+  omega
 
 theorem toFail (rows columns : Usize) (values bounds : Slice F64)
     (rejected : coordinate_flat.shape_ok rows columns values bounds = Result.ok false) :

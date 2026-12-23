@@ -1,18 +1,19 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
-use std::time::Instant;
 
 use ndarray::{Array2, ArrayView2};
 
-use super::exact_backend::ExactBackend;
+use super::exact::ExactBackend;
 use super::metal_index::MetalIndex;
+use crate::artifact::autotune::{AutotuneKey, BenchConfig, compare_abba};
 use crate::error::IndexError;
+use crate::semantics::autotune::{HardwareProfile, OpFamily, ShapeContext};
 
 #[derive(Clone)]
 pub(crate) struct AutoIndex {
     pub(super) cpu: ExactBackend,
     pub(super) gpu: Arc<RwLock<Option<MetalIndex>>>,
-    pub(super) decisions: Arc<RwLock<HashMap<(u32, usize, usize), bool>>>,
+    pub(super) decisions: Arc<RwLock<HashMap<AutotuneKey, bool>>>,
     pub(super) num_dim: usize,
 }
 
@@ -28,10 +29,6 @@ impl AutoIndex {
 
     pub(super) fn len(&self) -> usize {
         self.cpu.len()
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.cpu.is_empty()
     }
 
     pub(super) fn memory_bytes(&self) -> usize {
@@ -68,13 +65,14 @@ impl AutoIndex {
         Ok(self)
     }
 
-    pub(super) fn bucket(&self, queries: usize) -> u32 {
-        self.cpu
-            .len()
-            .saturating_mul(queries)
-            .saturating_mul(self.num_dim)
-            .max(1)
-            .ilog2()
+    pub(super) fn key(&self, queries: usize, k_eff: usize) -> AutotuneKey {
+        let ctx = ShapeContext::new(
+            self.cpu.len() as u64,
+            self.num_dim as u64,
+            queries as u64,
+            k_eff as u64,
+        );
+        AutotuneKey::new(HardwareProfile::Metal4, OpFamily::Neighbor, ctx)
     }
 
     pub(super) fn search(
@@ -92,32 +90,43 @@ impl AutoIndex {
         if !has_gpu || !MetalIndex::supports_neighbors(k_eff) {
             return self.cpu.search(queries, k_eff, search_k);
         }
-        let bucket = (self.bucket(queries.nrows()), k_eff, search_k);
+        let key = self.key(queries.nrows(), k_eff);
         let cached = self
             .decisions
             .read()
             .ok()
-            .and_then(|guard| guard.get(&bucket).copied());
+            .and_then(|guard| guard.get(&key).copied());
         if let Some(use_gpu) = cached {
-            if use_gpu {
-                if let Some(result) = self.accelerated_search(queries, k_eff, search_k) {
-                    return Ok(result);
-                }
+            if use_gpu && let Some(result) = self.accelerated_search(queries, k_eff, search_k) {
+                return Ok(result);
             }
             return self.cpu.search(queries, k_eff, search_k);
         }
 
-        let cpu_start = Instant::now();
         let cpu = self.cpu.search(queries, k_eff, search_k)?;
-        let cpu_time = cpu_start.elapsed();
-        let gpu_start = Instant::now();
         let Some(gpu) = self.accelerated_search(queries, k_eff, search_k) else {
             return Ok(cpu);
         };
-        let gpu_time = gpu_start.elapsed();
-        let use_gpu = cpu.1 == gpu.1 && gpu_time < cpu_time;
+        let parity_ok = cpu.1 == gpu.1;
+        let cfg = BenchConfig {
+            warmup: 1,
+            pairs: 2,
+            iters: 1,
+            ..BenchConfig::default()
+        };
+        let use_gpu = parity_ok
+            && compare_abba(
+                cfg,
+                || {
+                    let _ = self.cpu.search(queries, k_eff, search_k);
+                },
+                || {
+                    let _ = self.accelerated_search(queries, k_eff, search_k);
+                },
+            )
+            .promoted;
         if let Ok(mut guard) = self.decisions.write() {
-            guard.insert(bucket, use_gpu);
+            guard.insert(key, use_gpu);
         }
         Ok(if use_gpu { gpu } else { cpu })
     }
@@ -132,8 +141,6 @@ impl AutoIndex {
         match gpu.search(queries, k_eff, search_k) {
             Ok(result) => Some(result),
             Err(_) => {
-                // Keep the valid CPU mirror; retry acceleration after a
-                // rebuild.
                 if let Ok(mut g) = self.gpu.write() {
                     *g = None;
                 }
@@ -143,10 +150,5 @@ impl AutoIndex {
                 None
             }
         }
-    }
-
-    #[inline]
-    pub fn lock(&self) -> Result<&Self, std::convert::Infallible> {
-        Ok(self)
     }
 }

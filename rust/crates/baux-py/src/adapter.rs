@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use baux::Prng;
 use baux::error::ENNError;
 use baux::scratch::ImLog;
 use baux::surrogate::{BoxedSurrogate, Surrogate, SurrogatePrediction};
@@ -9,7 +10,30 @@ use ndarray::{Array1, Array2, Array3, ArrayView2};
 use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
-use rand::RngCore;
+
+fn copy1(view: ndarray::ArrayView1<f64>) -> Array1<f64> {
+    if view.is_empty() {
+        Array1::zeros(view.len())
+    } else {
+        view.to_owned()
+    }
+}
+
+fn copy2(view: ArrayView2<f64>) -> Array2<f64> {
+    if view.is_empty() {
+        Array2::zeros((view.shape()[0], view.shape()[1]))
+    } else {
+        view.to_owned()
+    }
+}
+
+fn copy3(view: ndarray::ArrayView3<f64>) -> Array3<f64> {
+    if view.is_empty() {
+        Array3::zeros((view.shape()[0], view.shape()[1], view.shape()[2]))
+    } else {
+        view.to_owned()
+    }
+}
 
 fn surrogate_error(error: impl std::fmt::Display) -> ENNError {
     ENNError::InvalidParameter(format!("Python surrogate: {error}"))
@@ -93,7 +117,7 @@ impl PythonSurrogateAdapter {
             let extracted = result
                 .getattr("lengthscales")?
                 .extract::<Option<PyReadonlyArray1<'_, f64>>>()?;
-            Ok(extracted.map(|values| values.as_array().to_owned()))
+            Ok(extracted.map(|values| copy1(values.as_array())))
         })
         .map_err(surrogate_error)?;
         if let Some(values) = lengthscales.as_ref() {
@@ -156,8 +180,8 @@ impl Surrogate for PythonSurrogateAdapter {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        _rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError> {
+        rng: Prng,
+    ) -> Result<(BoxedSurrogate, Prng), ENNError> {
         self.validate_batch(x, y, yvar)?;
         let x_new = ImLog::with_cols(self.num_dim).push_rows(x)?;
         let y_new = ImLog::with_cols(y.ncols()).push_rows(y)?;
@@ -170,7 +194,7 @@ impl Surrogate for PythonSurrogateAdapter {
         self.y_obs = y_new;
         self.yvar = yvar_new;
         self.has_yvar = Some(yvar.is_some());
-        Ok(self as BoxedSurrogate)
+        Ok((self as BoxedSurrogate, rng))
     }
 
     fn with_append(
@@ -178,8 +202,8 @@ impl Surrogate for PythonSurrogateAdapter {
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         yvar_new: Option<&ArrayView2<f64>>,
-        _rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError> {
+        rng: Prng,
+    ) -> Result<(BoxedSurrogate, Prng), ENNError> {
         self.validate_batch(x_new, y_new, yvar_new)?;
         let prev_x = std::mem::take(&mut self.x_obs);
         let prev_y = std::mem::take(&mut self.y_obs);
@@ -198,23 +222,25 @@ impl Surrogate for PythonSurrogateAdapter {
         self.y_obs = next_y;
         self.yvar = next_yvar;
         self.has_yvar = Some(yvar_new.is_some());
-        Ok(self as BoxedSurrogate)
+        Ok((self as BoxedSurrogate, rng))
     }
 
     fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
         let pred = Python::attach(|py| -> PyResult<SurrogatePrediction> {
-            let x_py = x.to_owned().into_pyarray(py);
+            let x_py = copy2(*x).into_pyarray(py);
             let result = self.provider.bind(py).call_method1("predict", (x_py,))?;
-            let mu = result
-                .getattr("mu")?
-                .extract::<PyReadonlyArray2<'_, f64>>()?
-                .as_array()
-                .to_owned();
-            let se = result
-                .getattr("sigma")?
-                .extract::<PyReadonlyArray2<'_, f64>>()?
-                .as_array()
-                .to_owned();
+            let mu = copy2(
+                result
+                    .getattr("mu")?
+                    .extract::<PyReadonlyArray2<'_, f64>>()?
+                    .as_array(),
+            );
+            let se = copy2(
+                result
+                    .getattr("sigma")?
+                    .extract::<PyReadonlyArray2<'_, f64>>()?
+                    .as_array(),
+            );
             Ok(SurrogatePrediction { mu, se })
         })
         .map_err(surrogate_error)?;
@@ -241,17 +267,18 @@ impl Surrogate for PythonSurrogateAdapter {
         &self,
         x: &ArrayView2<f64>,
         num_samples: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<Array3<f64>, ENNError> {
-        let seed = rng.next_u64() & ((1_u64 << 63) - 1);
+        rng: Prng,
+    ) -> Result<(Array3<f64>, Prng), ENNError> {
+        let (rng, word) = rng.next_u64();
+        let seed = word & ((1_u64 << 63) - 1);
         let samples = Python::attach(|py| -> PyResult<Array3<f64>> {
-            let x_py = x.to_owned().into_pyarray(py);
+            let x_py = copy2(*x).into_pyarray(py);
             Ok(self
                 .provider
                 .bind(py)
                 .call_method1("draw", (x_py, num_samples, seed))?
                 .extract::<numpy::PyReadonlyArray3<'_, f64>>()
-                .map(|samples| samples.as_array().to_owned())?)
+                .map(|samples| copy3(samples.as_array()))?)
         })
         .map_err(surrogate_error)?;
         let shape = [num_samples, x.nrows(), self.y_obs.ncols()];
@@ -260,7 +287,7 @@ impl Surrogate for PythonSurrogateAdapter {
                 "draw must return finite samples with shape {shape:?}"
             )));
         }
-        Ok(samples)
+        Ok((samples, rng))
     }
 
     fn lengthscales(&self) -> Option<Array1<f64>> {
@@ -334,8 +361,6 @@ impl Surrogate for PythonSurrogateAdapter {
 }
 
 const _: () = {
-    fn assert_sync<T: Send + Sync>() {}
-    fn check() {
-        assert_sync::<PythonSurrogateAdapter>();
-    }
+    const fn assert_sync<T: Send + Sync>() {}
+    assert_sync::<PythonSurrogateAdapter>();
 };

@@ -1,13 +1,14 @@
 //! Resident checkpoint execution. Physical weights are shared across recurrent
 //! visits.
 use crate::capture::{CudaResult, copy_prefix, cuda_error, read_prefix, timing_event};
-use baux_cuda_device::{FbtShape, MatmulShape, PisaShape, RoutedTile, fbt_model};
 use cuda_core::{
     CudaContext, CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D, simt::LaunchConfig2D,
 };
+use cudadev::{FbtShape, PisaShape, RoutedTile, fbt_model};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
+mod bo_geom;
 mod bo_report;
 mod cached;
 mod gen_bench;
@@ -28,11 +29,11 @@ pub(crate) mod diffusion_run;
 use diffusion::DiffusionState;
 
 const WIDTH: usize = baux::semantics::mhc4::WIDTH;
-const VOCAB: usize = baux_cuda_device::VOCAB as usize;
+const VOCAB: usize = cudadev::VOCAB as usize;
 const EXPERTS: usize = baux::semantics::shape::MHC4_SHAPE.experts as usize;
 
 #[derive(Clone, Copy)]
-enum Stage {
+pub(crate) enum Stage {
     Embed,
     Prepare,
     Qkv,
@@ -63,13 +64,6 @@ pub struct ModelOutput {
     pub hidden: Vec<f32>,
     pub stream_probe: Vec<f32>,
     pub device_ms: f32,
-    pub wall_ms: f32,
-    pub visits: usize,
-}
-
-pub(super) struct EvaluationOutput {
-    pub device_ms: f32,
-    pub macro_score_ms: f32,
     pub wall_ms: f32,
     pub visits: usize,
 }
@@ -112,52 +106,46 @@ pub struct FbtModel {
     pub(crate) rows: usize,
     pub(crate) sequence: usize,
     pub(crate) diffusion: Option<DiffusionState>,
+    sample_core: Option<diffusion::SampleCore>,
     mhc4: Option<readout::Mhc4State>,
     parallel_mhc: bool,
     cache: Option<cached::State>,
     first: usize,
     readout_from: usize,
-    scoring: Option<Scoring>,
 }
 
-struct Scoring {
-    targets: DeviceBuffer<u32>,
-    losses: DeviceBuffer<f32>,
-    count: usize,
-}
-
-struct Scratch {
-    tokens: DeviceBuffer<u32>,
-    embedded: DeviceBuffer<f32>,
-    streams: DeviceBuffer<f32>,
-    coefficients: DeviceBuffer<f32>,
-    normalized: DeviceBuffer<f32>,
-    qkv: DeviceBuffer<f32>,
+pub(crate) struct Scratch {
+    pub(crate) tokens: DeviceBuffer<u32>,
+    pub(crate) embedded: DeviceBuffer<f32>,
+    pub(crate) streams: DeviceBuffer<f32>,
+    pub(crate) coefficients: DeviceBuffer<f32>,
+    pub(crate) normalized: DeviceBuffer<f32>,
+    pub(crate) qkv: DeviceBuffer<f32>,
     pyramid: DeviceBuffer<f32>,
-    blocks: DeviceBuffer<u32>,
-    attended: DeviceBuffer<f32>,
-    branch: DeviceBuffer<f32>,
-    route_scores: DeviceBuffer<f32>,
-    experts: DeviceBuffer<u32>,
-    route_weights: DeviceBuffer<f32>,
+    pub(crate) blocks: DeviceBuffer<u32>,
+    pub(crate) attended: DeviceBuffer<f32>,
+    pub(crate) branch: DeviceBuffer<f32>,
+    pub(crate) route_scores: DeviceBuffer<f32>,
+    pub(crate) experts: DeviceBuffer<u32>,
+    pub(crate) route_weights: DeviceBuffer<f32>,
     margins: DeviceBuffer<f32>,
-    counts: DeviceBuffer<u32>,
-    offsets: DeviceBuffer<u32>,
+    pub(crate) counts: DeviceBuffer<u32>,
+    pub(crate) offsets: DeviceBuffer<u32>,
     prefixes: DeviceBuffer<u32>,
-    mapping: DeviceBuffer<u32>,
+    pub(crate) mapping: DeviceBuffer<u32>,
     packed: DeviceBuffer<f32>,
     tiles: DeviceBuffer<RoutedTile>,
     shared_tiles: DeviceBuffer<RoutedTile>,
-    projection: DeviceBuffer<f32>,
-    shared_projection: DeviceBuffer<f32>,
-    activation: DeviceBuffer<f32>,
-    routed: DeviceBuffer<f32>,
-    shared_activation: DeviceBuffer<f32>,
-    shared: DeviceBuffer<f32>,
+    pub(crate) projection: DeviceBuffer<f32>,
+    pub(crate) shared_projection: DeviceBuffer<f32>,
+    pub(crate) activation: DeviceBuffer<f32>,
+    pub(crate) routed: DeviceBuffer<f32>,
+    pub(crate) shared_activation: DeviceBuffer<f32>,
+    pub(crate) shared: DeviceBuffer<f32>,
     logits: DeviceBuffer<f32>,
     sampled: DeviceBuffer<u32>,
     frontier: DeviceBuffer<u32>,
-    rope: DeviceBuffer<f32>,
+    pub(crate) rope: DeviceBuffer<f32>,
     tile_capacity: usize,
 }
 
@@ -202,7 +190,7 @@ impl Scratch {
             margins: buffer(stream, rows)?,
             counts: buffer(stream, EXPERTS)?,
             offsets: buffer(stream, EXPERTS)?,
-            prefixes: buffer(stream, EXPERTS * (rows * 3).div_ceil(1024))?,
+            prefixes: buffer(stream, EXPERTS * (rows * 3).div_ceil(256))?,
             mapping: buffer(stream, rows * 3)?,
             packed: buffer(stream, rows * 3 * WIDTH)?,
             tiles: buffer(stream, tile_capacity)?,
@@ -297,7 +285,7 @@ impl FbtModel {
         Self::from_weights(context, stream, weights, rows, sequence)
     }
 
-    fn from_weights(
+    pub(crate) fn from_weights(
         context: Arc<CudaContext>,
         stream: Arc<CudaStream>,
         weights: Weights,
@@ -315,12 +303,12 @@ impl FbtModel {
             rows,
             sequence,
             diffusion: None,
+            sample_core: None,
             mhc4: None,
             parallel_mhc: true,
             cache: None,
             first: 0,
             readout_from: 0,
-            scoring: None,
         })
     }
 
@@ -331,7 +319,7 @@ impl FbtModel {
         temperature: f32,
         seed: u64,
     ) -> CudaResult<ModelOutput> {
-        let (wall, start, end, visits) = self.launch(tokens, visits, temperature, seed, None)?;
+        let (wall, start, end, visits) = self.launch(tokens, visits, temperature, seed)?;
         let tokens = read_prefix(&self.scratch.sampled, &self.stream, self.rows)?;
         if tokens.iter().any(|&token| token >= VOCAB as u32) {
             return Err("readout contains no finite logit in at least one row".into());
@@ -352,36 +340,12 @@ impl FbtModel {
         })
     }
 
-    pub(super) fn evaluate(
-        &mut self,
-        tokens: &[u32],
-        visits: usize,
-        temperature: f32,
-        seed: u64,
-    ) -> CudaResult<EvaluationOutput> {
-        let mut score_events = Vec::new();
-        let (wall, start, end, visits) =
-            self.launch(tokens, visits, temperature, seed, Some(&mut score_events))?;
-        self.context.check_err().map_err(cuda_error)?;
-        let macro_score_ms = score_events
-            .iter()
-            .map(|(start, end)| start.elapsed_ms(end).map_err(cuda_error))
-            .sum::<CudaResult<f32>>()?;
-        Ok(EvaluationOutput {
-            device_ms: start.elapsed_ms(&end).map_err(cuda_error)?,
-            macro_score_ms,
-            wall_ms: wall.elapsed().as_secs_f32() * 1000.0,
-            visits,
-        })
-    }
-
     fn launch(
         &mut self,
         tokens: &[u32],
         visits: usize,
         temperature: f32,
         seed: u64,
-        score_events: Option<&mut Vec<(CudaEvent, CudaEvent)>>,
     ) -> CudaResult<(Instant, CudaEvent, CudaEvent, usize)> {
         if self.weights.diffusion.is_some()
             || self.cache.is_some()
@@ -396,7 +360,7 @@ impl FbtModel {
         let wall = Instant::now();
         copy_prefix(&self.scratch.tokens, tokens, &self.stream)?;
         let start = timing_event(&self.stream)?;
-        let visits = self.enqueue(&plan, temperature, seed, score_events)?;
+        let visits = self.enqueue(&plan, temperature, seed)?;
         let end = timing_event(&self.stream)?;
         Ok((wall, start, end, visits))
     }
@@ -406,9 +370,8 @@ impl FbtModel {
         plan: &[recurrence::LayerVisit],
         temperature: f32,
         seed: u64,
-        score_events: Option<&mut Vec<(CudaEvent, CudaEvent)>>,
     ) -> CudaResult<usize> {
-        self.enqueue_events(plan, temperature, seed, None, score_events)
+        self.enqueue_events(plan, temperature, seed, None)
     }
 
     fn enqueue_events(
@@ -417,7 +380,6 @@ impl FbtModel {
         temperature: f32,
         seed: u64,
         mut events: Option<&mut Vec<(Stage, CudaEvent)>>,
-        score_events: Option<&mut Vec<(CudaEvent, CudaEvent)>>,
     ) -> CudaResult<usize> {
         let rows = self.rows as u32;
         let shape = FbtShape::new(rows, 512, VOCAB as u32, 1.0e-5).map_err(str::to_string)?;
@@ -427,23 +389,14 @@ impl FbtModel {
                 .diffusion
                 .as_ref()
                 .ok_or("diffusion checkpoint missing mask/index tensors")?;
-            let launch = state
-                .module
-                .prepare_diffusion_embed(LaunchConfig1D::new(rows, 256, 0))
-                .map_err(cuda_error)?;
-            state
-                .module
-                .diffusion_embed(
-                    &self.stream,
-                    &launch,
-                    &self.weights.embedding,
-                    &self.scratch.tokens,
-                    &weights.mask,
-                    &state.confidence,
-                    &mut self.scratch.embedded,
-                    rows,
-                )
-                .map_err(cuda_error)?;
+            state.embed(
+                &self.stream,
+                &self.weights.embedding,
+                &self.scratch.tokens,
+                &weights.mask,
+                &mut self.scratch.embedded,
+                rows,
+            )?;
         } else {
             let launch = self
                 .module
@@ -474,7 +427,7 @@ impl FbtModel {
             )
             .map_err(cuda_error)?;
         mark(&mut events, &self.stream, Stage::Embed)?;
-        self.enqueue_core(plan, temperature, seed, events, score_events, true)
+        self.enqueue_core(plan, temperature, seed, events, true)
     }
 
     pub(super) fn enqueue_core(
@@ -483,7 +436,6 @@ impl FbtModel {
         temperature: f32,
         seed: u64,
         mut events: Option<&mut Vec<(Stage, CudaEvent)>>,
-        score_events: Option<&mut Vec<(CudaEvent, CudaEvent)>>,
         readout: bool,
     ) -> CudaResult<usize> {
         let rows = self.rows as u32;
@@ -519,7 +471,7 @@ impl FbtModel {
             )
             .map_err(cuda_error)?;
         if readout {
-            self.readout(temperature, seed, score_events)?;
+            self.readout(temperature, seed)?;
             mark(&mut events, &self.stream, Stage::Readout)?;
         }
         Ok(plan.len())
@@ -544,7 +496,7 @@ impl FbtModel {
         copy_prefix(&self.scratch.tokens, tokens, &self.stream)?;
         let start = timing_event(&self.stream)?;
         let mut events = Vec::with_capacity(plan.len() * 12 + 2);
-        self.enqueue_events(&plan, temperature, seed, Some(&mut events), None)?;
+        self.enqueue_events(&plan, temperature, seed, Some(&mut events))?;
         if events.len() != plan.len() * 12 + 2 {
             return Err("wave profile event count is invalid".into());
         }
@@ -555,7 +507,10 @@ impl FbtModel {
 }
 
 impl WaveProfile {
-    fn from_events(start: &CudaEvent, events: &[(Stage, CudaEvent)]) -> CudaResult<Self> {
+    pub(crate) fn from_events(
+        start: &CudaEvent,
+        events: &[(Stage, CudaEvent)],
+    ) -> CudaResult<Self> {
         let mut embed_ms = 0.0;
         let mut mhc_ms = 0.0;
         let mut qkv_ms = 0.0;
@@ -650,7 +605,7 @@ impl FbtModel {
         let mut frontiers = vec![frontier];
         while frontier < self.rows {
             for _ in 0..unroll {
-                self.enqueue(&plan, temperature, seed, None)?;
+                self.enqueue(&plan, temperature, seed)?;
                 self.module
                     .verify_prefix(
                         &self.stream,

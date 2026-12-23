@@ -11,7 +11,7 @@ pub fn kmeans_init(points: &[Vec<f32>], k: usize, rng: &mut impl Rng) -> Vec<Vec
         for p in points {
             let d = centroids
                 .iter()
-                .map(|c| baux::neighbor_index::distance::l2_f32(p, c))
+                .map(|c| crate::neighbor_index::distance::l2_f32(p, c))
                 .fold(f32::INFINITY, f32::min);
             dists.push(d);
         }
@@ -42,8 +42,8 @@ pub fn assign_clusters(points: &[Vec<f32>], centroids: &[Vec<f32>]) -> Vec<usize
                 .iter()
                 .enumerate()
                 .min_by(|(_, a), (_, b)| {
-                    baux::neighbor_index::distance::l2_f32(p, a)
-                        .partial_cmp(&baux::neighbor_index::distance::l2_f32(p, b))
+                    crate::neighbor_index::distance::l2_f32(p, a)
+                        .partial_cmp(&crate::neighbor_index::distance::l2_f32(p, b))
                         .unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .map(|(i, _)| i)

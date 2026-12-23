@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) struct Config {
     output: PathBuf,
+    reps: u32,
     model_seed: u64,
     prompt: u32,
     generated: u32,
@@ -29,12 +30,10 @@ pub(super) struct Config {
     surrogate: baux::semantics::optimizer::SurrogateSpec,
     window: Option<u32>,
     reference_seed: Option<u64>,
-    trust_shape: Option<String>,
 }
 
 fn apply_opt(config: &mut Config, flag: &str, val: &str) -> Result<bool> {
     match flag {
-        "--trust-shape" => config.trust_shape = Some(val.to_owned()),
         "--window-tokens" => config.window = Some(val.parse()?),
         "--reference-seed" => config.reference_seed = Some(val.parse()?),
         "--acquisition" => config.acquisition = val.to_owned(),
@@ -55,12 +54,11 @@ fn apply_opt(config: &mut Config, flag: &str, val: &str) -> Result<bool> {
 fn apply_dim(config: &mut Config, flag: &str, val: &str) -> Result<bool> {
     match flag {
         "--output" => config.output = val.into(),
-        "--model-seed" => config.model_seed = val.parse()?,
+        "--reps" => config.reps = val.parse()?,
         "--prompt" => config.prompt = val.parse()?,
         "--generated" => config.generated = val.parse()?,
         "--visits" => config.visits = val.parse()?,
         "--temperature" => config.temperature = val.parse()?,
-        "--seed" => config.seed = val.parse()?,
         _ => return Ok(false),
     }
     Ok(true)
@@ -81,13 +79,12 @@ fn apply_flag(config: &mut Config, flag: &str, val: &str) -> Result<()> {
         "--stage-samples" => config.stage_samples = val.parse()?,
         _ => {
             return Err(io::Error::other(
-                "usage: baux-modal mhc4 --output DIR --model-seed N --prompt N --generated N \
-                 --visits N --temperature F --seed N --acquisition thompson|ucb \
+                "usage: baux-modal mhc4 --output DIR --reps N --prompt N --generated N \
+                 --visits N --temperature F --acquisition thompson|ucb \
                  --acquisition-seed N --evaluation-seed N --validation-seed N --radius F \
                  --radius-min F --radius-max F --arms N --candidates N --beta F --rounds N \
                  --stage-samples N [--validation-interval N] [--window-tokens N --reference-seed \
-                 N] [--surrogate JSON] [--trust-shape \
-                 scalar|tensor-family-static]",
+                 N] [--surrogate JSON]",
             )
             .into());
         }
@@ -96,9 +93,11 @@ fn apply_flag(config: &mut Config, flag: &str, val: &str) -> Result<()> {
 }
 
 fn validate_config(config: &Config) -> Result<()> {
-    let valid_window = config.window.map_or(config.generated % 64 == 0, |w| {
-        (64..=1_048_576).contains(&w) && config.generated == w && config.temperature == 0.0
-    });
+    let valid_window = config
+        .window
+        .map_or(config.generated.is_multiple_of(64), |w| {
+            (64..=1_048_576).contains(&w) && config.generated == w && config.temperature == 0.0
+        });
     let valid_radii = config.radius.is_finite()
         && config.radius_min.is_finite()
         && config.radius_max.is_finite()
@@ -106,7 +105,8 @@ fn validate_config(config: &Config) -> Result<()> {
         && config.radius_min <= config.radius
         && config.radius <= config.radius_max;
     if config.prompt == 0
-        || config.prompt % 64 != 0
+        || config.reps == 0
+        || !config.prompt.is_multiple_of(64)
         || config.generated == 0
         || !valid_window
         || (config.reference_seed.is_some() && config.window.is_none())
@@ -122,10 +122,6 @@ fn validate_config(config: &Config) -> Result<()> {
         || config.rounds < 128
         || !matches!(config.acquisition.as_str(), "thompson" | "ucb")
         || config.validation_interval == Some(0)
-        || config
-            .trust_shape
-            .as_deref()
-            .is_some_and(|name| !matches!(name, "scalar" | "tensor-family-static"))
     {
         return Err(io::Error::other("invalid mHC-4 objective parameters").into());
     }
@@ -135,12 +131,13 @@ fn validate_config(config: &Config) -> Result<()> {
 pub(super) fn parse<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result<Config> {
     let mut config = Config {
         output: "results/cuda/mhc4-t4".into(),
-        model_seed: 0,
+        reps: 1,
+        model_seed: baux::tune_seed("mhc4", "model", 0, 0),
         prompt: 524_288,
         generated: 1_048_576,
         visits: 2,
         temperature: 1.0,
-        seed: 17,
+        seed: baux::tune_seed("mhc4", "seed", 0, 0),
         acquisition: "thompson".into(),
         acquisition_seed: None,
         evaluation_seed: None,
@@ -156,7 +153,6 @@ pub(super) fn parse<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Resu
         validation_interval: None,
         window: None,
         reference_seed: None,
-        trust_shape: None,
         surrogate: baux::semantics::optimizer::SurrogateSpec {
             fit: true,
             ..Default::default()
@@ -204,26 +200,17 @@ fn command(config: &Config) -> String {
                 config.prompt
             )
         });
-    let trust_shape = config
-        .trust_shape
-        .as_deref()
-        .unwrap_or(if config.window.is_some() {
-            "tensor-family-static"
-        } else {
-            "scalar"
-        });
     let causal = config.window.map_or_else(String::new, |window| {
         let reference = config.reference_seed.unwrap_or(eval_seed);
         format!(" --window-tokens {window} --reference-seed {reference}")
     });
     let exports = env_exports();
     format!(
-        "set -euo pipefail; cd /opt/baux; {exports}CARGO_HOME=/cache/cargo \
-         CARGO_TARGET_DIR=/cache/target ./admin/tools/cuda-run build; rm -rf /tmp/baux-generation; \
+        "set -euo pipefail; cd /opt/baux; {exports}BAUX_CUDA_BIN=/cache/target/release/baux-cuda \
+         ./admin/tools/cuda-run build; rm -rf /tmp/baux-generation; \
          /cache/target/release/baux-cuda mhc4-bo-bench {} /tmp/baux-corpus/train/data.bauxptn {} \
          /tmp/baux-generation {} {} {} {} {} {} {} {acq_seed} {eval_seed} {} {} {} {} {} \
-         {val_seed} {}{validation} --surrogate '{surrogate}' \
-         --trust-shape {trust_shape}{causal}",
+         {val_seed} {}{validation} --surrogate '{surrogate}'{causal}",
         config.model_seed,
         config.prompt,
         config.generated,
@@ -242,11 +229,28 @@ fn command(config: &Config) -> String {
     )
 }
 
+/// Point `config` at replicate `rep`: its seeds derive from the index and its
+/// results land in `root/rep-NNNNN`.
+fn at_rep(config: &mut Config, root: &Path, rep: u32) {
+    config.seed = baux::tune_seed("mhc4", "seed", rep, 0);
+    config.model_seed = baux::tune_seed("mhc4", "model", rep, 0);
+    config.output = root.join(format!("rep-{rep:05}"));
+}
+
 pub(super) async fn run(
     client: &mut ModalClient,
     app: &modal_rs::App,
-    config: Config,
+    mut config: Config,
 ) -> Result<()> {
+    let root = config.output.clone();
+    for rep in 0..config.reps {
+        at_rep(&mut config, &root, rep);
+        one_rep(client, app, &config).await?;
+    }
+    Ok(())
+}
+
+async fn one_rep(client: &mut ModalClient, app: &modal_rs::App, config: &Config) -> Result<()> {
     let root = std::env::current_dir()?;
     let digest = baux::experimental::perf_digest(&root, baux::experimental::Backend::CudaOxide)?;
     let dataset = std::env::var_os("BAUX_CUDA_DATASET")
@@ -267,7 +271,8 @@ pub(super) async fn run(
     }
     let archive = source_tar()?;
     let sandbox = make_sandbox(client, app).await?;
-    let result: Result<(Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>)> = async {
+    type MhcOutputs = (Vec<u8>, Vec<u8>, Vec<u8>, Option<Vec<u8>>);
+    let result: Result<MhcOutputs> = async {
         upload_source(&sandbox, client, &archive).await?;
         upload_corpus(&sandbox, client, &train, "train").await?;
         if let Some(validation) = &validation {
@@ -276,7 +281,7 @@ pub(super) async fn run(
         let status = stream_exec(
             &sandbox,
             client,
-            SandboxExecOptions::new(vec!["bash", "-lc", &command(&config)]).with_timeout(3_500),
+            SandboxExecOptions::new(vec!["bash", "-lc", &command(config)]).with_timeout(3_500),
         )
         .await?;
         if !status.is_success() {
@@ -434,8 +439,6 @@ mod tests {
                 "1",
                 "--reference-seed",
                 "137",
-                "--trust-shape",
-                "tensor-family-static",
                 "--validation-interval",
                 "1000",
             ]
@@ -447,12 +450,10 @@ mod tests {
         assert!(command.contains("/tmp/baux-corpus/train/data.bauxptn"));
         assert!(command.contains("/tmp/baux-corpus/validation/data.bauxptn"));
         assert!(command.contains("--window-tokens 1048576 --reference-seed 137"));
-        assert!(command.contains("--trust-shape tensor-family-static"));
         for args in [
             vec!["--window-tokens", "1048576", "--temperature", "1"],
             vec!["--window-tokens", "0"],
             vec!["--reference-seed", "137"],
-            vec!["--trust-shape", "unknown"],
         ] {
             assert!(parse(args.into_iter().map(std::ffi::OsString::from)).is_err());
         }
@@ -501,5 +502,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn test_rep() {
+        let args = |n: &str| ["--reps", n].map(std::ffi::OsString::from);
+        assert_eq!(parse(std::iter::empty()).unwrap().reps, 1);
+        assert_eq!(parse(args("3").into_iter()).unwrap().reps, 3);
+        assert!(parse(args("0").into_iter()).is_err());
+
+        let root = Path::new("out");
+        let mut a = parse(std::iter::empty()).unwrap();
+        let mut b = parse(std::iter::empty()).unwrap();
+        at_rep(&mut a, root, 0);
+        at_rep(&mut b, root, 1);
+        let seeds = (b.seed, b.model_seed);
+        at_rep(&mut b, root, 1);
+        assert_eq!(seeds, (b.seed, b.model_seed));
+        assert_ne!(a.seed, b.seed);
+        assert_ne!(a.model_seed, b.model_seed);
+        assert_ne!(b.seed, b.model_seed);
+        assert_eq!(a.output, Path::new("out/rep-00000"));
+        assert_eq!(b.output, Path::new("out/rep-00001"));
     }
 }

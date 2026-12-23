@@ -1,5 +1,3 @@
-pub use super::fbt_math::{GaussianShape, Mhc4Point, NeighborPoint, block_flags, half, half_bits};
-
 pub const VOCAB: u32 = baux::semantics::mhc4::VOCABULARY as u32;
 pub use baux::semantics::mhc4::{
     EncodeShape as Mhc4EncodeShape, ObjectiveStats, PairShape, ShardStats, WaveShape,
@@ -11,13 +9,11 @@ pub const PISA_SCORES: usize = 512;
 pub const PISA_WIDTH: usize = 64;
 pub const PISA_CANDIDATES: usize = 16;
 pub const PISA_SELECTED: usize = 8;
-pub const PISA_GROUP_HEADS: usize = 4;
-pub const PISA_HEAD_GROUPS: u32 = 8 / PISA_GROUP_HEADS as u32;
+pub const PISA_GROUP_HEADS: usize = 8;
 pub const PISA_HEAD_SCORES: usize = PISA_SCORES * PISA_GROUP_HEADS;
 pub const PISA_QUERIES: usize = PISA_WIDTH * PISA_GROUP_HEADS;
 pub const PISA_ROUTING_QUERIES: usize = PISA_WIDTH * 8;
 pub const PISA_VALUES: usize = 256 * PISA_GROUP_HEADS;
-pub const ROUTE_THREADS: u32 = 256;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,7 +158,7 @@ impl PisaShape {
         if (!cached && !packed)
             || (packed && (self.rows % self.context != 0 || self.query_start != 0))
             || (cached
-                && (self.rows > 4096
+                && (self.rows > 65_536
                     || self
                         .query_start
                         .checked_add(self.rows)

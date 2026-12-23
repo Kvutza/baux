@@ -1,3 +1,4 @@
+load("@prelude//:native.bzl", "native")
 load("@prelude//rust:rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
 load(":rust_pins.bzl", "RUST_ARCHIVES", "RUST_DATE", "RUST_EDITION")
 
@@ -8,7 +9,18 @@ def _sysroot_impl(ctx):
     sysroot = ctx.actions.declare_output("sysroot", dir = True)
     merge = ctx.actions.write(
         "merge.sh",
-        '#!/bin/sh\nset -eu\nmkdir -p "$4"\ncp -R "$1"/. "$4"/\ncp -R "$2"/. "$4"/\ncp -R "$3"/. "$4"/\n',
+        """#!/bin/sh
+set -eu
+mkdir -p "$4"
+host=$(uname -s)
+for s in "$1" "$2" "$3"; do
+    case "$host" in
+        Darwin) cp -cR "$s"/. "$4"/ 2>/dev/null || cp -R "$s"/. "$4"/ ;;
+        Linux) cp -R --reflink=auto "$s"/. "$4"/ ;;
+        *) cp -R "$s"/. "$4"/ ;;
+    esac
+done
+""",
         is_executable = True,
     )
     ctx.actions.run([merge, compiler, std, clippy, sysroot.as_output()], category = "rust_sysroot")
@@ -24,40 +36,59 @@ _rust_sysroot = rule(
 )
 
 def _rust_toolchain_impl(ctx):
-    sysroot = ctx.attrs.sysroot[DefaultInfo].default_outputs[0]
+    sysroot_override = ctx.attrs.sysroot_override
+    sysroot = ctx.attrs.sysroot[DefaultInfo].default_outputs[0] if ctx.attrs.sysroot != None else None
     profile = ctx.attrs.profile
-    flags = ["-Copt-level=1", "-Cdebug-assertions=on", "-Coverflow-checks=on"]
+    flags = [
+        "-Zthreads=4",
+        "-Copt-level=1",
+        "-Cembed-bitcode=no",
+        "-Cdebug-assertions=on",
+        "-Coverflow-checks=on",
+        "-Ccodegen-units=256",
+    ]
     if profile == "release":
-        flags = ["-Copt-level=3", "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=16", "-Cembed-bitcode=yes"]
+        flags = ["-Zthreads=4", "-Copt-level=3", "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=8"]
     elif profile == "tool":
-        flags = ["-Copt-level=0", "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=16"]
+        flags = ["-Zthreads=4", "-Copt-level=0", "-Cembed-bitcode=no", "-Cdebug-assertions=off", "-Coverflow-checks=off", "-Ccodegen-units=8"]
     elif profile != "dev":
         fail("unknown Rust profile: " + profile)
+    if sysroot_override != "":
+        compiler = RunInfo(args = [sysroot_override + "/bin/rustc"])
+        rustdoc = RunInfo(args = [sysroot_override + "/bin/rustdoc"])
+        clippy_driver = RunInfo(args = [sysroot_override + "/bin/clippy-driver"])
+        sysroot_path = None
+        bin_flags = []
+        default_out = []
+    else:
+        compiler = RunInfo(args = [sysroot.project("bin/rustc")])
+        rustdoc = RunInfo(args = [sysroot.project("bin/rustdoc")])
+        clippy_driver = RunInfo(args = [sysroot.project("bin/clippy-driver")])
+        sysroot_path = sysroot
+        bin_flags = ["-Clto=thin"] if profile == "release" else []
+        default_out = [sysroot]
     return [
-        DefaultInfo(default_output = sysroot),
+        DefaultInfo(default_outputs = default_out),
         RustToolchainInfo(
-            compiler = RunInfo(args = [sysroot.project("bin/rustc")]),
-            rustdoc = RunInfo(args = [sysroot.project("bin/rustdoc")]),
-            clippy_driver = RunInfo(args = [sysroot.project("bin/clippy-driver")]),
-            sysroot_path = sysroot,
+            compiler = compiler,
+            rustdoc = rustdoc,
+            clippy_driver = clippy_driver,
+            sysroot_path = sysroot_path,
             rustc_target_triple = ctx.attrs.triple,
             default_edition = RUST_EDITION,
             panic_runtime = PanicRuntime("unwind"),
-            # The pinned nightly gives baux's -Zno-codegen metadata a different
-            # crate hash from its linked rlib (FBT -> Python fails E0463).
-            # Use real rlibs for dependencies until that compiler issue is fixed.
-            # The compiler itself remains nightly; source features still work.
-            nightly_features = False,
+            nightly_features = True,
             rustc_flags = flags,
-            rustc_binary_flags = ["-Clto=thin"] if profile == "release" else [],
-            rustc_test_flags = ["-Clto=thin"] if profile == "release" else [],
+            rustc_binary_flags = bin_flags,
+            rustc_test_flags = bin_flags,
         ),
     ]
 
 _rust_toolchain = rule(
     impl = _rust_toolchain_impl,
     attrs = {
-        "sysroot": attrs.exec_dep(),
+        "sysroot": attrs.option(attrs.exec_dep(), default = None),
+        "sysroot_override": attrs.string(default = ""),
         "triple": attrs.string(),
         "profile": attrs.string(),
     },
@@ -65,6 +96,7 @@ _rust_toolchain = rule(
 )
 
 def pinned_rust_toolchain(name):
+    cuda_sysroot = read_config("baux", "cuda_sysroot", "")
     for triple, hashes in RUST_ARCHIVES.items():
         for component, checksum in zip(["rustc", "rust-std", "clippy"], hashes):
             archive = "{}-nightly-{}".format(component, triple)
@@ -73,6 +105,7 @@ def pinned_rust_toolchain(name):
                 urls = ["https://static.rust-lang.org/dist/{}/{}.tar.xz".format(RUST_DATE, archive)],
                 sha256 = checksum,
                 strip_prefix = archive + "/" + ({"rustc": "rustc", "rust-std": "rust-std-" + triple, "clippy": "clippy-preview"}[component]),
+                has_content_based_path = True,
             )
     triple = select({
         "prelude//os:macos": "aarch64-apple-darwin",
@@ -90,7 +123,8 @@ def pinned_rust_toolchain(name):
     _rust_toolchain(
         name = name,
         triple = triple,
-        sysroot = ":" + name + "-sysroot",
+        sysroot = None if cuda_sysroot != "" else ":" + name + "-sysroot",
+        sysroot_override = cuda_sysroot,
         # Execution dependencies (build scripts, proc macros, packagers) do not
         # ship in the library. Keep them shared across dev/release builds.
         profile = select({

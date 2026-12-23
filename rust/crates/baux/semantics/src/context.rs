@@ -1,6 +1,7 @@
 //! Bounded query work over a persistent PISA context. No model weights live
 //! here.
 
+pub const MIN_TOKENS: u32 = 32_768;
 pub const MAX_TOKENS: u32 = 1_048_576;
 // A million new tokens plus a nonempty prompt need more than a million slots.
 pub const MAX_CONTEXT: u32 = 2 * MAX_TOKENS;
@@ -30,7 +31,7 @@ impl Layout {
         if !(4096..=MAX_CONTEXT).contains(&tokens) || !tokens.is_power_of_two() {
             return Err("context must be a power of two from 4096 through 2097152".into());
         }
-        if queries == 0 || queries > MAX_QUERIES || queries % 4 != 0 {
+        if queries == 0 || queries > MAX_QUERIES || !queries.is_multiple_of(4) {
             return Err("query capacity must be a multiple of four from 4 through 8192".into());
         }
         Ok(Self { tokens, queries })
@@ -39,7 +40,7 @@ impl Layout {
     pub fn range(self, start: u32, rows: u32) -> Result<(), String> {
         if rows == 0
             || rows > self.queries
-            || rows % 4 != 0
+            || !rows.is_multiple_of(4)
             || start.checked_add(rows).is_none_or(|end| end > self.tokens)
         {
             return Err(

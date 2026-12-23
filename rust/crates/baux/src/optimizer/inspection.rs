@@ -1,5 +1,6 @@
 use super::*;
 pub use crate::coordinate::DomainFrame;
+use ndarray::{Array1, Array2};
 
 impl BayesOptimizer {
     /// Current observation counts in each isolated regional surrogate.
@@ -43,11 +44,6 @@ impl BayesOptimizer {
         &self.regions
     }
 
-    /// Get mutable trust region state.
-    pub fn trust_mut(&mut self) -> &mut TrustRegionState {
-        std::sync::Arc::make_mut(&mut self.regions)
-    }
-
     /// Trust region length (TuRBO, Morbo, or Multi-TR inner).
     pub fn tr_length(&self) -> f64 {
         self.regions.length()
@@ -61,12 +57,6 @@ impl BayesOptimizer {
             self.posterior.surrogate(),
             x,
         )
-    }
-
-    /// Get observations in unit space.
-    #[allow(dead_code)]
-    pub(crate) fn unit_obs(&self) -> Option<Array2<f64>> {
-        self.posterior.unit_obs()
     }
 
     /// Get observations in natural coordinates.
@@ -117,33 +107,24 @@ impl BayesOptimizer {
         self.posterior.has_surrogate()
     }
 
-    /// Get mutable surrogate.
-    pub fn surrogate_mut(
-        &mut self,
-    ) -> Option<&mut (dyn crate::surrogate::Surrogate + Send + Sync)> {
-        self.posterior.surrogate_mut()
-    }
-
     /// Current number of stored observations.
     pub fn obs_count(&self) -> usize {
         self.posterior.obs_count()
     }
 
-    pub fn update_incumbent(&mut self, rng: &mut dyn RngCore) -> Result<(), ENNError> {
-        let incumbent = self.incumbent.clone();
-        self.incumbent = incumbent.update(
+    /// Consume `self` to recompute the incumbent and return `(Self, Prng)`.
+    pub fn update_incumbent(
+        mut self,
+        rng: crate::hash::Prng,
+    ) -> Result<(Self, crate::hash::Prng), ENNError> {
+        let (incumbent, rng) = self.incumbent.update(
             &self.posterior,
             &self.regions,
             self.domain.num_dim(),
             self.config.noise_aware,
             rng,
         )?;
-        Ok(())
-    }
-
-    /// Consume `self` to update incumbent and return `Self`.
-    pub fn updated_incumbent(mut self, rng: &mut dyn RngCore) -> Result<Self, ENNError> {
-        self.update_incumbent(rng)?;
-        Ok(self)
+        self.incumbent = incumbent;
+        Ok((self, rng))
     }
 }

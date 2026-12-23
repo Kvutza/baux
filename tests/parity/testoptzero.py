@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from baux.turbo.config import turbo_zero
+from baux.config import turbo_zero
 
 pytest.importorskip("baux._rust")
 

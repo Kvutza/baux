@@ -1,0 +1,15 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    deps = [
+        "//rust/crates/baux/artifact/wire:wire",
+        "//rust:deser",
+        "//rust:rand",
+        "//rust:sha2",
+        "//rust:tokenizers",
+    ],
+    name = "fbtcore",
+    test_deps = [
+        "//rust:tempfile",
+    ],
+)

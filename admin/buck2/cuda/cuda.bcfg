@@ -1,0 +1,22 @@
+[build]
+execution_platforms = toolchains//:cached-platform
+
+[buck2]
+digest_algorithms = SHA256
+default_allow_cache_upload = true
+
+[buck2_re_client]
+action_cache_address = grpc://127.0.0.1:9092
+cas_address = grpc://127.0.0.1:9092
+engine_address = grpc://127.0.0.1:9092
+tls = false
+instance_name = baux
+
+[baux]
+cuda = 1
+cuda_arch = sm_80
+cuda_sysroot = /root/.rustup/toolchains/nightly-2026-08-28-x86_64-unknown-linux-gnu
+cuda_codegen_backend = /opt/cuda-oxide/crates/rustc-codegen-cuda/target/x86_64-unknown-linux-gnu/debug/librustc_codegen_cuda.so
+cuda_ptx_dir = /cache/ptx-sm80
+system_cxx = 1
+system_python = 1

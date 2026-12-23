@@ -3,8 +3,8 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.turbo.config.surrogate import NeighborIndex
-from enn_helpers import enn_model
+from baux.surrogate import NeighborIndex
+from enn_fixtures import enn_model
 
 
 def test_001():

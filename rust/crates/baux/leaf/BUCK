@@ -1,0 +1,10 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    "leaf",
+    deps = [
+        "//rust/crates/baux/semantics:semantics",
+        "//rust:ndarray",
+        "//rust:thiserror",
+    ],
+)

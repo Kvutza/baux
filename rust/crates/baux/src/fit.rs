@@ -1,110 +1,20 @@
 //! Parameter fitting for ENN models via subsample log-likelihood.
 
-use std::collections::HashSet;
-
-use ndarray::{Array1, Array2, ArrayView1, ArrayView2, Axis};
-use rand::RngCore;
+use ndarray::{Array2, ArrayView1, ArrayView2, Axis};
 
 use crate::error::ENNError;
-use crate::hash::Key;
+use crate::hash::{Key, Prng};
 use crate::model::ENN;
 use crate::params::ENNParams;
 use crate::posterior::{WeightedPosteriorData, compute_posterior, index_search};
 
-fn metric_distances(
-    distances: &ArrayView2<f64>,
-    k: usize,
-    metric: baux::semantics::neighbor::DistanceMetric,
-    label: &str,
-) -> Result<Array2<f64>, ENNError> {
-    let n = distances.nrows();
-    if distances.ncols() != n || k == 0 {
-        return Err(ENNError::InvalidParameter(format!(
-            "{label} distances require a square matrix and positive local k"
-        )));
-    }
-    if distances
-        .iter()
-        .any(|value| !value.is_finite() || *value < 0.0)
-    {
-        return Err(ENNError::InvalidParameter(format!(
-            "{label} distances must be finite and nonnegative"
-        )));
-    }
-    if n <= 1 {
-        return Ok(distances.to_owned());
-    }
-    let scales = baux::semantics::neighbor::local_scales(n, k, |row, col| distances[[row, col]]);
-    Ok(Array2::from_shape_fn((n, n), |(row, column)| {
-        if row == column {
-            0.0
-        } else {
-            baux::semantics::neighbor::metric_delta(
-                metric,
-                distances[[row, column]],
-                scales[row].sqrt(),
-                scales[column].sqrt(),
-            )
-        }
-    }))
-}
+mod distance;
 
-/// Conformally normalize a square matrix of squared distances by per-row local
-/// radii (Zelnik-Manor and Perona, 2004, *Self-Tuning Spectral Clustering*,
-/// NeurIPS 17, pp. 1601-1608).
-///
-/// Each radius is the `k`th positive off-diagonal Euclidean `k`-NN radius
-/// `sigma_i = sqrt(d_k^2)`. The geometric mean keeps `sq_dist / (scale_a *
-/// scale_b)` dimensionless while preserving symmetry.
-pub fn conformal_distances(distances: &ArrayView2<f64>, k: usize) -> Result<Array2<f64>, ENNError> {
-    metric_distances(
-        distances,
-        k,
-        baux::semantics::neighbor::DistanceMetric::Conformal { local_k: k },
-        "conformal",
-    )
-}
-
-/// Upper half-space Poincaré hyperbolic dissimilarity matrix
-/// (Poincaré, *Acta Math.* 1:1-62, 1882; Beardon, *The Geometry of Discrete
-/// Groups*, Springer GTM 91, 1983, sec. 7.2, Theorem 7.2.1; Cannon, Floyd,
-/// Kenyon, and Parry, *Hyperbolic Geometry*, MSRI Publ. 31, 1997).
-///
-/// Computes `(sq_dist + (scale_a - scale_b)^2) / (2 * scale_a * scale_b)
-/// = cosh(d_H((x, scale_a), (y, scale_b))) - 1`, which is the classical
-/// Poincaré upper half-space isometric invariant.
-pub fn hyperbolic_distances(
-    distances: &ArrayView2<f64>,
-    k: usize,
-) -> Result<Array2<f64>, ENNError> {
-    metric_distances(
-        distances,
-        k,
-        baux::semantics::neighbor::DistanceMetric::Hyperbolic { local_k: k },
-        "hyperbolic",
-    )
-}
-
-/// Local-scale transport dissimilarity matrix.
-///
-/// Combines geometric-mean scale-damped squared distance `sq_dist /
-/// sqrt(scale_a * scale_b)` with 1D radial scale transport `(scale_a -
-/// scale_b)^2`. Motivated by isotropic Gaussian `W_2^2` radial transport in
-/// Givens and Shortt (*Michigan Math. J.* 31(2):231-240, 1984) and Gelbrich
-/// (*Math. Nachr.* 147:185-203, 1990). Dividing `sq_dist` by `sqrt(scale_a *
-/// scale_b)` makes it a non-metric dissimilarity rather than exact `W_2^2` or
-/// entropic optimal transport.
-pub fn wasserstein_distances(
-    distances: &ArrayView2<f64>,
-    k: usize,
-) -> Result<Array2<f64>, ENNError> {
-    metric_distances(
-        distances,
-        k,
-        baux::semantics::neighbor::DistanceMetric::Wasserstein { local_k: k },
-        "wasserstein",
-    )
-}
+pub(crate) use distance::dist_rows;
+pub use distance::{
+    conformal_distances, dist_loglik, distance_loglik, hyperbolic_distances, sampled_key,
+    wasserstein_distances,
+};
 
 /// Validates subsample log-likelihood inputs.
 fn subsample_inputs(
@@ -178,37 +88,6 @@ fn compute_loglik(
     }
 }
 
-/// Pure `O(p)` uniform subset sampling without replacement driven by
-/// `Key::fold`.
-pub fn sampled_key(n: usize, p: usize, key: Key) -> Vec<usize> {
-    if p == 0 || n == 0 {
-        return Vec::new();
-    }
-    if p >= n {
-        return (0..n).collect();
-    }
-    let mut out = Vec::with_capacity(p);
-    let mut seen = HashSet::with_capacity(p);
-    for j in (n - p)..n {
-        let word = key.fold(j as u64).seed();
-        let pick = ((u128::from(word) * (j as u128 + 1)) >> 64) as usize;
-        let chosen = if seen.insert(pick) {
-            pick
-        } else {
-            seen.insert(j);
-            j
-        };
-        out.push(chosen);
-    }
-    let perm_key = key.fold(0x517C_C1B7_2722_0A95);
-    for i in (1..out.len()).rev() {
-        let word = perm_key.fold(i as u64).seed();
-        let swap = ((u128::from(word) * (i as u128 + 1)) >> 64) as usize;
-        out.swap(i, swap);
-    }
-    out
-}
-
 /// Pure leave-one-out likelihood subsampling over model rows driven by `Key`.
 pub fn model_loglik(
     model: &ENN,
@@ -233,15 +112,18 @@ pub fn model_loglik(
 /// Subsample model rows for leave-one-out likelihood without full-dataset
 /// views. Numerically invalid predictions receive negative infinity, never a
 /// valid score.
-pub fn subsample_model<R: RngCore + ?Sized>(
+pub fn subsample_model(
     model: &ENN,
     paramss: &[ENNParams],
     p: usize,
-    rng: &mut R,
+    rng: Prng,
     y_std: Option<&ArrayView1<f64>>,
-) -> Result<Vec<f64>, ENNError> {
-    let key = Key::from_pair(rng.next_u64(), rng.next_u64());
-    model_loglik(model, paramss, p, key, y_std)
+) -> Result<(Vec<f64>, Prng), ENNError> {
+    let (rng, hi) = rng.next_u64();
+    let (rng, lo) = rng.next_u64();
+    let key = Key::from_pair(hi, lo);
+    let scores = model_loglik(model, paramss, p, key, y_std)?;
+    Ok((scores, rng))
 }
 
 /// Pure subsample leave-one-out likelihood over complete ordered training data.
@@ -297,17 +179,20 @@ pub fn sample_loglik(
 
 /// Score a subsample of the complete training data in model row order.
 /// Subsets and reordered observations must use `row_loglik` with explicit IDs.
-pub fn subsample_loglik<R: RngCore + ?Sized>(
+pub fn subsample_loglik(
     model: &ENN,
     x: &ArrayView2<f64>,
     y: &ArrayView2<f64>,
     paramss: &[ENNParams],
     p: usize,
-    rng: &mut R,
+    rng: Prng,
     y_std: Option<&ArrayView1<f64>>,
-) -> Result<Vec<f64>, ENNError> {
-    let key = Key::from_pair(rng.next_u64(), rng.next_u64());
-    sample_loglik(model, x, y, paramss, p, key, y_std)
+) -> Result<(Vec<f64>, Prng), ENNError> {
+    let (rng, hi) = rng.next_u64();
+    let (rng, lo) = rng.next_u64();
+    let key = Key::from_pair(hi, lo);
+    let scores = sample_loglik(model, x, y, paramss, p, key, y_std)?;
+    Ok((scores, rng))
 }
 
 /// Pure leave-one-out likelihood for explicit model row IDs driven by `Key`.
@@ -336,229 +221,19 @@ pub fn rows_loglik(
 }
 
 /// Leave-one-out likelihood for explicit model row IDs, including duplicates.
-pub fn row_loglik<R: RngCore + ?Sized>(
+pub fn row_loglik(
     model: &ENN,
     rows: &[usize],
     paramss: &[ENNParams],
     p: usize,
-    rng: &mut R,
+    rng: Prng,
     y_std: Option<&ArrayView1<f64>>,
-) -> Result<Vec<f64>, ENNError> {
-    let key = Key::from_pair(rng.next_u64(), rng.next_u64());
-    rows_loglik(model, rows, paramss, p, key, y_std)
-}
-
-/// Leave-one-out likelihood from an exact pairwise squared-distance matrix.
-///
-/// This is equivalent to `row_loglik` for backends that retain observation
-/// geometry but cannot afford to materialize every high-dimensional row.
-fn validate_loglik(
-    distances: &ArrayView2<f64>,
-    y: &ArrayView2<f64>,
-    yvar: Option<&ArrayView2<f64>>,
-    paramss: &[ENNParams],
-    p: usize,
-) -> Result<(), ENNError> {
-    let n = y.nrows();
-    if distances.nrows() != n || distances.ncols() != n {
-        return Err(ENNError::InvalidShape {
-            expected: vec![n, n],
-            got: distances.shape().to_vec(),
-        });
-    }
-    if p == 0 || paramss.is_empty() {
-        return Err(ENNError::InvalidParameter(
-            "nonempty parameters and p > 0 required".into(),
-        ));
-    }
-    if y.ncols() == 0
-        || y.iter().any(|value| !value.is_finite())
-        || distances
-            .iter()
-            .any(|value| !value.is_finite() || *value < 0.0)
-    {
-        return Err(ENNError::InvalidParameter(
-            "distance fitting requires finite outcomes and finite nonnegative distances".into(),
-        ));
-    }
-    if yvar.is_some_and(|values| {
-        values.raw_dim() != y.raw_dim()
-            || values
-                .iter()
-                .any(|value| !value.is_finite() || *value < 0.0)
-    }) {
-        return Err(ENNError::InvalidParameter(
-            "distance fitting variances must match outcomes and be finite and nonnegative".into(),
-        ));
-    }
-    for params in paramss {
-        ENNParams::new(
-            params.k_neighbors,
-            params.epistemic_scale,
-            params.aleatoric_scale,
-        )
-        .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-    }
-    Ok(())
-}
-
-fn distance_neighbors(
-    distances: &ArrayView2<f64>,
-    selected: &[usize],
-    max_k: usize,
-) -> Vec<Vec<(f64, u32)>> {
-    selected
-        .iter()
-        .map(|&held| {
-            let mut row = (0..distances.nrows())
-                .filter(|&candidate| candidate != held)
-                .map(|candidate| (distances[[held, candidate]], candidate as u32))
-                .collect::<Vec<_>>();
-            row.sort_by(|left, right| left.0.total_cmp(&right.0).then(left.1.cmp(&right.1)));
-            row.truncate(max_k);
-            row
-        })
-        .collect()
-}
-
-fn output_scale(y: &ArrayView2<f64>, y_std: Option<&ArrayView1<f64>>) -> Array1<f64> {
-    y_std
-        .map(|values| values.to_owned())
-        .unwrap_or_else(|| y.std_axis(Axis(0), 0.0))
-        .mapv(|value| {
-            if value.is_finite() && value > 0.0 {
-                value
-            } else {
-                1.0
-            }
-        })
-}
-
-struct DistanceScore<'a> {
-    y_cols: Vec<Vec<f64>>,
-    yvar_cols: Option<Vec<Vec<f64>>>,
-    selected: &'a [usize],
-    neighbors: &'a [Vec<(f64, u32)>],
-    scale: &'a Array1<f64>,
-    max_k: usize,
-}
-
-impl DistanceScore<'_> {
-    fn score(&self, params: &ENNParams) -> Result<f64, ENNError> {
-        use baux::semantics::neighbor::{UncertaintyLaw, query::posterior_topk};
-        use baux::semantics::optimizer::surrogate::loo_point;
-
-        let used = (params.k_neighbors as usize).min(self.max_k);
-        let mut total = 0.0;
-        for (row, &held) in self.selected.iter().enumerate() {
-            let topk = &self.neighbors[row][..used];
-            for (metric, outcomes) in self.y_cols.iter().enumerate() {
-                let vars = self.yvar_cols.as_ref().map(|cols| cols[metric].as_slice());
-                let post = posterior_topk::<{ UncertaintyLaw::InversePrecision }, f64>(
-                    topk,
-                    outcomes,
-                    vars,
-                    params.epistemic_scale,
-                    params.aleatoric_scale,
-                    self.scale[metric],
-                    false,
-                );
-                let ll = loo_point(post.mu, post.se_total, outcomes[held], self.scale[metric]);
-                if !ll.is_finite() {
-                    return Ok(f64::NEG_INFINITY);
-                }
-                total += ll;
-            }
-        }
-        Ok(if total.is_finite() {
-            total
-        } else {
-            f64::NEG_INFINITY
-        })
-    }
-}
-
-pub(crate) fn dist_rows(
-    distances: &ArrayView2<f64>,
-    y: &ArrayView2<f64>,
-    yvar: Option<&ArrayView2<f64>>,
-    paramss: &[ENNParams],
-    selected: &[usize],
-    y_std: Option<&ArrayView1<f64>>,
-) -> Result<Vec<f64>, ENNError> {
-    let n = y.nrows();
-    validate_loglik(distances, y, yvar, paramss, selected.len().max(1))?;
-    if n <= 1 || selected.is_empty() {
-        return Ok(vec![0.0; paramss.len()]);
-    }
-    let max_k = paramss
-        .iter()
-        .map(|params| params.k_neighbors as usize)
-        .max()
-        .unwrap()
-        .min(n - 1);
-    let neighbors = distance_neighbors(distances, selected, max_k);
-    let scale = output_scale(y, y_std);
-    if scale.len() != y.ncols() {
-        return Err(ENNError::InvalidParameter(
-            "y_std must match the number of outputs".into(),
-        ));
-    }
-    let y_cols: Vec<Vec<f64>> = (0..y.ncols())
-        .map(|m| (0..n).map(|r| y[[r, m]]).collect())
-        .collect();
-    let yvar_cols: Option<Vec<Vec<f64>>> = yvar.map(|yv| {
-        (0..yv.ncols())
-            .map(|m| (0..n).map(|r| yv[[r, m]]).collect())
-            .collect()
-    });
-    let scorer = DistanceScore {
-        y_cols,
-        yvar_cols,
-        selected,
-        neighbors: &neighbors,
-        scale: &scale,
-        max_k,
-    };
-    paramss.iter().map(|params| scorer.score(params)).collect()
-}
-
-/// Pure leave-one-out likelihood from an exact pairwise squared-distance
-/// matrix.
-pub fn dist_loglik(
-    distances: &ArrayView2<f64>,
-    y: &ArrayView2<f64>,
-    yvar: Option<&ArrayView2<f64>>,
-    paramss: &[ENNParams],
-    p: usize,
-    key: Key,
-    y_std: Option<&ArrayView1<f64>>,
-) -> Result<Vec<f64>, ENNError> {
-    let n = y.nrows();
-    validate_loglik(distances, y, yvar, paramss, p)?;
-    if n <= 1 {
-        return Ok(vec![0.0; paramss.len()]);
-    }
-    let selected = sampled_key(n, p, key);
-    dist_rows(distances, y, yvar, paramss, &selected, y_std)
-}
-
-pub fn distance_loglik<R: RngCore + ?Sized>(
-    distances: &ArrayView2<f64>,
-    y: &ArrayView2<f64>,
-    yvar: Option<&ArrayView2<f64>>,
-    paramss: &[ENNParams],
-    p: usize,
-    rng: &mut R,
-    y_std: Option<&ArrayView1<f64>>,
-) -> Result<Vec<f64>, ENNError> {
-    let n = y.nrows();
-    validate_loglik(distances, y, yvar, paramss, p)?;
-    if n <= 1 {
-        return Ok(vec![0.0; paramss.len()]);
-    }
-    let selected = baux::semantics::neighbor::sampled_rows(n, p, rng);
-    dist_rows(distances, y, yvar, paramss, &selected, y_std)
+) -> Result<(Vec<f64>, Prng), ENNError> {
+    let (rng, hi) = rng.next_u64();
+    let (rng, lo) = rng.next_u64();
+    let key = Key::from_pair(hi, lo);
+    let scores = rows_loglik(model, rows, paramss, p, key, y_std)?;
+    Ok((scores, rng))
 }
 
 fn loo_neighbors(
@@ -598,6 +273,35 @@ fn loo_neighbors(
     Ok(neighbors)
 }
 
+pub(crate) fn query_loo(
+    model: &ENN,
+    rows: &[usize],
+    k: usize,
+) -> Result<Vec<Vec<(f64, usize)>>, ENNError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (x, _, _) = model.natural_rows(rows)?;
+    loo_neighbors(model, rows, &x.view(), k)
+}
+
+pub(crate) fn score_cached(
+    model: &ENN,
+    rows: &[usize],
+    neighbors: &[Vec<(f64, usize)>],
+    paramss: &[ENNParams],
+    y_std: Option<&ArrayView1<f64>>,
+) -> Result<Vec<f64>, ENNError> {
+    validate_params(paramss)?;
+    let num_rows = rows.len();
+    let n_obs = model.len();
+    if num_rows == 0 || n_obs <= 1 {
+        return Ok(vec![0.0; paramss.len()]);
+    }
+    let (_, y, _) = model.natural_rows(rows)?;
+    score_prepared(model, &y, neighbors, paramss, y_std)
+}
+
 fn score_rows(
     model: &ENN,
     rows: &[usize],
@@ -611,6 +315,24 @@ fn score_rows(
         return Ok(vec![0.0; paramss.len()]);
     }
     let (x, y, _) = model.natural_rows(rows)?;
+    let mut k = 0;
+    for p in paramss {
+        k = k.max(p.k_neighbors as usize);
+    }
+    k = k.min(n_obs - 1);
+    let neighbors = loo_neighbors(model, rows, &x.view(), k)?;
+    score_prepared(model, &y, &neighbors, paramss, y_std)
+}
+
+fn score_prepared(
+    model: &ENN,
+    y: &Array2<f64>,
+    neighbors: &[Vec<(f64, usize)>],
+    paramss: &[ENNParams],
+    y_std: Option<&ArrayView1<f64>>,
+) -> Result<Vec<f64>, ENNError> {
+    let num_rows = y.nrows();
+    let n_obs = model.len();
     let scale = match y_std {
         Some(s) => s.to_owned(),
         None if model.bounded_outputs() => {
@@ -626,13 +348,12 @@ fn score_rows(
         ));
     }
     let scale = scale.mapv(|v| if v.is_finite() && v > 0.0 { v } else { 1.0 });
-    let y_scaled = &y / &scale;
+    let y_scaled = y / &scale;
     let mut k = 0;
     for p in paramss {
         k = k.max(p.k_neighbors as usize);
     }
     k = k.min(n_obs - 1);
-    let neighbors = loo_neighbors(model, rows, &x.view(), k)?;
     let mut scores = Vec::with_capacity(paramss.len());
     let mut cache = std::collections::HashMap::new();
     for params in paramss {
@@ -700,11 +421,9 @@ fn validate_params(paramss: &[ENNParams]) -> Result<(), ENNError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::test_model as create_test_model;
     use crate::index::IndexDriver;
-    use crate::test_helpers::test_model as create_test_model;
     use ndarray::array;
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
 
     #[test]
     fn conformal_geometry() {
@@ -733,10 +452,10 @@ mod tests {
             .unwrap();
         let params = ENNParams::new(2, 1.0, 0.1).unwrap();
         let paramss = vec![params];
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
 
-        let logliks =
-            subsample_loglik(&model, &x.view(), &y.view(), &paramss, 2, &mut rng, None).unwrap();
+        let (logliks, _) =
+            subsample_loglik(&model, &x.view(), &y.view(), &paramss, 2, rng, None).unwrap();
 
         assert_eq!(logliks.len(), 1);
         assert!(logliks[0].is_finite());
@@ -768,24 +487,24 @@ mod tests {
         ];
         let rows = (0..x.nrows()).collect::<Vec<_>>();
         let scale = y.std_axis(Axis(0), 0.0);
-        let mut row_rng = StdRng::seed_from_u64(9);
-        let mut distance_rng = StdRng::seed_from_u64(9);
-        let expected = row_loglik(
+        let row_rng = Prng::from_seed(9);
+        let distance_rng = Prng::from_seed(9);
+        let (expected, _) = row_loglik(
             &model,
             &rows,
             &paramss,
             rows.len(),
-            &mut row_rng,
+            row_rng,
             Some(&scale.view()),
         )
         .unwrap();
-        let actual = distance_loglik(
+        let (actual, _) = distance_loglik(
             &distances.view(),
             &y.view(),
             Some(&yvar.view()),
             &paramss,
             rows.len(),
-            &mut distance_rng,
+            distance_rng,
             Some(&scale.view()),
         )
         .unwrap();
@@ -799,18 +518,18 @@ mod tests {
         let model = create_test_model();
         let params = ENNParams::new(2, 1.0, 0.1).unwrap();
         let paramss = vec![params];
-        let mut rng = StdRng::seed_from_u64(99);
-        let via_model = subsample_model(&model, &paramss, 2, &mut rng, None).unwrap();
-        let mut rng2 = StdRng::seed_from_u64(99);
+        let rng = Prng::from_seed(99);
+        let (via_model, _) = subsample_model(&model, &paramss, 2, rng, None).unwrap();
+        let rng2 = Prng::from_seed(99);
         let all: Vec<usize> = (0..model.len()).collect();
         let (full_x, full_y, _) = model.rows().train_rows(&all).unwrap();
-        let via_views = subsample_loglik(
+        let (via_views, _) = subsample_loglik(
             &model,
             &full_x.view(),
             &full_y.view(),
             &paramss,
             2,
-            &mut rng2,
+            rng2,
             None,
         )
         .unwrap();
@@ -828,10 +547,10 @@ mod tests {
         let y = array![[1.0]];
         let params = ENNParams::new(2, 1.0, 0.1).unwrap();
         let paramss = vec![params];
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
 
-        let logliks =
-            subsample_loglik(&model, &x.view(), &y.view(), &paramss, 2, &mut rng, None).unwrap();
+        let (logliks, _) =
+            subsample_loglik(&model, &x.view(), &y.view(), &paramss, 2, rng, None).unwrap();
 
         assert_eq!(logliks, vec![0.0]);
     }
@@ -843,9 +562,9 @@ mod tests {
         let y = array![[1.0]];
         let params = ENNParams::new(2, 1.0, 0.1).unwrap();
         let paramss = vec![params];
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
 
-        let result = subsample_loglik(&model, &x.view(), &y.view(), &paramss, 0, &mut rng, None);
+        let result = subsample_loglik(&model, &x.view(), &y.view(), &paramss, 0, rng, None);
         assert!(result.is_err());
     }
 
@@ -856,9 +575,9 @@ mod tests {
         let y = array![[1.0]]; // 1 row
         let params = ENNParams::new(2, 1.0, 0.1).unwrap();
         let paramss = vec![params];
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
 
-        let result = subsample_loglik(&model, &x.view(), &y.view(), &paramss, 2, &mut rng, None);
+        let result = subsample_loglik(&model, &x.view(), &y.view(), &paramss, 2, rng, None);
         assert!(result.is_err());
     }
 
@@ -888,27 +607,27 @@ mod tests {
             .unwrap();
         let params = ENNParams::new(2, 1.0, 0.1).unwrap();
         let y_std = array![2.0];
-        let mut rng = StdRng::seed_from_u64(11);
+        let rng = Prng::from_seed(11);
         let paramss = vec![params];
-        let logliks = subsample_loglik(
+        let (logliks, _) = subsample_loglik(
             &model,
             &x.view(),
             &y.view(),
             &paramss,
             2,
-            &mut rng,
+            rng,
             Some(&y_std.view()),
         )
         .unwrap();
         assert_eq!(logliks.len(), 1);
         assert!(logliks[0].is_finite());
-        let again = subsample_loglik(
+        let (again, _) = subsample_loglik(
             &model,
             &x.view(),
             &y.view(),
             &paramss,
             2,
-            &mut StdRng::seed_from_u64(11),
+            Prng::from_seed(11),
             Some(&y_std.view()),
         )
         .unwrap();

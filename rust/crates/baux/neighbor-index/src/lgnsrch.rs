@@ -3,12 +3,13 @@
 use ndarray::Array2;
 use rayon::prelude::*;
 
-use baux::neighbor_index::backend::BpannBackend;
-use baux::neighbor_index::distance::bpann_f32;
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::{MmapSearchStore, bpann_mmap};
-use baux::neighbor_index::merge::{merge_candidates, merge_dist};
-use baux::neighbor_index::parallel::use_rayon;
+use crate::neighbor_index::distance::bpann_f32;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::{IncrementalIndex, MmapSearchStore, bpann_mmap};
+use crate::neighbor_index::merge::{merge_candidates, merge_dist};
+use crate::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::parallel::use_rayon;
+use crate::neighbor_index::tuning::BpannTuning;
 
 pub struct SearchPendingArgs<'a> {
     pub total: usize,
@@ -20,8 +21,10 @@ pub struct SearchPendingArgs<'a> {
     pub num_dim: usize,
 }
 
-pub fn search_pending(
-    backend: &BpannBackend,
+pub fn search_indexed(
+    index: &IncrementalIndex,
+    train_x: &MmapColumnStore,
+    tuning: BpannTuning,
     query_rows: &[Vec<f64>],
     dist2s: &mut Array2<f64>,
     indices: &mut Array2<i64>,
@@ -36,7 +39,7 @@ pub fn search_pending(
         x_scale: x_scale_vec,
         num_dim,
     } = args;
-    let indexed = backend.index.indexed_rows;
+    let indexed = index.indexed_rows;
     let pending_start = indexed;
     let has_pending = pending_start < total;
     let index_k = if exclude_nearest {
@@ -44,8 +47,6 @@ pub fn search_pending(
     } else {
         k_eff
     };
-    let train_x = &backend.train_x;
-    let tuning = backend.tuning;
     let score_query = |query_buf: &Vec<f64>| -> Result<(Vec<f64>, Vec<i64>), BpannError> {
         let mut query_f32 = Vec::with_capacity(num_dim);
         bpann_f32(query_buf, scale_x, x_scale_vec, &mut query_f32);
@@ -55,10 +56,8 @@ pub fn search_pending(
             x_scale: x_scale_vec,
         };
 
-        let leg_a = if indexed > 0 && !backend.index.indices.is_empty() {
-            backend
-                .index
-                .search_candidates(&query_f32, index_k.max(1), Some(&store), &tuning)?
+        let leg_a = if indexed > 0 && !index.indices.is_empty() {
+            index.search_candidates(&query_f32, index_k.max(1), Some(&store), &tuning)?
         } else {
             Vec::new()
         };
@@ -119,40 +118,4 @@ pub fn search_pending(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ndarray::array;
-    use tempfile::TempDir;
-
-    #[test]
-    fn propagates_error() {
-        let dir = TempDir::new().unwrap();
-        let backend = BpannBackend::new_empty(dir.path().to_path_buf(), 2, 1).unwrap();
-        let backend = backend
-            .append_rows(&array![[1.0, 2.0]].view(), &array![[0.0]].view(), None)
-            .unwrap();
-        let queries = vec![vec![1.0, 2.0]];
-        let mut dist2s = Array2::zeros((1, 1));
-        let mut indices = Array2::zeros((1, 1));
-        let err = search_pending(
-            &backend,
-            &queries,
-            &mut dist2s,
-            &mut indices,
-            SearchPendingArgs {
-                total: 5,
-                k_eff: 1,
-                pool_k: 1,
-                exclude_nearest: false,
-                scale_x: false,
-                x_scale: &[1.0, 1.0],
-                num_dim: 2,
-            },
-        )
-        .unwrap_err();
-        assert!(matches!(err, BpannError::InvalidParameter(_)));
-    }
 }

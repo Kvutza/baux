@@ -1,6 +1,6 @@
 use super::*;
-use baux::neighbor_index::distance::sq_l2;
-use baux::neighbor_index::index::bpann_k;
+use crate::neighbor_index::distance::sq_l2;
+use crate::neighbor_index::index::bpann_k;
 use ndarray::{Array1, Array2, array};
 use rand::Rng;
 use rand::SeedableRng;
@@ -31,14 +31,14 @@ fn synthetic_f32(n: usize, d: usize, seed: u64) -> Vec<Vec<f32>> {
 
 #[test]
 fn dim_limit() {
-    let err = backend::open_dim(MAX_DIM + 1).unwrap_err();
+    let err = store::open_dim(MAX_DIM + 1).unwrap_err();
     assert!(err.to_string().contains("MAX_DIM") || err.to_string().contains(&MAX_DIM.to_string()));
 }
 
 #[test]
 fn stride_limit() {
     let huge_dim = MAX_STRIDE / 8 + 1;
-    let err = backend::open_stride(huge_dim).unwrap_err();
+    let err = store::open_stride(huge_dim).unwrap_err();
     assert!(
         err.to_string().contains("record_stride")
             || err.to_string().contains(&MAX_STRIDE.to_string())
@@ -57,7 +57,7 @@ fn shape_mismatch() {
 
 #[test]
 fn mmap_store() {
-    use baux::neighbor_index::mmap_store::MmapColumnStore;
+    use crate::neighbor_index::mmap_store::MmapColumnStore;
     let dir = TempDir::new().unwrap();
     let mut store = MmapColumnStore::open_mmap(dir.path().join("x.bin"), 2, None).unwrap();
     store = store.mmap_append(&array![[1.0, 0.0]].view()).unwrap();
@@ -311,7 +311,7 @@ fn test_cp0bpannramrecall() {
     let index = BpannIndex::build_vectors(
         &vectors,
         D,
-        baux::neighbor_index::index::LEAF_CAPACITY,
+        crate::neighbor_index::index::LEAF_CAPACITY,
         0,
         dir.path().join("index"),
     )
@@ -503,7 +503,7 @@ fn test_024() {
     assert_eq!(b.soft_threshold(), PENDING_SOFT);
     assert_eq!(PENDING_SOFT, 250);
     assert_eq!(
-        baux::neighbor_index::BpannTuning::default().soft_threshold,
+        crate::neighbor_index::BpannTuning::default().soft_threshold,
         PENDING_SOFT
     );
 }

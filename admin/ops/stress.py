@@ -28,37 +28,13 @@ except OSError:
 import baux
 import click
 import numpy as np
+import ops.stress_disk as _disk
+import ops.stress_draw as _draw
+import ops.stress_sample as _sample
+import ops.stress_turbo as _turbo
 from baux import ENNState
-from baux.turbo.config.surrogate import NeighborIndex
-from ops import (
-    stress_disk as _disk,
-)
-from ops import (
-    stress_draw as _draw,
-)
-from ops import (
-    stress_sample as _sample,
-)
-from ops import (
-    stress_turbo as _turbo,
-)
-from ops.stress_disk import (
-    DISK_DEFER_SYNC_DRIVERS,
-    DISK_INDEX_TYPE_CHOICES,
-    ENN_ADD_STRESS_BATCH_SIZE,
-    TURBO_ENN_NUM_INIT,
-    EnnAddStressConfig,
-    _times,
-    checkpoint_ns,
-    format_header,
-    format_row,
-    iter_batches,
-    iter_observations,
-    load_existing,
-    make_points,
-    parse_driver2,
-    stress_width,
-)
+from baux.surrogate import NeighborIndex
+from ops.stress_disk import EnnAddStressConfig
 
 globals().update(
     {
@@ -72,8 +48,10 @@ globals().update(
 
 def _chunkiter(num_obs: int, cfg: EnnAddStressConfig, checkpoint_list: list[int]):
     if cfg.batch_size <= 1:
-        return iter_observations(num_obs, num_dim=cfg.num_dim, seed=cfg.seed)
-    return iter_batches(
+        return globals()["iter_observations"](
+            num_obs, num_dim=cfg.num_dim, seed=cfg.seed
+        )
+    return globals()["iter_batches"](
         num_obs,
         num_dim=cfg.num_dim,
         seed=cfg.seed,
@@ -103,12 +81,12 @@ def _emitcp(
 ) -> Iterator[tuple[int, float, float]]:
     while state[0] < len(checkpoint_list) and checkpoint_list[state[0]] <= current_n:
         cp = checkpoint_list[state[0]]
-        if index_driver not in DISK_DEFER_SYNC_DRIVERS:
+        if index_driver not in _disk.DISK_DEFER_SYNC_DRIVERS:
             t_sync = time.perf_counter()
             model = baux.ensure_sync(model)
             state[1] += time.perf_counter() - t_sync
         seg_s, state[1] = state[1], 0.0
-        yield (cp, _times(model, x_query), seg_s)
+        yield (cp, globals()["_times"](model, x_query), seg_s)
         state[0] += 1
 
 
@@ -133,7 +111,7 @@ def _streamadds(
     for x_chunk, y_chunk in _chunkiter(to_add, cfg, stops):
         t_add = time.perf_counter()
         model_ref[0] = baux.append(model_ref[0], x_chunk, y_chunk)
-        if index_driver in DISK_DEFER_SYNC_DRIVERS and hasattr(
+        if index_driver in _disk.DISK_DEFER_SYNC_DRIVERS and hasattr(
             model_ref[0], "schedule_flush"
         ):
             model_ref[0].schedule_flush()
@@ -156,8 +134,8 @@ def enn_stress(
     cfg = config if config is not None else EnnAddStressConfig()
     if cfg.batch_size < 1:
         raise ValueError("batch_size must be >= 1")
-    checkpoint_list = sorted(set(checkpoint_ns(num_obs)))
-    x_query = make_points(cfg.query_n, num_dim=cfg.num_dim, seed=cfg.query_seed)
+    checkpoint_list = sorted(set(_disk.checkpoint_ns(num_obs)))
+    x_query = _disk.make_points(cfg.query_n, num_dim=cfg.num_dim, seed=cfg.query_seed)
     empty_x = np.empty((0, cfg.num_dim), dtype=float)
     empty_y = np.empty((0, 1), dtype=float)
     model_kwargs: dict[str, Any] = {
@@ -170,7 +148,7 @@ def enn_stress(
         model_kwargs["work_dir"] = cfg.work_dir
         model_kwargs["enn_storage"] = "disk"
     model = baux.enn_init(**model_kwargs)
-    existing = load_existing(cfg.work_dir) if cfg.work_dir is not None else 0
+    existing = _disk.load_existing(cfg.work_dir) if cfg.work_dir is not None else 0
     model_ref = [model]
     try:
         yield from _streamadds(
@@ -183,18 +161,18 @@ def enn_stress(
             existing=existing,
         )
     finally:
-        if index_driver in DISK_DEFER_SYNC_DRIVERS:
+        if index_driver in _disk.DISK_DEFER_SYNC_DRIVERS:
             model_ref[0] = baux.persist_index(model_ref[0])
 
 
 def _checkworkdir(index_type: str, work_dir: str | None) -> NeighborIndex:
-    if work_dir is not None and index_type not in DISK_INDEX_TYPE_CHOICES:
+    if work_dir is not None and index_type not in _disk.DISK_INDEX_TYPE_CHOICES:
         raise click.ClickException(
-            f"work_dir requires index_type in {sorted(DISK_INDEX_TYPE_CHOICES)}"
+            f"work_dir requires index_type in {sorted(_disk.DISK_INDEX_TYPE_CHOICES)}"
         )
-    if index_type in DISK_INDEX_TYPE_CHOICES and work_dir is None:
+    if index_type in _disk.DISK_INDEX_TYPE_CHOICES and work_dir is None:
         raise click.ClickException(f"{index_type} requires --work-dir")
-    return parse_driver2(index_type)
+    return _disk.parse_driver2(index_type)
 
 
 @click.group()
@@ -202,9 +180,11 @@ def cli() -> None:
     """Operational stress tools."""
 
 
+_PATH_DIR = click.Path(file_okay=False, dir_okay=True, path_type=str)
+_IDX_ARG = click.Argument(["index_type"], type=click.Choice(_disk.INDEX_TYPE_CHOICES))
 _WORKDIR = click.Option(
     ["--work-dir"],
-    type=click.Path(file_okay=False, dir_okay=True, path_type=str),
+    type=_PATH_DIR,
     default=None,
     help="Disk-backed ENN work directory (requires bpann_disk).",
 )
@@ -217,32 +197,33 @@ _NUMDIM = click.Option(
 )
 
 
+def _opt(decls, **kw) -> click.Option:
+    return click.Option(decls, show_default=True, **kw)
+
+
+def _arg(name: str, typ: Any = int) -> click.Argument:
+    return click.Argument([name], type=typ)
+
+
 @cli.command(
     "enn",
     params=[
-        click.Argument(["index_type"], type=click.Choice(_disk.INDEX_TYPE_CHOICES)),
-        click.Argument(["num_obs"], type=int),
+        _IDX_ARG,
+        _arg("num_obs"),
         _NUMDIM,
-        click.Option(
-            ["--progress-every"],
-            type=int,
-            default=0,
-            show_default=True,
-            help="Emit `progress n=<N>` to stderr every N additions (0 disables).",
-        ),
-        click.Option(
+        _opt(["--progress-every"], type=int, default=0, help="Emit progress every N."),
+        _opt(
             ["--heartbeat-seconds"],
             type=float,
             default=_disk.DEFAULT_HEARTBEAT_SECONDS,
-            show_default=True,
-            help="Emit `heartbeat n=<N>` to stderr at most this often (0 disables).",
+            help="Emit heartbeat at most this often (0 disables).",
         ),
         _WORKDIR,
         click.Option(
             ["--batch"],
             is_flag=True,
             default=False,
-            help=f"Add observations in batches of {ENN_ADD_STRESS_BATCH_SIZE} instead of one row per add.",
+            help=f"Add in batches of {_disk.ENN_ADD_STRESS_BATCH_SIZE}.",
         ),
         click.Option(
             ["--baux-config"],
@@ -257,37 +238,32 @@ def enn(index_type: str, num_obs: int, **options: Any) -> None:
     if options["baux_config"] is not None:
         from baux import _rust
 
-        if hasattr(_rust, "set_path"):
-            _rust.set_path(options["baux_config"])
-        elif hasattr(_rust, "ensure_config_file"):
-            _rust.ensure_config_file(options["baux_config"])
+        setter = getattr(_rust, "set_path", getattr(_rust, "ensure_config_file", None))
+        if setter is not None:
+            setter(options["baux_config"])
     num_dim = int(options["num_dim"])
     if num_obs < 1 or num_dim < 1:
         raise click.ClickException(
             "num_obs must be >= 1" if num_obs < 1 else "num_dim must be >= 1"
         )
     if options["progress_every"] < 0 or options["heartbeat_seconds"] < 0:
-        msg = (
-            "progress_every must be >= 0"
-            if options["progress_every"] < 0
-            else "heartbeat_seconds must be >= 0"
-        )
-        raise click.ClickException(msg)
+        bad = "progress_every" if options["progress_every"] < 0 else "heartbeat_seconds"
+        raise click.ClickException(f"{bad} must be >= 0")
     work_dir = options["work_dir"]
     driver = _checkworkdir(index_type, work_dir)
-    existing = load_existing(work_dir) if work_dir is not None else 0
+    existing = _disk.load_existing(work_dir) if work_dir is not None else 0
     click.echo(
-        format_header(
+        _disk.format_header(
             num_dim=num_dim,
             num_obs=num_obs,
             work_dir=work_dir,
-            num_obs_existing=existing if existing else None,
+            num_obs_existing=existing or None,
         )
     )
-    n_width = stress_width(num_obs)
+    n_width = _disk.stress_width(num_obs)
     cfg = EnnAddStressConfig(
         num_dim=num_dim,
-        batch_size=ENN_ADD_STRESS_BATCH_SIZE if options["batch"] else 1,
+        batch_size=_disk.ENN_ADD_STRESS_BATCH_SIZE if options["batch"] else 1,
         progress_every=options["progress_every"],
         heartbeat_seconds=options["heartbeat_seconds"],
         work_dir=work_dir,
@@ -295,28 +271,24 @@ def enn(index_type: str, num_obs: int, **options: Any) -> None:
     for n, query_s, segment_s in enn_stress(
         index_driver=driver, num_obs=num_obs, config=cfg
     ):
-        click.echo(format_row(n, query_s, segment_s, n_width=n_width))
+        click.echo(_disk.format_row(n, query_s, segment_s, n_width=n_width))
 
 
 @cli.command(
     "sample",
     params=[
-        click.Argument(
-            ["work_dir"],
-            type=click.Path(file_okay=False, dir_okay=True, path_type=str),
-        ),
-        click.Argument(["num_samples"], type=int),
-        click.Option(
+        _arg("work_dir", _PATH_DIR),
+        _arg("num_samples"),
+        _opt(
             ["--seed"],
             type=int,
             default=_disk.STRESS_QUERY_SEED,
-            show_default=True,
             help="RNG seed for query points and function draw.",
         ),
     ],
 )
 def sample(work_dir: str, num_samples: int, seed: int) -> None:
-    """Draw posterior function samples at uniform random x on a persisted bpann store."""
+    """Draw posterior function samples at uniform x on a persisted bpann store."""
     if num_samples < 1:
         raise click.ClickException("num_samples must be >= 1")
     if not Path(work_dir).is_dir():
@@ -337,50 +309,34 @@ def sample(work_dir: str, num_samples: int, seed: int) -> None:
 @cli.command(
     "draw",
     params=[
-        click.Argument(["num_obs"], type=int),
-        click.Argument(["num_test"], type=int),
+        _arg("num_obs"),
+        _arg("num_test"),
         _NUMDIM,
-        click.Option(
-            ["--seed"],
-            type=int,
-            default=_disk.DEFAULT_DRAW_SEED,
-            show_default=True,
-            help="RNG seed for train/test data (fit uses seed+1).",
-        ),
-        click.Option(
-            ["--k"],
-            type=int,
-            default=_disk.DEFAULT_DRAW_K,
-            show_default=True,
-            help="Number of neighbors for fit and posterior.",
-        ),
-        click.Option(
+        _opt(["--seed"], type=int, default=_disk.DEFAULT_DRAW_SEED, help="RNG seed."),
+        _opt(["--k"], type=int, default=_disk.DEFAULT_DRAW_K, help="Neighbors k."),
+        _opt(
             ["--num-fit-candidates", "num_candidates"],
             type=int,
             default=_disk.DEFAULT_DRAW_NUM_FIT_CANDIDATES,
-            show_default=True,
             help="Hyperparameter candidates per fit ask.",
         ),
-        click.Option(
+        _opt(
             ["--num-fit-samples", "num_samples"],
             type=int,
             default=_disk.DEFAULT_DRAW_NUM_FIT_SAMPLES,
-            show_default=True,
             help="Subsample size for fit log-likelihood.",
         ),
-        click.Option(
+        _opt(
             ["--num-draws"],
             type=int,
             default=_disk.DEFAULT_DRAW_NUM_DRAWS,
-            show_default=True,
             help="Number of posterior draws for likelihood and argmin metrics.",
         ),
-        click.Option(
+        _opt(
             ["--num-seeds"],
             type=int,
             default=_disk.DEFAULT_DRAW_NUM_SEEDS,
-            show_default=True,
-            help="Repeat full draw stress over seed..seed+num_seeds-1; report mean ± SE.",
+            help="Repeat draw stress over seed..seed+num_seeds-1; report mean ± SE.",
         ),
     ],
 )
@@ -389,12 +345,17 @@ def draw(num_obs: int, num_test: int, **options: Any) -> None:
     checks = (
         ("num_obs", num_obs, 1),
         ("num_test", num_test, 1),
-        ("num_dim", options["num_dim"], 1),
-        ("k", options["k"], 1),
-        ("num_candidates", options["num_candidates"], 1),
-        ("num_samples", options["num_samples"], 1),
-        ("num_draws", options["num_draws"], 2),
-        ("num_seeds", options["num_seeds"], 1),
+        *(
+            (k, options[k], 2 if k == "num_draws" else 1)
+            for k in (
+                "num_dim",
+                "k",
+                "num_candidates",
+                "num_samples",
+                "num_draws",
+                "num_seeds",
+            )
+        ),
     )
     for name, val, min_val in checks:
         if val < min_val:
@@ -402,12 +363,17 @@ def draw(num_obs: int, num_test: int, **options: Any) -> None:
     config = _sample.DrawStressConfig(
         num_obs=num_obs,
         num_test=num_test,
-        num_dim=options["num_dim"],
-        seed=options["seed"],
-        k=options["k"],
-        num_candidates=options["num_candidates"],
-        num_samples=options["num_samples"],
-        num_draws=options["num_draws"],
+        **{
+            k: options[k]
+            for k in (
+                "num_dim",
+                "seed",
+                "k",
+                "num_candidates",
+                "num_samples",
+                "num_draws",
+            )
+        },
     )
     try:
         agg = _draw.run_seeds(config, num_seeds=options["num_seeds"])
@@ -421,16 +387,16 @@ def draw(num_obs: int, num_test: int, **options: Any) -> None:
 @cli.command(
     "turbo-enn",
     params=[
-        click.Argument(["index_type"], type=click.Choice(_disk.INDEX_TYPE_CHOICES)),
-        click.Argument(["num_obs"], type=int),
-        click.Argument(["num_ask"], type=int),
+        _IDX_ARG,
+        _arg("num_obs"),
+        _arg("num_ask"),
         _NUMDIM,
         _WORKDIR,
         click.Option(
             ["--tell-all"],
             is_flag=True,
             default=False,
-            help="Deliver each DGP observation with its own tell() (intended for small-N fidelity; large N is much slower).",
+            help="Deliver each DGP observation with its own tell().",
         ),
     ],
 )
@@ -449,27 +415,17 @@ def turbo_enn(
     if num_ask > num_obs:
         raise click.ClickException("num_ask must be <= num_obs")
     driver = _checkworkdir(index_type, work_dir)
-    click.echo(
-        _turbo.enn_header(
-            num_dim=num_dim,
-            num_obs=num_obs,
-            num_ask=num_ask,
-            index_type=index_type,
-            work_dir=work_dir,
-            tell_all=tell_all,
-        )
+    meta = dict(
+        num_dim=num_dim,
+        num_obs=num_obs,
+        num_ask=num_ask,
+        work_dir=work_dir,
+        tell_all=tell_all,
     )
+    click.echo(_turbo.enn_header(index_type=index_type, **meta))
     n_width = len(str(num_obs))
-    runner = globals()["enn_stress2"]
     try:
-        for row in runner(
-            index_driver=driver,
-            num_dim=num_dim,
-            num_obs=num_obs,
-            num_ask=num_ask,
-            work_dir=work_dir,
-            tell_all=tell_all,
-        ):
+        for row in globals()["enn_stress2"](index_driver=driver, **meta):
             click.echo(
                 _turbo.enn_row(
                     row.n, row.iter_s, row.ask_s, row.tell_s, n_width=n_width
@@ -482,40 +438,28 @@ def turbo_enn(
 @cli.command(
     "proposal-scale",
     params=[
-        click.Argument(["index_type"], type=click.Choice(_disk.INDEX_TYPE_CHOICES)),
+        _IDX_ARG,
         _NUMDIM,
-        click.Option(
-            ["--max-n"],
-            type=int,
-            default=_disk.PROPOSAL_SCALE_NS[-1],
-            show_default=True,
-            help="Largest N on the proposal-scale grid (filters fixed checkpoints).",
-        ),
-        click.Option(
+        _opt(["--max-n"], type=int, default=_disk.PROPOSAL_SCALE_NS[-1], help="Max N."),
+        _opt(
             ["--num-probes"],
             type=int,
             default=_disk.PROPOSAL_SCALE_NUM_PROBES,
-            show_default=True,
             help="Timed ask/tell rounds per N after warmup.",
         ),
         _WORKDIR,
     ],
 )
 def proposal_scale(
-    index_type: str,
-    num_dim: int,
-    max_n: int,
-    num_probes: int,
-    work_dir: str | None,
+    index_type: str, num_dim: int, max_n: int, num_probes: int, work_dir: str | None
 ) -> None:
     """Time mean TuRBO-ENN proposal cost at log-spaced N (seed then probe)."""
     if num_dim < 1 or num_probes < 1:
+        bad = "num_dim" if num_dim < 1 else "num_probes"
+        raise click.ClickException(f"{bad} must be >= 1")
+    if max_n < _disk.TURBO_ENN_NUM_INIT:
         raise click.ClickException(
-            "num_dim must be >= 1" if num_dim < 1 else "num_probes must be >= 1"
-        )
-    if max_n < TURBO_ENN_NUM_INIT:
-        raise click.ClickException(
-            f"max_n must be >= {TURBO_ENN_NUM_INIT} (TuRBO-ENN num_init)"
+            f"max_n must be >= {_disk.TURBO_ENN_NUM_INIT} (TuRBO-ENN num_init)"
         )
     driver = _checkworkdir(index_type, work_dir)
     click.echo(
@@ -528,9 +472,8 @@ def proposal_scale(
         )
     )
     n_width = len(str(max_n))
-    runner = globals()["run_stress3"]
     try:
-        for row in runner(
+        for row in globals()["run_stress3"](
             driver, num_dim, max_n, work_dir=work_dir, num_probes=num_probes
         ):
             click.echo(

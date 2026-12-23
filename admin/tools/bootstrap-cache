@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+
+# Starts a local loopback Bazel Remote Execution v2 Action Cache + CAS daemon
+# (`bazel-remote v2.6.4`, SHA256-verified) so Buck2 gets persistent cache hits
+# across daemon restarts and isolation directories.
+
+PORT="${BUCK2_CACHE_PORT:-9092}"
+HTTP_PORT="${BUCK2_CACHE_HTTP_PORT:-18080}"
+CACHE_DIR="${BUCK2_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/baux-buck2-cas}"
+MAX_GB="${BUCK2_CACHE_MAX_GB:-16}"
+VERSION="2.6.4"
+
+port_open() {
+    if command -v nc >/dev/null 2>&1; then
+        nc -z 127.0.0.1 "$PORT" >/dev/null 2>&1
+    else
+        python3 -c "import socket,sys; s=socket.socket(); s.settimeout(0.2); sys.exit(s.connect_ex(('127.0.0.1', int(sys.argv[1]))))" "$PORT" >/dev/null 2>&1
+    fi
+}
+
+# Fast path: port already listening.
+if port_open; then
+    exit 0
+fi
+
+repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+bin_dir="$repo_dir/.buck2-tools/bin"
+bin="$bin_dir/bazel-remote"
+
+if [ ! -x "$bin" ]; then
+    os=$(uname -s)
+    arch=$(uname -m)
+    case "$os:$arch" in
+        Darwin:arm64)
+            asset="bazel-remote-${VERSION}-darwin-arm64"
+            sha="ebde44a9dd6fd645b1ee36b6bf5fe141c3e5aa193ae59f031b50cc390cd1a0a2"
+            ;;
+        Linux:x86_64)
+            asset="bazel-remote-${VERSION}-linux-amd64"
+            sha="6a6b64666c2238ec6b49b7b29f5e41e4149de09417a0028897c9bffe40376876"
+            ;;
+        *)
+            exit 1
+            ;;
+    esac
+    mkdir -p "$bin_dir"
+    tmp="$bin.tmp.$$"
+    url="https://github.com/buchgr/bazel-remote/releases/download/v${VERSION}/${asset}"
+    curl -fsSL "$url" -o "$tmp"
+    got=$(shasum -a 256 "$tmp" 2>/dev/null | awk '{print $1}' || sha256sum "$tmp" | awk '{print $1}')
+    if [ "$got" != "$sha" ]; then
+        rm -f "$tmp"
+        echo "bootstrap-cache: sha256 mismatch for $asset: got $got expected $sha" >&2
+        exit 1
+    fi
+    chmod 0755 "$tmp"
+    mv "$tmp" "$bin"
+fi
+
+mkdir -p "$CACHE_DIR"
+rm -f "$CACHE_DIR/server.log"
+log_file="${CACHE_DIR}.log"
+nohup "$bin" \
+    --dir "$CACHE_DIR" \
+    --max_size "$MAX_GB" \
+    --grpc_address "127.0.0.1:${PORT}" \
+    --http_address "127.0.0.1:${HTTP_PORT}" \
+    >"$log_file" 2>&1 </dev/null &
+
+# Wait up to 3s for loopback gRPC socket.
+i=0
+while [ "$i" -lt 60 ]; do
+    if port_open; then
+        exit 0
+    fi
+    i=$((i + 1))
+    sleep 0.05
+done
+exit 1

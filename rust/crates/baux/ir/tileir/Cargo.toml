@@ -1,0 +1,26 @@
+[package]
+name = "tileir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "NVIDIA Tile IR bytecode"
+readme = false
+
+[lints]
+workspace = true
+
+[dependencies]
+tilebc.workspace = true
+layout.workspace = true
+tiles.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+msl.workspace = true
+ops.workspace = true
+baux-semantics.workspace = true

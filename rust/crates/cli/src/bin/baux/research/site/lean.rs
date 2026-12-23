@@ -94,16 +94,16 @@ pub(crate) fn parse_decl(line: &str) -> Option<(&'static str, String)> {
         ("axiom", "axiom"),
     ];
     for (kw, norm_kind) in kinds {
-        if let Some(after) = rest.strip_prefix(kw) {
-            if after.starts_with(char::is_whitespace) {
-                let name: String = after
-                    .trim_start()
-                    .chars()
-                    .take_while(|c| c.is_alphanumeric() || matches!(*c, '_' | '\'' | '.'))
-                    .collect();
-                if !name.is_empty() {
-                    return Some((norm_kind, name));
-                }
+        if let Some(after) = rest.strip_prefix(kw)
+            && after.starts_with(char::is_whitespace)
+        {
+            let name: String = after
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || matches!(*c, '_' | '\'' | '.'))
+                .collect();
+            if !name.is_empty() {
+                return Some((norm_kind, name));
             }
         }
     }
@@ -331,12 +331,12 @@ fn dag_edges(modules: &mut [LeanModuleRecord]) -> (Vec<Vec<usize>>, Vec<Vec<usiz
     for i in 0..n {
         let mut d_names = Vec::new();
         for imp in &modules[i].imports {
-            if imp != &modules[i].module {
-                if let Some(&j) = name_to_idx.get(imp) {
-                    deps_idx[i].push(j);
-                    rev_idx[j].push(i);
-                    d_names.push(imp.clone());
-                }
+            if imp != &modules[i].module
+                && let Some(&j) = name_to_idx.get(imp)
+            {
+                deps_idx[i].push(j);
+                rev_idx[j].push(i);
+                d_names.push(imp.clone());
             }
         }
         d_names.sort();
@@ -447,9 +447,9 @@ fn compute_dag(modules: &mut [LeanModuleRecord]) {
     let mut ranks: Vec<Option<usize>> = vec![None; n];
     let mut visiting: Vec<bool> = vec![false; n];
     let mut max_rank = 0usize;
-    for i in 0..n {
+    for (i, module) in modules.iter_mut().enumerate().take(n) {
         let r = dfs_rank(i, &deps_idx, &mut ranks, &mut visiting);
-        modules[i].dag_rank = r;
+        module.dag_rank = r;
         if r > max_rank {
             max_rank = r;
         }
@@ -472,8 +472,8 @@ fn compute_dag(modules: &mut [LeanModuleRecord]) {
         update_pos(layer, &mut pos);
     }
     for _pass in 0..4 {
-        for r in 1..=max_rank {
-            sweep_layer(&mut layers[r], &deps_idx, modules, &mut pos);
+        for layer in layers.iter_mut().take(max_rank + 1).skip(1) {
+            sweep_layer(layer, &deps_idx, modules, &mut pos);
         }
         if max_rank > 0 {
             for r in (0..max_rank).rev() {

@@ -1,10 +1,21 @@
 use super::VOCAB;
-use super::run::arg;
 use crate::capture::{CudaResult, cuda_error, target_name};
 use crate::model::{FbtModel, GenerationOutput};
 use baux::artifact::json::{Value, json};
 use std::fs;
 use std::path::Path;
+
+pub(super) fn arg<T: std::str::FromStr>(
+    args: &[String],
+    index: usize,
+    default: T,
+) -> CudaResult<T> {
+    args.get(index).map_or(Ok(default), |value| {
+        value
+            .parse()
+            .map_err(|_| format!("invalid argument {index}: {value}"))
+    })
+}
 
 pub fn bench(args: &[String]) -> CudaResult<()> {
     if args.len() < 2 || args.len() > 10 {

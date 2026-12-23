@@ -3,138 +3,112 @@
 //! This crate owns the optimizer semantics shared by the Python API and the
 //! accelerator backends.
 
-#![allow(incomplete_features, internal_features)]
-#![feature(
-    adt_const_params,
-    contracts,
-    diagnostic_on_move,
-    diagnostic_on_type_error,
-    negative_impls,
-    portable_simd
-)]
-
+extern crate alloc;
 extern crate self as baux;
 
-pub mod acquisition;
+pub use optcore::acquisition;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
 pub mod apple_gpu;
-#[path = "../artifact/src/lib.rs"]
-pub mod artifact;
-pub use artifact as baux_artifact;
+pub use ::artifact;
+pub use ::artifact::wire_json;
+pub use ::bo::bo as irbo;
+pub use ::msl::metal as irmsl;
+pub use ::uop::uop as iruop;
 pub mod backend;
-#[path = "../neighbor-index/src/lib.rs"]
-pub mod baux_neighbor_index;
-pub use baux_neighbor_index as neighbor_index;
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
-pub mod resident_metal;
+pub use ::index as neighbor_index;
 pub use baux::semantics::optimizer::SurrogateSpec;
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub use resident_metal as resident;
 pub mod candidates;
-mod candidates_fast;
+pub(crate) use optcore::candidates_fast;
 // Compile and execute the backend-independent CUDA mHC4 controller tests on
 // Metal development hosts too. CUDA device kernels remain NVIDIA-only, while
 // streams, posterior updates, ENN fitting, acceptance, and radius trajectories
 // are verified in the ordinary cross-backend test suite.
 pub mod capability;
+pub use optcore::checkpoint;
+#[doc(hidden)]
+pub mod codec;
 pub mod config;
-pub mod coord_space;
-mod coordinate;
-mod coordinate_flat;
-mod coordinate_scalar;
+pub use optcore::coord_space;
+pub use optcore::coordinate;
 pub mod device;
 pub mod device_posterior;
 pub use baux::semantics::context;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod disk_bpann;
-pub mod draw;
-pub mod error;
+pub use leaf::distance;
+pub use leaf::error;
+pub use optcore::draw;
 pub mod experimental;
 #[cfg(feature = "extraction")]
 pub mod extraction;
-pub mod file_config;
+pub use optcore::file_config;
 pub mod fit;
 pub mod fitter;
-#[allow(dead_code)]
-pub mod forward_program;
-pub mod hash;
-pub mod hypervolume;
-pub mod incumbent_tracker;
+pub use optcore::forward_program;
+pub use optcore::hash;
+pub use optcore::hypervolume;
+pub use optcore::incumbent_tracker;
 pub mod index;
 pub mod knn;
 pub mod layout;
 pub mod metric_auto;
-pub mod metric_loo;
-pub mod metric_provider;
-mod metric_rng;
-#[allow(dead_code)]
-mod metric_rows;
-mod metric_seed;
-mod metric_sobol;
-pub mod metric_weights;
+use leaf::metric_sobol;
+pub use optcore::metric_loo;
+#[cfg(test)]
+pub(crate) use optcore::metric_rng;
+pub(crate) use optcore::metric_rows;
+pub use optcore::metric_weights;
 pub mod model;
-pub mod morbo;
-pub mod ndtri;
-pub use baux::semantics::neighbor as neighbor_rule;
-pub mod objective_observation;
-pub mod obs_view;
+pub use optcore::morbo;
+pub use optcore::ndtri;
+pub use optcore::objective_observation;
 pub mod optimizer;
 pub mod optimizer_config;
-mod optimizer_dispatch;
-pub mod optimizer_factory;
-mod optimizer_mu;
-pub mod params;
-pub mod pipeline;
+use leaf::optimizer_dispatch;
+pub(crate) use optcore::optimizer_mu;
+pub use optcore::params;
 #[cfg(target_os = "macos")]
-pub mod portable;
+pub use portable;
 pub mod posterior;
-pub mod predictor;
 pub mod prelude;
-pub mod procedural_pool;
-pub mod proposal_distribution;
-pub use proposal_distribution as proposal_kernel;
-pub mod quantization;
-pub mod response_observation;
-pub mod scratch;
-pub mod search;
-#[path = "../semantics/src/lib.rs"]
-pub mod semantics;
-pub use semantics as baux_semantics;
-pub mod sense;
+pub mod presets;
+pub use ::semantics;
+pub use ::semantics::{abi_record, metal_field, metal_kind};
+pub use leaf::quantization;
+pub use optcore::enn_math;
+pub use optcore::procedural_pool;
+pub use optcore::proposal_distribution;
+pub use optcore::response_observation;
+pub use optcore::scratch;
+pub use optcore::sense;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod shm_slab;
-pub(crate) mod snapshot_io;
-pub mod stats;
+#[doc(hidden)]
+pub use optcore::snapshot_io;
+pub use optcore::stats;
 pub mod strategy;
 pub mod surrogate;
-pub mod surrogate_api;
+pub use optcore::surrogate_api;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub mod tensor_store;
-pub mod ticket;
+pub use optcore::ticket;
 pub mod traits;
 pub mod trials;
-pub mod trust_region;
-pub mod typestate;
+pub use optcore::trust_region;
 pub mod unified_mem;
-pub mod unified_opt;
-pub mod util;
 pub mod webgpu;
-pub mod weights;
-pub mod y_bounds;
+pub use leaf::weights;
+pub use optcore::y_bounds;
 
 #[cfg(test)]
-pub(crate) mod test_helpers;
+pub(crate) mod fixtures;
 
 pub use acquisition::{
     AcquisitionError, ParetoAcquisition, RandomAcquisition, ThompsonAcquisition, UCBAcquisition,
 };
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 pub use backend::DiskBpannEnnBackend;
-#[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-pub use backend::DiskStore;
-pub use backend::{EnnBackend, EnnStorage, InMemoryEnnBackend, MemoryStore, Storage, Store};
+pub use backend::{EnnBackend, EnnStorage, InMemoryEnnBackend};
 pub use candidates::{
     CandidateRV, CandidateSampler, draw_turbo, from_unit, generate_candidates, generate_lhd,
     generate_uniform, perturb_candidates, sobol_masked, sobol_sequence, to_unit,
@@ -143,8 +117,8 @@ pub use capability::{
     Backend, Capability, Operation, Support, backends, matrix, operations, support,
 };
 pub use config::{
-    DataRecipe, Dissimilarity, DistanceMetric, ExperimentKind, ExperimentSpec, ModelArchitecture,
-    ObjectiveReference, ResidentEnnConfig, TrustRegionKind,
+    DataRecipe, DeviceEnnConfig, Dissimilarity, DistanceMetric, ExperimentKind, ExperimentSpec,
+    ModelArchitecture, ObjectiveReference, TrustRegionKind,
 };
 pub use coord_space::{CoordPoint, Coords, DomainSpace, OwnedCoords, UnitSpace};
 pub use coordinate::DomainFrame;
@@ -162,6 +136,7 @@ pub use neighbor_index::BpannTuning;
 pub fn load_config() -> Result<ConfigFile, String> {
     Config::new().load()
 }
+pub use enn_math::{argmax_tie, pareto2d_max, sobol_indices, standardize_y};
 pub use fit::{row_loglik, subsample_loglik, subsample_model};
 pub use fitter::{ENNFitter, fit_model};
 pub use hash::{
@@ -183,23 +158,14 @@ pub use objective_observation::ConstObservation;
 pub use optimizer::obs_access::ObsAccess;
 pub use optimizer::{BayesOptimizer, Telemetry};
 pub use optimizer_config::{
-    AcquisitionConfig, CandidateConfig, InitStrategy, OptimizerConfig, SurrogateConfig, lhd_only,
-    turbo_enn, turbo_zero,
+    AcquisitionConfig, CandidateConfig, InitStrategy, LookaheadSpec, OptimizerConfig,
+    SurrogateConfig, lhd_only, turbo_coreset, turbo_enn, turbo_krig, turbo_zero,
 };
-pub use optimizer_factory::{create_lhd, create_optimizer, enn_optimizer};
 pub use params::{ENNNormal, ENNParams, ParamsError, PosteriorFlags};
-pub use pipeline::{
-    AcqStage, Active, AnyBackend, CpuBackend, CudaBackend, DesignPipe, Fitted, InitStage,
-    MetalBackend, ModelStage, OptBackend, Pending, PerturbStage, Pipeline, ProposalTicket, Ready,
-    StepTrace, SurrogatePipe, TypedOptimizer, TypedSurrogate, Unfitted, UnifiedEngine, Warmup,
-    pmap_branches, scan_step,
-};
 pub use posterior::{Pool, TopK, WeightedPosteriorData, compute_internals, conditional_internals};
+pub use presets::{coreset_optimizer, create_lhd, create_optimizer, enn_optimizer, krig_optimizer};
 pub use proposal_distribution::{CoordSystem, ProposalDistribution, ProposalKernel};
-pub use scratch::{
-    AlignedBuffer, CacheLine, CandidateSoa, PageBlock, ScratchArena, ScratchScope, UnifiedBuffer,
-    UnifiedRead, UnifiedWrite,
-};
+pub use scratch::{AlignedBuffer, CacheLine};
 pub use semantics::affine::Affine;
 pub use semantics::categorical::{CatEncoding, CatSpec};
 pub use semantics::stiefel::Stiefel;
@@ -210,12 +176,13 @@ pub use sense::{
 pub use stats::WeightedStats;
 pub use strategy::Strategy;
 pub use surrogate::{
-    ENNSurrogate, ENNSurrogateConfig, MetricLearning, Surrogate, SurrogatePrediction,
+    ConeBound, ENNSurrogate, ENNSurrogateConfig, KrigConfig, KrigKernel, KrigSurrogate,
+    MetricLearning, SignedCoreset, SignedCoresetConfig, SignedCoresetSurrogate, Surrogate,
+    SurrogateKind, SurrogatePrediction,
 };
 pub use surrogate_api::{LengthscaleProvider, ObservationView, Predictor};
 pub use traits::PosteriorComputation;
 pub use trust_region::{
     NoTrustRegion, TRLengthConfig, TrustRegionConfig, TrustRegionError, TurboTrustRegion,
 };
-pub use util::{argmax_tie, pareto2d_max, sobol_indices, standardize_y};
 pub use y_bounds::OutputTransform;

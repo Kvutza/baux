@@ -44,6 +44,7 @@ fn draw_seed(view: &DrawMultiView<'_>, seed: i64, unique_cache: &mut [f64], out_
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn seed_scalar(
     unique_indices: &[i64],
     inverse: &[usize],
@@ -80,6 +81,9 @@ pub(crate) fn draw_internals(
     let m = model.num_metrics();
     let num_seeds = function_seeds.len();
 
+    if num_seeds == 0 || n == 0 || m == 0 {
+        return Ok(Array3::zeros((num_seeds, n, m)));
+    }
     if k == 0 {
         return Ok(draw_empty(internals, num_seeds, n, m));
     }

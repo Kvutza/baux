@@ -1,0 +1,13 @@
+python_library(
+    name = "sbomlib",
+    srcs = ["sbom.py"],
+    deps = ["//admin/buck2/pythondeps:click"],
+    visibility = ["PUBLIC"],
+)
+
+python_binary(
+    name = "sbom-bin",
+    main_module = "admin.tools.sbom",
+    deps = [":sbomlib"],
+    visibility = ["PUBLIC"],
+)

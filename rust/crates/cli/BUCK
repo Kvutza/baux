@@ -1,4 +1,5 @@
 load("//admin/buck2:baux_targets.bzl", "baux_program_targets")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_test")
 load("//admin:targets.bzl", "CLI_CRATES", "CLI_PROGRAMS", "RUST_EDITION")
 
 filegroup(
@@ -7,18 +8,44 @@ filegroup(
     visibility = ["PUBLIC"],
 )
 
-baux_program_targets(CLI_PROGRAMS, RUST_EDITION, glob(["src/**/*.rs"]))
+_RUNNER_DEPS = [
+    "//rust/crates/baux/engine:engine",
+    "//rust/crates/tokamak:tokamak",
+    "//rust:deser",
+    "//rust:libloading",
+    "//rust:ndarray",
+    "//rust:rand",
+    "//rust:sha2",
+] + select({
+    "//:macos-arm64": [
+        "//rust/crates/baux/metalopt:metalopt",
+        "//admin/buck2/native:openmp-macos",
+    ],
+    "DEFAULT": [],
+})
 
-rust_test(
+_CLI_MAPPED_SRCS = {
+    "//admin:pins.json": "src/bin/baux/pins.json",
+}
+
+_CLI_SRCS = glob([
+    "src/**/*.py",
+    "src/**/*.rs",
+])
+
+baux_program_targets(CLI_PROGRAMS, RUST_EDITION, _CLI_SRCS, extra_deps = _RUNNER_DEPS, mapped_srcs = _CLI_MAPPED_SRCS)
+
+app_rust_test(
     name = "baux-test",
-    srcs = glob(["src/**/*.rs"]),
-    crate = "baux_cli_test",
+    srcs = _CLI_SRCS,
+    mapped_srcs = _CLI_MAPPED_SRCS,
+    crate = "clitest",
     crate_root = [program["root"] for program in CLI_PROGRAMS if program["name"] == "baux"][0],
     env = {"CARGO_PKG_VERSION": [program["version"] for program in CLI_PROGRAMS if program["name"] == "baux"][0]},
     edition = RUST_EDITION,
     deps = ["//rust:" + crate for crate in CLI_CRATES] + [
         "//rust/crates/tooling:tooling",
-        "//rust/crates/baux:baux-cli",
-    ],
-    visibility = ["//admin/buck2/tests:all"],
+        "//rust/crates/baux:baux",
+    ] + _RUNNER_DEPS,
+    visibility = ["PUBLIC"],
 )

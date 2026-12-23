@@ -1,5 +1,5 @@
 //! Direct Rust execution tests, independent of the Python and OCaml bindings.
-use baux_program::{Buffer, Executable, Tensor};
+use program::{Buffer, Executable, Tensor};
 
 fn spec() -> Tensor {
     Tensor::new(vec![4], "float32").unwrap()

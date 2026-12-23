@@ -5,9 +5,9 @@
 
 use baux::TRLengthConfig;
 use baux::experimental::{
-    AcquisitionKind, AcquisitionParams, MetalSearchState, ProposalParams, RoundConfig,
-    SurrogateParams,
+    AcquisitionKind, AcquisitionParams, ProposalParams, RoundConfig, SurrogateParams,
 };
+use metalopt::Region;
 use numpy::{IntoPyArray, PyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -16,22 +16,22 @@ use pyo3::types::PyDict;
 mod py_buf;
 
 use py_buf::err;
-pub use py_buf::{PyMetalParamBlock, PyMetalProposals, PyMetalWeights};
+pub use py_buf::{PyBlock, PyMetalWeights, PyProposal};
 
 #[pyclass(name = "Region", module = "baux", frozen)]
 #[derive(Clone)]
-pub struct PyMetalSearchState {
-    pub(super) inner: MetalSearchState,
+pub struct PyRegion {
+    pub(super) inner: Region,
 }
 
 #[pymethods]
-impl PyMetalSearchState {
+impl PyRegion {
     #[new]
     #[pyo3(signature=(base,base_value,blocks,capacity,max_pending=1,base_variance=0.0,length_init=0.01,length_min=0.0001,length_max=0.08,failure_tolerance=None,sampler="gaussian",reference_seed=0))]
     fn new(
         base: PyRef<'_, PyMetalWeights>,
         base_value: f32,
-        blocks: Vec<PyRef<'_, PyMetalParamBlock>>,
+        blocks: Vec<PyRef<'_, PyBlock>>,
         capacity: usize,
         max_pending: usize,
         base_variance: f32,
@@ -49,7 +49,7 @@ impl PyMetalSearchState {
         }
         let values =
             unsafe { std::slice::from_raw_parts(base.buffer.contents().cast::<u16>(), base.len) };
-        let mut inner = MetalSearchState::new(
+        let mut inner = Region::new(
             values,
             base_value,
             base_variance,
@@ -78,7 +78,7 @@ impl PyMetalSearchState {
         self.paired_relative(failure_tolerance)
     }
 
-    #[pyo3(signature=(arms=1,candidates=4,neighbors=1,seed=None,epistemic_scale=1.0,aleatoric_scale=0.0,y_scale=1.0,beta=1.0,acquisition="thompson",draw_seed=0))]
+    #[pyo3(signature=(arms=1,candidates=4,neighbors=1,seed=None,epistemic_scale=1.0,aleatoric_scale=0.0,y_scale=1.0,beta=1.0,acquisition="thompson",draw_seed=None))]
     fn ask(
         &self,
         py: Python<'_>,
@@ -91,9 +91,10 @@ impl PyMetalSearchState {
         y_scale: f32,
         beta: f32,
         acquisition: &str,
-        draw_seed: u64,
-    ) -> PyResult<(Py<Self>, PyMetalProposals)> {
+        draw_seed: Option<u64>,
+    ) -> PyResult<(Py<Self>, PyProposal)> {
         let seed = baux::resolve_seed(seed);
+        let draw_seed = draw_seed.unwrap_or_else(|| baux::Key::new(seed).fold(1).seed());
         let kind = AcquisitionKind::parse(acquisition).map_err(err)?;
         let config = RoundConfig {
             proposal: ProposalParams { radius: 0.0 },
@@ -117,7 +118,7 @@ impl PyMetalSearchState {
         let next_py = Py::new(py, Self { inner: next_inner })?;
         Ok((
             next_py.clone_ref(py),
-            PyMetalProposals {
+            PyProposal {
                 owner: next_py,
                 inner,
             },
@@ -135,7 +136,7 @@ impl PyMetalSearchState {
     #[pyo3(signature=(proposals, value, variance=0.0))]
     fn tell(
         &self,
-        proposals: PyRef<'_, PyMetalProposals>,
+        proposals: PyRef<'_, PyProposal>,
         value: f32,
         variance: f32,
     ) -> PyResult<(Self, bool)> {
@@ -159,14 +160,14 @@ impl PyMetalSearchState {
 
     #[getter]
     fn last_profile(&self) -> Option<(f32, f32, f32, f32)> {
-        crate::py_util::format_profile(self.inner.last_profile())
+        crate::py_ops::format_profile(self.inner.last_profile())
     }
 
     fn memory_info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let memory = self.inner.memory_info();
         let info = PyDict::new(py);
         info.set_item("row_bytes", memory.row_bytes)?;
-        info.set_item("search_resident_bytes", memory.resident_bytes)?;
+        info.set_item("device_bytes", memory.device_bytes)?;
         info.set_item("device_allocated_bytes", memory.current_allocated_size)?;
         info.set_item(
             "recommended_working_set_bytes",

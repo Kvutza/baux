@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 from baux._rust import ENN as _RustENN
 from baux.enn.enn_fit import subsample_loglik
-from baux.enn.enn_params import ENNParams
-from testefit import _fitmodel, _makedata, _ybatch
+from baux.enn.posterior_flags import ENNParams
+from testefit import _fitmodel, _makedata
 
 if not hasattr(_RustENN, "x_obs"):
     _RustENN.x_obs = lambda self: self.train_rows(list(range(len(self))))[0]
@@ -225,7 +225,7 @@ def test_011():
     state = baux.enn_init(np.empty((0, 2)), np.empty((0, 1)))
     for i in range(y.shape[0]):
         state = baux.append(state, x[i : i + 1], y[i : i + 1])
-        _ybatch(state.y.std(axis=0), y[: i + 1].std(axis=0))
+        np.testing.assert_allclose(state.y, y[: i + 1])
 
 
 def test_012():
@@ -240,7 +240,7 @@ def test_012():
     state = baux.enn_init(np.empty((0, 2)), np.empty((0, 2)))
     for i in range(y.shape[0]):
         state = baux.append(state, x[i : i + 1], y[i : i + 1])
-        _ybatch(state.y.std(axis=0), y[: i + 1].std(axis=0))
+        np.testing.assert_allclose(state.y, y[: i + 1])
 
 
 def test_013():

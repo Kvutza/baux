@@ -1,0 +1,21 @@
+[package]
+name = "wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+deser.workspace = true
+deser-cbor = "=0.9.1"
+deser-json = { version = "=0.9.1", features = ["speedups"] }
+deser-toml = "=0.9.1"
+deser-value = "=0.9.1"
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

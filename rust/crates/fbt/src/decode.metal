@@ -286,3 +286,62 @@ kernel void decode_sample(
             ? p.eos : chosen;
     }
 }
+
+kernel void decode_logprob(
+    device const half* logits [[buffer(0)]],
+    device const uint* tokens [[buffer(1)]],
+    device float* out_lp [[buffer(2)]],
+    device uint* out_top [[buffer(3)]],
+    device float* out_top_lp [[buffer(4)]],
+    device uint* invalid [[buffer(5)]],
+    constant Sample& p [[buffer(6)]],
+    uint tid [[thread_index_in_threadgroup]],
+    uint lane [[thread_index_in_simdgroup]],
+    uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float values[8];
+    threadgroup uint indices[8];
+    threadgroup float shared_max;
+    threadgroup uint shared_top;
+    float best = -INFINITY;
+    uint index = UINT_MAX;
+    bool bad = false;
+    for (uint token = tid; token < p.vocabulary; token += 256) {
+        float value = float(logits[token]);
+        bad |= !isfinite(value);
+        if (value > best || (value == best && token < index)) { best = value; index = token; }
+    }
+    const float sg_max = simd_max(best);
+    const uint sg_win = simd_min(best == sg_max ? index : UINT_MAX);
+    const bool any_bad = simd_any(bad);
+    if (lane == 0) { values[sg] = sg_max; indices[sg] = sg_win; }
+    if (any_bad && lane == 0) atomic_store_explicit(
+        reinterpret_cast<device atomic_uint*>(invalid), 1u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0) {
+        const float value = lane < 8 ? values[lane] : -INFINITY;
+        const float total = simd_max(value);
+        const uint chosen = simd_min(lane < 8 && value == total ? indices[lane] : UINT_MAX);
+        if (lane == 0) { shared_max = total; shared_top = chosen; }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const float mx = shared_max;
+    float sum = 0.0f;
+    for (uint token = tid; token < p.vocabulary; token += 256) {
+        sum += exp(float(logits[token]) - mx);
+    }
+    const float sg_sum = simd_sum(sum);
+    if (lane == 0) values[sg] = sg_sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0) {
+        const float part = lane < 8 ? values[lane] : 0.0f;
+        const float z = simd_sum(part);
+        if (lane == 0) {
+            const float lse = mx + log(max(z, 1.0e-38f));
+            const uint pos1 = p.position + 1u;
+            const uint tgt = tokens[pos1];
+            out_lp[pos1] = (tgt < p.vocabulary) ? (float(logits[tgt]) - lse) : NAN;
+            out_top[pos1] = shared_top;
+            out_top_lp[pos1] = mx - lse;
+        }
+    }
+}

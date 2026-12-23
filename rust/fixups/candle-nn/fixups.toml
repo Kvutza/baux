@@ -1,0 +1,7 @@
+['cfg(not(target_os = "macos"))']
+omit_features = ["metal"]
+omit_deps = [
+  "candle-metal-kernels",
+  "objc2-foundation",
+  "objc2-metal",
+]

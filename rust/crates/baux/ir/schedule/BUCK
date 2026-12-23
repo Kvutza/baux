@@ -1,0 +1,13 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    deps = [
+        "//rust/crates/baux/semantics:semantics",
+        "//rust/crates/baux/ir/tiles:tiles",
+        "//rust/crates/baux/ir/uop:uop",
+    ],
+    name = "schedule",
+    test_deps = [
+        "//rust/crates/baux/ir/ops:ops",
+    ],
+)

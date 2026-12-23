@@ -1,0 +1,9 @@
+ruleDirs:
+  - admin/rules/checks
+utilDirs:
+  - admin/rules/context
+testConfigs:
+  - testDir: admin/rules/tests
+languageGlobs:
+  cpp:
+    - '*.metal'

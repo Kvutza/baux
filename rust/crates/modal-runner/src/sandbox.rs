@@ -5,12 +5,19 @@ use std::process::{Command, Stdio};
 use tempfile::NamedTempFile;
 
 pub(crate) const CUDA_IMAGE: &str = "im-tZRy6QPZXIJyPrv4zZqPOM";
-const CUDA_REV: &str = "6abfaa091e29a6275c1943895bfbc97efa306e98";
-const RUST_NIGHTLY: &str = "nightly-2026-08-28";
+const PINS_JSON: &str = include_str!("pins.json");
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub(crate) fn tool_image() -> Result<Image> {
+    let pins: baux::artifact::json::Value = baux::artifact::json::from_str(PINS_JSON)?;
+    let cuda_pin = &pins["cuda_oxide"];
+    let cuda_rev = cuda_pin["rev"]
+        .as_str()
+        .ok_or("missing cuda_oxide.rev in pins.json")?;
+    let rust_nightly = cuda_pin["rust_toolchain"]
+        .as_str()
+        .ok_or("missing cuda_oxide.rust_toolchain in pins.json")?;
     let llvm = "/usr/lib/llvm-21";
     let cuda = "/opt/cuda-oxide";
     let path = format!(
@@ -22,10 +29,10 @@ pub(crate) fn tool_image() -> Result<Image> {
             "DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl g++ gcc gnupg libc6-dev make pkg-config python3 xz-utils && rm -rf /var/lib/apt/lists/*".to_string(),
             "curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/apt.llvm.org.gpg && echo 'deb [signed-by=/usr/share/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' > /etc/apt/sources.list.d/llvm-21.list && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends clang-21 libclang-common-21-dev libclang-21-dev lld-21 llvm-21 llvm-21-dev && rm -rf /var/lib/apt/lists/*".to_string(),
             format!(
-                "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain {RUST_NIGHTLY} && /root/.cargo/bin/rustup component add --toolchain {RUST_NIGHTLY} rust-src rustc-dev llvm-tools rust-analyzer clippy rustfmt"
+                "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain {rust_nightly} && /root/.cargo/bin/rustup component add --toolchain {rust_nightly} rust-src rustc-dev llvm-tools rust-analyzer clippy rustfmt"
             ),
             format!(
-                "mkdir -p {cuda} && curl -fsSL https://github.com/NVlabs/cuda-oxide/archive/{CUDA_REV}.tar.gz | tar -xz --strip-components=1 -C {cuda} && PATH={path} LLVM_CONFIG_PATH=/usr/bin/llvm-config-21 LIBCLANG_PATH={llvm}/lib /root/.cargo/bin/cargo +{RUST_NIGHTLY} install --path {cuda}/crates/cargo-oxide --locked --force && cd {cuda} && PATH={path} LLVM_CONFIG_PATH=/usr/bin/llvm-config-21 LIBCLANG_PATH={llvm}/lib CUDA_OXIDE_LLC=/usr/bin/llc-21 CUDA_HOME=/usr/local/cuda RUSTUP_TOOLCHAIN={RUST_NIGHTLY} /root/.cargo/bin/cargo oxide setup"
+                "mkdir -p {cuda} && curl -fsSL https://github.com/NVlabs/cuda-oxide/archive/{cuda_rev}.tar.gz | tar -xz --strip-components=1 -C {cuda} && PATH={path} LLVM_CONFIG_PATH=/usr/bin/llvm-config-21 LIBCLANG_PATH={llvm}/lib /root/.cargo/bin/cargo +{rust_nightly} install --path {cuda}/crates/cargo-oxide --locked --force && cd {cuda} && PATH={path} LLVM_CONFIG_PATH=/usr/bin/llvm-config-21 LIBCLANG_PATH={llvm}/lib CUDA_OXIDE_LLC=/usr/bin/llc-21 CUDA_HOME=/usr/local/cuda RUSTUP_TOOLCHAIN={rust_nightly} /root/.cargo/bin/cargo oxide setup"
             ),
         ])?
         .env([
@@ -42,7 +49,7 @@ pub(crate) fn tool_image() -> Result<Image> {
             ("LLVM_CONFIG_PATH", "/usr/bin/llvm-config-21"),
             ("PATH", path.as_str()),
             ("PYTHONPATH", "/opt/baux/ops"),
-            ("RUSTUP_TOOLCHAIN", RUST_NIGHTLY),
+            ("RUSTUP_TOOLCHAIN", rust_nightly),
         ])?;
     Ok(image)
 }
@@ -78,10 +85,7 @@ pub(crate) async fn stream_exec(
 fn repo_root() -> Result<PathBuf> {
     std::env::var_os("BUILD_WORKSPACE_DIRECTORY")
         .map(PathBuf::from)
-        .map_or_else(
-            || std::env::current_dir().map_err(Into::into),
-            |root| Ok(root),
-        )
+        .map_or_else(|| std::env::current_dir().map_err(Into::into), Ok)
 }
 
 pub(crate) fn source_tar() -> Result<NamedTempFile> {

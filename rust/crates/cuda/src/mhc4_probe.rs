@@ -87,7 +87,7 @@ fn check_encode(stream: &CudaStream, module: &fbt_model::LoadedModule) -> CudaRe
             &positions,
             &mask,
             &mut output,
-            baux_cuda_device::Mhc4EncodeShape {
+            cudadev::Mhc4EncodeShape {
                 rows: mhc_sem::probe::encode::ROWS as u32,
                 width: mhc_sem::probe::encode::WIDTH as u32,
                 vocabulary: mhc_sem::probe::encode::VOCABULARY as u32,

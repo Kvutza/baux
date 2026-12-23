@@ -557,58 +557,61 @@ let step_once (s : session) =
   s.last_region <- r_idx;
   let reg = s.regions.(r_idx) in
   reg.visits <- reg.visits + 1;
-  let cand_u, y_val =
-    match s.arm with
-    | Turbo_zero ->
-        let c = raasp_candidate s.rng reg.center_u reg.length in
-        (c, safe_eval s.spec s.bounds c)
-    | Enn_multi _ | Enn_single ->
-        let m = ensure_model s in
-        let n_pool = if s.dim >= 16 then 56 else 40 in
-        let best_c = ref (raasp_candidate s.rng reg.center_u reg.length) in
-        let best_ucb = ref Float.neg_infinity in
-        for p = 0 to n_pool - 1 do
-          let c =
-            if p = 0 then !best_c
-            else if p = n_pool - 1 && Array.length s.regions > 1 then
-              Array.init s.dim (fun _ -> Rng.uniform01 s.rng)
-            else
-              raasp_candidate ~full:(p mod 3 = 1) s.rng reg.center_u reg.length
-          in
-          let post = predict_enn ~beta:1.0 m c in
-          if post.ucb > !best_ucb then begin
-            best_ucb := post.ucb;
-            best_c := c
-          end
-        done;
-        (!best_c, safe_eval s.spec s.bounds !best_c)
-  in
-  let tol = 1.0e-4 *. Float.max 1.0 (Float.abs reg.best_y) in
-  if y_val < reg.best_y -. tol then begin
-    reg.center_u <- Array.copy cand_u;
-    reg.best_y <- y_val;
-    reg.succ <- reg.succ + 1;
-    reg.fail <- 0
-  end
-  else begin
-    if y_val < reg.best_y then begin
-      reg.center_u <- Array.copy cand_u;
-      reg.best_y <- y_val
-    end;
-    reg.succ <- 0;
-    reg.fail <- reg.fail + 1
-  end;
-  let fail_tol = Int.max 4 (Int.min 10 (2 + (s.dim / 4))) in
-  if reg.succ >= 3 then begin
-    reg.length <- Float.min 0.80 (reg.length *. 1.8);
-    reg.succ <- 0
-  end
-  else if reg.fail >= fail_tol then begin
-    reg.length <- reg.length *. 0.5;
-    reg.fail <- 0
-  end;
   let final_u, final_y =
-    if reg.length < 0.018 then restart_region s reg else (cand_u, y_val)
+    if reg.length < 0.018 then restart_region s reg
+    else
+      let cand_u, y_val =
+        match s.arm with
+        | Turbo_zero ->
+            let c = raasp_candidate s.rng reg.center_u reg.length in
+            (c, safe_eval s.spec s.bounds c)
+        | Enn_multi _ | Enn_single ->
+            let m = ensure_model s in
+            let n_pool = if s.dim >= 16 then 56 else 40 in
+            let best_c = ref (raasp_candidate s.rng reg.center_u reg.length) in
+            let best_ucb = ref Float.neg_infinity in
+            for p = 0 to n_pool - 1 do
+              let c =
+                if p = 0 then !best_c
+                else if p = n_pool - 1 && Array.length s.regions > 1 then
+                  Array.init s.dim (fun _ -> Rng.uniform01 s.rng)
+                else
+                  raasp_candidate ~full:(p mod 3 = 1) s.rng reg.center_u
+                    reg.length
+              in
+              let post = predict_enn ~beta:1.0 m c in
+              if post.ucb > !best_ucb then begin
+                best_ucb := post.ucb;
+                best_c := c
+              end
+            done;
+            (!best_c, safe_eval s.spec s.bounds !best_c)
+      in
+      let tol = 1.0e-4 *. Float.max 1.0 (Float.abs reg.best_y) in
+      if y_val < reg.best_y -. tol then begin
+        reg.center_u <- Array.copy cand_u;
+        reg.best_y <- y_val;
+        reg.succ <- reg.succ + 1;
+        reg.fail <- 0
+      end
+      else begin
+        if y_val < reg.best_y then begin
+          reg.center_u <- Array.copy cand_u;
+          reg.best_y <- y_val
+        end;
+        reg.succ <- 0;
+        reg.fail <- reg.fail + 1
+      end;
+      let fail_tol = Int.max 4 (Int.min 10 (2 + (s.dim / 4))) in
+      if reg.succ >= 3 then begin
+        reg.length <- Float.min 0.80 (reg.length *. 1.8);
+        reg.succ <- 0
+      end
+      else if reg.fail >= fail_tol then begin
+        reg.length <- reg.length *. 0.5;
+        reg.fail <- 0
+      end;
+      (cand_u, y_val)
   in
   let old_n = Array.length s.ys in
   let next_xs = Array.make (old_n + 1) final_u in

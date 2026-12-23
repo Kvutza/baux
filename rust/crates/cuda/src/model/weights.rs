@@ -5,21 +5,21 @@ use crate::capture::{CudaResult, cuda_error, read_prefix};
 use baux::semantics::mhc4::Initialization as Mhc4Scales;
 use baux::semantics::random::splitmix64 as splitmix;
 use baux::semantics::tensor::key as tensor_key;
-use baux_cuda_device::fbt_model;
 use cuda_core::{CudaStream, DeviceBuffer};
+use cudadev::fbt_model;
 use half::f16;
 use rand::{SeedableRng, rngs::StdRng};
 use rand_distr::{Distribution, StandardNormal};
 use std::collections::BTreeMap;
 
-pub(super) struct Site {
+pub(crate) struct Site {
     pub predictor: DeviceBuffer<f32>,
     pub bias: DeviceBuffer<f32>,
     pub control: DeviceBuffer<f32>,
     pub norm: DeviceBuffer<f32>,
 }
 
-pub(super) struct Layer {
+pub(crate) struct Layer {
     pub qkv: DeviceBuffer<f32>,
     pub output: DeviceBuffer<f32>,
     pub router: DeviceBuffer<f32>,
@@ -96,7 +96,6 @@ fn mhc4_specs(
     weights: &Weights,
     stream: &CudaStream,
     policy: Mhc4Scales,
-    shape: baux::semantics::mhc4::ScaleShape,
 ) -> CudaResult<Vec<ProposalSpec>> {
     // Order matches buffers_mut. The tied embedding is a physical transpose,
     // not another logical parameter family.
@@ -146,13 +145,11 @@ fn mhc4_specs(
             if block_len == 0 || elements % block_len != 0 {
                 return Err("invalid procedural mHC-4 proposal geometry".into());
             }
-            let host_scales =
-                vec![policy.proposal_scale(name)? * shape.multiplier(name); elements / block_len];
+            let host_scales = vec![policy.proposal_scale(name)?; elements / block_len];
             Ok(ProposalSpec {
                 elements,
                 block_len: block_len as u32,
                 scales: DeviceBuffer::from_host(stream, &host_scales).map_err(cuda_error)?,
-                host_scales,
                 tensor_id: tensor_key(name),
                 logical_start: start as u64,
                 transpose_columns: transpose as u32,
@@ -323,23 +320,8 @@ impl Weights {
             proposal: Vec::new(),
             gaussian_random: Some(GaussianRandom::new(stream)?),
         };
-        weights.proposal = mhc4_specs(
-            &weights,
-            stream,
-            policy,
-            baux::semantics::mhc4::ScaleShape::Scalar,
-        )?;
+        weights.proposal = mhc4_specs(&weights, stream, policy)?;
         Ok(weights)
-    }
-
-    /// Resolve scales before creating the initial observation or weight backup.
-    pub(super) fn set_shape(
-        &mut self,
-        shape: baux::semantics::mhc4::ScaleShape,
-        stream: &CudaStream,
-    ) -> CudaResult<()> {
-        self.proposal = mhc4_specs(self, stream, Mhc4Scales::new(), shape)?;
-        Ok(())
     }
 
     fn buffers(&self) -> Vec<&DeviceBuffer<f32>> {

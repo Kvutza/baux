@@ -1,0 +1,24 @@
+# Immutable upstream provenance for PolarExpress optimal matrix sign algorithm.
+
+[repository]
+url = "https://github.com/NoahAmsel/PolarExpress.git"
+revision = "f717e2c6b3ef6f67a5e00ab7f5371a85377e6fbe"
+tree = "69198a6f533362f7b3458afa91b2ace6e02b6294"
+subject = "new plot: partial compositions"
+committed_at = "2026-10-04T17:44:29-04:00"
+
+[archive]
+archive_blake3 = "aae5b971dccc6c8eeb8302bb968c6bc91b4a00e721de3e01d772ba71f78e6a70"
+archive_bytes = 40960
+
+[merkle]
+cache_relpath = ".cache/baux/upstream/PolarExpress"
+merkle_root_blake3 = "96199efc80e6d2bfcc466b9a50744e0f47c9eaaca8b34550e07283b14dc445a4"
+file_count = 4
+total_bytes = 29242
+
+[input_paths]
+polar_express = "polar_express.py"
+
+[inputs]
+polar_express = "2860ff407a3cdc1349c1b0bd26bb3ad9a9e19bf36051f385f29af695b228dc8a"

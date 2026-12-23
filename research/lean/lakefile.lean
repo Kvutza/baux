@@ -4,18 +4,31 @@ open System Lake DSL
 
 package baux_research where version := v!"0.1.0"
 
-require mathlib from git "https://github.com/leanprover-community/mathlib4.git"@"v4.35.0"
+require mathlib from git "https://github.com/leanprover-community/mathlib4.git"@"v4.36.0"
 
-require repl from git "https://github.com/leanprover-community/repl.git"@"v4.35.0"
+require repl from git "https://github.com/leanprover-community/repl.git"@"v4.36.0"
 
 require aeneas from git
-  "https://github.com/AeneasVerif/aeneas.git"@"e62dd83d133d9043e7d3628096838b7430f36565"/"backends/lean"
+  "https://github.com/AeneasVerif/aeneas.git"@"main"/"backends/lean"
 
-require floatlib from git "https://github.com/lean-dojo/FloatLib.git"@"51e6940eaa4014691be91f663a49ca7239ca0c07"
+require floatlib from git "https://github.com/lean-dojo/FloatLib.git"@"main"
 
-@[default_target] lean_lib BauxResearch where defaultFacets := #[`lean_lib.leanArts, `lean_lib.static]
+@[default_target] lean_lib BauxResearch
+
+@[default_target] lean_lib BauxCabi where
+  roots := #[`BauxResearch.Semantics.Optimizer]
+  libName := "baux__research_BauxResearch"
+  defaultFacets := #[`lean_lib.static]
 
 lean_exe «baux-research» where root := `Main
+
+lean_exe «emit-tex» where
+  root := `BauxResearch.Codegen.EmitTex
+  supportInterpreter := true
+
+lean_exe «bench-audit» where
+  root := `BauxResearch.Bench.Audit
+  supportInterpreter := true
 
 target numericalShim pkg : FilePath := do
   let source ← inputFile (pkg.dir / "numerical.c") true

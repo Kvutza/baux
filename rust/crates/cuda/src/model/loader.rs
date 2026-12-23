@@ -273,7 +273,6 @@ fn proposal_specs(checkpoint: &Checkpoint, stream: &CudaStream) -> CudaResult<Ve
             elements: values.len(),
             block_len: block_len as u32,
             scales: DeviceBuffer::from_host(stream, &scales).map_err(cuda_error)?,
-            host_scales: scales,
             tensor_id: tensor_key(name),
             logical_start: layer.map_or(0, |layer| layer * values.len()) as u64,
             transpose_columns: transpose_columns as u32,

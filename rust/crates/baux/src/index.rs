@@ -2,9 +2,9 @@ use ndarray::{Array1, Array2, ArrayView2, Axis};
 
 pub use crate::error::IndexError;
 use crate::knn::KnnBackend;
+pub use crate::knn::driver::{IndexDriver, IndexKind, disk_driver};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 use crate::knn::{CudaParam, KnnBatch, KnnPosterior};
-pub use crate::knn::{IndexDriver, IndexKind, disk_driver};
 
 use std::sync::Arc;
 
@@ -37,11 +37,55 @@ impl Index {
         })
     }
 
-    pub(crate) fn scale_vec(&self) -> Array1<f64> {
-        (*self.x_scale).clone()
+    pub(crate) fn from_log(
+        rows: crate::scratch::ImLog,
+        num_dim: usize,
+        x_scale: Array1<f64>,
+        scale_x: bool,
+    ) -> Self {
+        Self {
+            inner: Arc::new(KnnBackend::exact_log(num_dim, rows)),
+            num_dim,
+            x_scale: Arc::new(x_scale),
+            scale_x,
+            driver: IndexDriver::Exact,
+        }
     }
 
-    pub(crate) fn x_scale(&self) -> &Array1<f64> {
+    pub(crate) fn is_shared(&self) -> bool {
+        self.inner.is_shared()
+    }
+
+    pub(crate) fn shared_log(&self) -> Option<&crate::scratch::ImLog> {
+        self.inner.shared_log()
+    }
+
+    pub(crate) fn push_shared(
+        &mut self,
+        x: &ArrayView2<f64>,
+    ) -> Result<usize, crate::error::ENNError> {
+        if x.ncols() != self.num_dim {
+            return Err(crate::error::ENNError::InvalidShape {
+                expected: vec![x.nrows(), self.num_dim],
+                got: vec![x.nrows(), x.ncols()],
+            });
+        }
+        let KnnBackend::Exact(exact) = Arc::make_mut(&mut self.inner) else {
+            unreachable!("push_shared requires shared exact backend");
+        };
+        let rows = std::mem::take(&mut exact.rows);
+        exact.rows = rows.push_rows(x)?;
+        Ok(exact.rows.nrows())
+    }
+
+    pub(crate) fn sync_scale(&mut self, scale_x: bool, x_scale: &Array1<f64>) {
+        self.scale_x = scale_x;
+        if *self.x_scale != *x_scale {
+            Arc::make_mut(&mut self.x_scale).assign(x_scale);
+        }
+    }
+
+    pub(crate) fn scale_ref(&self) -> &Array1<f64> {
         &self.x_scale
     }
 
@@ -92,6 +136,7 @@ impl Index {
         })
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn add(self, x: &ArrayView2<f64>) -> Result<Self, IndexError> {
         if x.ncols() != self.num_dim {
             return Err(IndexError::InvalidShape {
@@ -143,11 +188,16 @@ impl Index {
         let (mut dist2s, mut indices) = if n_train == 0 {
             (
                 Array2::from_elem((n_query, search_k), f64::INFINITY),
-                Array2::zeros((n_query, search_k)),
+                Array2::from_elem((n_query, search_k), -1i64),
             )
         } else {
             let k_eff = search_k.min(n_train);
-            if self.scale_x {
+            if self.inner.is_shared() {
+                let sc = self
+                    .scale_x
+                    .then(|| self.x_scale.as_slice().expect("x_scale contiguous"));
+                self.inner.search_unscaled(x, sc, k_eff, search_k)?
+            } else if self.scale_x {
                 let x_scaled = x / &self.x_scale.view().insert_axis(Axis(0));
                 self.inner.search(&x_scaled.view(), k_eff, search_k)?
             } else {
@@ -608,7 +658,7 @@ mod tests {
 
     #[test]
     fn helpers_preserve() {
-        use crate::knn::{flatten_f32, pad_k, unpack_search};
+        use crate::knn::exact::{flatten_f32, pad_k, unpack_search};
         let rows = array![[1.0, 2.0], [3.0, 4.0]];
         let f32v = flatten_f32(&rows.view());
         assert_eq!(f32v.len(), 4);
@@ -645,5 +695,28 @@ mod tests {
             .rebuild_scaled(array![[0.0, 0.0], [1.0, 1.0]], array![1.0, 1.0])
             .unwrap();
         assert!(index.memory_bytes() > 0);
+    }
+
+    #[test]
+    fn test_emptysearch() {
+        let empty = Array2::<f64>::zeros((0, 2));
+        let query = array![[1.0, 2.0], [-0.5, 0.25]];
+        let idx = index_unit(empty.clone(), IndexDriver::Exact);
+        let (d, ids) = idx.search(&query.view(), 3, false).unwrap();
+        assert_eq!(d.shape(), &[2, 3]);
+        assert!(d.iter().all(|v| v.is_infinite() && v.is_sign_positive()));
+        assert!(ids.iter().all(|&id| id == -1));
+        let (d_ex, ids_ex) = idx.search(&query.view(), 3, true).unwrap();
+        assert_eq!(d_ex.shape(), &[2, 2]);
+        assert!(ids_ex.iter().all(|&id| id == -1));
+
+        #[cfg(all(target_os = "macos", feature = "metal"))]
+        {
+            let midx = index_unit(empty, IndexDriver::Metal);
+            let (md, mids) = midx.search(&query.view(), 3, false).unwrap();
+            assert_eq!(md.shape(), &[2, 3]);
+            assert!(md.iter().all(|v| v.is_infinite() && v.is_sign_positive()));
+            assert!(mids.iter().all(|&id| id == -1));
+        }
     }
 }

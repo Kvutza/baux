@@ -5,12 +5,9 @@
 //! encoder. The same layer serves prefill chunks and single-token decode; the
 //! row geometry ([`Rows`]) selects kernel grids, never a separate code copy.
 
-pub(crate) mod arena;
 pub(crate) mod attention;
-pub(crate) mod block;
 pub(crate) mod hyper;
 pub(crate) mod linear;
-pub(crate) mod loss;
 pub(crate) mod moe;
 pub(crate) mod norm;
 

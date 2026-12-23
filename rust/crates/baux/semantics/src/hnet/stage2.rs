@@ -1,6 +1,12 @@
-//! Sequential 512-dimensional 2-stage H-Net reference oracle (`E0 -> Route0 ->
-//! Chunk0 -> E1 -> Route1 -> Chunk1 -> Core -> Dechunk1 -> D1 -> Dechunk0 ->
-//! STE0 -> D0 -> Readout`) and combined 2-stage Cartesia ratio loss.
+//! Simplified 2-stage byte-EMA proxy oracle (`E0 -> Route0 -> Chunk0 -> E1 ->
+//! Route1 -> Chunk1 -> Core -> Dechunk1 -> D1 -> Dechunk0 -> STE0 -> D0 ->
+//! Readout`) and combined 2-stage ratio loss.
+//!
+//! Divergence from published H-Net (`[HWG25]`, arXiv:2507.07955): this module
+//! replaces isotropic Mamba2/Transformer stage encoders with scalar per-byte
+//! EMAs and reuses `mHC4` norm vectors (`attn_norm1`, `ffn_norm1`,
+//! `attn_norm3`, `ffn_norm3`, `ffn_norm4`) as stage projections. For the direct
+//! dynamic-chunking module port, see `semantics/src/hnet.rs`.
 
 use super::{BYTE_VOCAB, EMA_EPS, NORM_EPS, PAD_PROB};
 
@@ -107,11 +113,15 @@ fn cos_prob(q: &[f32], k: &[f32]) -> f32 {
     ((1.0_f32 - dot / denom) * 0.5_f32).clamp(0.0_f32, 1.0_f32)
 }
 
-fn run_stage0(
-    params: &HNet2Params<'_>,
-    tokens: &[u32],
-    c_id: f32,
-) -> (Vec<f32>, Vec<f32>, Vec<u32>, Vec<u32>, Vec<f32>) {
+struct StageTrace {
+    h0: Vec<f32>,
+    probs0: Vec<f32>,
+    origins0: Vec<u32>,
+    plug0: Vec<u32>,
+    z0: Vec<f32>,
+}
+
+fn run_stage0(params: &HNet2Params<'_>, tokens: &[u32], c_id: f32) -> StageTrace {
     let d = params.d_model;
     let n = tokens.len();
     let mut h0 = vec![0.0_f32; n * d];
@@ -143,7 +153,13 @@ fn run_stage0(
         }
         plug0[t] = (origins0.len() - 1) as u32;
     }
-    (h0, probs0, origins0, plug0, z0)
+    StageTrace {
+        h0,
+        probs0,
+        origins0,
+        plug0,
+        z0,
+    }
 }
 
 /// Run the sequential 512-dimensional 2-stage H-Net forward hierarchy.
@@ -158,7 +174,13 @@ pub fn hnet2_forward(params: &HNet2Params<'_>, tokens: &[u32]) -> Result<HNet2Fo
     } else {
         0.0_f32
     };
-    let (h0, probs0, origins0, plug0, z0) = run_stage0(params, tokens, c_id);
+    let StageTrace {
+        h0,
+        probs0,
+        origins0,
+        plug0,
+        z0,
+    } = run_stage0(params, tokens, c_id);
     let m0 = origins0.len();
     let mut h1 = vec![0.0_f32; m0 * d];
     let mut probs1 = vec![0.0_f32; m0];

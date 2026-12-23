@@ -29,10 +29,10 @@ pub(super) struct Shape {
     pub(super) aleatoric: f32,
 }
 
-pub(crate) struct MetalPosterior {
+pub struct MetalPosterior {
     pub(super) runtime: Arc<Runtime>,
-    pub(crate) means: Buffer,
-    pub(crate) errors: Buffer,
+    pub means: Buffer,
+    pub errors: Buffer,
     pub(super) weights: Buffer,
     pub(super) indices: Buffer,
     pub(super) l2: Buffer,
@@ -57,6 +57,9 @@ pub(super) struct Params {
 pub(super) struct Scratch {
     pub(super) query: metal::Buffer,
     pub(super) query_norms: metal::Buffer,
+    pub(super) qids: metal::Buffer,
+    pub(super) tids: metal::Buffer,
+    pub(super) id_fill: metal::Buffer,
     pub(super) tile_distances: metal::Buffer,
     pub(super) local_distances: metal::Buffer,
     pub(super) local_indices: metal::Buffer,
@@ -80,6 +83,9 @@ impl Scratch {
         Self {
             query: empty(),
             query_norms: empty(),
+            qids: empty(),
+            tids: empty(),
+            id_fill: runtime.buffer_with(&[u32::MAX]),
             tile_distances: empty(),
             local_distances: empty(),
             local_indices: empty(),
@@ -106,7 +112,12 @@ impl Scratch {
         self.k_capacity = next_capacity(k);
         self.query = runtime.buffer::<f32>(self.query_capacity * dim);
         self.query_norms = runtime.buffer::<f32>(self.query_capacity);
-        self.tile_distances = runtime.buffer::<f32>(self.query_capacity * TILE_ROWS);
+        let pairs = self.query_capacity * TILE_ROWS;
+        let qids: Vec<u32> = (0..pairs).map(|i| (i / TILE_ROWS) as u32).collect();
+        let tids: Vec<u32> = (0..pairs).map(|i| (i % TILE_ROWS) as u32).collect();
+        self.qids = runtime.buffer_with(&qids);
+        self.tids = runtime.buffer_with(&tids);
+        self.tile_distances = runtime.buffer::<f32>(pairs);
         self.local_distances = runtime.buffer::<f32>(self.query_capacity * self.k_capacity);
         self.local_indices = runtime.buffer::<u32>(self.query_capacity * self.k_capacity);
         self.result_distances = runtime.buffer::<f32>(self.query_capacity * self.k_capacity);
@@ -144,30 +155,29 @@ impl Scratch {
     pub(super) fn encode_init(
         &self,
         command: &metal::CommandBufferRef,
-        init_results: &ComputePipelineState,
-        rows: usize,
-        dim: usize,
+        init_pipe: &ComputePipelineState,
+        init_spec: &::uop::uop::KernelSpec,
         queries: usize,
         k: usize,
     ) -> Result<(), String> {
-        let init = Params {
-            rows: to_u32(rows, "row count").map_err(|e| e.to_string())?,
-            dim: to_u32(dim, "dimension").map_err(|e| e.to_string())?,
-            queries: to_u32(queries, "query count").map_err(|e| e.to_string())?,
-            tile_start: 0,
-            tile_rows: 0,
-            k: to_u32(k, "neighbor count").map_err(|e| e.to_string())?,
-            lanes: 1,
-            tiles: 0,
-            lists: 0,
-            groups: 0,
-        };
+        let total = to_u32(queries * k, "init count").map_err(|e| e.to_string())?;
+        let env = [("total", total)];
+        let launch = ::msl::metal::launch(init_spec, &env)?;
+        let words = ::msl::metal::arg_words(init_spec, &env, &[f32::INFINITY])?;
         let encoder = command.new_compute_command_encoder();
-        encoder.set_compute_pipeline_state(init_results);
+        encoder.set_compute_pipeline_state(init_pipe);
         encoder.set_buffer(0, Some(&self.result_distances), 0);
         encoder.set_buffer(1, Some(&self.result_indices), 0);
-        set_params(encoder, 2, &init);
-        dispatch(encoder, queries * k);
+        encoder.set_buffer(2, Some(&self.id_fill), 0);
+        encoder.set_bytes(3, (words.len() * 4) as u64, words.as_ptr().cast());
+        encoder.dispatch_thread_groups(
+            MTLSize::new(
+                u64::from(launch.groups[0]),
+                u64::from(launch.groups[1]),
+                u64::from(launch.groups[2]),
+            ),
+            MTLSize::new(u64::from(launch.threads), 1, 1),
+        );
         encoder.end_encoding();
         Ok(())
     }
@@ -222,56 +232,6 @@ impl Scratch {
         encoder.end_encoding();
         Ok(())
     }
-
-    pub(super) fn result_values(&self, queries: usize, k: usize) -> (Vec<f32>, Vec<u32>) {
-        unsafe {
-            (
-                std::slice::from_raw_parts(
-                    self.result_distances.contents().cast::<f32>(),
-                    queries * k,
-                )
-                .to_vec(),
-                std::slice::from_raw_parts(
-                    self.result_indices.contents().cast::<u32>(),
-                    queries * k,
-                )
-                .to_vec(),
-            )
-        }
-    }
-
-    pub(super) fn distance_values(&self, queries: usize) -> Vec<f32> {
-        unsafe {
-            std::slice::from_raw_parts(
-                self.tile_distances.contents().cast::<f32>(),
-                queries * TILE_ROWS,
-            )
-            .to_vec()
-        }
-    }
-}
-
-pub(super) fn dispatch_distance(
-    encoder: &metal::ComputeCommandEncoderRef,
-    simd: bool,
-    queries: usize,
-) {
-    if simd {
-        encoder.dispatch_thread_groups(
-            MTLSize {
-                width: (queries * TILE_ROWS).div_ceil(8) as u64,
-                height: 1,
-                depth: 1,
-            },
-            MTLSize {
-                width: THREADS,
-                height: 1,
-                depth: 1,
-            },
-        );
-    } else {
-        dispatch(encoder, queries * TILE_ROWS);
-    }
 }
 
 pub(super) fn next_capacity(value: usize) -> usize {
@@ -309,108 +269,6 @@ pub(super) fn set_params(encoder: &metal::ComputeCommandEncoderRef, slot: u64, p
         std::mem::size_of::<Params>() as u64,
         (params as *const Params).cast::<c_void>(),
     );
-}
-
-pub(super) fn dispatch(encoder: &metal::ComputeCommandEncoderRef, count: usize) {
-    encoder.dispatch_thread_groups(
-        MTLSize {
-            width: count.div_ceil(THREADS as usize) as u64,
-            height: 1,
-            depth: 1,
-        },
-        MTLSize {
-            width: THREADS,
-            height: 1,
-            depth: 1,
-        },
-    );
-}
-
-pub(super) fn same_distances(left: &[f32], right: &[f32]) -> bool {
-    left.iter()
-        .zip(right)
-        .all(|(&left, &right)| same_distance(left, right))
-}
-
-pub(super) fn same_distance(left: f32, right: f32) -> bool {
-    left == right
-        || (left.is_finite()
-            && right.is_finite()
-            && (left - right).abs() <= 1e-4 * (1.0 + left.abs()))
-}
-
-pub(super) fn same_topk(
-    left: &(Vec<f32>, Vec<u32>),
-    right: &(Vec<f32>, Vec<u32>),
-    queries: usize,
-    k: usize,
-    rows: usize,
-) -> bool {
-    if left.0.len() != queries * k
-        || left.1.len() != queries * k
-        || right.0.len() != queries * k
-        || right.1.len() != queries * k
-        || !same_distances(&left.0, &right.0)
-    {
-        return false;
-    }
-    for query in 0..queries {
-        let range = query * k..(query + 1) * k;
-        let left_distances = &left.0[range.clone()];
-        let left_indices = &left.1[range.clone()];
-        let right_distances = &right.0[range.clone()];
-        let right_indices = &right.1[range];
-        if left_indices
-            .iter()
-            .chain(right_indices)
-            .any(|&index| index != u32::MAX && index as usize >= rows)
-            || left_indices
-                .iter()
-                .enumerate()
-                .any(|(rank, &index)| index != u32::MAX && left_indices[..rank].contains(&index))
-            || right_indices
-                .iter()
-                .enumerate()
-                .any(|(rank, &index)| index != u32::MAX && right_indices[..rank].contains(&index))
-        {
-            return false;
-        }
-        for (&distance, &index) in left_distances.iter().zip(left_indices) {
-            if index == u32::MAX {
-                if distance.is_finite() {
-                    return false;
-                }
-                continue;
-            }
-            if let Some(rank) = right_indices.iter().position(|&right| right == index) {
-                if !same_distance(distance, right_distances[rank]) {
-                    return false;
-                }
-            } else if !same_distance(distance, left_distances[k - 1])
-                || !same_distance(distance, right_distances[k - 1])
-            {
-                return false;
-            }
-        }
-        for (&distance, &index) in right_distances.iter().zip(right_indices) {
-            if index == u32::MAX {
-                if distance.is_finite() {
-                    return false;
-                }
-                continue;
-            }
-            if let Some(rank) = left_indices.iter().position(|&left| left == index) {
-                if !same_distance(distance, left_distances[rank]) {
-                    return false;
-                }
-            } else if !same_distance(distance, right_distances[k - 1])
-                || !same_distance(distance, left_distances[k - 1])
-            {
-                return false;
-            }
-        }
-    }
-    true
 }
 
 pub(super) fn write_buffer(buffer: &metal::Buffer, offset: usize, values: &[f32]) {
@@ -453,8 +311,14 @@ pub(super) fn unpack_results(
     let mut out_idx = Array2::zeros((queries, k_eff));
     for q in 0..queries {
         for k in 0..k_eff {
-            out_dist[[q, k]] = f64::from(distances[q * k_eff + k]);
-            out_idx[[q, k]] = i64::from(indices[q * k_eff + k]);
+            let raw_idx = indices[q * k_eff + k];
+            if raw_idx == u32::MAX {
+                out_dist[[q, k]] = f64::INFINITY;
+                out_idx[[q, k]] = -1;
+            } else {
+                out_dist[[q, k]] = f64::from(distances[q * k_eff + k]);
+                out_idx[[q, k]] = i64::from(raw_idx);
+            }
         }
     }
     pad_k(out_dist, out_idx, search_k)
@@ -481,27 +345,4 @@ pub(super) fn direct_plan(request: super::KnnPlan, k: usize) -> Result<Option<Pl
         }
     };
     Ok(direct)
-}
-
-pub(super) fn plan_options(gram: bool, k: usize) -> &'static [Plan] {
-    if gram {
-        &[
-            Plan::Split,
-            Plan::Fused,
-            Plan::Tree,
-            Plan::Tiled,
-            Plan::Simd,
-            Plan::Gram,
-        ]
-    } else if k <= 16 {
-        &[
-            Plan::Split,
-            Plan::Fused,
-            Plan::Tree,
-            Plan::Tiled,
-            Plan::Simd,
-        ]
-    } else {
-        &[Plan::Split, Plan::Wide]
-    }
 }

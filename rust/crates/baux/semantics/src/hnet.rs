@@ -17,7 +17,7 @@
 //!   - `hnet/utils/tokenizers.py` (`ByteTokenizer`)
 //!   - `hnet/utils/train.py` (`load_balancing_loss`)
 
-use baux::semantics::abi::{metal_field, metal_kind, record};
+use baux::semantics::abi::record;
 #[path = "hnet/dechunk.rs"]
 mod dechunk;
 #[path = "hnet/stage2.rs"]
@@ -50,7 +50,7 @@ record! {
 /// Preamble compiled with the consuming H-Net Metal kernel, including layout
 /// checks.
 pub fn metal_source(body: &str) -> String {
-    let mut source = String::from("#include <metal_stdlib>\nusing namespace metal;\n");
+    let mut source = include_str!("prelude.metal").to_string();
     source.push_str(&HNetShape::metal_decl());
     source.push_str(body);
     source
@@ -92,7 +92,7 @@ impl ByteTokenizer {
         out
     }
 
-    pub fn decode(&self, tokens: &[u8]) -> Result<String, std::string::FromUtf8Error> {
+    pub fn decode(&self, tokens: &[u8]) -> Result<String, alloc::string::FromUtf8Error> {
         String::from_utf8(tokens.to_vec())
     }
 }
@@ -702,8 +702,8 @@ mod tests {
         assert_eq!(tiled_out, full_out);
         assert_eq!(tiled_state, full_state);
 
-        // 2. Boundary at first byte only, zero-boundary middle tile, and
-        //    boundary at final byte only.
+        // 2. Boundary at first byte only, zero-boundary middle tile, and boundary at
+        //    final byte only.
         let n2 = 24;
         let h2: Vec<f32> = (0..n2 * d_model).map(|i| (i as f32) * 0.05).collect();
         let mut mask2 = vec![false; n2];

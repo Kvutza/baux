@@ -6,7 +6,7 @@
 //! typed [`View`] and linear [`Out`] handles.
 
 use crate::nn::linear::{Linear, TileLinear};
-use crate::nn::{MODEL_LAYERS, PISA_BLOCK, QKV_WIDTH, ROPE_HEADS, ROPE_PAIRS, Rows, WIDTH};
+use crate::nn::{MODEL_LAYERS, PISA_BLOCK, QKV_WIDTH, ROPE_HEADS, ROPE_PAIRS, WIDTH};
 use crate::tensor::{Dispatch, F16, F32, Fence, Out, U32, View};
 use metal::{BufferRef, ComputeCommandEncoderRef, ComputePipelineState};
 
@@ -193,23 +193,9 @@ impl<'a> StepAttention<'a> {
 pub(crate) struct ChunkAttention<'a> {
     pub(crate) output_projection: &'a ComputePipelineState,
     pub(crate) weights: Weights<'a>,
-    pub(crate) rows: u32,
 }
 
 impl<'a> ChunkAttention<'a> {
-    #[inline(always)]
-    pub(crate) fn new(
-        output_projection: &'a ComputePipelineState,
-        weights: Weights<'a>,
-        rows: u32,
-    ) -> Self {
-        Self {
-            output_projection,
-            weights,
-            rows,
-        }
-    }
-
     /// Encode TensorOps output projection for `layer`.
     pub(crate) fn forward_output(
         &self,
@@ -225,121 +211,6 @@ impl<'a> ChunkAttention<'a> {
             projected,
         );
         Ok(())
-    }
-}
-
-/// Unified Attention Sublayer that bridges `Rows::Step` and `Rows::Chunk`
-/// configurations.
-#[derive(Clone, Copy)]
-pub(crate) enum AttentionSublayer<'a> {
-    Step(StepAttention<'a>),
-    Chunk(ChunkAttention<'a>),
-}
-
-impl<'a> AttentionSublayer<'a> {
-    #[inline(always)]
-    pub(crate) fn weights(&self) -> &Weights<'a> {
-        match self {
-            Self::Step(step) => &step.weights,
-            Self::Chunk(chunk) => &chunk.weights,
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn rows(&self) -> Rows {
-        match self {
-            Self::Step(_) => Rows::Step,
-            Self::Chunk(chunk) => Rows::Chunk(chunk.rows),
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn as_step(&self) -> Option<&StepAttention<'a>> {
-        match self {
-            Self::Step(step) => Some(step),
-            Self::Chunk(_) => None,
-        }
-    }
-
-    #[inline(always)]
-    pub(crate) fn as_chunk(&self) -> Option<&ChunkAttention<'a>> {
-        match self {
-            Self::Chunk(chunk) => Some(chunk),
-            Self::Step(_) => None,
-        }
-    }
-
-    /// Single-token forward pass dispatching to [`StepAttention::forward`].
-    #[inline(always)]
-    pub(crate) fn forward_step<'c>(
-        &self,
-        encoder: &ComputeCommandEncoderRef,
-        (layer, position): (u32, u32),
-        normalized: View<'_, F16>,
-        cache: impl Into<TreeKvCache<'c>>,
-        projected: Out<'_, F16>,
-    ) -> Result<(), String> {
-        match self {
-            Self::Step(step) => {
-                step.forward(encoder, (layer, position), normalized, cache, projected);
-                Ok(())
-            }
-            Self::Chunk(_) => {
-                Err("expected Rows::Step attention sublayer, found Rows::Chunk".to_string())
-            }
-        }
-    }
-
-    /// Chunked output projection dispatching to
-    /// [`ChunkAttention::forward_output`].
-    #[inline(always)]
-    pub(crate) fn forward_chunk(
-        &self,
-        encoder: &ComputeCommandEncoderRef,
-        layer: u32,
-        attn_out: View<'_, F16>,
-        projected: Out<'_, F16>,
-    ) -> Result<(), String> {
-        match self {
-            Self::Chunk(chunk) => chunk.forward_output(encoder, layer, attn_out, projected),
-            Self::Step(_) => {
-                Err("expected Rows::Chunk attention sublayer, found Rows::Step".to_string())
-            }
-        }
-    }
-
-    /// Forward pass executing QKV, rotary RoPE table dispatch, causal
-    /// attention, and output projection into `projected`.
-    pub(crate) fn forward<'c>(
-        &self,
-        encoder: &ComputeCommandEncoderRef,
-        (layer, position): (u32, u32),
-        normalized: View<'_, F16>,
-        cache: impl Into<TreeKvCache<'c>>,
-        projected: Out<'_, F16>,
-    ) -> Result<(), String> {
-        let cache = cache.into();
-        match self {
-            Self::Step(step) => {
-                step.forward(encoder, (layer, position), normalized, cache, projected);
-                Ok(())
-            }
-            Self::Chunk(chunk) => chunk.forward_output(encoder, layer, normalized, projected),
-        }
-    }
-}
-
-impl<'a> From<StepAttention<'a>> for AttentionSublayer<'a> {
-    #[inline(always)]
-    fn from(step: StepAttention<'a>) -> Self {
-        Self::Step(step)
-    }
-}
-
-impl<'a> From<ChunkAttention<'a>> for AttentionSublayer<'a> {
-    #[inline(always)]
-    fn from(chunk: ChunkAttention<'a>) -> Self {
-        Self::Chunk(chunk)
     }
 }
 
@@ -377,70 +248,6 @@ mod tests {
         assert_eq!(row1.rows(), 1);
         assert_eq!(row1.cols(), QKV_WIDTH);
         assert_eq!(row1.offset(), u64::from(QKV_WIDTH) * 2);
-        Ok(())
-    }
-
-    #[test]
-    fn sublayer_accessors() -> Result<(), String> {
-        let runtime = Runtime::shared()?;
-        let pipeline = runtime.pipeline(include_str!("../moe.metal"), "test", "fbt_moe_rms")?;
-        let qkv_weights = runtime.buffer::<u16>(1024);
-        let out_weights = runtime.buffer::<u16>(1024);
-        let weights = Weights {
-            qkv: View::whole(&qkv_weights),
-            output: View::whole(&out_weights),
-        };
-
-        let chunk = ChunkAttention {
-            output_projection: &pipeline,
-            weights,
-            rows: 64,
-        };
-        let sublayer = AttentionSublayer::Chunk(chunk);
-        assert!(sublayer.as_chunk().is_some());
-        assert!(sublayer.as_step().is_none());
-        assert_eq!(sublayer.rows(), Rows::Chunk(64));
-        assert_eq!(
-            sublayer.weights().qkv.buffer().contents(),
-            qkv_weights.contents()
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn sublayer_dispatch() -> Result<(), String> {
-        let runtime = Runtime::shared()?;
-        let pipeline = runtime.pipeline(include_str!("../moe.metal"), "test", "fbt_moe_rms")?;
-        let qkv_weights = runtime.buffer::<u16>(1024);
-        let out_weights = runtime.buffer::<u16>(1024);
-        let weights = Weights {
-            qkv: View::whole(&qkv_weights),
-            output: View::whole(&out_weights),
-        };
-
-        let chunk = ChunkAttention {
-            output_projection: &pipeline,
-            weights,
-            rows: 32,
-        };
-        let sublayer = AttentionSublayer::from(chunk);
-        let input = runtime.buffer::<u16>(32 * WIDTH as usize);
-        let out = runtime.buffer::<u16>(32 * WIDTH as usize);
-        let b1 = runtime.buffer::<u16>(128);
-        let b2 = runtime.buffer::<u16>(128);
-        let cache = TreeKvCache::new(&b1, &b2);
-
-        let command = runtime.queue.new_command_buffer();
-        let encoder = command.new_compute_command_encoder();
-        let step_err = sublayer.forward_step(
-            &encoder,
-            (0, 0),
-            View::whole(&input),
-            cache,
-            View::<F16>::whole(&out).out(),
-        );
-        encoder.end_encoding();
-        assert!(step_err.is_err());
         Ok(())
     }
 }

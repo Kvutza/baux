@@ -4,6 +4,7 @@
 pub mod controller;
 pub mod plan;
 pub mod pool;
+mod state;
 
 pub use baux::semantics::neighbor::MAX_HISTORY;
 

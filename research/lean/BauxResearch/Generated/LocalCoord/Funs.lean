@@ -45,7 +45,7 @@ def coordinate_flat.shape_ok
       else ok false
 
 /-- [baux_optimizer_extraction::coordinate_scalar::from_unit]:
-    Source: 'src/coordinate_scalar.rs', lines 3:0-5:1
+    Source: 'src/coordinate_scalar.rs', lines 4:0-6:1
     Visibility: public -/
 def coordinate_scalar.from_unit
   (value : BauxResearch.Extraction.Native.F64)
@@ -57,15 +57,14 @@ def coordinate_scalar.from_unit
   let fl1 ← lift (BauxResearch.Extraction.Native.F64.mul value fl)
   ok (BauxResearch.Extraction.Native.F64.add lower fl1)
 
-/-- [baux_optimizer_extraction::coordinate_flat::from_unit]: loop body 0:
+/-- [baux_optimizer_extraction::coordinate_flat::from_unit]: loop 0:
     Source: 'src/coordinate_flat.rs', lines 18:4-24:5
     Visibility: public -/
-@[rust_loop_body]
-def coordinate_flat.from_unit_loop.body
-  (columns : Std.Usize) (bounds : Slice BauxResearch.Extraction.Native.F64)
-  (values : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) ×
-    Std.Usize) (Slice BauxResearch.Extraction.Native.F64))
+@[rust_loop]
+def coordinate_flat.from_unit_loop
+  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
+  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
+  Result (Slice BauxResearch.Extraction.Native.F64)
   := do
   let i := Slice.len values
   if index < i
@@ -79,22 +78,9 @@ def coordinate_flat.from_unit_loop.body
     let fl1 ← coordinate_scalar.from_unit fl lower upper
     let s ← Slice.update values index fl1
     let index1 ← index + 1#usize
-    ok (cont (s, index1))
-  else ok (done values)
-
-/-- [baux_optimizer_extraction::coordinate_flat::from_unit]: loop 0:
-    Source: 'src/coordinate_flat.rs', lines 18:4-24:5
-    Visibility: public -/
-@[rust_loop]
-def coordinate_flat.from_unit_loop
-  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (Slice BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (values1, index1) => coordinate_flat.from_unit_loop.body columns
-      bounds values1 index1)
-    (values, index)
+    coordinate_flat.from_unit_loop columns s bounds index1
+  else ok values
+partial_fixpoint
 
 /-- [baux_optimizer_extraction::coordinate_flat::from_unit]:
     Source: 'src/coordinate_flat.rs', lines 13:0-26:1
@@ -114,7 +100,7 @@ def coordinate_flat.from_unit
   else ok (false, values)
 
 /-- [baux_optimizer_extraction::coordinate_scalar::to_unit]:
-    Source: 'src/coordinate_scalar.rs', lines 7:0-14:1
+    Source: 'src/coordinate_scalar.rs', lines 9:0-16:1
     Visibility: public -/
 def coordinate_scalar.to_unit
   (value : BauxResearch.Extraction.Native.F64)
@@ -132,15 +118,14 @@ def coordinate_scalar.to_unit
     ok (BauxResearch.Extraction.Native.F64.div fl range)
   else ok (BauxResearch.Extraction.Native.F64.literal false 5 10)
 
-/-- [baux_optimizer_extraction::coordinate_flat::to_unit]: loop body 0:
+/-- [baux_optimizer_extraction::coordinate_flat::to_unit]: loop 0:
     Source: 'src/coordinate_flat.rs', lines 33:4-39:5
     Visibility: public -/
-@[rust_loop_body]
-def coordinate_flat.to_unit_loop.body
-  (columns : Std.Usize) (bounds : Slice BauxResearch.Extraction.Native.F64)
-  (values : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (ControlFlow ((Slice BauxResearch.Extraction.Native.F64) ×
-    Std.Usize) (Slice BauxResearch.Extraction.Native.F64))
+@[rust_loop]
+def coordinate_flat.to_unit_loop
+  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
+  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
+  Result (Slice BauxResearch.Extraction.Native.F64)
   := do
   let i := Slice.len values
   if index < i
@@ -154,22 +139,9 @@ def coordinate_flat.to_unit_loop.body
     let fl1 ← coordinate_scalar.to_unit fl lower upper
     let s ← Slice.update values index fl1
     let index1 ← index + 1#usize
-    ok (cont (s, index1))
-  else ok (done values)
-
-/-- [baux_optimizer_extraction::coordinate_flat::to_unit]: loop 0:
-    Source: 'src/coordinate_flat.rs', lines 33:4-39:5
-    Visibility: public -/
-@[rust_loop]
-def coordinate_flat.to_unit_loop
-  (columns : Std.Usize) (values : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice BauxResearch.Extraction.Native.F64) (index : Std.Usize) :
-  Result (Slice BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (values1, index1) => coordinate_flat.to_unit_loop.body columns bounds
-      values1 index1)
-    (values, index)
+    coordinate_flat.to_unit_loop columns s bounds index1
+  else ok values
+partial_fixpoint
 
 /-- [baux_optimizer_extraction::coordinate_flat::to_unit]:
     Source: 'src/coordinate_flat.rs', lines 28:0-41:1
@@ -186,51 +158,5 @@ def coordinate_flat.to_unit
     let values1 ← coordinate_flat.to_unit_loop columns values bounds 0#usize
     ok (true, values1)
   else ok (false, values)
-
-/-- [baux_optimizer_extraction::optimizer_dispatch::ask_gate]:
-    Source: 'src/optimizer_dispatch.rs', lines 14:0-22:1 -/
-def optimizer_dispatch.ask_gate
-  (num_arms : Std.Usize) (is_morbo : Bool) (needs_restart : Bool) :
-  Result optimizer_dispatch.AskGate
-  := do
-  if num_arms = 0#usize
-  then ok optimizer_dispatch.AskGate.ZeroArms
-  else
-    if is_morbo
-    then ok optimizer_dispatch.AskGate.Dispatch
-    else
-      if needs_restart
-      then ok optimizer_dispatch.AskGate.RestartLocal
-      else ok optimizer_dispatch.AskGate.Dispatch
-
-/-- [baux_optimizer_extraction::optimizer_dispatch::tell_gate]:
-    Source: 'src/optimizer_dispatch.rs', lines 32:0-42:1 -/
-def optimizer_dispatch.tell_gate
-  (num_dim : Std.Usize) (x_rows : Std.Usize) (x_cols : Std.Usize)
-  (y_rows : Std.Usize) :
-  Result optimizer_dispatch.TellGate
-  := do
-  if x_cols != num_dim
-  then ok optimizer_dispatch.TellGate.InvalidX
-  else
-    if y_rows != x_rows
-    then ok optimizer_dispatch.TellGate.InvalidRows
-    else
-      if x_rows = 0#usize
-      then ok optimizer_dispatch.TellGate.Empty
-      else ok optimizer_dispatch.TellGate.Dispatch
-
-/-- [baux_optimizer_extraction::optimizer_dispatch::variance_gate]:
-    Source: 'src/optimizer_dispatch.rs', lines 51:0-57:1 -/
-def optimizer_dispatch.variance_gate
-  (current : Option Bool) (present : Bool) :
-  Result optimizer_dispatch.VarianceGate
-  := do
-  match current with
-  | none => ok (optimizer_dispatch.VarianceGate.Set present)
-  | some expected =>
-    if expected != present
-    then ok optimizer_dispatch.VarianceGate.Reject
-    else ok optimizer_dispatch.VarianceGate.Keep
 
 end BauxResearch.Generated.LocalCoord

@@ -28,7 +28,7 @@ pub enum Backend {
 /// `batch` to validate vocabulary IDs and masks before invoking `forward`.
 pub struct Resident {
     pub forward: Executable,
-    pub search: SearchState,
+    pub search: Region,
     pub parameters: usize,
     pub backend: Backend,
     state: Arc<Mutex<State>>,
@@ -119,6 +119,18 @@ impl State {
     }
 }
 
+fn run_native(
+    state: &Mutex<State>,
+    program: &Executable,
+    inputs: &[TensorBuffer],
+) -> Result<Vec<TensorBuffer>, String> {
+    metal::objc::rc::autoreleasepool(|| {
+        let mut state = state.lock().map_err(|_| "FBT scorer mutex poisoned")?;
+        state.execute(inputs)?;
+        state.publish(program)
+    })
+}
+
 impl Resident {
     /// Explicit host snapshot for export or independent compiler parity checks.
     /// The read holds the same immutable search lease used by a forward call.
@@ -192,12 +204,7 @@ impl Resident {
                 Backend::Native => {
                     let captured = state.clone();
                     Executable::native("metal", inputs, outputs, move |program, inputs| {
-                        metal::objc::rc::autoreleasepool(|| {
-                            let mut state =
-                                captured.lock().map_err(|_| "FBT scorer mutex poisoned")?;
-                            state.execute(inputs)?;
-                            state.publish(program)
-                        })
+                        run_native(&captured, program, inputs)
                     })?
                 }
             };
@@ -263,10 +270,13 @@ impl Resident {
 }
 
 fn floats(buffer: &TensorBuffer) -> Result<Vec<f32>, String> {
-    Ok(buffer
-        .read()?
-        .chunks_exact(4)
-        .map(|bytes| f32::from_ne_bytes(bytes.try_into().expect("four bytes")))
+    let bytes = buffer.read()?;
+    Ok(bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .copied()
+        .map(f32::from_ne_bytes)
         .collect())
 }
 

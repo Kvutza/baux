@@ -2,19 +2,35 @@ use crate::research::site::{AeneasRecord, DeclRecord, LeanModuleRecord, LlbcReco
 use crate::site_aeneas::normalize_key;
 use baux::artifact::json::{Map, Value};
 use baux::artifact::wire_json;
+fn canon_sym(sym: &str) -> String {
+    let Some(rest) = sym.strip_prefix("rust-analyzer cargo ") else {
+        return sym.to_owned();
+    };
+    let mut parts = rest.splitn(3, ' ');
+    let (Some(pkg), Some(_ver), Some(tail)) = (parts.next(), parts.next(), parts.next()) else {
+        return sym.to_owned();
+    };
+    let clean = tail
+        .strip_prefix("lib/")
+        .or_else(|| tail.strip_prefix("_rust/"))
+        .unwrap_or(tail);
+    format!("rust-analyzer cargo {pkg} * {clean}")
+}
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
 fn source_snippet(
-    root: &Path,
+    src_root: &Path,
+    fallback_root: &Path,
     rel_file: &str,
     line_num: usize,
     max_lines: usize,
 ) -> (usize, String) {
-    let enn_root = shared_path(root, ".cache/baux/upstream/enn");
-    let path = enn_root.join(rel_file);
-    let Ok(text) = fs::read_to_string(&path) else {
+    let p1 = src_root.join(rel_file);
+    let text =
+        fs::read_to_string(&p1).or_else(|_| fs::read_to_string(fallback_root.join(rel_file)));
+    let Ok(text) = text else {
         return (1, format!("// Source file {rel_file} (line {line_num})"));
     };
     let lines: Vec<&str> = text.lines().collect();
@@ -62,10 +78,10 @@ fn symbol_module(rhs_expr: &str, modules: &[LeanModuleRecord], default_module: &
             return m.module.clone();
         }
     }
-    if let Some(&last_part) = parts.last() {
-        if let Some(found) = decl_tail(modules, default_module, last_part) {
-            return found;
-        }
+    if let Some(&last_part) = parts.last()
+        && let Some(found) = decl_tail(modules, default_module, last_part)
+    {
+        return found;
     }
     default_module.to_owned()
 }
@@ -92,10 +108,7 @@ fn next_quoted(s: &str) -> Option<(String, &str)> {
 }
 
 struct RegEntry {
-    idx: usize,
-    func_id: String,
-    file: String,
-    line_num: usize,
+    canon_id: String,
     func_name: String,
     lean_def: String,
     lean_thm: String,
@@ -103,23 +116,13 @@ struct RegEntry {
 
 fn parse_entry(line: &str) -> Option<RegEntry> {
     let after = line.trim().strip_prefix("mkEntry ")?;
-    let idx_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let idx = idx_str.parse::<usize>().ok()?;
-    let rest = after[idx_str.len()..].trim_start();
-    let (func_id, r1) = next_quoted(rest)?;
-    let (file, r2) = next_quoted(r1)?;
-    let rest = r2.trim_start();
-    let line_str: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let line_num = line_str.parse::<usize>().unwrap_or(1);
-    let rest = rest[line_str.len()..].trim_start();
-    let (func_name, r3) = next_quoted(rest)?;
+    let (canon_id, r1) = next_quoted(after)?;
+    let (_file, r2) = next_quoted(r1)?;
+    let (func_name, r3) = next_quoted(r2)?;
     let (lean_def, r4) = next_quoted(r3)?;
     let (lean_thm, _) = next_quoted(r4)?;
     Some(RegEntry {
-        idx,
-        func_id,
-        file,
-        line_num,
+        canon_id,
         func_name,
         lean_def,
         lean_thm,
@@ -150,17 +153,18 @@ fn insert_symbol(registry_symbols: &mut Map, sym: &str, sym_lookup: &BTreeMap<St
 fn load_entries(
     root: &Path,
     sym_lookup: &BTreeMap<String, DeclRecord>,
-) -> Result<(BTreeMap<usize, RegEntry>, Map), String> {
+) -> Result<(BTreeMap<String, RegEntry>, Map), String> {
     let reg_path = root.join("research/lean/BauxResearch/Semantics/Registry.lean");
-    let reg_text = fs::read_to_string(&reg_path)
-        .map_err(|e| format!("failed to read {}: {e}", reg_path.display()))?;
-    let mut reg_entries: BTreeMap<usize, RegEntry> = BTreeMap::new();
+    // The upstream proof registry was retired with the ENN drop; a missing
+    // file simply means zero registered entries.
+    let reg_text = fs::read_to_string(&reg_path).unwrap_or_default();
+    let mut reg_entries: BTreeMap<String, RegEntry> = BTreeMap::new();
     let mut registry_symbols = Map::new();
     for line in reg_text.lines() {
         if let Some(entry) = parse_entry(line) {
             insert_symbol(&mut registry_symbols, &entry.lean_def, sym_lookup);
             insert_symbol(&mut registry_symbols, &entry.lean_thm, sym_lookup);
-            reg_entries.insert(entry.idx, entry);
+            reg_entries.insert(entry.canon_id.clone(), entry);
         }
     }
     Ok((reg_entries, registry_symbols))
@@ -171,7 +175,7 @@ fn match_llbc(
     line: usize,
     short_func: &str,
     last_two: &str,
-    llbc_by_key: &BTreeMap<String, LlbcRecord>,
+    llbc_map: &BTreeMap<String, LlbcRecord>,
 ) -> Value {
     let candidates = [
         format!("{file}:{line}"),
@@ -182,7 +186,7 @@ fn match_llbc(
         short_func.to_owned(),
     ];
     for ck in &candidates {
-        if let Some(rec) = llbc_by_key.get(ck) {
+        if let Some(rec) = llbc_map.get(ck) {
             return wire_json!({
                 "crate": rec.crate_name,
                 "llbc_file": format!("{}.llbc", rec.crate_name),
@@ -223,7 +227,7 @@ fn match_aeneas(
     func_id: &str,
     short_func: &str,
     last_two: &str,
-    aeneas_by_key: &BTreeMap<String, AeneasRecord>,
+    aeneas_map: &BTreeMap<String, AeneasRecord>,
 ) -> Value {
     let file_stem = Path::new(file)
         .file_stem()
@@ -241,7 +245,7 @@ fn match_aeneas(
         candidates.push(format!("free::{last_two}"));
     }
     for ak in &candidates {
-        if let Some(arec) = aeneas_by_key.get(ak) {
+        if let Some(arec) = aeneas_map.get(ak) {
             return wire_json!({
                 "lean_name": arec.lean_name,
                 "file": arec.file,
@@ -257,7 +261,7 @@ fn match_aeneas(
 fn classify_crate(file: &str) -> &'static str {
     if file.starts_with("rust/crates/bpann") || file.starts_with("crates/enn-core") {
         "bpann"
-    } else if file.starts_with("rust/crates/ennbo-py") || file.starts_with("crates/enn-py") {
+    } else if file.starts_with("rust/crates/enn-py") || file.starts_with("crates/enn-py") {
         "ennbo-py"
     } else if file.starts_with("rust/crates/ennbo") || file.starts_with("crates/enn-optimize") {
         "ennbo"
@@ -276,8 +280,8 @@ fn match_ir(
     line: usize,
     func_id: &str,
     name: &str,
-    aeneas_by_key: &BTreeMap<String, AeneasRecord>,
-    llbc_by_key: &BTreeMap<String, LlbcRecord>,
+    aeneas_map: &BTreeMap<String, AeneasRecord>,
+    llbc_map: &BTreeMap<String, LlbcRecord>,
 ) -> (Value, Value) {
     if language != "rust" {
         return (Value::null(), Value::null());
@@ -294,32 +298,28 @@ fn match_ir(
     } else {
         norm_name
     };
-    let llbc_val = match_llbc(file, line, short_func, &last_two, llbc_by_key);
-    let aeneas_val = match_aeneas(file, line, func_id, short_func, &last_two, aeneas_by_key);
+    let llbc_val = match_llbc(file, line, short_func, &last_two, llbc_map);
+    let aeneas_val = match_aeneas(file, line, func_id, short_func, &last_two, aeneas_map);
     (llbc_val, aeneas_val)
 }
 
 struct RegistryCtx<'a> {
-    root: &'a Path,
+    src_root: &'a Path,
+    fallback_root: &'a Path,
     modules: &'a [LeanModuleRecord],
-    aeneas_by_key: &'a BTreeMap<String, AeneasRecord>,
-    llbc_by_key: &'a BTreeMap<String, LlbcRecord>,
+    aeneas_map: &'a BTreeMap<String, AeneasRecord>,
+    llbc_map: &'a BTreeMap<String, LlbcRecord>,
     sym_lookup: &'a BTreeMap<String, DeclRecord>,
 }
 
 fn resolve_syms(
-    idx: usize,
     reg_entry: Option<&RegEntry>,
     ctx: &RegistryCtx<'_>,
 ) -> (String, String, String, String) {
-    let (def_sym, thm_sym) = reg_entry
-        .map(|r| (r.lean_def.clone(), r.lean_thm.clone()))
-        .unwrap_or_else(|| {
-            (
-                format!("ENN.Registry.f{idx:03}"),
-                format!("ENN.Registry.t{idx:03}"),
-            )
-        });
+    let Some(r) = reg_entry else {
+        return (String::new(), String::new(), String::new(), String::new());
+    };
+    let (def_sym, thm_sym) = (r.lean_def.clone(), r.lean_thm.clone());
     let thm_mod = ctx
         .sym_lookup
         .get(&thm_sym)
@@ -335,69 +335,77 @@ fn resolve_syms(
 
 fn build_func(
     idx: usize,
-    func_val: Option<&Value>,
-    reg_entry: Option<&RegEntry>,
+    func_val: &Value,
+    reg_entries: &BTreeMap<String, RegEntry>,
     ctx: &RegistryCtx<'_>,
-) -> (String, Value) {
+) -> (Option<String>, Value) {
     let file = func_val
-        .and_then(|v| v.get("file"))
+        .get("file")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let line = func_val.get("line").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
+    let func_id = func_val
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_owned();
+    let cid = func_val
+        .get("canon_id")
         .and_then(|v| v.as_str())
         .map(str::to_owned)
-        .or_else(|| reg_entry.map(|r| r.file.clone()))
-        .unwrap_or_default();
-    let line = func_val
-        .and_then(|v| v.get("line"))
-        .and_then(|v| v.as_u64())
-        .map(|u| u as usize)
-        .or_else(|| reg_entry.map(|r| r.line_num))
-        .unwrap_or(1);
+        .unwrap_or_else(|| canon_sym(&func_id));
+    let reg_entry = reg_entries.get(&cid);
     let name = func_val
-        .and_then(|v| v.get("name"))
+        .get("name")
         .and_then(|v| v.as_str())
         .map(str::to_owned)
         .or_else(|| reg_entry.map(|r| r.func_name.clone()))
         .unwrap_or_default();
-    let func_id = func_val
-        .and_then(|v| v.get("id"))
-        .and_then(|v| v.as_str())
-        .map(str::to_owned)
-        .or_else(|| reg_entry.map(|r| r.func_id.clone()))
-        .unwrap_or_else(|| format!("f{idx:03}"));
     let language = func_val
-        .and_then(|v| v.get("language"))
+        .get("language")
         .and_then(|v| v.as_str())
-        .unwrap_or_else(|| {
-            if file.ends_with(".py") {
-                "python"
-            } else {
-                "rust"
-            }
+        .unwrap_or(if file.ends_with(".py") {
+            "python"
+        } else {
+            "rust"
         })
         .to_owned();
-    let depth = func_val
-        .and_then(|v| v.get("depth"))
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0) as usize;
+    let tier = func_val
+        .get("tier")
+        .and_then(|v| v.as_str())
+        .unwrap_or(if reg_entry.is_some() {
+            "kernel_proved"
+        } else if language == "rust" {
+            "llbc_verified"
+        } else {
+            "ast_verified"
+        })
+        .to_owned();
+    let depth = func_val.get("depth").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
     let root_val = func_val
-        .and_then(|v| v.get("root"))
+        .get("root")
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_owned();
 
-    let (def_sym, thm_sym, thm_mod, def_mod) = resolve_syms(idx, reg_entry, ctx);
-    let (src_start, src_code) = source_snippet(ctx.root, &file, line, 22);
+    let (def_sym, thm_sym, thm_mod, def_mod) = resolve_syms(reg_entry, ctx);
+    let (src_start, src_code) = source_snippet(ctx.src_root, ctx.fallback_root, &file, line, 22);
     let (llbc_val, aeneas_val) = match_ir(
         &language,
         &file,
         line,
         &func_id,
         &name,
-        ctx.aeneas_by_key,
-        ctx.llbc_by_key,
+        ctx.aeneas_map,
+        ctx.llbc_map,
     );
+    let proved_mod = (!thm_mod.is_empty()).then(|| thm_mod.clone());
     let val = wire_json!({
         "idx": idx,
         "id": func_id,
+        "canon_id": cid,
+        "tier": tier,
         "name": name,
         "file": file,
         "line": line,
@@ -414,21 +422,31 @@ fn build_func(
         "lean_thm_module": thm_mod,
         "lean_def_module": def_mod,
     });
-    (thm_mod, val)
+    (proved_mod, val)
 }
 
 pub(crate) fn extract_registry(
     root: &Path,
     modules: &mut [LeanModuleRecord],
-    aeneas_by_key: &BTreeMap<String, AeneasRecord>,
-    llbc_by_key: &BTreeMap<String, LlbcRecord>,
+    aeneas_map: &BTreeMap<String, AeneasRecord>,
+    llbc_map: &BTreeMap<String, LlbcRecord>,
     sym_lookup: &BTreeMap<String, DeclRecord>,
 ) -> Result<(Vec<Value>, Map), String> {
     let cov_path = root.join("research/upstream/coverage_manifest.toml");
-    let cov_bytes =
-        fs::read(&cov_path).map_err(|e| format!("failed to read {}: {e}", cov_path.display()))?;
-    let cov_json: Value = baux::artifact::toml::from_slice(&cov_bytes)
-        .map_err(|e| format!("invalid TOML in {}: {e}", cov_path.display()))?;
+    // The upstream coverage manifest was retired with ENN support; a
+    // missing file simply means zero upstream functions in the portal.
+    let cov_json: Value = match fs::read(&cov_path) {
+        Ok(bytes) if !bytes.is_empty() => baux::artifact::toml::from_slice(&bytes)
+            .map_err(|e| format!("invalid TOML in {}: {e}", cov_path.display()))?,
+        _ => baux::artifact::json::from_str("null").map_err(|e| e.to_string())?,
+    };
+    let prim_tree = cov_json
+        .get("identity")
+        .and_then(|i| i.get("tree"))
+        .and_then(|t| t.as_str())
+        .unwrap_or("");
+    let src_root = shared_path(root, &format!(".cache/baux/upstream/trees/{prim_tree}"));
+    let fallback_root = shared_path(root, ".cache/baux/upstream/enn");
     let cov_functions: Vec<Value> = cov_json
         .get("reachable_functions")
         .or_else(|| cov_json.get("functions"))
@@ -437,28 +455,29 @@ pub(crate) fn extract_registry(
         .unwrap_or_default();
 
     let (reg_entries, registry_symbols) = load_entries(root, sym_lookup)?;
-    let mut mod_reg_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let total_count = cov_functions.len().max(reg_entries.len());
-    let mut functions_out: Vec<Value> = Vec::with_capacity(total_count);
+    let mut mod_counts: BTreeMap<String, usize> = BTreeMap::new();
+    let mut functions_out: Vec<Value> = Vec::with_capacity(cov_functions.len());
     let ctx = RegistryCtx {
-        root,
+        src_root: &src_root,
+        fallback_root: &fallback_root,
         modules,
-        aeneas_by_key,
-        llbc_by_key,
+        aeneas_map,
+        llbc_map,
         sym_lookup,
     };
 
-    for idx in 0..total_count {
-        let (thm_mod, func_json) =
-            build_func(idx, cov_functions.get(idx), reg_entries.get(&idx), &ctx);
-        *mod_reg_counts.entry(thm_mod).or_insert(0) += 1;
+    for (idx, fval) in cov_functions.iter().enumerate() {
+        let (proved_mod, func_json) = build_func(idx, fval, &reg_entries, &ctx);
+        if let Some(mname) = proved_mod {
+            *mod_counts.entry(mname).or_insert(0) += 1;
+        }
         functions_out.push(func_json);
     }
 
     for m in modules.iter_mut() {
-        m.proved_registry_count = *mod_reg_counts.get(&m.module).unwrap_or(&0);
+        m.proved_registry_count = *mod_counts.get(&m.module).unwrap_or(&0);
         if m.module == "BauxResearch.Semantics.Registry" {
-            m.proved_registry_count = functions_out.len();
+            m.proved_registry_count = reg_entries.len();
         }
     }
     Ok((functions_out, registry_symbols))

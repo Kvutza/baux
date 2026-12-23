@@ -1,0 +1,69 @@
+id: no-bare-ignore
+valid:
+  - |
+    #[test]
+    #[ignore = "requires live GPU hardware"]
+    fn slow() {}
+invalid:
+  - |
+    #[test]
+    #[ignore]
+    fn forgotten() {}
+---
+id: no-rust-testsleep
+valid:
+  - |
+    fn prod_backoff() {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    #[test]
+    fn fast_signal() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(1).unwrap();
+        assert_eq!(rx.recv().unwrap(), 1);
+    }
+invalid:
+  - |
+    #[test]
+    fn flaky() {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+---
+id: no-core-monkeypatch
+valid:
+  - |
+    def test_env(monkeypatch, tmp_path):
+        monkeypatch.setenv("BAUX_OUT", str(tmp_path))
+invalid:
+  - |
+    def test_fake(monkeypatch, mod):
+        monkeypatch.setattr(mod, "fit", lambda *a: 0)
+  - |
+    def test_mod(monkeypatch, mod):
+        monkeypatch.setitem(sys.modules, "baux", mod)
+---
+id: no-py-testsleep
+valid:
+  - 'PAYLOAD = "import time\ntime.sleep(10)"'
+invalid:
+  - |
+    def test_racy():
+        time.sleep(0.2)
+---
+id: no-argparse
+valid:
+  - 'import click'
+  - |
+    def main(argv):
+        for arg in argv:
+            pass
+invalid:
+  - 'import argparse'
+  - 'from argparse import ArgumentParser'
+---
+id: no-js-eval
+valid:
+  - 'const x = JSON.parse(raw);'
+invalid:
+  - 'const x = eval(userInput);'
+  - 'const f = new Function("return 1");'

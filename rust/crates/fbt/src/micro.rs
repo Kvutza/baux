@@ -79,6 +79,7 @@ fn max_difference(left: &BufferRef, right: &BufferRef, count: usize) -> f64 {
     max_err
 }
 
+#[allow(clippy::too_many_arguments)]
 fn time_gemv(
     runtime: &Runtime,
     decoder: &Decoder,
@@ -92,7 +93,7 @@ fn time_gemv(
     for _ in 0..WARMUP_ROUNDS {
         let cmd = runtime.queue.new_command_buffer();
         let enc = cmd.new_compute_command_encoder();
-        decoder.gemv(&enc, (input, 0), (weight, 0), (output, 0), k, n, 0);
+        decoder.gemv(enc, (input, 0), (weight, 0), (output, 0), k, n, 0);
         enc.end_encoding();
         complete_cmd(cmd)?;
     }
@@ -100,7 +101,7 @@ fn time_gemv(
     for _ in 0..iterations {
         let cmd = runtime.queue.new_command_buffer();
         let enc = cmd.new_compute_command_encoder();
-        decoder.gemv(&enc, (input, 0), (weight, 0), (output, 0), k, n, 0);
+        decoder.gemv(enc, (input, 0), (weight, 0), (output, 0), k, n, 0);
         enc.end_encoding();
         times.push(complete_cmd(cmd)? * 1e6);
     }

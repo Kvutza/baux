@@ -1,7 +1,28 @@
 load("//admin/buck2:baux_targets.bzl", "baux_program_targets")
-load("//admin:targets.bzl", "MODAL_RUNNER_PROGRAMS", "RUST_EDITION")
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_test")
+load("//admin:targets.bzl", "MODAL_RUNNER_PROGRAMS", "MODAL_RUNNER_TEST_CRATES", "RUST_EDITION")
 
-baux_program_targets(MODAL_RUNNER_PROGRAMS, RUST_EDITION, glob(["src/**/*.rs"]))
+baux_program_targets(
+    MODAL_RUNNER_PROGRAMS,
+    RUST_EDITION,
+    glob(["src/**/*.rs"]),
+    mapped_srcs = {"//admin:pins.json": "src/pins.json"},
+)
+
+app_rust_test(
+    name = "modal-unit",
+    srcs = glob(["src/**/*.rs"]),
+    mapped_srcs = {"//admin:pins.json": "src/pins.json"},
+    crate = "modal",
+    crate_root = "src/main.rs",
+    edition = RUST_EDITION,
+    env = {"CARGO_PKG_VERSION": "0.0.8"},
+    visibility = ["PUBLIC"],
+    deps = ["//rust/crates/baux:baux"] + ["//rust:" + crate for crate in MODAL_RUNNER_TEST_CRATES] + select({
+        "//:macos-arm64": ["//admin/buck2/native:openmp-macos"],
+        "DEFAULT": [],
+    }),
+)
 
 filegroup(
     name = "modal-source",

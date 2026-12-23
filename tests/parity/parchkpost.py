@@ -35,7 +35,7 @@ def _recordcase(
 def run_simple(report: ParityReport) -> None:
     import baux
     import numpy as np
-    from baux.enn.enn_params import ENNParams, PosteriorFlags
+    from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 
     try:
         from baux._rust import ENN as RustENN
@@ -120,7 +120,7 @@ def run_simple(report: ParityReport) -> None:
 def run_noise(report: ParityReport) -> None:
     import baux
     import numpy as np
-    from baux.enn.enn_params import ENNParams, PosteriorFlags
+    from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 
     try:
         from baux._rust import ENN as RustENN

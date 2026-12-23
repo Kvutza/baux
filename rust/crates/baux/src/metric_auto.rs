@@ -101,37 +101,28 @@ pub struct ScaleUpdate {
 }
 
 /// Extensible metric-learning policy over streaming observation batches.
-pub trait MetricLearner: Send + Sync {
+pub trait MetricLearner: Sized + Send + Sync {
     fn weights(&self) -> &[f64];
-    fn observe(&mut self, x: &[f64], y: &[f64], n: usize) -> Result<Option<ScaleUpdate>, ENNError>;
-
-    /// Pure consumed-box transition over streaming observation batches.
-    fn observed_box(
-        mut self: Box<Self>,
+    fn observe(
+        self,
         x: &[f64],
         y: &[f64],
         n: usize,
-    ) -> Result<(Box<Self>, Option<ScaleUpdate>), ENNError>
-    where
-        Self: Sized,
-    {
-        let update = self.observe(x, y, n)?;
-        Ok((self, update))
-    }
+    ) -> Result<(Self, Option<ScaleUpdate>), ENNError>;
 }
 
 #[derive(Clone)]
 pub struct AutoMetric {
-    rows: RowReservoir,
-    tied: Arc<Vec<Vec<usize>>>,
-    unscaled: Arc<Vec<usize>>,
-    weights: Arc<Vec<f64>>,
-    built: Arc<Vec<f64>>,
+    pub(super) rows: RowReservoir,
+    pub(super) tied: Arc<Vec<Vec<usize>>>,
+    pub(super) unscaled: Arc<Vec<usize>>,
+    pub(super) weights: Arc<Vec<f64>>,
+    pub(super) built: Arc<Vec<f64>>,
     pub rebuild_drift: f64,
-    refit_growth: f64,
-    next_refit: usize,
+    pub(super) refit_growth: f64,
+    pub(super) next_refit: usize,
     pub heldout_gain: Option<f64>,
-    counters: MetricCounters,
+    pub(super) counters: MetricCounters,
 }
 
 impl std::fmt::Debug for AutoMetric {
@@ -150,14 +141,12 @@ impl std::fmt::Debug for AutoMetric {
     }
 }
 
-const _: () = {
+const _: fn() = || {
     fn assert_sync<T: Send + Sync>() {}
-    fn check() {
-        assert_sync::<AutoMetric>();
-        assert_sync::<DiagonalMetric>();
-        assert_sync::<ScaleUpdate>();
-        assert_sync::<MetricCounters>();
-    }
+    assert_sync::<AutoMetric>();
+    assert_sync::<DiagonalMetric>();
+    assert_sync::<ScaleUpdate>();
+    assert_sync::<MetricCounters>();
 };
 
 impl MetricLearner for AutoMetric {
@@ -165,7 +154,12 @@ impl MetricLearner for AutoMetric {
         &self.weights
     }
 
-    fn observe(&mut self, x: &[f64], y: &[f64], n: usize) -> Result<Option<ScaleUpdate>, ENNError> {
+    fn observe(
+        self,
+        x: &[f64],
+        y: &[f64],
+        n: usize,
+    ) -> Result<(Self, Option<ScaleUpdate>), ENNError> {
         AutoMetric::observe(self, x, y, n)
     }
 }
@@ -207,7 +201,7 @@ impl AutoMetric {
         Self::new(num_dim, num_outputs, tied, key.seed())
     }
 
-    pub fn set_unscaled(&mut self, unscaled: Vec<usize>) -> Result<(), ENNError> {
+    pub fn set_unscaled(mut self, unscaled: Vec<usize>) -> Result<Self, ENNError> {
         let num_dim = self.rows.num_dim();
         let mut seen = vec![false; num_dim];
         for g in self.tied.iter() {
@@ -224,7 +218,7 @@ impl AutoMetric {
             seen[j] = true;
         }
         self.unscaled = Arc::new(unscaled);
-        Ok(())
+        Ok(self)
     }
 
     pub fn tied(&self) -> &[Vec<usize>] {
@@ -237,31 +231,30 @@ impl AutoMetric {
 
     /// Update only the fields that are `Some`. Omitted fields stay as they are.
     pub fn configure(
-        &mut self,
+        mut self,
         refit_growth: Option<f64>,
         rebuild_drift: Option<f64>,
         seed: Option<u64>,
         capacity: Option<usize>,
-    ) -> Result<(), ENNError> {
-        if let Some(growth) = refit_growth {
-            if !growth.is_finite() || growth <= 1.0 {
-                return Err(ENNError::InvalidParameter(format!(
-                    "refit_growth must be > 1, got {growth}"
-                )));
-            }
+    ) -> Result<Self, ENNError> {
+        if let Some(growth) = refit_growth
+            && (!growth.is_finite() || growth <= 1.0)
+        {
+            return Err(ENNError::InvalidParameter(format!(
+                "refit_growth must be > 1, got {growth}"
+            )));
         }
-        if let Some(drift) = rebuild_drift {
-            if drift.is_nan() || drift < 0.0 {
-                return Err(ENNError::InvalidParameter(format!(
-                    "rebuild_drift must be >= 0, got {drift}"
-                )));
-            }
+        if let Some(drift) = rebuild_drift
+            && (drift.is_nan() || drift < 0.0)
+        {
+            return Err(ENNError::InvalidParameter(format!(
+                "rebuild_drift must be >= 0, got {drift}"
+            )));
         }
         if seed.is_some() || capacity.is_some() {
-            self.rows.configure(
-                seed.unwrap_or_else(|| self.rows.seed()),
-                capacity.unwrap_or_else(|| self.rows.capacity()),
-            )?;
+            let next_seed = seed.unwrap_or_else(|| self.rows.seed());
+            let next_cap = capacity.unwrap_or_else(|| self.rows.capacity());
+            self.rows = self.rows.configure(next_seed, next_cap)?;
         }
         if let Some(growth) = refit_growth {
             self.refit_growth = growth;
@@ -269,7 +262,7 @@ impl AutoMetric {
         if let Some(drift) = rebuild_drift {
             self.rebuild_drift = drift;
         }
-        Ok(())
+        Ok(self)
     }
 
     pub fn seed(&self) -> u64 {
@@ -307,7 +300,7 @@ impl AutoMetric {
         self.heldout_gain.is_some_and(accept_gain)
     }
 
-    pub fn set_weights(&mut self, weights: &[f64]) -> Result<ScaleUpdate, ENNError> {
+    pub fn set_weights(mut self, weights: &[f64]) -> Result<(Self, ScaleUpdate), ENNError> {
         let update = self.preview(weights)?;
         let shared = Arc::new(weights.to_vec());
         if update.rebuild {
@@ -317,7 +310,7 @@ impl AutoMetric {
             self.counters.num_rescales += 1;
         }
         self.weights = shared;
-        Ok(update)
+        Ok((self, update))
     }
 
     pub(crate) fn preview(&self, weights: &[f64]) -> Result<ScaleUpdate, ENNError> {
@@ -333,13 +326,18 @@ impl AutoMetric {
         Ok(ScaleUpdate { x_scale, rebuild })
     }
 
-    pub fn refit(&mut self) -> Result<Option<ScaleUpdate>, ENNError> {
-        self.propose()?
-            .map(|weights| self.set_weights(&weights))
-            .transpose()
+    pub fn refit(self) -> Result<(Self, Option<ScaleUpdate>), ENNError> {
+        let (metric, proposed) = self.propose()?;
+        match proposed {
+            Some(weights) => {
+                let (next, update) = metric.set_weights(&weights)?;
+                Ok((next, Some(update)))
+            }
+            None => Ok((metric, None)),
+        }
     }
 
-    pub(crate) fn propose(&mut self) -> Result<Option<Vec<f64>>, ENNError> {
+    pub(crate) fn propose(mut self) -> Result<(Self, Option<Vec<f64>>), ENNError> {
         let n = self.rows.len();
         let mut groups = (*self.tied).clone();
         for &j in self.unscaled.iter() {
@@ -370,174 +368,52 @@ impl AutoMetric {
                 .map(|(t, w)| (t / w).ln().abs())
                 .fold(0.0, f64::max);
         if change > RESCALE_TOL {
-            return Ok(Some(target));
+            return Ok((self, Some(target)));
         }
-        Ok(None)
+        Ok((self, None))
     }
 
     pub fn observe(
-        &mut self,
-        x: &[f64],
-        y: &[f64],
-        n: usize,
-    ) -> Result<Option<ScaleUpdate>, ENNError> {
-        if self.ingest(x, y, n)? {
-            self.refit()
-        } else {
-            Ok(None)
-        }
-    }
-
-    /// Pure consumed-self state transition for streaming observations.
-    pub fn observed(
-        mut self,
+        self,
         x: &[f64],
         y: &[f64],
         n: usize,
     ) -> Result<(Self, Option<ScaleUpdate>), ENNError> {
-        let update = self.observe(x, y, n)?;
-        Ok((self, update))
+        let (metric, ready) = self.ingest(x, y, n)?;
+        if ready {
+            metric.refit()
+        } else {
+            Ok((metric, None))
+        }
     }
 
-    /// Pure consumed-self state transition to set unscaled dimensions.
-    pub fn with_unscaled(mut self, unscaled: Vec<usize>) -> Result<Self, ENNError> {
-        self.set_unscaled(unscaled)?;
-        Ok(self)
-    }
-
-    /// Pure consumed-self state transition to update hyperparameters.
-    pub fn configured(
+    pub(crate) fn ingest(
         mut self,
-        refit_growth: Option<f64>,
-        rebuild_drift: Option<f64>,
-        seed: Option<u64>,
-        capacity: Option<usize>,
-    ) -> Result<Self, ENNError> {
-        self.configure(refit_growth, rebuild_drift, seed, capacity)?;
-        Ok(self)
-    }
-
-    /// Pure consumed-self state transition to set metric weights.
-    pub fn with_weights(mut self, weights: &[f64]) -> Result<(Self, ScaleUpdate), ENNError> {
-        let update = self.set_weights(weights)?;
-        Ok((self, update))
-    }
-
-    /// Pure consumed-self state transition to trigger refitting.
-    pub fn refitted(mut self) -> Result<(Self, Option<ScaleUpdate>), ENNError> {
-        let update = self.refit()?;
-        Ok((self, update))
-    }
-
-    /// Pure consumed-self state transition to propose candidate weights.
-    pub fn proposed(mut self) -> Result<(Self, Option<Vec<f64>>), ENNError> {
-        let weights = self.propose()?;
-        Ok((self, weights))
-    }
-
-    /// Pure consumed-self state transition to ingest rows into reservoir.
-    pub fn ingested(mut self, x: &[f64], y: &[f64], n: usize) -> Result<(Self, bool), ENNError> {
-        let ready = self.ingest(x, y, n)?;
-        Ok((self, ready))
-    }
-
-    pub(crate) fn ingest(&mut self, x: &[f64], y: &[f64], n: usize) -> Result<bool, ENNError> {
-        if x.len() != n.checked_mul(self.rows.num_dim()).unwrap_or(usize::MAX)
-            || y.len() != n.checked_mul(self.rows.num_outputs()).unwrap_or(usize::MAX)
+        x: &[f64],
+        y: &[f64],
+        n: usize,
+    ) -> Result<(Self, bool), ENNError> {
+        if x.len() != n.saturating_mul(self.rows.num_dim())
+            || y.len() != n.saturating_mul(self.rows.num_outputs())
             || x.iter().chain(y).any(|v| !v.is_finite())
         {
             return Err(ENNError::InvalidParameter(
                 "metric rows must be finite and match the configured shape".into(),
             ));
         }
+        let d = self.rows.num_dim();
+        let m = self.rows.num_outputs();
         for i in 0..n {
-            let xr = &x[i * self.rows.num_dim()..(i + 1) * self.rows.num_dim()];
-            let yr = &y[i * self.rows.num_outputs()..(i + 1) * self.rows.num_outputs()];
-            self.rows.push_row(xr, yr);
+            let xr = &x[i * d..(i + 1) * d];
+            let yr = &y[i * m..(i + 1) * m];
+            self.rows = self.rows.push_row(xr, yr);
         }
-        Ok(self.num_seen() >= self.next_refit)
-    }
-
-    pub(crate) fn freeze_metric(&self, buf: &mut Vec<u8>) {
-        use crate::snapshot_io::{write_bool, write_len, write_real, write_slice};
-        self.rows.freeze_rows(buf);
-        write_slice(buf, &self.weights);
-        write_slice(buf, &self.built);
-        write_real(buf, self.rebuild_drift);
-        write_real(buf, self.refit_growth);
-        write_len(buf, self.next_refit);
-        match self.heldout_gain {
-            Some(g) => {
-                write_bool(buf, true);
-                write_real(buf, g);
-            }
-            None => write_bool(buf, false),
-        }
-        write_len(buf, self.counters.num_refits);
-        write_len(buf, self.counters.num_rescales);
-        write_len(buf, self.counters.num_rebuilds);
-    }
-
-    pub(crate) fn thaw_metric(
-        num_dim: usize,
-        num_outputs: usize,
-        tied: Vec<Vec<usize>>,
-        unscaled: Vec<usize>,
-        reader: &mut crate::snapshot_io::WireReader<'_>,
-    ) -> Result<Self, ENNError> {
-        use crate::snapshot_io::{MAX_OBS, bad_state};
-        validate_tied(&tied, num_dim)?;
-        let rows = RowReservoir::thaw_rows(num_dim, num_outputs, reader)?;
-        let weights = reader.read_vec(num_dim, true)?;
-        let built = reader.read_vec(num_dim, true)?;
-        if weights.len() != num_dim
-            || built.len() != num_dim
-            || weights.iter().chain(&built).any(|&w| w <= 0.0)
-        {
-            return Err(bad_state("invalid frozen AUTO metric weights"));
-        }
-        let rebuild_drift = reader.read_finite()?;
-        let refit_growth = reader.read_finite()?;
-        if rebuild_drift < 0.0 || refit_growth <= 1.0 {
-            return Err(bad_state("invalid frozen AUTO metric schedule"));
-        }
-        let next_refit = reader.read_len(MAX_OBS.saturating_mul(4))?;
-        let heldout_gain = if reader.read_bool()? {
-            let g = reader.read_real()?;
-            if g.is_nan() {
-                return Err(bad_state("NaN heldout_gain in frozen AUTO metric"));
-            }
-            Some(g)
-        } else {
-            None
-        };
-        let counters = MetricCounters {
-            num_refits: reader.read_len(MAX_OBS)?,
-            num_rescales: reader.read_len(MAX_OBS)?,
-            num_rebuilds: reader.read_len(MAX_OBS)?,
-        };
-        let mut metric = Self {
-            rows,
-            tied: Arc::new(tied),
-            unscaled: Arc::new(Vec::new()),
-            weights: Arc::new(weights),
-            built: Arc::new(built),
-            rebuild_drift,
-            refit_growth,
-            next_refit,
-            heldout_gain,
-            counters,
-        };
-        if !unscaled.is_empty() {
-            metric.set_unscaled(unscaled)?;
-        }
-        Ok(metric)
-    }
-
-    pub(crate) fn hash_metric(&self, buf: &mut Vec<u8>) {
-        self.freeze_metric(buf);
+        let ready = self.num_seen() >= self.next_refit;
+        Ok((self, ready))
     }
 }
+
+mod wire;
 
 #[cfg(test)]
 mod checks;
@@ -548,8 +424,8 @@ mod tests {
 
     #[test]
     fn metric_config() {
-        let mut metric = AutoMetric::new(2, 1, vec![], 0).unwrap();
-        metric
+        let metric = AutoMetric::new(2, 1, vec![], 0)
+            .unwrap()
             .configure(Some(3.0), Some(0.25), Some(7), Some(4))
             .unwrap();
         assert_eq!(metric.refit_growth, 3.0);
@@ -558,10 +434,11 @@ mod tests {
         assert_eq!(metric.capacity(), 4);
         assert!(
             metric
+                .clone()
                 .configure(Some(3.0), Some(0.25), Some(7), Some(0))
                 .is_err()
         );
-        metric
+        let (metric, _) = metric
             .observe(&[0.0, 1.0, 0.2, 0.3], &[0.0, 1.0], 2)
             .unwrap();
         assert!(
@@ -573,16 +450,16 @@ mod tests {
 
     #[test]
     fn metric_defaults() {
-        let mut metric = AutoMetric::new(2, 1, vec![], 4).unwrap();
+        let metric = AutoMetric::new(2, 1, vec![], 4).unwrap();
         let seed = metric.seed();
         let capacity = metric.capacity();
         let drift = metric.rebuild_drift;
-        metric.configure(Some(3.0), None, None, None).unwrap();
+        let metric = metric.configure(Some(3.0), None, None, None).unwrap();
         assert_eq!(metric.refit_growth, 3.0);
         assert_eq!(metric.rebuild_drift, drift);
         assert_eq!(metric.seed(), seed);
         assert_eq!(metric.capacity(), capacity);
-        metric.configure(None, Some(0.1), None, None).unwrap();
+        let metric = metric.configure(None, Some(0.1), None, None).unwrap();
         assert_eq!(metric.refit_growth, 3.0);
         assert_eq!(metric.seed(), seed);
         assert_eq!(metric.capacity(), capacity);
@@ -610,7 +487,7 @@ mod tests {
     fn consumed_self() {
         let metric = AutoMetric::new(2, 1, vec![], 0)
             .unwrap()
-            .configured(Some(3.0), Some(0.25), Some(7), Some(4))
+            .configure(Some(3.0), Some(0.25), Some(7), Some(4))
             .unwrap();
         assert_eq!(metric.refit_growth, 3.0);
         assert_eq!(metric.rebuild_drift, 0.25);
@@ -618,14 +495,14 @@ mod tests {
         assert_eq!(metric.capacity(), 4);
 
         let (metric, update) = metric
-            .observed(&[0.0, 1.0, 0.2, 0.3], &[0.0, 1.0], 2)
+            .observe(&[0.0, 1.0, 0.2, 0.3], &[0.0, 1.0], 2)
             .unwrap();
         assert!(update.is_none());
         assert_eq!(metric.num_seen(), 2);
 
         // Verify clone isolation
         let metric_fork = metric.clone();
-        let (metric, _) = metric.with_weights(&[2.0, 0.5]).unwrap();
+        let (metric, _) = metric.set_weights(&[2.0, 0.5]).unwrap();
         assert_eq!(metric.weights(), &[2.0, 0.5]);
         assert_eq!(metric_fork.weights(), &[1.0, 1.0]);
     }

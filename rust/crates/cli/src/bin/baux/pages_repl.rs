@@ -1,76 +1,77 @@
 //! Verified Pyodide WASM staging, deterministic `baux_py.zip` builder,
 //! and unified Rust security audit runner replacing legacy Python scripts.
 
+mod repl_audit;
+mod repl_zip;
+
+pub use repl_audit::{AuditConfig, NetMode, security_audit};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use baux::artifact::blake3::sha256_hex;
 use baux::artifact::json::{self, Map, Value, json};
-
-use crate::pages_verify;
+use repl_zip::{WASM_ARCNAME, pyzip_bytes};
 
 const LOCAL_MARKERS: [&str; 2] = ["/Users/", "/home/runner/"];
 const PYODIDE_PREFIX: &str = "https://cdn.jsdelivr.net/pyodide/";
-const WASM_FILENAME: &str = "baux_rust.cpython-312-wasm32-emscripten.so";
-const WASM_ARCNAME: &str = "baux/baux_rust.cpython-312-wasm32-emscripten.so";
+const WASM_FILENAME: &str = "bx.cpython-312-wasm32-emscripten.so";
 
-const PYODIDE_VERSION: &str = "0.27.5";
-const PYODIDE_URL: &str = "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/";
+const PINS_JSON: &str = include_str!("pins.json");
 
 struct ManifestEntry {
-    name: &'static str,
+    name: String,
     size: u64,
-    sha256: &'static str,
+    sha256: String,
 }
 
-const PYODIDE_FILES: [ManifestEntry; 6] = [
-    ManifestEntry {
-        name: "pyodide.js",
-        size: 14_928,
-        sha256: "7fdbe66e53f68f6a4e93c295a667371759be093d2bd402bb44545514584039b6",
-    },
-    ManifestEntry {
-        name: "pyodide.asm.js",
-        size: 1_253_804,
-        sha256: "3a889f073e628c2196c705b42fa0e955ba2e25c034b1e3dd589c35be675bc01b",
-    },
-    ManifestEntry {
-        name: "pyodide.asm.wasm",
-        size: 10_103_326,
-        sha256: "f7fefe563134714a17abd65516d94960e8dbd96fe6778a7a842947fc9686b3a1",
-    },
-    ManifestEntry {
-        name: "python_stdlib.zip",
-        size: 2_358_894,
-        sha256: "6030964967e447c887abc46c5f0967c55688644d759496de82a3ef09f49f5cba",
-    },
-    ManifestEntry {
-        name: "pyodide-lock.json",
-        size: 112_205,
-        sha256: "be1807745da93daa09d360b109c17a0e526e74d664d1f1b9870aafcce98ce426",
-    },
-    ManifestEntry {
-        name: "numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl",
-        size: 3_106_119,
-        sha256: "d9cc75a959bbfb14efe05e26ca04cb2c85acbdad8b0a07a1c0140c4b820b4eec",
-    },
-];
+struct PyodidePin {
+    version: String,
+    url: String,
+    files: Vec<ManifestEntry>,
+}
+
+fn pyodide_pin() -> Result<PyodidePin, String> {
+    let root: Value = json::from_str(PINS_JSON).map_err(|e| format!("parse pins.json: {e}"))?;
+    let pyo = &root["pyodide"];
+    let version = pyo["version"]
+        .as_str()
+        .ok_or("missing pyodide.version in pins.json")?
+        .to_string();
+    let url = pyo["url"]
+        .as_str()
+        .ok_or("missing pyodide.url in pins.json")?
+        .to_string();
+    let seq = pyo["files"]
+        .as_seq()
+        .ok_or("missing pyodide.files in pins.json")?;
+    let mut files = Vec::with_capacity(seq.len());
+    for item in seq {
+        files.push(ManifestEntry {
+            name: item["name"]
+                .as_str()
+                .ok_or("missing pyodide file name")?
+                .to_string(),
+            size: item["size"].as_u64().ok_or("missing pyodide file size")?,
+            sha256: item["sha256"]
+                .as_str()
+                .ok_or("missing pyodide file sha256")?
+                .to_string(),
+        });
+    }
+    Ok(PyodidePin {
+        version,
+        url,
+        files,
+    })
+}
 
 const THEME_SCRIPTS: [(&str, &str); 3] = [
     ("repl_worker_js", "repl_worker.js"),
     ("webgpu_bridge_js", "webgpu_bridge.js"),
     ("webgpu_worker_js", "webgpu_worker.js"),
-];
-
-const NET_MARKERS: [&str; 6] = [
-    "ConnectionError",
-    "NameResolutionError",
-    "Temporary failure in name resolution",
-    "Failed to establish a new connection",
-    "Max retries exceeded",
-    "SSLError",
 ];
 
 fn check_noleak(label: &str, payload: &[u8]) -> Result<(), String> {
@@ -83,107 +84,6 @@ fn check_noleak(label: &str, payload: &[u8]) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0_u32;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & (0_u32.wrapping_sub(crc & 1)));
-        }
-    }
-    !crc
-}
-
-fn u16_le(out: &mut Vec<u8>, value: u16) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn u32_le(out: &mut Vec<u8>, value: u32) {
-    out.extend_from_slice(&value.to_le_bytes());
-}
-
-fn raw_deflate(data: &[u8]) -> Option<Vec<u8>> {
-    if data.len() < 32 || data.len() > u32::MAX as usize {
-        return None;
-    }
-    let out = miniz_oxide::deflate::compress_to_vec(data, 9);
-    if out.len() >= data.len() {
-        return None;
-    }
-    Some(out)
-}
-
-fn deterministic_zip(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, String> {
-    let mut out = Vec::new();
-    let mut central = Vec::new();
-    for (name, data) in entries {
-        let name_bytes = name.as_bytes();
-        let name_len = u16::try_from(name_bytes.len())
-            .map_err(|_| format!("ZIP entry path too long: {name}"))?;
-        let offset = u32::try_from(out.len())
-            .map_err(|_| "ZIP payload exceeded 4 GiB offset limit".to_string())?;
-        let uncomp_len =
-            u32::try_from(data.len()).map_err(|_| format!("ZIP entry too large: {name}"))?;
-        let crc = crc32(data);
-        let deflated = raw_deflate(data);
-        let (method, payload): (u16, &[u8]) = match deflated.as_deref() {
-            Some(compressed) => (8, compressed),
-            None => (0, data.as_slice()),
-        };
-        let comp_len = u32::try_from(payload.len())
-            .map_err(|_| format!("Compressed ZIP entry too large: {name}"))?;
-
-        u32_le(&mut out, 0x0403_4b50);
-        u16_le(&mut out, 20);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, method);
-        u16_le(&mut out, 0);
-        u16_le(&mut out, 0x21);
-        u32_le(&mut out, crc);
-        u32_le(&mut out, comp_len);
-        u32_le(&mut out, uncomp_len);
-        u16_le(&mut out, name_len);
-        u16_le(&mut out, 0);
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(payload);
-
-        u32_le(&mut central, 0x0201_4b50);
-        u16_le(&mut central, 0x0314);
-        u16_le(&mut central, 20);
-        u16_le(&mut central, 0);
-        u16_le(&mut central, method);
-        u16_le(&mut central, 0);
-        u16_le(&mut central, 0x21);
-        u32_le(&mut central, crc);
-        u32_le(&mut central, comp_len);
-        u32_le(&mut central, uncomp_len);
-        u16_le(&mut central, name_len);
-        u16_le(&mut central, 0);
-        u16_le(&mut central, 0);
-        u16_le(&mut central, 0);
-        u16_le(&mut central, 0);
-        u32_le(&mut central, 0o100644_u32 << 16);
-        u32_le(&mut central, offset);
-        central.extend_from_slice(name_bytes);
-    }
-
-    let central_offset =
-        u32::try_from(out.len()).map_err(|_| "ZIP central directory exceeded 4 GiB".to_string())?;
-    let central_len =
-        u32::try_from(central.len()).map_err(|_| "ZIP central directory too large".to_string())?;
-    let count = u16::try_from(entries.len()).map_err(|_| "Too many ZIP entries".to_string())?;
-    out.extend_from_slice(&central);
-    u32_le(&mut out, 0x0605_4b50);
-    u16_le(&mut out, 0);
-    u16_le(&mut out, 0);
-    u16_le(&mut out, count);
-    u16_le(&mut out, count);
-    u32_le(&mut out, central_len);
-    u32_le(&mut out, central_offset);
-    u16_le(&mut out, 0);
-    Ok(out)
 }
 
 fn walk_files(root: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
@@ -232,7 +132,7 @@ fn find_wasmso(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, String> 
         root.join(".cache/baux/wasm").join(WASM_FILENAME),
         root.join("rust/target/wasm32-unknown-emscripten/release")
             .join(WASM_FILENAME),
-        root.join("rust/target/wasm32-unknown-emscripten/release/libbaux_rust.so"),
+        root.join("rust/target/wasm32-unknown-emscripten/release/libbx.so"),
     ];
     for cand in direct_candidates {
         if cand.is_file() {
@@ -263,58 +163,6 @@ fn find_wasmso(root: &Path, explicit: Option<&Path>) -> Result<PathBuf, String> 
         "Missing compiled {WASM_FILENAME}. Pass --wasm-so PATH, set BAUX_WASM_SO, \
          or build //:baux-py-wasm into buck-out or .cache/baux/wasm/."
     ))
-}
-
-fn skip_pyfile(src: &Path) -> bool {
-    for comp in src.components() {
-        if let Component::Normal(name) = comp {
-            let s = name.to_string_lossy();
-            if matches!(
-                s.as_ref(),
-                "__pycache__" | ".ruff_cache" | ".pytest_cache" | ".mypy_cache"
-            ) {
-                return true;
-            }
-        }
-    }
-    matches!(
-        src.extension().and_then(|e| e.to_str()),
-        Some("pyc" | "pyo" | "so" | "pyd" | "dylib")
-    )
-}
-
-fn pyzip_bytes(root: &Path, so_payload: &[u8]) -> Result<Vec<u8>, String> {
-    let py_root = root.join("python/baux");
-    if !py_root.is_dir() {
-        return Err(format!(
-            "Required browser REPL source not found: {}",
-            py_root.display()
-        ));
-    }
-
-    let mut py_files = Vec::new();
-    walk_files(&py_root, &mut py_files)?;
-    py_files.sort();
-
-    let mut entries = BTreeMap::new();
-    for src in py_files {
-        if skip_pyfile(&src) {
-            continue;
-        }
-        let rel = src
-            .strip_prefix(&py_root)
-            .map_err(|e| e.to_string())?
-            .to_string_lossy()
-            .replace('\\', "/");
-        let arcname = format!("baux/{rel}");
-        let payload = fs::read(&src).map_err(|e| format!("read {}: {e}", src.display()))?;
-        check_noleak(&arcname, &payload)?;
-        entries.insert(arcname, payload);
-    }
-
-    check_noleak(WASM_ARCNAME, so_payload)?;
-    entries.insert(WASM_ARCNAME.to_string(), so_payload.to_vec());
-    deterministic_zip(&entries)
 }
 
 fn download_verified(
@@ -373,16 +221,20 @@ fn download_verified(
     fs::rename(&tmp, dst).map_err(|e| format!("rename {} -> {}: {e}", tmp.display(), dst.display()))
 }
 
-fn stage_pyodide(cache_dir: &Path, offline: bool) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut resolved = Vec::with_capacity(PYODIDE_FILES.len());
-    for entry in PYODIDE_FILES {
+fn stage_pyodide(
+    pin: &PyodidePin,
+    cache_dir: &Path,
+    offline: bool,
+) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut resolved = Vec::with_capacity(pin.files.len());
+    for entry in &pin.files {
         if entry.name.contains('/') || entry.name.contains('\\') || entry.name.contains("..") {
             return Err(format!(
                 "Unsafe filename in Pyodide manifest: {}",
                 entry.name
             ));
         }
-        let target = cache_dir.join(entry.name);
+        let target = cache_dir.join(&entry.name);
         let mut valid_cached = false;
         if target.is_file() {
             let bytes = fs::read(&target).map_err(|e| format!("read {}: {e}", target.display()))?;
@@ -397,10 +249,10 @@ fn stage_pyodide(cache_dir: &Path, offline: bool) -> Result<Vec<(String, PathBuf
                     target.display()
                 ));
             }
-            let url = format!("{PYODIDE_URL}{}", entry.name);
-            download_verified(&url, &target, entry.size, entry.sha256)?;
+            let url = format!("{}{}", pin.url, entry.name);
+            download_verified(&url, &target, entry.size, &entry.sha256)?;
         }
-        resolved.push((entry.name.to_string(), target));
+        resolved.push((entry.name.clone(), target));
     }
     Ok(resolved)
 }
@@ -539,15 +391,16 @@ pub fn stage_repl(root: &Path, cfg: &ReplStageConfig<'_>) -> Result<Value, Strin
     let zip_bytes = pyzip_bytes(root, &so_payload)?;
     let zip_sha = sha256_hex(&zip_bytes);
 
+    let pyo = pyodide_pin()?;
     let default_cache = root
         .join(".cache/baux/pyodide")
-        .join(format!("v{PYODIDE_VERSION}"));
+        .join(format!("v{}", pyo.version));
     let cache_dir = cfg.cache_dir.unwrap_or(&default_cache);
 
     let mut pyodide_entries = Map::new();
     let mut staged_pyodide_blobs = BTreeMap::new();
     if !cfg.zip_only {
-        for (name, src_path) in stage_pyodide(cache_dir, cfg.offline)? {
+        for (name, src_path) in stage_pyodide(&pyo, cache_dir, cfg.offline)? {
             let blob = if name == "pyodide-lock.json" {
                 trim_lockfile(&src_path, &["numpy"])?
             } else {
@@ -594,7 +447,7 @@ pub fn stage_repl(root: &Path, cfg: &ReplStageConfig<'_>) -> Result<Value, Strin
         },
         "companion_files": companion_entries,
         "pyodide_files": Value::from(pyodide_entries),
-        "pyodide_version": PYODIDE_VERSION,
+        "pyodide_version": pyo.version,
         "schema_version": 1_u64,
         "wasm_extension": {
             "path": WASM_ARCNAME,
@@ -615,401 +468,10 @@ pub fn stage_repl(root: &Path, cfg: &ReplStageConfig<'_>) -> Result<Value, Strin
     Ok(repl_manifest)
 }
 
-#[derive(Clone)]
-pub struct AuditConfig {
-    pub bundle_dir: Option<PathBuf>,
-    pub strict: bool,
-    pub offline: bool,
-    pub graceful_offline: bool,
-    pub ignore_vulns: Vec<String>,
-    pub skip_zizmor: bool,
-    pub skip_semgrep: bool,
-    pub skip_pip_audit: bool,
-}
-
-struct GateResult {
-    name: &'static str,
-    status: &'static str,
-    detail: String,
-}
-
-fn capture_cmd(
-    root: &Path,
-    program: &str,
-    args: &[&str],
-    envs: &[(&str, &str)],
-) -> Result<(i32, String), String> {
-    let mut cmd = Command::new(program);
-    cmd.current_dir(root).args(args);
-    for (k, v) in envs {
-        cmd.env(k, v);
-    }
-    let output = cmd.output().map_err(|e| format!("spawn {program}: {e}"))?;
-    let mut combined = String::new();
-    let out = String::from_utf8_lossy(&output.stdout);
-    let err = String::from_utf8_lossy(&output.stderr);
-    if !out.trim().is_empty() {
-        combined.push_str(out.trim());
-    }
-    if !err.trim().is_empty() {
-        if !combined.is_empty() {
-            combined.push('\n');
-        }
-        combined.push_str(err.trim());
-    }
-    Ok((output.status.code().unwrap_or(1), combined))
-}
-
-fn gate_tree(root: &Path) -> GateResult {
-    println!("[1/5] Public repository hygiene & exclude guard");
-    match pages_verify::verify_publictree(root) {
-        Ok(()) => GateResult {
-            name: "tree_guard",
-            status: "PASS",
-            detail: "Tracked files obey public allowlist and exclude gates".into(),
-        },
-        Err(e) => GateResult {
-            name: "tree_guard",
-            status: "FAIL",
-            detail: e,
-        },
-    }
-}
-
-fn gate_zizmor(root: &Path, skip: bool) -> GateResult {
-    println!("[2/5] GitHub Actions audit (zizmor --pedantic)");
-    if skip {
-        return GateResult {
-            name: "zizmor",
-            status: "SKIP",
-            detail: "Skipped via --skip-zizmor".into(),
-        };
-    }
-    let wf_dir = root.join(".github/workflows");
-    if !wf_dir.is_dir() {
-        return GateResult {
-            name: "zizmor",
-            status: "SKIP",
-            detail: "No .github/workflows directory".into(),
-        };
-    }
-    match capture_cmd(
-        root,
-        "uvx",
-        &[
-            "zizmor",
-            "--pedantic",
-            "-qq",
-            "--no-progress",
-            "--color=never",
-            ".github/workflows/",
-        ],
-        &[],
-    ) {
-        Ok((0, _)) => GateResult {
-            name: "zizmor",
-            status: "PASS",
-            detail: "0 workflow security findings".into(),
-        },
-        Ok((code, out)) => {
-            if !out.is_empty() {
-                println!("{out}");
-            }
-            GateResult {
-                name: "zizmor",
-                status: "FAIL",
-                detail: format!("zizmor exited with {code}"),
-            }
-        }
-        Err(e) => GateResult {
-            name: "zizmor",
-            status: "FAIL",
-            detail: e,
-        },
-    }
-}
-
-fn gate_semgrep(root: &Path, skip: bool) -> GateResult {
-    println!("[3/5] Semgrep static analysis (.semgrep/security.yml)");
-    if skip {
-        return GateResult {
-            name: "semgrep",
-            status: "SKIP",
-            detail: "Skipped via --skip-semgrep".into(),
-        };
-    }
-    let cfg_path = root.join(".semgrep/security.yml");
-    if !cfg_path.is_file() {
-        return GateResult {
-            name: "semgrep",
-            status: "FAIL",
-            detail: "Missing .semgrep/security.yml".into(),
-        };
-    }
-    let envs = [("SEMGREP_SEND_METRICS", "off"), ("NO_COLOR", "1")];
-    match capture_cmd(
-        root,
-        "uvx",
-        &[
-            "semgrep",
-            "scan",
-            "--quiet",
-            "--metrics=off",
-            "--validate",
-            "--config",
-            ".semgrep/security.yml",
-        ],
-        &envs,
-    ) {
-        Ok((0, _)) => {}
-        Ok((code, out)) => {
-            if !out.is_empty() {
-                println!("{out}");
-            }
-            return GateResult {
-                name: "semgrep",
-                status: "FAIL",
-                detail: format!("Semgrep rule validation exited with {code}"),
-            };
-        }
-        Err(e) => {
-            return GateResult {
-                name: "semgrep",
-                status: "FAIL",
-                detail: e,
-            };
-        }
-    }
-
-    let mut targets = Vec::new();
-    for rel in ["admin/ops", "admin/ui", "forest/theme"] {
-        if root.join(rel).exists() {
-            targets.push(rel);
-        }
-    }
-    let mut args = vec![
-        "semgrep",
-        "scan",
-        "--quiet",
-        "--metrics=off",
-        "--no-git-ignore",
-        "--error",
-        "--config",
-        ".semgrep/security.yml",
-        "--exclude",
-        "node_modules",
-        "--exclude",
-        "forester.js",
-        "--exclude",
-        "__pycache__",
-        "--exclude",
-        "_build",
-        "--exclude",
-        "fonts",
-    ];
-    args.extend(targets.iter().copied());
-    match capture_cmd(root, "uvx", &args, &envs) {
-        Ok((0, _)) => GateResult {
-            name: "semgrep",
-            status: "PASS",
-            detail: format!("0 findings across {} target path(s)", targets.len()),
-        },
-        Ok((code, out)) => {
-            if !out.is_empty() {
-                println!("{out}");
-            }
-            GateResult {
-                name: "semgrep",
-                status: "FAIL",
-                detail: format!("Semgrep reported findings (exit {code})"),
-            }
-        }
-        Err(e) => GateResult {
-            name: "semgrep",
-            status: "FAIL",
-            detail: e,
-        },
-    }
-}
-
-fn gate_pipaudit(root: &Path, cfg: &AuditConfig) -> GateResult {
-    println!("[4/5] Dependency vulnerability audit (pip-audit)");
-    if cfg.skip_pip_audit {
-        return GateResult {
-            name: "pip-audit",
-            status: "SKIP",
-            detail: "Skipped via --skip-pip-audit".into(),
-        };
-    }
-    if cfg.offline {
-        return GateResult {
-            name: "pip-audit",
-            status: "SKIP",
-            detail: "Offline mode requested (--offline); skipping OSV query".into(),
-        };
-    }
-
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_req = std::env::temp_dir().join(format!("baux-req-{}-{nanos}.txt", std::process::id()));
-    let tmp_req_str = tmp_req.display().to_string();
-
-    if root.join("uv.lock").is_file() {
-        match capture_cmd(
-            root,
-            "uv",
-            &[
-                "export",
-                "--frozen",
-                "--no-emit-project",
-                "--no-hashes",
-                "--output-file",
-                &tmp_req_str,
-            ],
-            &[],
-        ) {
-            Ok((0, _)) => {}
-            Ok((code, out)) => {
-                let _ = fs::remove_file(&tmp_req);
-                if !out.is_empty() {
-                    println!("{out}");
-                }
-                return GateResult {
-                    name: "pip-audit",
-                    status: "FAIL",
-                    detail: format!("uv export exited with {code}"),
-                };
-            }
-            Err(e) => {
-                let _ = fs::remove_file(&tmp_req);
-                return GateResult {
-                    name: "pip-audit",
-                    status: "FAIL",
-                    detail: e,
-                };
-            }
-        }
-    }
-
-    let mut args: Vec<&str> = vec!["pip-audit"];
-    if cfg.strict {
-        args.push("--strict");
-    }
-    if root.join("uv.lock").is_file() {
-        args.extend(["--no-deps", "--disable-pip", "-r", &tmp_req_str]);
-    }
-    for vuln in &cfg.ignore_vulns {
-        args.push("--ignore-vuln");
-        args.push(vuln.as_str());
-    }
-
-    let res = capture_cmd(root, "uvx", &args, &[]);
-    let _ = fs::remove_file(&tmp_req);
-    match res {
-        Ok((0, out)) => {
-            if !out.is_empty() {
-                println!("{out}");
-            }
-            GateResult {
-                name: "pip-audit",
-                status: "PASS",
-                detail: "0 known vulnerabilities in uv.lock".into(),
-            }
-        }
-        Ok((code, out)) => {
-            if !out.is_empty() {
-                println!("{out}");
-            }
-            if cfg.graceful_offline && NET_MARKERS.iter().any(|m| out.contains(m)) {
-                GateResult {
-                    name: "pip-audit",
-                    status: "SKIP",
-                    detail: "Network unreachable during OSV lookup (--graceful-offline)".into(),
-                }
-            } else {
-                GateResult {
-                    name: "pip-audit",
-                    status: "FAIL",
-                    detail: format!("pip-audit exited with {code}"),
-                }
-            }
-        }
-        Err(e) => GateResult {
-            name: "pip-audit",
-            status: "FAIL",
-            detail: e,
-        },
-    }
-}
-
-fn gate_bundle(bundle_dir: Option<&Path>) -> GateResult {
-    println!("[5/5] Public Pages bundle verification");
-    let Some(dir) = bundle_dir else {
-        return GateResult {
-            name: "verify_pages",
-            status: "SKIP",
-            detail: "No --bundle-dir provided; bundle check skipped".into(),
-        };
-    };
-    match pages_verify::verify_bundle(dir) {
-        Ok(()) => GateResult {
-            name: "verify_pages",
-            status: "PASS",
-            detail: format!("Verified bundle at {}", dir.display()),
-        },
-        Err(e) => GateResult {
-            name: "verify_pages",
-            status: "FAIL",
-            detail: e,
-        },
-    }
-}
-
-/// Run the full repository security audit suite without Python orchestration
-/// scripts.
-pub fn security_audit(root: &Path, cfg: &AuditConfig) -> Result<(), String> {
-    let results = [
-        gate_tree(root),
-        gate_zizmor(root, cfg.skip_zizmor),
-        gate_semgrep(root, cfg.skip_semgrep),
-        gate_pipaudit(root, cfg),
-        gate_bundle(cfg.bundle_dir.as_deref()),
-    ];
-
-    println!("Security audit summary:");
-    let mut failed = Vec::new();
-    for res in &results {
-        println!("  [{:4}] {:14} : {}", res.status, res.name, res.detail);
-        if res.status == "FAIL" {
-            failed.push(format!("{}: {}", res.name, res.detail));
-        }
-    }
-    if !failed.is_empty() {
-        return Err(failed.join("; "));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
-
-    #[test]
-    fn zip_deterministic() {
-        let mut entries = BTreeMap::new();
-        entries.insert(
-            "baux/hello.py".to_string(),
-            b"print('hello baux')".repeat(40),
-        );
-        let z1 = deterministic_zip(&entries).expect("zip 1");
-        let z2 = deterministic_zip(&entries).expect("zip 2");
-        assert_eq!(z1, z2);
-        assert!(z1.len() < 400);
-        assert_eq!(&z1[0..4], &[0x50, 0x4b, 0x03, 0x04]);
-    }
 
     #[test]
     fn lockfile_trimmed() {

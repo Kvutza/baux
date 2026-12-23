@@ -7,10 +7,9 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from baux import capabilities
-from baux._rust import ENN
-from baux.enn.enn_params import ENNParams, PosteriorFlags
-from baux.turbo.config.surrogate import NeighborIndex
+from baux import append, capabilities, enn_init
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
+from baux.surrogate import NeighborIndex
 
 
 @pytest.fixture(params=["metal", "cuda"])
@@ -26,7 +25,7 @@ def models(device, variance=True):
     x = np.arange(48, dtype=float).reshape(16, 3) / 32
     y = np.column_stack((np.sin(x[:, 0]), np.cos(x[:, 1])))
     var = np.full_like(y, 0.01) if variance else None
-    return ENN(x, y, var), ENN(x, y, var, index_driver=device[1])
+    return enn_init(x, y, var), enn_init(x, y, var, index_driver=device[1])
 
 
 def queries(device):
@@ -67,7 +66,7 @@ def test_lifetime(device):
     mean = torch.from_dlpack(snapshot.mean)
     before = mean.clone()
     native.device_posterior(query + 0.25, params)
-    native.add(np.ones((1, 3)), np.zeros((1, 2)), np.full((1, 2), 0.01))
+    native = append(native, np.ones((1, 3)), np.zeros((1, 2)), np.full((1, 2), 0.01))
     del snapshot, native, query
     gc.collect()
     assert torch.equal(mean, before)
@@ -212,7 +211,7 @@ def test_jax(device):
 
 
 def test_torax():
-    """Verify TORAX bridge and WPO Table 6 across TORAX 2.0.0, NumPy, PyTorch, JAX, and Rust/Metal.
+    """Verify TORAX bridge and WPO Table 6 across NumPy, PyTorch, JAX, and Metal.
 
     References: Pfau et al., arXiv:2505.00663; Tracey et al., arXiv:2307.11546;
     Citrin et al., arXiv:2406.06718.

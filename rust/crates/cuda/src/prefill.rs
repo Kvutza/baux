@@ -1,15 +1,15 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use baux_cuda_device::{FbtShape, FeedbackShape, MatmulShape, PisaShape, RouteShape, fbt_model};
 use cuda_core::{
     CudaContext, CudaEvent, CudaStream, DeviceBuffer, LaunchConfig1D, simt::LaunchConfig2D,
 };
+use cudadev::{FbtShape, FeedbackShape, MatmulShape, PisaShape, RouteShape, fbt_model};
 
 use crate::capture::{CudaResult, copy_prefix, cuda_error, read_prefix, timing_event};
 
 const WIDTH: usize = baux::semantics::mhc4::WIDTH;
-const VOCAB: usize = baux_cuda_device::VOCAB as usize;
+const VOCAB: usize = cudadev::VOCAB as usize;
 const QKV: usize = 640;
 const CONTEXT: usize = 4096;
 const HEADS: usize = 8;
@@ -211,7 +211,7 @@ impl FbtPrefill {
         let mm_launch = self
             .module
             .prepare_matmul_turing(LaunchConfig2D::new(
-                (QKV.div_ceil(16) as u32, rows.div_ceil(64) as u32),
+                (QKV.div_ceil(64) as u32, rows.div_ceil(64) as u32),
                 (256, 1),
                 0,
             ))
@@ -335,7 +335,7 @@ impl FbtPrefill {
         };
         let output_launch = self
             .module
-            .prepare_matmul_turing(LaunchConfig2D::new((32, 64), (256, 1), 0))
+            .prepare_matmul_turing(LaunchConfig2D::new((8, 64), (256, 1), 0))
             .map_err(cuda_error)?;
         let residual_launch = self
             .module
@@ -358,12 +358,12 @@ impl FbtPrefill {
         };
         let router_launch = self
             .module
-            .prepare_matmul_turing(LaunchConfig2D::new((8, 64), (256, 1), 0))
+            .prepare_matmul_turing(LaunchConfig2D::new((2, 64), (256, 1), 0))
             .map_err(cuda_error)?;
         let route_shape = RouteShape::fbt(rows as u32).map_err(str::to_string)?;
         let topk_launch = self
             .module
-            .prepare_routetopk(LaunchConfig1D::new(rows as u32, 256, 0))
+            .prepare_routetopk(LaunchConfig1D::new((rows as u32).div_ceil(8), 256, 0))
             .map_err(cuda_error)?;
         self.module
             .matmul_turing(

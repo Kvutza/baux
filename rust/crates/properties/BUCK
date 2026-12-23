@@ -1,15 +1,27 @@
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_test")
 load("//admin:targets.bzl", "PROPERTIES_CRATES", "RUST_EDITION")
 
 filegroup(
     name = "source",
-    srcs = ["Cargo.toml", "src/lib.rs"],
+    srcs = [
+        "Cargo.toml",
+        "src/abi_read.metal",
+        "src/check_pool.metal",
+        "src/enn_diff.rs",
+        "src/lib.rs",
+    ],
     visibility = ["PUBLIC"],
 )
 
-rust_test(
+app_rust_test(
     name = "properties-unit",
-    srcs = ["src/lib.rs"],
-    crate = "baux_properties",
+    srcs = [
+        "src/abi_read.metal",
+        "src/check_pool.metal",
+        "src/enn_diff.rs",
+        "src/lib.rs",
+    ],
+    crate = "properties",
     crate_root = "src/lib.rs",
     edition = RUST_EDITION,
     features = select({
@@ -27,8 +39,6 @@ rust_test(
         ],
         "DEFAULT": [],
     }),
-    rpath = True,
-    runtime_dependency_handling = "symlink",
     run_env = {"RUST_TEST_THREADS": "1"},
     visibility = ["//admin/buck2/tests:all"],
 )

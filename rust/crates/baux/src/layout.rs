@@ -3,12 +3,21 @@
 use std::path::{Path, PathBuf};
 
 use deser::{Deserialize, Serialize};
-use ndarray::Array2;
 
-use crate::backend::EnnStorage;
 use crate::error::ENNError;
-use crate::index::{IndexDriver, disk_driver};
-use crate::model::{ENN, ModelOptions};
+use crate::knn::driver::{IndexDriver, disk_driver};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[deser(rename_all = "snake_case")]
+pub enum EnnStorage {
+    InMemory,
+    Disk,
+}
+
+impl EnnStorage {
+    #[allow(non_upper_case_globals)]
+    pub const Memory: Self = Self::InMemory;
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[deser(rename_all = "snake_case")]
@@ -182,30 +191,6 @@ impl EnnLayout {
             Some(EnnStorage::Disk) => disk_layout(driver, work_dir, scale_x, metric),
             Some(EnnStorage::InMemory) | None => memory_layout(driver, scale_x, metric),
         }
-    }
-}
-
-impl ENN {
-    /// Create a new ENN model from a validated [`EnnLayout`].
-    pub fn new_layout(
-        train_x: Array2<f64>,
-        train_y: Array2<f64>,
-        train_yvar: Option<Array2<f64>>,
-        layout: EnnLayout,
-        y_bounds: Option<Array2<f64>>,
-    ) -> Result<Self, ENNError> {
-        Self::new_options(
-            train_x,
-            train_y,
-            train_yvar,
-            ModelOptions {
-                scale_x: layout.scale_x(),
-                driver: layout.index_driver(),
-                storage: layout.storage(),
-                work_dir: layout.work_dir().map(Path::to_path_buf),
-                y_bounds,
-            },
-        )
     }
 }
 

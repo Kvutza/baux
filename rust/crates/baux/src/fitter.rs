@@ -3,12 +3,16 @@
 use std::sync::Arc;
 
 use ndarray::{Array1, Array2, ArrayView2, Axis};
-use rand::RngCore;
 
 use crate::error::ENNError;
-use crate::hash::{AffineKey, Key};
+use crate::hash::{AffineKey, Key, Prng};
 use crate::model::ENN;
 use crate::params::ENNParams;
+
+mod cache;
+mod distance;
+
+use cache::LooCache;
 
 /// Pure functional hyperparameter fitting over an immutable `ENN` model.
 pub fn fit_model(
@@ -29,18 +33,19 @@ pub fn fit_model(
     Ok(params)
 }
 
-/// FBIP persistent ENN fitter: `Arc`-shared running `y` moments and warm-start
-/// params.
+/// FBIP persistent ENN fitter: `Arc`-shared running `y` moments, warm-start
+/// params, and incremental steady-state LOO neighbor anchors.
 #[derive(Debug, Clone)]
 pub struct ENNFitter {
-    k: i32,
-    infer_aleatoric_variance: bool,
-    params: Option<ENNParams>,
-    y_bounds: Option<Arc<Array2<f64>>>,
-    y_sum: Arc<Array1<f64>>,
-    y_sumsq: Arc<Array1<f64>>,
-    y_count: usize,
-    num_metrics: usize,
+    pub(super) k: i32,
+    pub(super) infer_aleatoric_variance: bool,
+    pub(super) params: Option<ENNParams>,
+    pub(super) y_bounds: Option<Arc<Array2<f64>>>,
+    pub(super) y_sum: Arc<Array1<f64>>,
+    pub(super) y_sumsq: Arc<Array1<f64>>,
+    pub(super) y_count: usize,
+    pub(super) num_metrics: usize,
+    loo_cache: Option<Arc<LooCache>>,
 }
 
 impl ENNFitter {
@@ -54,6 +59,7 @@ impl ENNFitter {
             y_sumsq: Arc::new(Array1::zeros(0)),
             y_count: 0,
             num_metrics: 0,
+            loo_cache: None,
         }
     }
 
@@ -67,10 +73,6 @@ impl ENNFitter {
         self
     }
 
-    pub fn set_bounds(&mut self, bounds: Option<Array2<f64>>) {
-        self.y_bounds = bounds.map(Arc::new);
-    }
-
     pub fn with_params(mut self, params: ENNParams) -> Self {
         self.params = Some(params);
         self
@@ -78,10 +80,6 @@ impl ENNFitter {
 
     pub fn params(&self) -> Option<&ENNParams> {
         self.params.as_ref()
-    }
-
-    pub fn set_params(&mut self, params: ENNParams) {
-        self.params = Some(params);
     }
 
     pub(crate) fn freeze_fitter(&self, buf: &mut Vec<u8>) {
@@ -135,28 +133,34 @@ impl ENNFitter {
             y_sumsq: Arc::new(y_sumsq),
             y_count,
             num_metrics,
+            loo_cache: None,
         })
     }
 
-    pub(crate) fn hash_fitter(&self, buf: &mut Vec<u8>) {
-        self.freeze_fitter(buf);
-    }
-
-    pub fn y_stats(&mut self, y: &ArrayView2<f64>) {
+    pub fn y_stats(mut self, y: &ArrayView2<f64>) -> Self {
+        if y.nrows() == 0 {
+            self.y_count = 0;
+            self.num_metrics = 0;
+            self.y_sum = Arc::new(Array1::zeros(0));
+            self.y_sumsq = Arc::new(Array1::zeros(0));
+            return self;
+        }
         self.y_count = y.nrows();
         self.num_metrics = y.ncols();
         self.y_sum = Arc::new(y.sum_axis(Axis(0)));
         self.y_sumsq = Arc::new(y.mapv(|v| v * v).sum_axis(Axis(0)));
+        self
     }
 
-    pub fn update_y(&mut self, y_new: &ArrayView2<f64>) {
+    pub fn update_y(mut self, y_new: &ArrayView2<f64>) -> Self {
         if y_new.nrows() == 0 {
-            return;
+            return self;
         }
-        self.num_metrics = y_new.ncols();
         if self.y_count == 0 {
-            self.y_stats(y_new);
-            return;
+            return self.y_stats(y_new);
+        }
+        if y_new.ncols() != self.num_metrics {
+            return self;
         }
         let y_sum = Arc::make_mut(&mut self.y_sum);
         let y_sumsq = Arc::make_mut(&mut self.y_sumsq);
@@ -168,15 +172,11 @@ impl ENNFitter {
             }
             self.y_count += 1;
         }
-    }
-
-    pub fn observe_y(mut self, y_new: &ArrayView2<f64>) -> Self {
-        self.update_y(y_new);
         self
     }
 
     pub fn tell(
-        mut self,
+        self,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
@@ -196,6 +196,13 @@ impl ENNFitter {
                 "x and y must have same number of rows: {} vs {}",
                 x.nrows(),
                 y.nrows()
+            )));
+        }
+        if self.y_count > 0 && y.nrows() > 0 && y.ncols() != self.num_metrics {
+            return Err(ENNError::InvalidParameter(format!(
+                "y has {} metric columns, expected {}",
+                y.ncols(),
+                self.num_metrics
             )));
         }
         if let Some(yv) = yvar {
@@ -223,11 +230,9 @@ impl ENNFitter {
             && !crate::y_bounds::identity_bounds(bounds)
         {
             let y_z = crate::y_bounds::warp_y(*y, bounds)?;
-            self.update_y(&y_z.view());
-            return Ok(self);
+            return Ok(self.update_y(&y_z.view()));
         }
-        self.update_y(y);
-        Ok(self)
+        Ok(self.update_y(y))
     }
 
     pub fn y_std(&self) -> Array1<f64> {
@@ -248,18 +253,18 @@ impl ENNFitter {
     pub(crate) fn build_candidates(
         &self,
         num_random: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<Vec<ENNParams>, ENNError> {
-        let scales = baux::semantics::neighbor::draw_scales(
+        rng: Prng,
+    ) -> Result<(Vec<ENNParams>, Prng), ENNError> {
+        let (scales, rng) = baux::semantics::neighbor::draw_scales(
             num_random,
             1.0,
             self.infer_aleatoric_variance,
             rng,
         );
-        self.scales_params(&scales, 1.0)
+        Ok((self.scales_params(&scales, 1.0)?, rng))
     }
 
-    fn scales_params(
+    pub(super) fn scales_params(
         &self,
         scales: &[(f64, f64)],
         d_scale: f64,
@@ -286,7 +291,7 @@ impl ENNFitter {
         Ok(paramss)
     }
 
-    fn with_warm(
+    pub(super) fn with_warm(
         &self,
         mut paramss: Vec<ENNParams>,
         params_warm_start: Option<&ENNParams>,
@@ -311,7 +316,7 @@ impl ENNFitter {
         Ok(paramss)
     }
 
-    fn candidates_key(
+    pub(super) fn candidates_key(
         &self,
         num_candidates: usize,
         d_scale: f64,
@@ -407,25 +412,24 @@ impl ENNFitter {
         Ok((this, best, next))
     }
 
-    /// Backwards-compatible `&mut dyn RngCore` adapter delegating to pure
-    /// [`Self::fit_candidates`].
+    /// Pure [`Prng`] hyperparameter fit delegating to [`Self::fit_candidates`].
     pub fn ask(
         mut self,
         model: &ENN,
         num_candidates: usize,
         num_samples: usize,
         prior: Option<&ENNParams>,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, ENNParams), ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, ENNParams, Prng), ENNError> {
         if model.num_obs() < 2 {
             let best = ENNParams::new(self.k, 1.0, 0.0).map_err(|e| {
                 ENNError::InvalidParameter(format!("Failed to create default params: {e}"))
             })?;
             self.params = Some(best);
-            return Ok((self, best));
+            return Ok((self, best, rng));
         }
-        let scales = if num_candidates == 0 {
-            Vec::new()
+        let (scales, rng) = if num_candidates == 0 {
+            (Vec::new(), rng)
         } else {
             baux::semantics::neighbor::draw_scales(
                 num_candidates,
@@ -435,237 +439,13 @@ impl ENNFitter {
             )
         };
         let paramss = self.with_warm(self.scales_params(&scales, 1.0)?, prior)?;
-        let indices = baux::semantics::neighbor::sampled_rows(model.len(), num_samples, rng);
-        self.fit_candidates(model, &paramss, &indices)
-    }
-
-    fn fit_distances(
-        mut self,
-        distances: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        paramss: &[ENNParams],
-        selected: &[usize],
-    ) -> Result<(Self, ENNParams), ENNError> {
-        let y_std = self.y_std();
-        let logliks =
-            crate::fit::dist_rows(distances, y, yvar, paramss, selected, Some(&y_std.view()))?;
-        let best_idx = logliks
-            .iter()
-            .enumerate()
-            .filter(|(_, score)| score.is_finite())
-            .max_by(|(_, left), (_, right)| left.total_cmp(right))
-            .map(|(index, _)| index)
-            .ok_or_else(|| ENNError::InvalidParameter("no valid likelihood candidates".into()))?;
-        let best = paramss[best_idx];
-        self.params = Some(best);
-        Ok((self, best))
-    }
-
-    fn fit_k(
-        mut self,
-        distances: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        scale_fit: ENNParams,
-        max_k: i32,
-        selected: &[usize],
-    ) -> Result<(Self, ENNParams), ENNError> {
-        let largest = usize::try_from(max_k)
-            .unwrap_or(usize::MAX)
-            .min(y.nrows() - 1);
-        let candidates = (1..=largest)
-            .map(|k| {
-                ENNParams::new(
-                    k as i32,
-                    scale_fit.epistemic_scale,
-                    scale_fit.aleatoric_scale,
-                )
-                .map_err(|error| ENNError::InvalidParameter(error.to_string()))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let y_std = self.y_std();
-        let scores = crate::fit::dist_rows(
-            distances,
-            y,
-            yvar,
-            &candidates,
-            selected,
-            Some(&y_std.view()),
-        )?;
-        let best = candidates
-            .into_iter()
-            .zip(scores)
-            .filter(|(_, score)| score.is_finite())
-            .max_by(|(left, left_score), (right, right_score)| {
-                left_score
-                    .total_cmp(right_score)
-                    .then_with(|| right.k_neighbors.cmp(&left.k_neighbors))
-            })
-            .map(|(params, _)| params)
-            .ok_or_else(|| ENNError::InvalidParameter("no valid neighbor count".into()))?;
-        self.params = Some(best);
-        Ok((self, best))
-    }
-
-    /// Pure functional fit from outcomes and exact pairwise squared distances.
-    pub fn distances_key(
-        mut self,
-        distances: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        num_candidates: usize,
-        num_samples: usize,
-        params_warm_start: Option<&ENNParams>,
-        key: Key,
-    ) -> Result<(Self, ENNParams), ENNError> {
-        if y.nrows() < 2 {
-            let best = ENNParams::new(self.k, 1.0, 0.0).map_err(|error| {
-                ENNError::InvalidParameter(format!("Failed to create default params: {error}"))
-            })?;
-            self.params = Some(best);
-            return Ok((self, best));
+        let (this, cached, rng) = self.step_cache(model, &paramss, num_samples, rng)?;
+        if let Some(best) = cached {
+            return Ok((this, best, rng));
         }
-        if num_samples == 0 {
-            return Err(ENNError::InvalidParameter(
-                "nonempty parameters and p > 0 required".into(),
-            ));
-        }
-        self.y_stats(y);
-        let d_scale = characteristic_distance(distances);
-        let (cand_key, loo_key) = key.split();
-        let paramss = self.candidates_key(num_candidates, d_scale, params_warm_start, cand_key)?;
-        let selected = crate::fit::sampled_key(y.nrows(), num_samples, loo_key);
-        self.fit_distances(distances, y, yvar, &paramss, &selected)
-    }
-
-    /// Fit ENN scales from outcomes and their exact pairwise squared distances.
-    pub fn ask_distances(
-        mut self,
-        distances: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        num_candidates: usize,
-        num_samples: usize,
-        params_warm_start: Option<&ENNParams>,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, ENNParams), ENNError> {
-        if y.nrows() < 2 {
-            let best = ENNParams::new(self.k, 1.0, 0.0).map_err(|error| {
-                ENNError::InvalidParameter(format!("Failed to create default params: {error}"))
-            })?;
-            self.params = Some(best);
-            return Ok((self, best));
-        }
-        if num_samples == 0 {
-            return Err(ENNError::InvalidParameter(
-                "nonempty parameters and p > 0 required".into(),
-            ));
-        }
-        self.y_stats(y);
-        let d_scale = characteristic_distance(distances);
-        let eff_scale = if d_scale.is_finite() && d_scale > 0.0 {
-            d_scale.max(1.0e-12)
-        } else {
-            1.0
-        };
-        let scales = if num_candidates == 0 {
-            Vec::new()
-        } else {
-            baux::semantics::neighbor::draw_scales(
-                num_candidates,
-                eff_scale,
-                self.infer_aleatoric_variance,
-                rng,
-            )
-        };
-        let paramss = self.with_warm(self.scales_params(&scales, eff_scale)?, params_warm_start)?;
-        let selected = baux::semantics::neighbor::sampled_rows(y.nrows(), num_samples, rng);
-        self.fit_distances(distances, y, yvar, &paramss, &selected)
-    }
-
-    /// Pure functional adaptive `(scales, k)` leave-one-out fit driven by
-    /// `Key`.
-    pub fn adaptive_key(
-        mut self,
-        distances: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        max_k: i32,
-        num_candidates: usize,
-        num_samples: usize,
-        params_warm_start: Option<&ENNParams>,
-        key: Key,
-    ) -> Result<(Self, ENNParams), ENNError> {
-        if max_k <= 0 {
-            return Err(ENNError::InvalidParameter(
-                "adaptive neighbor fitting requires max_k > 0".into(),
-            ));
-        }
-        let (scale_key, k_key) = key.split();
-        let prev_k = self.k;
-        self.k = max_k;
-        let (mut this, mut scale_fit) = self.distances_key(
-            distances,
-            y,
-            yvar,
-            num_candidates,
-            num_samples,
-            params_warm_start,
-            scale_key,
-        )?;
-        this.k = prev_k;
-        if y.nrows() <= 2 {
-            scale_fit.k_neighbors = scale_fit
-                .k_neighbors
-                .min((y.nrows().saturating_sub(1)).max(1) as i32);
-            this.params = Some(scale_fit);
-            return Ok((this, scale_fit));
-        }
-        let selected = crate::fit::sampled_key(y.nrows(), num_samples, k_key);
-        this.fit_k(distances, y, yvar, scale_fit, max_k, &selected)
-    }
-
-    /// Fit variance scales and then select `k` by the same leave-one-out
-    /// predictive likelihood. The configured value is an upper bound; every
-    /// feasible integer count participates rather than a hand-written grid.
-    pub fn ask_adaptive(
-        mut self,
-        distances: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        max_k: i32,
-        num_candidates: usize,
-        num_samples: usize,
-        params_warm_start: Option<&ENNParams>,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, ENNParams), ENNError> {
-        if max_k <= 0 {
-            return Err(ENNError::InvalidParameter(
-                "adaptive neighbor fitting requires max_k > 0".into(),
-            ));
-        }
-        let prev_k = self.k;
-        self.k = max_k;
-        let (mut this, mut scale_fit) = self.ask_distances(
-            distances,
-            y,
-            yvar,
-            num_candidates,
-            num_samples,
-            params_warm_start,
-            rng,
-        )?;
-        this.k = prev_k;
-        if y.nrows() <= 2 {
-            scale_fit.k_neighbors = scale_fit
-                .k_neighbors
-                .min((y.nrows().saturating_sub(1)).max(1) as i32);
-            this.params = Some(scale_fit);
-            return Ok((this, scale_fit));
-        }
-        let selected = baux::semantics::neighbor::sampled_rows(y.nrows(), num_samples, rng);
-        this.fit_k(distances, y, yvar, scale_fit, max_k, &selected)
+        let (indices, rng) = baux::semantics::neighbor::sampled_rows(model.len(), num_samples, rng);
+        let (this, best) = this.fit_candidates(model, &paramss, &indices)?;
+        Ok((this, best, rng))
     }
 }
 
@@ -682,31 +462,23 @@ fn draw_key(
         .collect()
 }
 
-fn characteristic_distance(distances: &ArrayView2<f64>) -> f64 {
-    baux::semantics::neighbor::characteristic_distance(distances.nrows(), |row, col| {
-        distances[[row, col]]
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::test_model as create_test_model;
     use crate::index::IndexDriver;
-    use crate::test_helpers::test_model as create_test_model;
     use ndarray::{Array2, array, s};
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
 
     #[test]
     fn test_ennfitteraskbasic() {
         let model = create_test_model();
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let fitter = ENNFitter::new(2, true);
         let all: Vec<usize> = (0..model.len()).collect();
         let (_, ty, _) = model.rows().train_rows(&all).unwrap();
-        let fitter = fitter.observe_y(&ty.view());
+        let fitter = fitter.update_y(&ty.view());
 
-        let (_fitter, result) = fitter.ask(&model, 5, 3, None, &mut rng).unwrap();
+        let (_fitter, result, _) = fitter.ask(&model, 5, 3, None, rng).unwrap();
 
         assert_eq!(result.k_neighbors, 2);
         assert!(result.epistemic_scale > 0.0);
@@ -716,17 +488,15 @@ mod tests {
     #[test]
     fn test_005() {
         let model = create_test_model();
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let fitter = ENNFitter::new(2, true);
         let all: Vec<usize> = (0..model.len()).collect();
         let (_, ty, _) = model.rows().train_rows(&all).unwrap();
-        let fitter = fitter.observe_y(&ty.view());
+        let fitter = fitter.update_y(&ty.view());
 
         let warm_start = ENNParams::new(2, 1.5, 0.2).unwrap();
 
-        let (_fitter, result) = fitter
-            .ask(&model, 5, 3, Some(&warm_start), &mut rng)
-            .unwrap();
+        let (_fitter, result, _) = fitter.ask(&model, 5, 3, Some(&warm_start), rng).unwrap();
 
         assert_eq!(result.k_neighbors, 2);
         assert!(result.epistemic_scale > 0.0);
@@ -735,13 +505,13 @@ mod tests {
     #[test]
     fn test_006() {
         let model = create_test_model();
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let fitter = ENNFitter::new(2, false);
         let all: Vec<usize> = (0..model.len()).collect();
         let (_, ty, _) = model.rows().train_rows(&all).unwrap();
-        let fitter = fitter.observe_y(&ty.view());
+        let fitter = fitter.update_y(&ty.view());
 
-        let (_fitter, result) = fitter.ask(&model, 5, 3, None, &mut rng).unwrap();
+        let (_fitter, result, _) = fitter.ask(&model, 5, 3, None, rng).unwrap();
 
         assert_eq!(result.k_neighbors, 2);
         assert!(result.epistemic_scale > 0.0);
@@ -754,13 +524,13 @@ mod tests {
         let train_y = array![[0.0, 1.0], [1.0, 2.0], [1.0, 0.0], [2.0, 1.0], [1.0, 1.5]];
         let model = ENN::new(train_x, train_y, None, false, IndexDriver::Exact).unwrap();
 
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let fitter = ENNFitter::new(2, true);
         let all: Vec<usize> = (0..model.len()).collect();
         let (_, ty, _) = model.rows().train_rows(&all).unwrap();
-        let fitter = fitter.observe_y(&ty.view());
+        let fitter = fitter.update_y(&ty.view());
 
-        let (_fitter, result) = fitter.ask(&model, 5, 3, None, &mut rng).unwrap();
+        let (_fitter, result, _) = fitter.ask(&model, 5, 3, None, rng).unwrap();
 
         assert_eq!(result.k_neighbors, 2);
         assert!(result.epistemic_scale > 0.0);
@@ -819,8 +589,8 @@ mod tests {
             .tell(&train_x.view(), &train_y.view(), None)
             .unwrap();
         let warm = ENNParams::new(2, 2.5, 0.3).unwrap();
-        let mut rng = StdRng::seed_from_u64(7);
-        let (_fitter, p) = fitter.ask(&model, 0, 2, Some(&warm), &mut rng).unwrap();
+        let rng = Prng::from_seed(7);
+        let (_fitter, p, _) = fitter.ask(&model, 0, 2, Some(&warm), rng).unwrap();
         assert_eq!(p.k_neighbors, 2);
         assert!((p.epistemic_scale - 2.5).abs() < 1e-12);
     }
@@ -833,10 +603,10 @@ mod tests {
         let fitter = ENNFitter::new(2, false);
         let all: Vec<usize> = (0..model.len()).collect();
         let (_, ty, _) = model.rows().train_rows(&all).unwrap();
-        let fitter = fitter.observe_y(&ty.view());
+        let fitter = fitter.update_y(&ty.view());
         let warm = ENNParams::new(2, 2.5, 9.9).unwrap();
-        let mut rng = StdRng::seed_from_u64(8);
-        let (_fitter, p) = fitter.ask(&model, 2, 2, Some(&warm), &mut rng).unwrap();
+        let rng = Prng::from_seed(8);
+        let (_fitter, p, _) = fitter.ask(&model, 2, 2, Some(&warm), rng).unwrap();
         assert_eq!(p.aleatoric_scale, 0.0);
     }
 
@@ -846,8 +616,8 @@ mod tests {
         let train_y = array![[0.0]];
         let model = ENN::new(train_x, train_y, None, false, IndexDriver::Exact).unwrap();
         let fitter = ENNFitter::new(3, true);
-        let mut rng = StdRng::seed_from_u64(1);
-        let (_fitter, p) = fitter.ask(&model, 5, 3, None, &mut rng).unwrap();
+        let rng = Prng::from_seed(1);
+        let (_fitter, p, _) = fitter.ask(&model, 5, 3, None, rng).unwrap();
         assert_eq!(p.k_neighbors, 3);
         assert!((p.epistemic_scale - 1.0).abs() < 1e-12);
         assert!((p.aleatoric_scale - 0.0).abs() < 1e-12);
@@ -892,9 +662,9 @@ mod tests {
     fn fitter_updates() {
         let fitter = ENNFitter::new(2, true);
         let y = array![[1.0], [2.0]];
-        let fitter = fitter.observe_y(&y.view());
-        let mut rng = StdRng::seed_from_u64(0);
-        let cands = fitter.build_candidates(3, &mut rng).unwrap();
+        let fitter = fitter.update_y(&y.view());
+        let rng = Prng::from_seed(0);
+        let (cands, _) = fitter.build_candidates(3, rng).unwrap();
         assert_eq!(cands.len(), 3);
     }
 
@@ -905,8 +675,8 @@ mod tests {
         let y = Array2::from_shape_fn((x.len(), 1), |(i, _)| x[i]);
         let variance = Array2::from_elem((x.len(), 1), 1.0e-4);
         let fitter = ENNFitter::new(3, true);
-        let mut rng = StdRng::seed_from_u64(29);
-        let (fitter, fitted) = fitter
+        let rng = Prng::from_seed(29);
+        let (fitter, fitted, _) = fitter
             .ask_adaptive(
                 &distances.view(),
                 &y.view(),
@@ -915,7 +685,7 @@ mod tests {
                 16,
                 4,
                 None,
-                &mut rng,
+                rng,
             )
             .unwrap();
         assert!((1..=3).contains(&fitted.k_neighbors));

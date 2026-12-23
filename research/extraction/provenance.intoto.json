@@ -31,16 +31,16 @@
     },
     {
       "name": "Cargo.toml",
-      "size_bytes": 2067,
+      "size_bytes": 7404,
       "digest": {
-        "blake3": "629c21da6b072e5f39c17ac267f7d3d64c12b42eb8810b19821f8dfe9e0898d9"
+        "blake3": "39ecb8793527967f3fecf50db1874561c0f3a8c68a1fb54d1500ebf6f62736cc"
       }
     },
     {
       "name": "research/extraction/artifact_manifest.toml",
-      "size_bytes": 44805,
+      "size_bytes": 2020,
       "digest": {
-        "blake3": "da32cf591f173af9e4757c932a4c40b0edb3a946e2d7a71690699f41c262c531"
+        "blake3": "93050c44f851aaf6decc5ed78f97975954b4ebd9538d00e705c6a7f5efa26059"
       }
     },
     {
@@ -48,13 +48,6 @@
       "size_bytes": 1989,
       "digest": {
         "blake3": "5102910a7181afa1379daaed8e4ca6a1eb210e0ca523c0d2771d4e095162de55"
-      }
-    },
-    {
-      "name": "research/upstream/enn.lock.toml",
-      "size_bytes": 1280,
-      "digest": {
-        "blake3": "c316688879a94652a3a41b4a1eabc25e8c87e3ef7772aae64088c5ef25f639c1"
       }
     },
     {

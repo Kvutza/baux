@@ -1,11 +1,11 @@
 use std::cmp::Ordering;
 use std::collections::{HashSet, VecDeque};
 
-use baux::neighbor_index::distance::{bpann_f32, l2_f32, sq_f32};
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::build::BpannIndex;
-use baux::neighbor_index::index::page::Page;
-use baux::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::distance::{bpann_f32, l2_f32, sq_f32};
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::build::BpannIndex;
+use crate::neighbor_index::index::page::Page;
+use crate::neighbor_index::mmap_store::MmapColumnStore;
 
 pub struct MmapSearchStore<'a> {
     pub train_x: &'a MmapColumnStore,
@@ -325,19 +325,19 @@ pub fn bpann_topk(vectors: &[Vec<f32>], query: &[f32], k: usize) -> Vec<(u32, f3
 }
 
 pub fn bpann_mmap(
-    train_x: &baux::neighbor_index::mmap_store::MmapColumnStore,
+    train_x: &crate::neighbor_index::mmap_store::MmapColumnStore,
     start: usize,
     end: usize,
     query: &[f64],
     k: usize,
     scale_x: bool,
     x_scale: &[f64],
-) -> Result<Vec<(u32, f32)>, baux::neighbor_index::error::BpannError> {
+) -> Result<Vec<(u32, f32)>, crate::neighbor_index::error::BpannError> {
     let mut scored = Vec::new();
     let mut vec_buf = Vec::new();
     for i in start..end {
         let row = train_x.row_slice(i)?;
-        baux::neighbor_index::distance::bpann_f32(row, scale_x, x_scale, &mut vec_buf);
+        crate::neighbor_index::distance::bpann_f32(row, scale_x, x_scale, &mut vec_buf);
         let mut acc = 0.0f32;
         if scale_x {
             for j in 0..query.len() {
@@ -364,8 +364,8 @@ pub fn bpann_mmap(
 
 #[cfg(test)]
 mod tests {
-    use baux::neighbor_index::index::LEAF_CAPACITY;
-    use baux::neighbor_index::index::build::BpannIndex;
+    use crate::neighbor_index::index::LEAF_CAPACITY;
+    use crate::neighbor_index::index::build::BpannIndex;
 
     #[test]
     fn search_returns() {
@@ -375,9 +375,9 @@ mod tests {
             BpannIndex::build_vectors(&vectors, 2, LEAF_CAPACITY, 0, dir.path().join("index"))
                 .unwrap();
         let _ =
-            baux::neighbor_index::index::search::bpann_k(&vectors, &[vec![0.0, 0.0]], 1, &index);
-        let _ = baux::neighbor_index::index::search::bpann_topk(&vectors, &[0.0, 0.0], 1);
-        let mut store = baux::neighbor_index::mmap_store::MmapColumnStore::open_mmap(
+            crate::neighbor_index::index::search::bpann_k(&vectors, &[vec![0.0, 0.0]], 1, &index);
+        let _ = crate::neighbor_index::index::search::bpann_topk(&vectors, &[0.0, 0.0], 1);
+        let mut store = crate::neighbor_index::mmap_store::MmapColumnStore::open_mmap(
             dir.path().join("x.bin"),
             2,
             None,
@@ -387,13 +387,13 @@ mod tests {
             .mmap_append(&ndarray::array![[0.0, 0.0], [1.0, 0.0]].view())
             .unwrap();
         let x_scale = [1.0, 1.0];
-        let mmap_store = baux::neighbor_index::index::search::MmapSearchStore {
+        let mmap_store = crate::neighbor_index::index::search::MmapSearchStore {
             train_x: &store,
             scale_x: false,
             x_scale: &x_scale,
         };
         let _ = std::mem::size_of_val(&mmap_store);
-        let _ = baux::neighbor_index::index::search::bpann_mmap(
+        let _ = crate::neighbor_index::index::search::bpann_mmap(
             &store,
             0,
             2,
@@ -403,9 +403,9 @@ mod tests {
             &x_scale,
         )
         .unwrap();
-        let _ = baux::neighbor_index::index::search::search_only(&index, &[0.0, 0.0], 1, 2);
+        let _ = crate::neighbor_index::index::search::search_only(&index, &[0.0, 0.0], 1, 2);
         let mut log = Vec::new();
-        let _ = baux::neighbor_index::index::search::search_refinement(
+        let _ = crate::neighbor_index::index::search::search_refinement(
             &index,
             &[0.0, 0.0],
             1,

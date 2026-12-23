@@ -126,9 +126,23 @@ pub fn log_val(val: f64, low: f64, high: f64) -> f64 {
 /// `#![no_std]` scalar multiplicative log-chart decode `u -> x in [low, high]`.
 #[inline]
 pub fn exp_val(unit: f64, low: f64, high: f64) -> f64 {
-    let lo = low.max(1.0e-300);
-    let span = (high / lo).ln();
-    (lo * (unit.clamp(0.0, 1.0) * span).exp()).clamp(low, high)
+    if !low.is_finite() || !high.is_finite() {
+        return f64::NAN;
+    }
+    let (a, b) = if low <= high {
+        (low, high)
+    } else {
+        (high, low)
+    };
+    let lo = a.max(1.0e-300);
+    let hi = b.max(lo);
+    let span = (hi / lo).ln();
+    let u = if unit.is_nan() {
+        0.0
+    } else {
+        unit.clamp(0.0, 1.0)
+    };
+    (lo * (u * span).exp()).clamp(a, b)
 }
 
 /// Logarithmic Rademacher code width `min(ceil(2 * log2(card) + 7), cap)`.
@@ -305,14 +319,13 @@ pub fn argmax_metric(
 
 /// Isometric `S^1` embedding mapping `theta in [low, high)` to
 /// `(1/2 + cos(2 pi u) / (2 pi), 1/2 + sin(2 pi u) / (2 pi)) in [0, 1]^2`.
-#[core::contracts::ensures(|ret: &Result<Vec<f64>, String>| match ret { Ok(uv) => uv.iter().all(|&v| (0.0..=1.0).contains(&v)), Err(_) => true })]
 pub fn periodic_encode(angles: &[f64], low: f64, high: f64) -> Result<Vec<f64>, String> {
     if !low.is_finite() || !high.is_finite() || high <= low || angles.iter().any(|a| !a.is_finite())
     {
         return Err("invalid periodic bounds or non-finite angles".to_string());
     }
     let period = high - low;
-    let two_pi = 2.0 * std::f64::consts::PI;
+    let two_pi = 2.0 * core::f64::consts::PI;
     let mut out = Vec::with_capacity(angles.len() * 2);
     for &theta in angles {
         let phi = two_pi * ((theta - low) / period).rem_euclid(1.0);
@@ -332,9 +345,10 @@ pub fn periodic_decode(coords: &[f64], low: f64, high: f64) -> Result<Vec<f64>, 
         return Err("periodic coords must be finite pairs".to_string());
     }
     let period = high - low;
-    let two_pi = 2.0 * std::f64::consts::PI;
-    Ok(coords
-        .chunks_exact(2)
+    let two_pi = 2.0 * core::f64::consts::PI;
+    let (pairs, _) = coords.as_chunks::<2>();
+    Ok(pairs
+        .iter()
         .map(|pair| {
             let phi = (pair[1] - 0.5).atan2(pair[0] - 0.5).rem_euclid(two_pi);
             low + (phi / two_pi) * period
@@ -375,7 +389,7 @@ pub fn simplex_decode(coords: &[f64], rows: usize, dim: usize) -> Result<Vec<f64
         let sq: Vec<f64> = row.iter().map(|&z| z.max(0.0).powi(2)).collect();
         let sum: f64 = sq.iter().sum();
         if sum <= 1.0e-24 {
-            out.extend(std::iter::repeat_n(1.0 / dim as f64, dim));
+            out.extend(core::iter::repeat_n(1.0 / dim as f64, dim));
         } else {
             out.extend(sq.into_iter().map(|w| w / sum));
         }

@@ -3,9 +3,9 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::build::IndexHeader;
-use baux::neighbor_index::index::page::{Page, write_index};
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::build::IndexHeader;
+use crate::neighbor_index::index::page::{Page, write_index};
 
 pub(crate) fn persist_files(
     index_dir: &Path,
@@ -62,7 +62,7 @@ fn persist_inner(
                 "test-injected persist failure after pages rename".to_string(),
             ));
         }
-        let header_json = baux::artifact::json::pretty_string(header)
+        let header_json = wire::json::pretty_string(header)
             .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
         fs::write(index_dir.join("header.json"), header_json)
             .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
@@ -114,8 +114,8 @@ pub(crate) fn write_file(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use baux::neighbor_index::index::LEAF_CAPACITY;
-    use baux::neighbor_index::index::build::BpannIndex;
+    use crate::neighbor_index::index::LEAF_CAPACITY;
+    use crate::neighbor_index::index::build::BpannIndex;
     use tempfile::TempDir;
 
     #[test]

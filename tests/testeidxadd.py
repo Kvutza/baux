@@ -3,8 +3,8 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.enn.enn_params import ENNParams
-from enn_helpers import enn_rows
+from baux.enn.posterior_flags import ENNParams
+from enn_fixtures import enn_rows
 
 
 @pytest.mark.parametrize("scale_x", [False, True])

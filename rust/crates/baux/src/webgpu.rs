@@ -10,16 +10,81 @@ use ndarray::{Array2, ArrayView2};
 
 use crate::Device;
 use crate::error::IndexError;
-use crate::hash::normal_metric;
-use crate::knn::{check_rows, flatten_f32, pad_k, unpack_search};
+
+fn check_rows(rows: &ArrayView2<f64>, expected_dim: usize) -> Result<(), IndexError> {
+    if rows.ncols() != expected_dim {
+        return Err(IndexError::InvalidShape {
+            expected: expected_dim,
+            got: rows.ncols(),
+        });
+    }
+    Ok(())
+}
+
+fn flatten_f32(a: &ArrayView2<f64>) -> Vec<f32> {
+    a.iter().map(|v| *v as f32).collect()
+}
+
+fn pad_k(dist2s: Array2<f64>, idx: Array2<i64>, search_k: usize) -> (Array2<f64>, Array2<i64>) {
+    use ndarray::{Axis, concatenate};
+    let k_eff = dist2s.ncols();
+    if k_eff >= search_k {
+        return (dist2s, idx);
+    }
+    let n_query = dist2s.nrows();
+    if k_eff == 0 {
+        return (
+            Array2::from_elem((n_query, search_k), f64::INFINITY),
+            Array2::from_elem((n_query, search_k), -1i64),
+        );
+    }
+    let pad_w = search_k - k_eff;
+    let pad_dist = Array2::from_elem((n_query, pad_w), f64::INFINITY);
+    let far = idx.slice(ndarray::s![.., k_eff - 1..k_eff]).to_owned();
+    let mut pad_idx = Array2::zeros((n_query, pad_w));
+    for j in 0..pad_w {
+        pad_idx.column_mut(j).assign(&far.column(0));
+    }
+    (
+        concatenate![Axis(1), dist2s.view(), pad_dist.view()],
+        concatenate![Axis(1), idx.view(), pad_idx.view()],
+    )
+}
+
+fn unpack_search(
+    n_query: usize,
+    k: usize,
+    distances: &[f32],
+    labels: &[i64],
+) -> (Array2<f64>, Array2<i64>) {
+    let mut dist2s = Array2::zeros((n_query, k));
+    let mut indices = Array2::zeros((n_query, k));
+    for i in 0..n_query {
+        for j in 0..k {
+            let o = i * k + j;
+            dist2s[[i, j]] = f64::from(distances[o]);
+            indices[[i, j]] = labels[o];
+        }
+    }
+    (dist2s, indices)
+}
+
+mod dense;
+mod layer;
+mod posterior;
+
+pub use dense::{
+    WEBGPU_SENTINEL, WeightSelectOutput, WeightSelectParams, cpu_denseapply, cpu_exactdist,
+    cpu_knntopk, cpu_weightselect,
+};
+use dense::{check_denseapply, check_exactdist, check_knntopk, check_weightselect};
+use posterior::check_posterior;
+pub use posterior::{PosteriorKernelSpec, WebGpuPosterior, cpu_posterior};
 
 /// DLPack device type code for WebGPU (`kDLWebGPU = 15`).
 pub const WEBGPU_DEVICE: i32 = 15;
 
-/// Sentinel neighbor index emitted when fewer than `k` valid entries exist.
-pub const WEBGPU_SENTINEL: u32 = u32::MAX;
-
-/// Default variance floor matching `posterior.metal` and `webgpu_bridge.js`.
+/// Default variance floor matching `ir::bo` ENN moments and `webgpu_bridge.js`.
 pub const DEFAULT_EPSILON: f32 = 1e-9;
 
 #[cfg(target_arch = "wasm32")]
@@ -262,36 +327,7 @@ fn ensure_bridge() -> Result<(), String> {
     }
 }
 
-fn checked_pos(name: &str, v: usize) -> Result<usize, String> {
-    if v == 0 {
-        Err(format!("webgpu: {name} must be > 0"))
-    } else {
-        Ok(v)
-    }
-}
-
-fn checked_mul2(a: usize, b: usize, label: &str) -> Result<usize, String> {
-    a.checked_mul(b)
-        .ok_or_else(|| format!("webgpu: dimension overflow in {label}"))
-}
-
-fn checked_mul3(a: usize, b: usize, c: usize, label: &str) -> Result<usize, String> {
-    a.checked_mul(b)
-        .and_then(|ab| ab.checked_mul(c))
-        .ok_or_else(|| format!("webgpu: dimension overflow in {label}"))
-}
-
-fn check_len<T>(slice: &[T], expected: usize, name: &str) -> Result<(), String> {
-    if slice.len() != expected {
-        return Err(format!(
-            "webgpu: {name} expected length {expected}, got {}",
-            slice.len()
-        ));
-    }
-    Ok(())
-}
-
-fn resolve_device(device: Device) -> Result<bool, String> {
+pub(super) fn resolve_device(device: Device) -> Result<bool, String> {
     match device {
         Device::Cpu => Ok(false),
         Device::WebGpu => {
@@ -310,66 +346,6 @@ fn resolve_device(device: Device) -> Result<bool, String> {
             other.name()
         )),
     }
-}
-
-fn check_exactdist(
-    q: usize,
-    n: usize,
-    d: usize,
-    queries: &[f32],
-    rows: &[f32],
-    inv_scale2: Option<&[f32]>,
-    q_label: &str,
-    r_label: &str,
-) -> Result<usize, String> {
-    checked_pos("q", q)?;
-    checked_pos("n", n)?;
-    checked_pos("d", d)?;
-    let qd = checked_mul2(q, d, "exact_dist.queries")?;
-    let nd = checked_mul2(n, d, "exact_dist.rows")?;
-    let qn = checked_mul2(q, n, "exact_dist.out")?;
-    check_len(queries, qd, q_label)?;
-    check_len(rows, nd, r_label)?;
-    if let Some(scale) = inv_scale2 {
-        check_len(scale, d, "inv_scale2")?;
-    }
-    Ok(qn)
-}
-
-/// Exact `f32` CPU squared Euclidean distance matching `WGSL_EXACT_DIST`.
-pub fn cpu_exactdist(
-    q: usize,
-    n: usize,
-    d: usize,
-    queries: &[f32],
-    rows: &[f32],
-    inv_scale2: Option<&[f32]>,
-) -> Result<Vec<f32>, String> {
-    let qn = check_exactdist(q, n, d, queries, rows, inv_scale2, "queries", "rows")?;
-    let mut out = vec![0.0f32; qn];
-    for qi in 0..q {
-        let q_row = &queries[qi * d..(qi + 1) * d];
-        for ni in 0..n {
-            let r_row = &rows[ni * d..(ni + 1) * d];
-            let mut acc = 0.0f32;
-            match inv_scale2 {
-                Some(scale) => {
-                    for j in 0..d {
-                        let diff = q_row[j] - r_row[j];
-                        acc = (diff * diff).mul_add(scale[j], acc);
-                    }
-                }
-                None => {
-                    for j in 0..d {
-                        let diff = q_row[j] - r_row[j];
-                        acc = diff.mul_add(diff, acc);
-                    }
-                }
-            }
-            out[qi * n + ni] = acc;
-        }
-    }
-    Ok(out)
 }
 
 /// Dispatches exact `f32` squared distances to WebGPU (`wasm32`) or CPU.
@@ -414,60 +390,6 @@ pub fn exact_dist(
     }
 }
 
-fn check_knntopk(
-    q: usize,
-    n: usize,
-    k: usize,
-    skip: usize,
-    dist2: &[f32],
-) -> Result<usize, String> {
-    checked_pos("q", q)?;
-    checked_pos("n", n)?;
-    checked_pos("k", k)?;
-    if skip > n || skip.checked_add(k).is_none_or(|total| total > n) {
-        return Err(format!(
-            "webgpu: skip ({skip}) + k ({k}) exceeds candidate count n ({n})"
-        ));
-    }
-    let qn = checked_mul2(q, n, "knn_topk.dist2")?;
-    let qk = checked_mul2(q, k, "knn_topk.out")?;
-    check_len(dist2, qn, "dist2")?;
-    Ok(qk)
-}
-
-/// Exact `f32` CPU top-k reduction matching `WGSL_KNN_TOPK` tie-breaking.
-pub fn cpu_knntopk(
-    q: usize,
-    n: usize,
-    k: usize,
-    skip: usize,
-    dist2: &[f32],
-) -> Result<(Vec<f32>, Vec<u32>), String> {
-    let qk = check_knntopk(q, n, k, skip, dist2)?;
-    let mut out_dist = vec![0.0f32; qk];
-    let mut out_idx = vec![WEBGPU_SENTINEL; qk];
-    let mut pairs = Vec::with_capacity(n);
-
-    for qi in 0..q {
-        let row = &dist2[qi * n..(qi + 1) * n];
-        pairs.clear();
-        for (j, &d) in row.iter().enumerate() {
-            if !d.is_nan() {
-                pairs.push((d, j as u32));
-            }
-        }
-        pairs.sort_unstable_by(|(da, ia), (db, ib)| da.total_cmp(db).then_with(|| ia.cmp(ib)));
-        for slot in 0..k {
-            if let Some(&(d, idx)) = pairs.get(skip + slot) {
-                let pos = qi * k + slot;
-                out_dist[pos] = d;
-                out_idx[pos] = idx;
-            }
-        }
-    }
-    Ok((out_dist, out_idx))
-}
-
 /// Dispatches `f32` top-`k` selection to WebGPU (`wasm32`) or CPU.
 pub fn knn_topk(
     q: usize,
@@ -508,56 +430,6 @@ pub fn knn_topk(
         let _ = qk;
         unreachable!("resolve_device forbids WebGpu outside wasm32")
     }
-}
-
-fn check_denseapply(
-    m: usize,
-    n: usize,
-    k: usize,
-    x: &[f32],
-    w: &[f32],
-    bias: Option<&[f32]>,
-) -> Result<usize, String> {
-    checked_pos("m", m)?;
-    checked_pos("n", n)?;
-    checked_pos("k", k)?;
-    let mk = checked_mul2(m, k, "dense_apply.x")?;
-    let nk = checked_mul2(n, k, "dense_apply.w")?;
-    let mn = checked_mul2(m, n, "dense_apply.y")?;
-    check_len(x, mk, "x")?;
-    check_len(w, nk, "w")?;
-    if let Some(b) = bias {
-        check_len(b, n, "bias")?;
-    }
-    Ok(mn)
-}
-
-/// Exact `f32` CPU linear layer `Y[m, n] = X[m, k] @ W[n, k]^T + bias[n]`.
-pub fn cpu_denseapply(
-    m: usize,
-    n: usize,
-    k: usize,
-    x: &[f32],
-    w: &[f32],
-    bias: Option<&[f32]>,
-) -> Result<Vec<f32>, String> {
-    let mn = check_denseapply(m, n, k, x, w, bias)?;
-    let mut y = vec![0.0f32; mn];
-    for row in 0..m {
-        let x_row = &x[row * k..(row + 1) * k];
-        for col in 0..n {
-            let w_row = &w[col * k..(col + 1) * k];
-            let mut acc = 0.0f32;
-            for j in 0..k {
-                acc = x_row[j].mul_add(w_row[j], acc);
-            }
-            if let Some(b) = bias {
-                acc += b[col];
-            }
-            y[row * n + col] = acc;
-        }
-    }
-    Ok(y)
 }
 
 /// Evaluates `Y[m, n] = X[m, k] @ W[n, k]^T + bias[n]` on CPU or WebGPU.
@@ -626,145 +498,6 @@ pub fn dense_dist2(
     }
 }
 
-/// Parameters controlling candidate acquisition scoring and softmax selection.
-#[derive(Debug, Clone, Copy)]
-pub struct WeightSelectParams {
-    pub mode: u32,
-    pub emit_softmax: bool,
-    pub beta: f32,
-    pub temperature: f32,
-    pub min_prob: f32,
-}
-
-impl Default for WeightSelectParams {
-    fn default() -> Self {
-        Self {
-            mode: 0,
-            emit_softmax: false,
-            beta: 1.0,
-            temperature: 1.0,
-            min_prob: 0.0,
-        }
-    }
-}
-
-/// Output buffers produced by `weight_select`.
-#[derive(Debug, Clone)]
-pub struct WeightSelectOutput {
-    pub scores: Vec<f32>,
-    pub probs: Vec<f32>,
-    pub best_idx: Vec<u32>,
-    pub best_score: Vec<f32>,
-}
-
-fn check_weightselect(
-    batch: usize,
-    candidates: usize,
-    params: WeightSelectParams,
-    mu: &[f32],
-    se: &[f32],
-    z: Option<&[f32]>,
-) -> Result<usize, String> {
-    checked_pos("batch", batch)?;
-    checked_pos("candidates", candidates)?;
-    if params.mode > 2 {
-        return Err(format!(
-            "webgpu: invalid weight_select mode {}",
-            params.mode
-        ));
-    }
-    if !(params.temperature.is_finite() && params.temperature > 0.0) {
-        return Err("webgpu: temperature must be finite and > 0".into());
-    }
-    if !params.beta.is_finite() || !params.min_prob.is_finite() {
-        return Err("webgpu: beta and min_prob must be finite".into());
-    }
-    let bc = checked_mul2(batch, candidates, "weight_select.bc")?;
-    check_len(mu, bc, "mu")?;
-    check_len(se, bc, "se")?;
-    if params.mode == 1 {
-        let z_slice =
-            z.ok_or_else(|| "webgpu: z noise array required for Thompson mode".to_string())?;
-        check_len(z_slice, bc, "z")?;
-    }
-    Ok(bc)
-}
-
-/// Exact `f32` CPU acquisition scoring, argmax selection, and softmax matching
-/// `WGSL_WEIGHT_SELECT`.
-pub fn cpu_weightselect(
-    batch: usize,
-    candidates: usize,
-    params: WeightSelectParams,
-    mu: &[f32],
-    se: &[f32],
-    z: Option<&[f32]>,
-) -> Result<WeightSelectOutput, String> {
-    let bc = check_weightselect(batch, candidates, params, mu, se, z)?;
-
-    let mut scores = vec![0.0f32; bc];
-    let mut probs = vec![0.0f32; bc];
-    let mut best_idx = vec![WEBGPU_SENTINEL; batch];
-    let mut best_score = vec![f32::MIN; batch];
-    let inv_temp = 1.0f32 / params.temperature.max(1e-6);
-
-    for b in 0..batch {
-        let base = b * candidates;
-        let mut b_best_i = WEBGPU_SENTINEL;
-        let mut b_best_s = -f32::MAX;
-        for c in 0..candidates {
-            let idx = base + c;
-            let score = match params.mode {
-                0 => params.beta.mul_add(se[idx], mu[idx]),
-                1 => z.expect("checked")[idx].mul_add(se[idx], mu[idx]),
-                _ => mu[idx],
-            };
-            scores[idx] = score;
-            if !score.is_nan()
-                && (b_best_i == WEBGPU_SENTINEL
-                    || score > b_best_s
-                    || (score == b_best_s && (c as u32) < b_best_i))
-            {
-                b_best_s = score;
-                b_best_i = c as u32;
-            }
-        }
-        best_idx[b] = b_best_i;
-        best_score[b] = b_best_s;
-        let max_score = if b_best_i == WEBGPU_SENTINEL {
-            0.0
-        } else {
-            b_best_s
-        };
-        if params.emit_softmax {
-            let mut sum = 0.0f32;
-            for c in 0..candidates {
-                let sc = scores[base + c];
-                let w = if sc.is_nan() {
-                    0.0
-                } else {
-                    ((sc - max_score) * inv_temp).clamp(-80.0, 0.0).exp()
-                };
-                probs[base + c] = w;
-                sum += w;
-            }
-            let norm = 1.0f32 / sum.max(1e-20);
-            for c in 0..candidates {
-                probs[base + c] = (probs[base + c] * norm).max(params.min_prob);
-            }
-        } else if (b_best_i as usize) < candidates {
-            probs[base + b_best_i as usize] = 1.0;
-        }
-    }
-
-    Ok(WeightSelectOutput {
-        scores,
-        probs,
-        best_idx,
-        best_score,
-    })
-}
-
 /// Evaluates candidate selection on CPU or WebGPU (`wasm32`).
 pub fn weight_select(
     batch: usize,
@@ -828,316 +561,11 @@ pub fn weight_select(
 /// (`wasm32`).
 #[derive(Debug, Clone)]
 pub struct DenseLinear {
-    out_features: usize,
-    in_features: usize,
-    weight: Vec<f32>,
-    bias: Option<Vec<f32>>,
-    device: Device,
-}
-
-impl DenseLinear {
-    /// Creates a linear layer `Y = X @ weight^T + bias`.
-    /// `weight` has row-major shape `(out_features, in_features)`.
-    pub fn new(
-        out_features: usize,
-        in_features: usize,
-        weight: Vec<f32>,
-        bias: Option<Vec<f32>>,
-        device: Device,
-    ) -> Result<Self, String> {
-        checked_pos("out_features", out_features)?;
-        checked_pos("in_features", in_features)?;
-        let expected_w = checked_mul2(out_features, in_features, "DenseLinear.weight")?;
-        check_len(&weight, expected_w, "weight")?;
-        if let Some(ref b) = bias {
-            check_len(b, out_features, "bias")?;
-        }
-        resolve_device(device)?;
-        Ok(Self {
-            out_features,
-            in_features,
-            weight,
-            bias,
-            device,
-        })
-    }
-
-    pub const fn out_features(&self) -> usize {
-        self.out_features
-    }
-
-    pub const fn in_features(&self) -> usize {
-        self.in_features
-    }
-
-    pub const fn device(&self) -> Device {
-        self.device
-    }
-
-    pub fn weight(&self) -> &[f32] {
-        &self.weight
-    }
-
-    pub fn bias(&self) -> Option<&[f32]> {
-        self.bias.as_deref()
-    }
-
-    /// Applies the linear projection to a row-major `[m, in_features]` input
-    /// matrix.
-    pub fn apply(&self, m: usize, x: &[f32]) -> Result<Vec<f32>, String> {
-        dense_apply(
-            m,
-            self.out_features,
-            self.in_features,
-            x,
-            &self.weight,
-            self.bias.as_deref(),
-            self.device,
-        )
-    }
-}
-
-/// Parameters controlling weighted WebGPU `f32` ENN posterior evaluation.
-#[derive(Debug, Clone, Copy)]
-pub struct PosteriorKernelSpec {
-    pub queries: usize,
-    pub n: usize,
-    pub metrics: usize,
-    pub input_k: usize,
-    pub k: usize,
-    pub skip: usize,
-    pub epistemic_scale: f32,
-    pub aleatoric_scale: f32,
-    pub epsilon: f32,
-    pub observation_noise: bool,
-}
-
-/// Immutable WebGPU posterior storage (`f32` means, standard errors, weights,
-/// l2, and selected row IDs).
-#[derive(Debug, Clone)]
-pub struct WebGpuPosterior {
-    pub means: Vec<f32>,
-    pub errors: Vec<f32>,
-    pub weights: Vec<f32>,
-    pub l2: Vec<f32>,
-    pub indices: Vec<u32>,
-    pub queries: usize,
-    pub metrics: usize,
-    pub k: usize,
-}
-
-impl WebGpuPosterior {
-    /// Unpacks packed `[mean, se, se2, l2]` summary rows into
-    /// `WebGpuPosterior`.
-    pub fn from_packed(
-        queries: usize,
-        metrics: usize,
-        k: usize,
-        summary: &[f32],
-        selected: Vec<u32>,
-        weights: Vec<f32>,
-    ) -> Result<Self, String> {
-        let count = checked_mul2(queries, metrics, "WebGpuPosterior.count")?;
-        let summary_len = checked_mul2(count, 4, "WebGpuPosterior.summary")?;
-        let qk = checked_mul2(queries, k, "WebGpuPosterior.selected")?;
-        let w_len = checked_mul2(qk, metrics, "WebGpuPosterior.weights")?;
-        check_len(summary, summary_len, "summary")?;
-        check_len(&selected, qk, "selected")?;
-        check_len(&weights, w_len, "weights")?;
-
-        let mut means = Vec::with_capacity(count);
-        let mut errors = Vec::with_capacity(count);
-        let mut l2 = Vec::with_capacity(count);
-        for chunk in summary.chunks_exact(4) {
-            means.push(chunk[0]);
-            errors.push(chunk[1]);
-            l2.push(chunk[3]);
-        }
-        Ok(Self {
-            means,
-            errors,
-            weights,
-            l2,
-            indices: selected,
-            queries,
-            metrics,
-            k,
-        })
-    }
-
-    /// Computes shared-seed `f32` posterior function draws matching
-    /// `posterior.metal::enn_draw`.
-    pub fn draw(&self, seeds: &[u64]) -> Result<Vec<f32>, String> {
-        if seeds.is_empty() {
-            return Err("draw seeds must be nonempty".into());
-        }
-        let count = checked_mul2(self.queries, self.metrics, "draw.qm")?;
-        let total = checked_mul2(seeds.len(), count, "draw.total")?;
-        let mut out = vec![0.0f32; total];
-        for (s_idx, &seed) in seeds.iter().enumerate() {
-            let s_base = s_idx * count;
-            for at in 0..count {
-                let q = at / self.metrics;
-                let m = at % self.metrics;
-                let mut sum = 0.0f32;
-                for j in 0..self.k {
-                    let row_id = self.indices[q * self.k + j];
-                    if row_id == WEBGPU_SENTINEL {
-                        continue;
-                    }
-                    let w = self.weights[(q * self.k + j) * self.metrics + m];
-                    let z = normal_metric(seed, i64::from(row_id), m) as f32;
-                    sum = w.mul_add(z, sum);
-                }
-                let scale = self.errors[at] / self.l2[at].max(1e-12);
-                out[s_base + at] = scale.mul_add(sum, self.means[at]);
-            }
-        }
-        Ok(out)
-    }
-}
-
-/// CPU `f32` weighted posterior matching `WGSL_DEVICE_POSTERIOR` and
-/// `posterior.metal`.
-pub fn cpu_posterior(
-    spec: PosteriorKernelSpec,
-    distances: &[f32],
-    ids: &[u32],
-    outcomes: &[f32],
-    variances: Option<&[f32]>,
-    scales: &[f32],
-) -> Result<WebGpuPosterior, String> {
-    check_posterior(&spec, distances, ids, outcomes, variances, scales)?;
-    let count = spec.queries * spec.metrics;
-    let mut summary = vec![0.0f32; count * 4];
-    let mut selected = vec![WEBGPU_SENTINEL; spec.queries * spec.k];
-    let mut weights = vec![0.0f32; spec.queries * spec.k * spec.metrics];
-
-    for q in 0..spec.queries {
-        for m in 0..spec.metrics {
-            let scale = scales[m];
-            let scale2 = (scale * scale).max(spec.epsilon);
-            let mut sum_w = 0.0f32;
-            for j in 0..spec.k {
-                let at = q * spec.input_k + spec.skip + j;
-                let row = ids[at];
-                let w_offset = (q * spec.k + j) * spec.metrics + m;
-                if m == 0 {
-                    selected[q * spec.k + j] = row;
-                }
-                if row == WEBGPU_SENTINEL {
-                    weights[w_offset] = 0.0;
-                } else {
-                    let r_idx = row as usize;
-                    let var_norm =
-                        variances.map_or(0.0, |v| v[r_idx * spec.metrics + m].max(0.0) / scale2);
-                    let denom = (spec.epsilon
-                        + spec.epistemic_scale * distances[at]
-                        + spec.aleatoric_scale
-                        + var_norm)
-                        .max(spec.epsilon);
-                    let w = 1.0f32 / denom;
-                    weights[w_offset] = w;
-                    sum_w += w;
-                }
-            }
-            let inv_sum = if sum_w > 0.0 {
-                1.0f32 / sum_w.max(spec.epsilon)
-            } else {
-                0.0
-            };
-            let mut mean = 0.0f32;
-            let mut squared = 0.0f32;
-            let mut noise_acc = 0.0f32;
-            for j in 0..spec.k {
-                let at = q * spec.input_k + spec.skip + j;
-                let row = ids[at];
-                let w_offset = (q * spec.k + j) * spec.metrics + m;
-                if row == WEBGPU_SENTINEL || sum_w <= 0.0 {
-                    weights[w_offset] = 0.0;
-                } else {
-                    let r_idx = row as usize;
-                    let wn = weights[w_offset] * inv_sum;
-                    weights[w_offset] = wn;
-                    mean = wn.mul_add(outcomes[r_idx * spec.metrics + m], mean);
-                    squared = wn.mul_add(wn, squared);
-                    if spec.observation_noise {
-                        let nv = variances
-                            .map_or(0.0, |v| v[r_idx * spec.metrics + m].max(0.0) / scale2);
-                        noise_acc = wn.mul_add(spec.aleatoric_scale + nv, noise_acc);
-                    }
-                }
-            }
-            let epi_term = if sum_w > 0.0 {
-                inv_sum
-            } else {
-                1.0f32 / spec.epsilon
-            };
-            let se = (epi_term + noise_acc).max(spec.epsilon).sqrt() * scale.abs();
-            let s_base = (q * spec.metrics + m) * 4;
-            summary[s_base] = mean;
-            summary[s_base + 1] = se;
-            summary[s_base + 2] = se * se;
-            summary[s_base + 3] = squared.sqrt();
-        }
-    }
-
-    WebGpuPosterior::from_packed(
-        spec.queries,
-        spec.metrics,
-        spec.k,
-        &summary,
-        selected,
-        weights,
-    )
-}
-
-fn check_posterior(
-    spec: &PosteriorKernelSpec,
-    distances: &[f32],
-    ids: &[u32],
-    outcomes: &[f32],
-    variances: Option<&[f32]>,
-    scales: &[f32],
-) -> Result<(usize, usize, usize), String> {
-    checked_pos("queries", spec.queries)?;
-    checked_pos("n", spec.n)?;
-    checked_pos("metrics", spec.metrics)?;
-    checked_pos("input_k", spec.input_k)?;
-    checked_pos("k", spec.k)?;
-    if !(spec.epsilon.is_finite() && spec.epsilon > 0.0) {
-        return Err("webgpu: epsilon must be finite and > 0".into());
-    }
-    if spec.skip > spec.input_k
-        || spec
-            .skip
-            .checked_add(spec.k)
-            .is_none_or(|v| v > spec.input_k)
-    {
-        return Err("webgpu: posterior skip + k exceeds input_k".into());
-    }
-    let qi = checked_mul2(spec.queries, spec.input_k, "posterior.distances")?;
-    let nm = checked_mul2(spec.n, spec.metrics, "posterior.outcomes")?;
-    let qm = checked_mul2(spec.queries, spec.metrics, "posterior.qm")?;
-    let summary_len = checked_mul2(qm, 4, "posterior.summary")?;
-    let qk = checked_mul2(spec.queries, spec.k, "posterior.selected")?;
-    let qkm = checked_mul3(spec.queries, spec.k, spec.metrics, "posterior.weights")?;
-    check_len(distances, qi, "distances")?;
-    check_len(ids, qi, "ids")?;
-    check_len(outcomes, nm, "outcomes")?;
-    if let Some(var) = variances {
-        check_len(var, nm, "variances")?;
-    }
-    check_len(scales, spec.metrics, "scales")?;
-    for &id in ids {
-        if id != WEBGPU_SENTINEL && (id as usize) >= spec.n {
-            return Err(format!(
-                "webgpu: neighbor id {id} out of range (n={})",
-                spec.n
-            ));
-        }
-    }
-    Ok((summary_len, qk, qkm))
+    pub(super) out_features: usize,
+    pub(super) in_features: usize,
+    pub(super) weight: Vec<f32>,
+    pub(super) bias: Option<Vec<f32>>,
+    pub(super) device: Device,
 }
 
 /// Dispatches weighted ENN posterior evaluation to WebGPU (`wasm32`) or CPU.

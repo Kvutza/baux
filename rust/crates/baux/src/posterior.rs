@@ -17,7 +17,7 @@ pub(crate) use self::neighbor::index_search;
 pub use self::neighbor::{Pool, TopK, empty_internals};
 use self::neighbor::{conditional_data, get_data};
 pub use self::streaming::{
-    PullPool, RemappedPool, TILE_ROWS, materialize_selected, predict_pool, sample_pool,
+    PullPool, RemappedPool, TILE_ROWS, materialize_selected, predict_model, sample_model,
 };
 use crate::draw::DrawInternals;
 use crate::error::ENNError;
@@ -179,34 +179,36 @@ impl PosteriorComputation for ENN {
         flags: &PosteriorFlags,
     ) -> Result<(Array3<f64>, Vec<Vec<usize>>), ENNError> {
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-        if self.backend_driver().is_cuda()
+        if cuda_fast(self, flags, true)
             && self.num_obs() > 0
             && !x.is_empty()
             && !function_seeds.is_empty()
         {
             let (input_k, used_k, skip) = cuda_shape(self, params, flags.exclude_nearest)?;
-            self.index_access().ensure_sync()?;
-            if let (Some(index), Some(train_y)) = (self.backend.memory_index(), self.y_opt()) {
-                let train_yvar = self.backend.memory_yvar();
-                let (mut draws, indices) = index
-                    .cuda_draws(
-                        x,
-                        &train_y,
-                        train_yvar.as_ref(),
-                        &self.output_scale().view(),
-                        input_k,
-                        used_k,
-                        skip,
-                        params.epistemic_scale,
-                        params.aleatoric_scale,
-                        flags.observation_noise,
-                        function_seeds,
-                    )
-                    .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-                if self.bounded_outputs() {
-                    crate::y_bounds::inverse_draws(&mut draws, self.y_bounds());
+            if used_k > 0 {
+                let synced = self.synced_backend()?;
+                if let (Some(index), Some(train_y)) = (synced.memory_index(), self.y_opt()) {
+                    let train_yvar = synced.memory_yvar();
+                    let (mut draws, indices) = index
+                        .cuda_draws(
+                            x,
+                            &train_y,
+                            train_yvar.as_ref(),
+                            &self.output_scale().view(),
+                            input_k,
+                            used_k,
+                            skip,
+                            params.epistemic_scale,
+                            params.aleatoric_scale,
+                            flags.observation_noise,
+                            function_seeds,
+                        )
+                        .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
+                    if self.bounded_outputs() {
+                        crate::y_bounds::inverse_draws(&mut draws, self.y_bounds());
+                    }
+                    return Ok((draws, indices));
                 }
-                return Ok((draws, indices));
             }
         }
         let mut internals = compute_internals(self, x, params, flags)?;
@@ -285,33 +287,35 @@ impl PosteriorComputation for ENN {
         }
         check_conditional(self, x, x_whatif, &y_whatif.view())?;
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-        if self.backend_driver().is_cuda() && !x.is_empty() && !function_seeds.is_empty() {
+        if cuda_fast(self, flags, true) && !x.is_empty() && !function_seeds.is_empty() {
             let (input_k, used_k, skip) =
                 condition_shape(self, x_whatif.nrows(), params, flags.exclude_nearest)?;
-            self.index_access().ensure_sync()?;
-            if let Some(index) = self.backend.memory_index() {
-                let (outcomes, variances, scales) = cuda_rows(self, &y_whatif.view())?;
-                let variance_view = variances.as_ref().map(|values| values.view());
-                let (mut draws, indices) = index
-                    .condition_draws(
-                        x,
-                        x_whatif,
-                        &outcomes.view(),
-                        variance_view.as_ref(),
-                        &scales.view(),
-                        input_k,
-                        used_k,
-                        skip,
-                        params.epistemic_scale,
-                        params.aleatoric_scale,
-                        flags.observation_noise,
-                        function_seeds,
-                    )
-                    .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-                if self.bounded_outputs() {
-                    crate::y_bounds::inverse_draws(&mut draws, self.y_bounds());
+            if used_k > 0 {
+                let synced = self.synced_backend()?;
+                if let Some(index) = synced.memory_index() {
+                    let (outcomes, variances, scales) = cuda_rows(self, &y_whatif.view())?;
+                    let variance_view = variances.as_ref().map(|values| values.view());
+                    let (mut draws, indices) = index
+                        .condition_draws(
+                            x,
+                            x_whatif,
+                            &outcomes.view(),
+                            variance_view.as_ref(),
+                            &scales.view(),
+                            input_k,
+                            used_k,
+                            skip,
+                            params.epistemic_scale,
+                            params.aleatoric_scale,
+                            flags.observation_noise,
+                            function_seeds,
+                        )
+                        .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
+                    if self.bounded_outputs() {
+                        crate::y_bounds::inverse_draws(&mut draws, self.y_bounds());
+                    }
+                    return Ok((draws, indices));
                 }
-                return Ok((draws, indices));
             }
         }
         let mut internals =
@@ -359,12 +363,12 @@ pub fn compute_internals(
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    if model.backend_driver().is_cuda() && !x.is_empty() {
+    if cuda_fast(model, flags, false) && !x.is_empty() {
         let (input_k, used_k, skip) = cuda_shape(model, params, flags.exclude_nearest)?;
         if used_k > 0 {
-            model.index_access().ensure_sync()?;
-            if let (Some(index), Some(train_y)) = (model.backend.memory_index(), model.y_opt()) {
-                let train_yvar = model.backend.memory_yvar();
+            let synced = model.synced_backend()?;
+            if let (Some(index), Some(train_y)) = (synced.memory_index(), model.y_opt()) {
+                let train_yvar = synced.memory_yvar();
                 return index
                     .cuda_weighted(
                         x,
@@ -454,28 +458,30 @@ pub fn conditional_internals(
 
     let batch_size = x.nrows();
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    if model.backend_driver().is_cuda() && !x.is_empty() {
+    if cuda_fast(model, flags, false) && !x.is_empty() {
         let (input_k, used_k, skip) =
             condition_shape(model, x_whatif.nrows(), params, flags.exclude_nearest)?;
-        model.index_access().ensure_sync()?;
-        if let Some(index) = model.backend.memory_index() {
-            let (outcomes, variances, scales) = cuda_rows(model, y_whatif)?;
-            let variance_view = variances.as_ref().map(|values| values.view());
-            return index
-                .cuda_conditional(
-                    x,
-                    x_whatif,
-                    &outcomes.view(),
-                    variance_view.as_ref(),
-                    &scales.view(),
-                    input_k,
-                    used_k,
-                    skip,
-                    params.epistemic_scale,
-                    params.aleatoric_scale,
-                    flags.observation_noise,
-                )
-                .map_err(|error| ENNError::InvalidParameter(error.to_string()));
+        if used_k > 0 {
+            let synced = model.synced_backend()?;
+            if let Some(index) = synced.memory_index() {
+                let (outcomes, variances, scales) = cuda_rows(model, y_whatif)?;
+                let variance_view = variances.as_ref().map(|values| values.view());
+                return index
+                    .cuda_conditional(
+                        x,
+                        x_whatif,
+                        &outcomes.view(),
+                        variance_view.as_ref(),
+                        &scales.view(),
+                        input_k,
+                        used_k,
+                        skip,
+                        params.epistemic_scale,
+                        params.aleatoric_scale,
+                        flags.observation_noise,
+                    )
+                    .map_err(|error| ENNError::InvalidParameter(error.to_string()));
+            }
         }
     }
     let neighbor_data = conditional_data(model, x, x_whatif, y_whatif, params, flags)?;
@@ -598,13 +604,24 @@ mod tests_core;
 mod tests_conditional;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
+fn cuda_fast(model: &ENN, flags: &PosteriorFlags, check_codomain: bool) -> bool {
+    model.backend_driver().is_cuda()
+        && model.uncertainty_law() == baux::semantics::neighbor::UncertaintyLaw::InversePrecision
+        && model.geometry() == baux::semantics::neighbor::DistanceMetric::Euclidean
+        && !flags.adaptive_neighbors
+        && !flags.tie_neighbors
+        && (!check_codomain || (model.stiefel.is_none() && model.affine.is_none()))
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
 fn cuda_posterior(
     model: &ENN,
     x: &ArrayView2<f64>,
     paramss: &[ENNParams],
     flags: &PosteriorFlags,
 ) -> Result<Option<ENNNormal>, ENNError> {
-    if model.backend_driver().is_cuda() && model.num_obs() > 0 && !x.is_empty() {
+    if cuda_fast(model, flags, true) && model.num_obs() > 0 && !x.is_empty() && !paramss.is_empty()
+    {
         let skip = usize::from(flags.exclude_nearest);
         if flags.exclude_nearest && model.num_obs() <= 1 {
             return Err(ENNError::InvalidParameter(format!(
@@ -618,6 +635,9 @@ fn cuda_posterior(
             .max()
             .unwrap_or(0)
             .min(model.num_obs());
+        if input_k == 0 {
+            return Ok(None);
+        }
         let capacity = model.num_obs().saturating_sub(skip);
         let values: Vec<CudaParam> = paramss
             .iter()
@@ -627,9 +647,9 @@ fn cuda_posterior(
                 aleatoric_scale: params.aleatoric_scale,
             })
             .collect();
-        model.index_access().ensure_sync()?;
-        if let (Some(index), Some(train_y)) = (model.backend.memory_index(), model.y_opt()) {
-            let train_yvar = model.backend.memory_yvar();
+        let synced = model.synced_backend()?;
+        if let (Some(index), Some(train_y)) = (synced.memory_index(), model.y_opt()) {
+            let train_yvar = synced.memory_yvar();
             let (mut mu, mut se, mut se_epi, mut se_ale) = index
                 .cuda_batch(
                     x,

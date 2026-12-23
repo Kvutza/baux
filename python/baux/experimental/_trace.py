@@ -4,14 +4,15 @@ Reference: https://docs.jax.dev/en/latest/aot.html
 OpTree owns structure, so custom dataclasses need only one registration.
 """
 
+from __future__ import annotations
+
 from collections.abc import Callable
-from typing import Any
 
 
-def lower(function: Callable[[Any], Any], inputs: Any) -> tuple[str, Any]:
+def lower(function: Callable[..., object], inputs: object) -> tuple[str, object]:
     import jax
 
-    from .program import TensorSpec, _flatten, _spec
+    from ._tensor import TensorSpec, _flatten, _spec
 
     leaves, structure = _flatten(inputs)
     abstract = [
@@ -19,7 +20,7 @@ def lower(function: Callable[[Any], Any], inputs: Any) -> tuple[str, Any]:
     ]
     output_tree = None
 
-    def flat(*values: Any) -> tuple[Any, ...]:
+    def flat(*values: object) -> tuple[object, ...]:
         nonlocal output_tree
         result = function(structure.unflatten(values))
         outputs, output_tree = _flatten(result)

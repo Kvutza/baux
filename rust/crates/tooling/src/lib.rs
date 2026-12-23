@@ -1,13 +1,14 @@
-pub mod box_pair;
+extern crate artifact as baux;
+
+pub mod air;
 pub mod build;
-pub mod enn_artifact;
-pub mod enn_coverage;
 pub mod extract_ext;
 pub mod names;
 pub mod numerical;
 pub mod radar;
-pub mod radar_scip;
-pub use baux::artifact::terminal;
+pub mod sac;
+pub mod tool_radar;
+pub use artifact::terminal;
 
 use std::io::Write;
 use std::process::Command;

@@ -4,93 +4,37 @@
 //! - Mehul Bafna, Siddhant Anand Jadhav, and David Sweet, "Taking the GP Out of
 //!   the Loop", ICML 2026 (PMLR 306:5179-5199, arXiv:2506.12818).
 
-use ndarray::{Array1, Array2, Array3, ArrayView2};
-use rand::RngCore;
-use rand::SeedableRng;
+use ndarray::{Array3, ArrayView2};
 
-use std::path::PathBuf;
-
-use crate::backend::EnnStorage;
 use crate::error::ENNError;
 use crate::fitter::ENNFitter;
-use crate::index::IndexDriver;
+use crate::hash::Prng;
+use crate::knn::driver::IndexDriver;
+use crate::layout::EnnStorage;
 pub use crate::layout::MetricLearning;
 use crate::model::ENN;
-use crate::params::{ENNParams, PosteriorFlags};
+pub use crate::optimizer_config::ENNSurrogateConfig;
+use crate::params::ENNParams;
 pub use crate::surrogate_api::{BoxedSurrogate, Surrogate, SurrogatePrediction};
-use crate::traits::PosteriorComputation;
 
-#[derive(Debug, Clone)]
-pub struct ENNSurrogateConfig {
-    pub k: i32,
-    pub scale_x: bool,
-    pub num_candidates: usize,
-    pub num_samples: usize,
-    pub infer_aleatoric_variance: bool,
-    pub epistemic_scale: f64,
-    pub aleatoric_scale: f64,
-    pub y_scale: Option<f64>,
-    pub adapt_neighbors: bool,
-    pub index_driver: IndexDriver,
-    pub storage: EnnStorage,
-    pub work_dir: Option<PathBuf>,
-    pub y_bounds: Option<Array2<f64>>,
-    pub metric_learning: MetricLearning,
-    pub tied_dims: Vec<Vec<usize>>,
-    pub unscaled_dims: Vec<usize>,
-    pub geometry: crate::semantics::neighbor::DistanceMetric,
-    pub stiefel: Option<crate::semantics::stiefel::Stiefel>,
-    pub affine: Option<crate::semantics::affine::Affine>,
-    pub stiefel_rank: Option<usize>,
-    pub calibrate_alpha: Option<f64>,
-}
+mod access;
+mod krig;
+mod protocol;
+mod signed_coreset;
 
-impl Default for ENNSurrogateConfig {
-    fn default() -> Self {
-        Self {
-            k: 10,
-            scale_x: false,
-            num_candidates: 30,
-            num_samples: 10,
-            infer_aleatoric_variance: true,
-            epistemic_scale: 1.0,
-            aleatoric_scale: 0.0,
-            y_scale: None,
-            adapt_neighbors: false,
-            index_driver: IndexDriver::Exact,
-            storage: EnnStorage::InMemory,
-            work_dir: None,
-            y_bounds: None,
-            metric_learning: MetricLearning::None,
-            tied_dims: Vec::new(),
-            unscaled_dims: Vec::new(),
-            geometry: crate::semantics::neighbor::DistanceMetric::Euclidean,
-            stiefel: None,
-            affine: None,
-            stiefel_rank: None,
-            calibrate_alpha: None,
-        }
-    }
-}
-
-impl ENNSurrogateConfig {
-    pub fn validate(&self, num_dim: usize) -> Result<(), ENNError> {
-        crate::metric_weights::validate_tied(&self.tied_dims, num_dim)?;
-        if self.unscaled_dims.iter().any(|&d| d >= num_dim) {
-            return Err(ENNError::InvalidParameter(
-                "unscaled_dims contains out-of-range dimension".into(),
-            ));
-        }
-        Ok(())
-    }
-}
+pub use crate::semantics::optimizer::{
+    ConeBound, KRIG_MAX_K, KrigConfig, KrigKernel, KrigPred, LocalKrig, LooStats, SignedCoreset,
+    SignedCoresetConfig,
+};
+pub use krig::KrigSurrogate;
+pub use signed_coreset::{SignedCoresetSurrogate, SurrogateKind};
 
 #[derive(Clone)]
 pub struct ENNSurrogate {
-    config: ENNSurrogateConfig,
-    model: Option<ENN>,
-    params: Option<ENNParams>,
-    fitter: Option<ENNFitter>,
+    pub(super) config: ENNSurrogateConfig,
+    pub(super) model: Option<ENN>,
+    pub(super) params: Option<ENNParams>,
+    pub(super) fitter: Option<ENNFitter>,
 }
 
 impl ENNSurrogate {
@@ -127,8 +71,8 @@ impl ENNSurrogate {
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut rand::rngs::StdRng,
-    ) -> Result<ENN, ENNError> {
+        mut rng: Prng,
+    ) -> Result<(ENN, Prng), ENNError> {
         let mut model = ENN::new_options(
             x.to_owned(),
             y.to_owned(),
@@ -142,7 +86,8 @@ impl ENNSurrogate {
             },
         )?;
         if self.config.metric_learning == MetricLearning::Auto {
-            let seed = rng.next_u64();
+            let (next, seed) = rng.next_u64();
+            rng = next;
             model = model.enable_metric(self.config.tied_dims.clone(), seed)?;
         }
         if !self.config.tied_dims.is_empty() && model.tied_groups().is_empty() {
@@ -162,12 +107,12 @@ impl ENNSurrogate {
         if let Some(aff) = self.config.affine.clone() {
             model = model.with_affine(aff)?;
         }
-        Ok(model)
+        Ok((model, rng))
     }
 
-    fn refresh_online(mut self) -> Result<Self, ENNError> {
+    fn refresh_mut(&mut self) -> Result<(), ENNError> {
         let Some(p) = self.params else {
-            return Ok(self);
+            return Ok(());
         };
         let rank = self
             .config
@@ -182,12 +127,12 @@ impl ENNSurrogate {
             .then_some(self.config.calibrate_alpha)
             .flatten();
         if let Some(model) = self.model.take() {
-            self.model = Some(model.refresh_codomain(&p, rank, cal)?);
+            self.model = Some(access::refresh_codomain(model, &p, rank, cal)?);
         }
-        Ok(self)
+        Ok(())
     }
 
-    fn seed_params(&self) -> Result<ENNParams, ENNError> {
+    pub(super) fn seed_params(&self) -> Result<ENNParams, ENNError> {
         ENNParams::new(
             self.config.k,
             self.config.epistemic_scale,
@@ -196,21 +141,20 @@ impl ENNSurrogate {
         .map_err(|e| ENNError::InvalidParameter(e.to_string()))
     }
 
-    fn run_fitter(mut self, rng: &mut dyn RngCore) -> Result<Self, ENNError> {
-        if self.config.metric_learning == MetricLearning::Auto {
-            if let Some(model) = self.model.take() {
-                self.model =
-                    Some(model.refresh_finite(
-                        self.config.k.max(1) as usize,
-                        &self.config.unscaled_dims,
-                    )?);
-            }
+    fn fitter_mut(&mut self, rng: Prng) -> Result<Prng, ENNError> {
+        if self.config.metric_learning == MetricLearning::Auto
+            && let Some(model) = self.model.take()
+        {
+            self.model = Some(
+                model.refresh_finite(self.config.k.max(1) as usize, &self.config.unscaled_dims)?,
+            );
         }
         if self.config.num_candidates == 0 || self.config.num_samples == 0 {
             if self.params.is_none() {
                 self.params = Some(self.seed_params()?);
             }
-            return self.refresh_online();
+            self.refresh_mut()?;
+            return Ok(rng);
         }
         let fitter = match self.fitter.take() {
             Some(f) => f,
@@ -231,7 +175,7 @@ impl ENNSurrogate {
             Some(p) => Some(p),
             None => Some(self.seed_params()?),
         };
-        let (fitter, p) = fitter.ask(
+        let (fitter, p, rng) = fitter.ask(
             model,
             self.config.num_candidates,
             self.config.num_samples,
@@ -240,21 +184,27 @@ impl ENNSurrogate {
         )?;
         self.params = Some(p);
         self.fitter = Some(fitter);
-        self.refresh_online()
+        self.refresh_mut()?;
+        Ok(rng)
     }
 
-    pub fn cleared(mut self) -> Result<Self, ENNError> {
+    pub(crate) fn clear_mut(&mut self) -> Result<(), ENNError> {
         if let Some(model) = self.model.take() {
             model.backend.wait_flush()?;
-            if matches!(self.config.storage, EnnStorage::Disk) {
-                if let Some(work_dir) = &self.config.work_dir {
-                    baux::neighbor_index::remove_store(work_dir)
-                        .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-                }
+            if matches!(self.config.storage, EnnStorage::Disk)
+                && let Some(work_dir) = &self.config.work_dir
+            {
+                baux::neighbor_index::remove_store(work_dir)
+                    .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
             }
         }
         self.params = None;
         self.fitter = None;
+        Ok(())
+    }
+
+    pub fn cleared(mut self) -> Result<Self, ENNError> {
+        self.clear_mut()?;
         Ok(self)
     }
 
@@ -262,18 +212,16 @@ impl ENNSurrogate {
         self.cleared()
     }
 
-    pub fn fit(
-        mut self,
+    pub(crate) fn fit_mut(
+        &mut self,
         x: &ArrayView2<f64>,
         y: &ArrayView2<f64>,
         yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
-        let mut seed_bytes = [0u8; 32];
-        rng.fill_bytes(&mut seed_bytes);
-        let mut local_rng = rand::rngs::StdRng::from_seed(seed_bytes);
+        rng: Prng,
+    ) -> Result<Prng, ENNError> {
+        let (rng, local_rng) = rng.fork();
 
-        let mut model = self.construct_model(x, y, yvar, &mut local_rng)?;
+        let (mut model, local_rng) = self.construct_model(x, y, yvar, local_rng)?;
         if self.config.metric_learning == MetricLearning::Auto {
             model =
                 model.refresh_finite(self.config.k.max(1) as usize, &self.config.unscaled_dims)?;
@@ -285,7 +233,8 @@ impl ENNSurrogate {
             }
             self.model = Some(model);
             self.fitter = None;
-            return self.refresh_online();
+            self.refresh_mut()?;
+            return Ok(rng);
         }
 
         let mut fitter = ENNFitter::new(self.config.k, self.config.infer_aleatoric_variance)
@@ -298,30 +247,40 @@ impl ENNSurrogate {
             Some(p) => Some(p),
             None => Some(self.seed_params()?),
         };
-        let (fitter, p) = fitter.ask(
+        let (fitter, p, _) = fitter.ask(
             &model,
             self.config.num_candidates,
             self.config.num_samples,
             prior.as_ref(),
-            &mut local_rng,
+            local_rng,
         )?;
         self.params = Some(p);
         self.model = Some(model);
         self.fitter = Some(fitter);
-        self.refresh_online()
+        self.refresh_mut()?;
+        Ok(rng)
     }
 
-    pub fn append(
+    pub fn fit(
         mut self,
+        x: &ArrayView2<f64>,
+        y: &ArrayView2<f64>,
+        yvar: Option<&ArrayView2<f64>>,
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
+        let rng = self.fit_mut(x, y, yvar, rng)?;
+        Ok((self, rng))
+    }
+
+    pub(crate) fn append_mut(
+        &mut self,
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         yvar_new: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<Prng, ENNError> {
         const BULK_ROWS: usize = 4_096;
-        let mut seed_bytes = [0u8; 32];
-        rng.fill_bytes(&mut seed_bytes);
-        let mut local_rng = rand::rngs::StdRng::from_seed(seed_bytes);
+        let (rng, mut local_rng) = rng.fork();
         let is_disk = self.config.index_driver == IndexDriver::BpAnnDisk;
         let bulk_disk = is_disk && x_new.nrows() >= BULK_ROWS;
         let skip_fit = if let Some(model) = self.model.take() {
@@ -335,24 +294,38 @@ impl ENNSurrogate {
             let fitter = ENNFitter::new(self.config.k, self.config.infer_aleatoric_variance)
                 .with_bounds(self.config.y_bounds.clone())
                 .tell(x_new, y_new, yvar_new)?;
-            self.model = Some(self.construct_model(x_new, y_new, yvar_new, &mut local_rng)?);
+            let (model, next_local) = self.construct_model(x_new, y_new, yvar_new, local_rng)?;
+            local_rng = next_local;
+            self.model = Some(model);
             self.fitter = Some(fitter);
             bulk_disk
         };
-        if !skip_fit || bulk_disk {
-            if let Some(model) = self.model.take() {
-                self.model = Some(model.ensure_sync()?);
-            }
+        if (!skip_fit || bulk_disk)
+            && let Some(model) = self.model.take()
+        {
+            self.model = Some(model.ensure_sync()?);
         }
         if !skip_fit {
-            self = self.run_fitter(&mut local_rng)?;
+            self.fitter_mut(local_rng)?;
         }
-        if (!skip_fit || bulk_disk) && is_disk {
-            if let Some(model) = self.model.take() {
-                self.model = Some(model.release_pages()?);
-            }
+        if (!skip_fit || bulk_disk)
+            && is_disk
+            && let Some(model) = self.model.take()
+        {
+            self.model = Some(model.release_pages()?);
         }
-        Ok(self)
+        Ok(rng)
+    }
+
+    pub fn append(
+        mut self,
+        x_new: &ArrayView2<f64>,
+        y_new: &ArrayView2<f64>,
+        yvar_new: Option<&ArrayView2<f64>>,
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
+        let rng = self.append_mut(x_new, y_new, yvar_new, rng)?;
+        Ok((self, rng))
     }
 
     pub fn fit_append(
@@ -360,18 +333,18 @@ impl ENNSurrogate {
         x_new: &ArrayView2<f64>,
         y_new: &ArrayView2<f64>,
         yvar_new: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
+        rng: Prng,
+    ) -> Result<(Self, Prng), ENNError> {
         self.append(x_new, y_new, yvar_new, rng)
     }
 
-    pub fn with_thawed(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
+    pub(crate) fn thaw_mut(&mut self, bytes: &[u8], pos: &mut usize) -> Result<(), ENNError> {
         use crate::snapshot_io::{WireReader, bad_state};
         let mut reader = WireReader::from_slice(bytes, *pos);
-        self = self.cleared()?;
+        self.clear_mut()?;
         if !reader.read_bool()? {
             *pos = reader.position();
-            return Ok(self);
+            return Ok(());
         }
         let model = ENN::thaw_model(
             crate::ModelOptions {
@@ -411,376 +384,62 @@ impl ENNSurrogate {
         self.model = Some(model);
         self.params = params;
         self.fitter = fitter;
-        self = self.refresh_online()?;
+        self.refresh_mut()?;
         *pos = reader.position();
-        Ok(self)
-    }
-
-    pub fn thaw_surrogate(&mut self, bytes: &[u8], pos: &mut usize) -> Result<(), ENNError> {
-        let dummy = Self::new(self.config.clone());
-        let current = std::mem::replace(self, dummy);
-        *self = current.with_thawed(bytes, pos)?;
         Ok(())
     }
 
-    pub fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
-        <Self as Surrogate>::predict(self, x)
-    }
-
-    pub fn sample(
-        &self,
-        x: &ArrayView2<f64>,
-        num_samples: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<Array3<f64>, ENNError> {
-        <Self as Surrogate>::sample(self, x, num_samples, rng)
-    }
-
-    pub fn observation_count(&self) -> Option<usize> {
-        <Self as Surrogate>::observation_count(self)
-    }
-
-    pub fn x_slice(&self, idx: usize) -> Result<std::borrow::Cow<'_, [f64]>, ENNError> {
-        <Self as Surrogate>::x_slice(self, idx)
-    }
-
-    pub fn y_slice(&self, idx: usize) -> Result<std::borrow::Cow<'_, [f64]>, ENNError> {
-        <Self as Surrogate>::y_slice(self, idx)
-    }
-
-    pub fn x_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
-        <Self as Surrogate>::x_row(self, idx)
-    }
-
-    pub fn y_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
-        <Self as Surrogate>::y_row(self, idx)
-    }
-
-    pub fn observations_y(&self) -> Result<Option<Array2<f64>>, ENNError> {
-        <Self as Surrogate>::observations_y(self)
-    }
-
-    pub fn observations_x(&self) -> Result<Option<Array2<f64>>, ENNError> {
-        <Self as Surrogate>::observations_x(self)
-    }
-
-    pub fn lengthscales(&self) -> Option<Array1<f64>> {
-        <Self as Surrogate>::lengthscales(self)
-    }
-
-    pub fn y_bounds(&self) -> Option<&Array2<f64>> {
-        <Self as Surrogate>::y_bounds(self)
-    }
-
-    pub fn schedule_flush(&self) -> Result<(), ENNError> {
-        <Self as Surrogate>::schedule_flush(self)
-    }
-
-    pub fn wait_flush(&self) -> Result<(), ENNError> {
-        <Self as Surrogate>::wait_flush(self)
-    }
-
-    pub fn release_pages(&self) -> Result<(), ENNError> {
-        <Self as Surrogate>::release_pages(self)
-    }
-
-    pub fn clone_box(&self) -> Result<BoxedSurrogate, ENNError> {
-        <Self as Surrogate>::clone_box(self)
+    pub fn with_thawed(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
+        self.thaw_mut(bytes, pos)?;
+        Ok(self)
     }
 }
 
-impl Surrogate for ENNSurrogate {
-    fn with_fit(
-        self: Box<Self>,
-        x: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError> {
-        let fitted = (*self).fit(x, y, yvar, rng)?;
-        Ok(Box::new(fitted))
-    }
+/// Evaluate posterior `(mu, se)` for all candidates in `pool` without
+/// materializing a `(num_candidates, num_dim)` matrix.
+pub fn predict_pool<P: crate::candidates::PullPool + ?Sized>(
+    enn: &ENNSurrogate,
+    pool: &P,
+) -> Result<SurrogatePrediction, ENNError> {
+    let model = enn
+        .model()
+        .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
+    let params = enn.resolved_params()?;
+    let config = enn.config();
+    let fixed_y_scale = if config.num_candidates == 0 || config.num_samples == 0 {
+        config.y_scale
+    } else {
+        None
+    };
+    crate::posterior::predict_model(model, &params, config.adapt_neighbors, fixed_y_scale, pool)
+}
 
-    fn with_append(
-        self: Box<Self>,
-        x_new: &ArrayView2<f64>,
-        y_new: &ArrayView2<f64>,
-        yvar_new: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError> {
-        let updated = (*self).append(x_new, y_new, yvar_new, rng)?;
-        Ok(Box::new(updated))
-    }
-
-    fn cleared(self: Box<Self>) -> Result<BoxedSurrogate, ENNError> {
-        let cleared = (*self).cleared()?;
-        Ok(Box::new(cleared))
-    }
-
-    fn with_thawed(
-        self: Box<Self>,
-        bytes: &[u8],
-        pos: &mut usize,
-    ) -> Result<BoxedSurrogate, ENNError> {
-        let thawed = (*self).with_thawed(bytes, pos)?;
-        Ok(Box::new(thawed))
-    }
-
-    fn fitted_metrics(&self) -> Option<usize> {
-        self.model.as_ref().map(|m| m.num_metrics())
-    }
-
-    fn observation_count(&self) -> Option<usize> {
-        self.model.as_ref().map(|m| m.len())
-    }
-
-    fn x_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
-        let model = self
-            .model
-            .as_ref()
-            .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        model.rows().row_x(idx)
-    }
-
-    fn y_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
-        let model = self
-            .model
-            .as_ref()
-            .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        model.natural_y(idx)
-    }
-
-    fn x_slice(&self, idx: usize) -> Result<std::borrow::Cow<'_, [f64]>, ENNError> {
-        let model = self
-            .model
-            .as_ref()
-            .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        if let Some(slice) = model.backend.slice_x(idx)? {
-            return Ok(std::borrow::Cow::Borrowed(slice));
-        }
-        let row = model.rows().row_x(idx)?;
-        Ok(std::borrow::Cow::Owned(row.into_raw_vec_and_offset().0))
-    }
-
-    fn y_slice(&self, idx: usize) -> Result<std::borrow::Cow<'_, [f64]>, ENNError> {
-        let model = self
-            .model
-            .as_ref()
-            .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        if !model.bounded_outputs && model.stiefel.is_none() && model.affine.is_none() {
-            if let Some(slice) = model.backend.slice_y(idx)? {
-                return Ok(std::borrow::Cow::Borrowed(slice));
-            }
-        }
-        let row = model.natural_y(idx)?;
-        Ok(std::borrow::Cow::Owned(row.into_raw_vec_and_offset().0))
-    }
-
-    fn observations_y(&self) -> Result<Option<Array2<f64>>, ENNError> {
-        let model = match self.model.as_ref() {
-            Some(m) => m,
-            None => return Ok(None),
-        };
-        let n = model.len();
-        if n == 0 {
-            return Ok(None);
-        }
-        // Gather natural y row-by-row without materializing full x (Θ(N·D)
-        // RAM).
-        let mut y = Array2::zeros((n, model.num_metrics()));
-        for i in 0..n {
-            y.row_mut(i).assign(&model.natural_y(i)?);
-        }
-        Ok(Some(y))
-    }
-
-    fn observations_x(&self) -> Result<Option<Array2<f64>>, ENNError> {
-        let model = match self.model.as_ref() {
-            Some(m) => m,
-            None => return Ok(None),
-        };
-        let n = model.len();
-        if n == 0 {
-            return Ok(None);
-        }
-        let mut x = Array2::zeros((n, model.num_dim()));
-        for i in 0..n {
-            x.row_mut(i).assign(&model.rows().row_x(i)?);
-        }
-        Ok(Some(x))
-    }
-
-    fn schedule_flush(&self) -> Result<(), ENNError> {
-        if let Some(model) = &self.model {
-            model.backend.clone().schedule_flush()?;
-        }
-        Ok(())
-    }
-
-    fn wait_flush(&self) -> Result<(), ENNError> {
-        if let Some(model) = &self.model {
-            // Join in-flight soft sync only. Do not ensure_sync here:
-            // tell() calls this on every observation, and a forced drain turns
-            // --tell-all (one-row tells) into O(N) soft-syncs.
-            model.backend.clone().wait_flush()?;
-        }
-        Ok(())
-    }
-
-    fn release_pages(&self) -> Result<(), ENNError> {
-        if let Some(model) = &self.model {
-            model.index_access().release_pages()?;
-        }
-        Ok(())
-    }
-
-    fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
-        let model = self
-            .model
-            .as_ref()
-            .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        let params = match self.params.as_ref() {
-            Some(p) => *p,
-            None => {
-                // Bulk disk tells may skip neighbor fit; use configured seed
-                // params until a small tell refreshes hyperparameters.
-                self.seed_params()?
-            }
-        };
-
-        let flags = PosteriorFlags::new()
-            .tie_neighbors(false)
-            .adaptive_neighbors(self.config.adapt_neighbors);
-        let posterior = model.posterior(x, &params, &flags)?;
-
-        // Convert from dynamic dimension to fixed 2D
-        let mu = posterior
-            .mu
-            .into_dimensionality::<ndarray::Ix2>()
-            .map_err(|e| ENNError::InvalidParameter(format!("Shape error: {}", e)))?;
-        let mut se = posterior
-            .se
-            .into_dimensionality::<ndarray::Ix2>()
-            .map_err(|e| ENNError::InvalidParameter(format!("Shape error: {}", e)))?;
-        if let Some(ys) = self.config.y_scale {
-            if self.config.num_candidates == 0 || self.config.num_samples == 0 {
-                let cur = model.output_scale();
-                for m in 0..se.ncols() {
-                    let denom = cur[m].max(1.0e-12);
-                    let factor = ys / denom;
-                    for i in 0..se.nrows() {
-                        se[[i, m]] *= factor;
-                    }
-                }
-            }
-        }
-
-        Ok(SurrogatePrediction { mu, se })
-    }
-
-    fn sample(
-        &self,
-        x: &ArrayView2<f64>,
-        num_samples: usize,
-        rng: &mut dyn RngCore,
-    ) -> Result<Array3<f64>, ENNError> {
-        let model = self
-            .model
-            .as_ref()
-            .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
-        let seeded;
-        let params = match self.params.as_ref() {
-            Some(params) => params,
-            None => {
-                seeded = self.seed_params()?;
-                &seeded
-            }
-        };
-
-        // Use deterministic seeds based on current state
-        let mut seed_bytes = [0u8; 8];
-        rng.fill_bytes(&mut seed_bytes);
-        let base_seed = u64::from_le_bytes(seed_bytes) as i64;
-        let function_seeds: Vec<i64> = (0..num_samples as i64).map(|i| base_seed + i).collect();
-
-        let flags = PosteriorFlags::default().adaptive_neighbors(self.config.adapt_neighbors);
-        let (draws, _) = model.posterior_draw(x, params, &function_seeds, &flags)?;
-
-        Ok(draws)
-    }
-
-    fn lengthscales(&self) -> Option<Array1<f64>> {
-        self.model.as_ref()?.trust_sides().map(Array1::from)
-    }
-
-    fn y_bounds(&self) -> Option<&Array2<f64>> {
-        self.model
-            .as_ref()
-            .filter(|m| m.bounded_outputs())
-            .map(ENN::y_bounds)
-            .or(self.config.y_bounds.as_ref())
-    }
-
-    fn naturalize_y(&self, z: &ArrayView2<f64>) -> Array2<f64> {
-        match self.y_bounds() {
-            Some(bounds) => crate::y_bounds::inv_y(*z, bounds),
-            None => z.to_owned(),
-        }
-    }
-
-    fn warp_y(&self, y: &ArrayView2<f64>) -> Result<Array2<f64>, ENNError> {
-        match self.y_bounds() {
-            Some(bounds) => crate::y_bounds::warp_y(*y, bounds),
-            None => Ok(y.to_owned()),
-        }
-    }
-
-    fn freeze_surrogate(&self, buf: &mut Vec<u8>) -> Result<(), ENNError> {
-        use crate::snapshot_io::{write_bool, write_int, write_real};
-        match &self.model {
-            Some(model) => {
-                write_bool(buf, true);
-                model.freeze_model(buf)?;
-            }
-            None => {
-                write_bool(buf, false);
-                return Ok(());
-            }
-        }
-        match self.params {
-            Some(p) => {
-                write_bool(buf, true);
-                write_int(buf, p.k_neighbors);
-                write_real(buf, p.epistemic_scale);
-                write_real(buf, p.aleatoric_scale);
-            }
-            None => write_bool(buf, false),
-        }
-        match &self.fitter {
-            Some(fitter) => {
-                write_bool(buf, true);
-                fitter.freeze_fitter(buf);
-            }
-            None => write_bool(buf, false),
-        }
-        Ok(())
-    }
-
-    fn hash_surrogate(&self, buf: &mut Vec<u8>) {
-        let _ = self.freeze_surrogate(buf);
-    }
-
-    fn clone_box(&self) -> Result<BoxedSurrogate, ENNError> {
-        Ok(Box::new(self.clone()))
-    }
+/// Draw Thompson posterior samples `(num_samples, num_candidates, num_metrics)`
+/// for `pool` without materializing a `(num_candidates, num_dim)` matrix.
+pub fn sample_pool<P: crate::candidates::PullPool + ?Sized>(
+    enn: &ENNSurrogate,
+    pool: &P,
+    num_samples: usize,
+    rng: Prng,
+) -> Result<(Array3<f64>, Prng), ENNError> {
+    let model = enn
+        .model()
+        .ok_or_else(|| ENNError::InvalidParameter("Surrogate not fitted".to_string()))?;
+    let params = enn.resolved_params()?;
+    crate::posterior::sample_model(
+        model,
+        &params,
+        enn.config().adapt_neighbors,
+        pool,
+        num_samples,
+        rng,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ndarray::array;
-    use rand::SeedableRng;
-    use rand::rngs::StdRng;
+    use ndarray::{Array2, array};
 
     #[test]
     fn test_001() {
@@ -795,8 +454,8 @@ mod tests {
         let x = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
         let y = array![[0.0], [1.0], [1.0], [2.0]];
 
-        let mut rng = StdRng::seed_from_u64(42);
-        let surrogate = surrogate.fit(&x.view(), &y.view(), None, &mut rng).unwrap();
+        let rng = Prng::from_seed(42);
+        let (surrogate, _) = surrogate.fit(&x.view(), &y.view(), None, rng).unwrap();
 
         // Check model is fitted
         assert!(surrogate.model().is_some());
@@ -827,13 +486,13 @@ mod tests {
         let y1 = array![[0.0], [1.0], [5.0]];
         let yvar1 = array![[1.0e6], [2.0], [1.0]];
 
-        let mut rng_a = StdRng::seed_from_u64(11);
+        let rng_a = Prng::from_seed(11);
         let sur_inc = ENNSurrogate::new(config.clone());
-        let sur_inc = sur_inc
-            .fit(&x0.view(), &y0.view(), Some(&yvar0.view()), &mut rng_a)
+        let (sur_inc, rng_a) = sur_inc
+            .fit(&x0.view(), &y0.view(), Some(&yvar0.view()), rng_a)
             .unwrap();
-        let sur_inc = sur_inc
-            .fit(&x1.view(), &y1.view(), Some(&yvar1.view()), &mut rng_a)
+        let (sur_inc, _) = sur_inc
+            .fit(&x1.view(), &y1.view(), Some(&yvar1.view()), rng_a)
             .unwrap();
         let v_inc = sur_inc
             .model()
@@ -843,10 +502,10 @@ mod tests {
             .unwrap()
             .unwrap()[[0]];
 
-        let mut rng_b = StdRng::seed_from_u64(11);
+        let rng_b = Prng::from_seed(11);
         let sur_full = ENNSurrogate::new(config);
-        let sur_full = sur_full
-            .fit(&x1.view(), &y1.view(), Some(&yvar1.view()), &mut rng_b)
+        let (sur_full, _) = sur_full
+            .fit(&x1.view(), &y1.view(), Some(&yvar1.view()), rng_b)
             .unwrap();
         let v_full = sur_full
             .model()
@@ -876,9 +535,9 @@ mod tests {
         let y1 = array![[0.0], [1.0], [f64::NAN]];
 
         let sur = ENNSurrogate::new(config);
-        let mut rng = StdRng::seed_from_u64(42);
-        let sur = sur.fit(&x0.view(), &y0.view(), None, &mut rng).unwrap();
-        let result = sur.fit(&x1.view(), &y1.view(), None, &mut rng);
+        let rng = Prng::from_seed(42);
+        let (sur, rng) = sur.fit(&x0.view(), &y0.view(), None, rng).unwrap();
+        let result = sur.fit(&x1.view(), &y1.view(), None, rng);
         assert!(
             result.is_err(),
             "non-finite y on incremental append must be rejected (use tell)"
@@ -903,17 +562,17 @@ mod tests {
             ..Default::default()
         };
         let sur = ENNSurrogate::new(config);
-        let mut rng = StdRng::seed_from_u64(42);
+        let rng = Prng::from_seed(42);
         let x = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         let y = array![[0.0], [1.0], [2.0]];
-        let sur = sur.fit(&x.view(), &y.view(), None, &mut rng).unwrap();
+        let (sur, rng) = sur.fit(&x.view(), &y.view(), None, rng).unwrap();
         let boxed = sur.clone_box().unwrap();
-        let boxed = boxed
+        let (boxed, _) = boxed
             .with_append(
                 &array![[1.0, 1.0]].view(),
                 &array![[10.0]].view(),
                 None,
-                &mut rng,
+                rng,
             )
             .unwrap();
         assert_eq!(sur.observation_count(), Some(3));
@@ -941,14 +600,14 @@ mod tests {
             ..Default::default()
         };
         let sur = ENNSurrogate::new(config);
-        let mut rng = StdRng::seed_from_u64(7);
+        let rng = Prng::from_seed(7);
         let x0 = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         let y0 = array![[0.0], [1.0], [0.5]];
-        let sur = sur.fit(&x0.view(), &y0.view(), None, &mut rng).unwrap();
+        let (sur, rng) = sur.fit(&x0.view(), &y0.view(), None, rng).unwrap();
 
         let x1 = Array2::from_shape_fn((4_096, 2), |(i, j)| (i + j) as f64 * 0.001);
         let y1 = Array2::from_shape_fn((4_096, 1), |(i, _)| (i as f64) * 0.01);
-        let sur = sur.append(&x1.view(), &y1.view(), None, &mut rng).unwrap();
+        let (sur, _) = sur.append(&x1.view(), &y1.view(), None, rng).unwrap();
 
         let model = sur.model().expect("model");
         // Pending must be drained: otherwise disk search brute-forces
@@ -989,12 +648,10 @@ mod tests {
             ..Default::default()
         };
         let surrogate = ENNSurrogate::new(config);
-        let mut rng = StdRng::seed_from_u64(5);
+        let rng = Prng::from_seed(5);
         let x0 = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
         let y0 = array![[0.0], [1.0], [0.5], [2.0]];
-        let surrogate = surrogate
-            .fit(&x0.view(), &y0.view(), None, &mut rng)
-            .unwrap();
+        let (surrogate, rng) = surrogate.fit(&x0.view(), &y0.view(), None, rng).unwrap();
         let other = dir.path().join("not_bpann.txt");
         std::fs::write(&other, "keep").unwrap();
 
@@ -1003,9 +660,7 @@ mod tests {
 
         let x1 = array![[0.2, 0.2], [0.8, 0.3], [0.4, 0.9]];
         let y1 = array![[3.0], [4.0], [5.0]];
-        let surrogate = surrogate
-            .fit(&x1.view(), &y1.view(), None, &mut rng)
-            .unwrap();
+        let (surrogate, _) = surrogate.fit(&x1.view(), &y1.view(), None, rng).unwrap();
         assert_eq!(surrogate.observation_count(), Some(3));
         assert_eq!(surrogate.observations_y().unwrap().unwrap(), y1);
         assert_eq!(std::fs::read_to_string(other).unwrap(), "keep");
@@ -1030,10 +685,10 @@ mod tests {
             ..Default::default()
         };
         let sur = ENNSurrogate::new(config);
-        let mut rng = StdRng::seed_from_u64(11);
+        let rng = Prng::from_seed(11);
         let x0 = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]];
         let y0 = array![[0.0], [1.0], [0.5]];
-        let mut sur = sur.fit(&x0.view(), &y0.view(), None, &mut rng).unwrap();
+        let (mut sur, mut rng) = sur.fit(&x0.view(), &y0.view(), None, rng).unwrap();
         assert!(sur.params().is_some(), "initial fit must set params");
 
         // One-row tells must not force soft-sync (tell-all path).
@@ -1043,7 +698,9 @@ mod tests {
         for i in 0..20 {
             let x = array![[i as f64 * 0.01, 0.1]];
             let y = array![[i as f64 * 0.1]];
-            sur = sur.append(&x.view(), &y.view(), None, &mut rng).unwrap();
+            let (next_sur, next_rng) = sur.append(&x.view(), &y.view(), None, rng).unwrap();
+            sur = next_sur;
+            rng = next_rng;
         }
         let after = std::fs::metadata(dir.path().join("indexed_rows.bin"))
             .ok()
@@ -1073,10 +730,10 @@ mod tests {
             ..Default::default()
         };
         let sur = ENNSurrogate::new(config);
-        let mut rng = StdRng::seed_from_u64(13);
+        let rng = Prng::from_seed(13);
         let x = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0], [0.5, 0.5]];
         let y = array![[0.1], [0.3], [0.4], [0.8], [0.5]];
-        let sur = sur.fit(&x.view(), &y.view(), None, &mut rng).unwrap();
+        let (sur, rng) = sur.fit(&x.view(), &y.view(), None, rng).unwrap();
         assert_eq!(sur.y_bounds(), Some(&bounds));
         assert!((sur.y_row(0).unwrap()[0] - 0.1).abs() < 1e-12);
         let obs_y = sur.observations_y().unwrap().unwrap();
@@ -1085,9 +742,7 @@ mod tests {
         }
         let pred = sur.predict(&array![[0.25, 0.75]].view()).unwrap();
         assert!(pred.mu[[0, 0]] > 0.0 && pred.mu[[0, 0]] < 1.0);
-        let draws = sur
-            .sample(&array![[0.25, 0.75]].view(), 4, &mut rng)
-            .unwrap();
+        let (draws, _) = sur.sample(&array![[0.25, 0.75]].view(), 4, rng).unwrap();
         assert!(draws.iter().all(|&v| v > 0.0 && v < 1.0));
     }
 
@@ -1108,12 +763,222 @@ mod tests {
             ..Default::default()
         };
         let sur = ENNSurrogate::new(config);
-        let mut rng = StdRng::seed_from_u64(23);
+        let rng = Prng::from_seed(23);
         let x = array![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
         let y = array![[0.0], [1.0], [0.5], [1.5]];
-        let sur = sur.fit(&x.view(), &y.view(), None, &mut rng).unwrap();
+        let (sur, _) = sur.fit(&x.view(), &y.view(), None, rng).unwrap();
         let ls = sur.lengthscales().unwrap();
         assert_eq!(ls.len(), 2);
         assert!((ls.mean().unwrap() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn recipe_surrogate() {
+        use crate::config::{
+            DistanceMetric, NeighborRule, SurrogateConfig, SurrogateFit, SurrogateRecipe,
+        };
+        let recipe = SurrogateRecipe {
+            neighbors: 12,
+            neighbor_rule: NeighborRule::RiskPrefix,
+            epistemic_scale: 2.5,
+            aleatoric_scale: 0.05,
+            y_scale: 3.0,
+            metric: DistanceMetric::Hyperbolic,
+            local_neighbors: Some(6),
+            fit: SurrogateFit::Fixed,
+            fit_candidates: None,
+            fit_samples: None,
+            ..SurrogateRecipe::default()
+        };
+        let SurrogateConfig::ENN(enn) = SurrogateConfig::from_recipe(&recipe).unwrap() else {
+            panic!("expected ENN surrogate config");
+        };
+        let sur = ENNSurrogate::new(enn);
+        let x = Array2::from_shape_fn((8, 3), |(i, j)| (i as f64 * 0.2) + (j as f64 * 0.1));
+        let y = Array2::from_shape_fn((8, 1), |(i, _)| (i as f64).sin());
+        let rng = Prng::from_seed(7);
+        let (sur, _) = sur.fit(&x.view(), &y.view(), None, rng).unwrap();
+        let pred = sur.predict(&x.view()).unwrap();
+        assert_eq!(pred.mu.shape(), &[8, 1]);
+        assert!(pred.se.iter().all(|v| v.is_finite() && *v > 0.0));
+        let params = sur.params().expect("seeded params");
+        assert!((params.epistemic_scale - 2.5).abs() < 1.0e-12);
+        assert!((params.aleatoric_scale - 0.05).abs() < 1.0e-12);
+    }
+
+    struct SparseMockPool {
+        center: Vec<f64>,
+        deltas: Vec<Vec<(usize, f64)>>,
+    }
+
+    impl crate::candidates::PullPool for SparseMockPool {
+        fn num_candidates(&self) -> usize {
+            self.deltas.len()
+        }
+
+        fn num_dim(&self) -> usize {
+            self.center.len()
+        }
+
+        fn write_row(&self, cand: usize, out: &mut [f64]) {
+            out[..self.center.len()].copy_from_slice(&self.center);
+            for &(j, v) in &self.deltas[cand] {
+                out[j] = v;
+            }
+        }
+
+        fn sparse_center(&self) -> Option<&[f64]> {
+            Some(&self.center)
+        }
+
+        fn pack_deltas(
+            &self,
+            cand: usize,
+            out_idx: &mut [usize],
+            out_val: &mut [f64],
+        ) -> Option<usize> {
+            let d = &self.deltas[cand];
+            if d.len() > out_idx.len().min(out_val.len()) {
+                return None;
+            }
+            for (k, &(j, v)) in d.iter().enumerate() {
+                out_idx[k] = j;
+                out_val[k] = v;
+            }
+            Some(d.len())
+        }
+    }
+
+    #[test]
+    fn streaming_parity() {
+        use crate::candidates::materialize_selected;
+        let d = 64usize;
+        let n = 40usize;
+        let c = 24usize;
+        let train_x =
+            Array2::from_shape_fn((n, d), |(i, j)| ((i * 31 + j * 17) % 97) as f64 / 97.0);
+        let train_y = Array2::from_shape_fn((n, 2), |(i, m)| {
+            ((i as f64) * 0.25 + (m as f64) * 1.5).sin()
+        });
+        let train_yvar = Array2::from_shape_fn((n, 2), |(i, m)| 0.01 * ((i + m + 1) as f64));
+
+        for (scale_x, adapt, with_yvar) in [
+            (false, false, false),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let cfg = ENNSurrogateConfig {
+                k: 7,
+                scale_x,
+                adapt_neighbors: adapt,
+                num_candidates: 8,
+                num_samples: 4,
+                y_bounds: Some(array![[-2.0, 2.0], [-2.0, 2.0]]),
+                ..Default::default()
+            };
+            let rng = Prng::from_seed(123);
+            let (sur, _) = ENNSurrogate::new(cfg)
+                .fit(
+                    &train_x.view(),
+                    &train_y.view(),
+                    with_yvar.then_some(&train_yvar.view()),
+                    rng,
+                )
+                .unwrap();
+
+            let center = vec![0.5; d];
+            let deltas: Vec<Vec<(usize, f64)>> = (0..c)
+                .map(|cand| {
+                    vec![
+                        (cand % d, 0.1 + 0.03 * (cand as f64)),
+                        ((cand * 7 + 3) % d, 0.9 - 0.02 * (cand as f64)),
+                    ]
+                })
+                .collect();
+            let pool = SparseMockPool { center, deltas };
+            let dense = materialize_selected(&pool, &(0..c).collect::<Vec<_>>());
+
+            let pred_stream = predict_pool(&sur, &pool).unwrap();
+            let pred_dense = sur.predict(&dense.view()).unwrap();
+            for (a, b) in pred_stream.mu.iter().zip(pred_dense.mu.iter()) {
+                assert!((a - b).abs() < 1e-12, "mu mismatch: {a} vs {b}");
+            }
+            for (a, b) in pred_stream.se.iter().zip(pred_dense.se.iter()) {
+                assert!((a - b).abs() < 1e-12, "se mismatch: {a} vs {b}");
+            }
+
+            let rng_a = Prng::from_seed(999);
+            let rng_b = Prng::from_seed(999);
+            let (draws_stream, _) = sample_pool(&sur, &pool, 3, rng_a).unwrap();
+            let (draws_dense, _) = sur.sample(&dense.view(), 3, rng_b).unwrap();
+            for (a, b) in draws_stream.iter().zip(draws_dense.iter()) {
+                assert!((a - b).abs() < 1e-12, "draw mismatch: {a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn sealed_slabs() {
+        use crate::candidates::materialize_selected;
+        let d = 99usize;
+        let n = 650usize;
+        let c = 150usize;
+        let train_x = Array2::from_shape_fn((n, d), |(i, j)| {
+            let u = ((i as f64) * 0.618_033_988_75 + (j as f64) * 0.414_213_562_37).fract();
+            if i < 256 {
+                0.05 + 0.1 * u
+            } else if i < 512 {
+                0.80 + 0.1 * u
+            } else {
+                u
+            }
+        });
+        let train_y = Array2::from_shape_fn((n, 1), |(i, _)| ((i as f64) * 0.13).cos());
+        let rng = Prng::from_seed(2026);
+        let (sur, _) = ENNSurrogate::new(ENNSurrogateConfig {
+            k: 10,
+            scale_x: true,
+            adapt_neighbors: true,
+            num_candidates: 8,
+            num_samples: 8,
+            ..Default::default()
+        })
+        .fit(&train_x.view(), &train_y.view(), None, rng)
+        .unwrap();
+
+        let center = vec![0.84; d];
+        let lo = vec![0.79; d];
+        let hi = vec![0.89; d];
+        let key = baux::semantics::key::Key::new(42);
+        let raasp_pool = baux::semantics::pool::DelayedPool::Raasp {
+            key,
+            center: &center,
+            lower: &lo,
+            upper: &hi,
+            num_candidates: c,
+            num_pert: 20,
+        };
+        let dense_raasp = materialize_selected(&raasp_pool, &(0..c).collect::<Vec<_>>());
+        let p_raasp = predict_pool(&sur, &raasp_pool).unwrap();
+        let p_dense = sur.predict(&dense_raasp.view()).unwrap();
+        for (a, b) in p_raasp.mu.iter().zip(p_dense.mu.iter()) {
+            assert!((a - b).abs() < 1e-12, "raasp mu mismatch: {a} vs {b}");
+        }
+        for (a, b) in p_raasp.se.iter().zip(p_dense.se.iter()) {
+            assert!((a - b).abs() < 1e-12, "raasp se mismatch: {a} vs {b}");
+        }
+
+        let unif_pool = baux::semantics::pool::DelayedPool::Uniform {
+            key,
+            lower: &lo,
+            upper: &hi,
+            num_candidates: c,
+        };
+        let dense_unif = materialize_selected(&unif_pool, &(0..c).collect::<Vec<_>>());
+        let p_unif = predict_pool(&sur, &unif_pool).unwrap();
+        let p_udense = sur.predict(&dense_unif.view()).unwrap();
+        for (a, b) in p_unif.mu.iter().zip(p_udense.mu.iter()) {
+            assert!((a - b).abs() < 1e-12, "dense sgemm mu mismatch: {a} vs {b}");
+        }
     }
 }

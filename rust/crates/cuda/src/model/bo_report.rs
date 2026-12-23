@@ -1,13 +1,45 @@
 use super::FbtModel;
-use super::bo_run::{BoLoop, configure_task};
+use super::bo_geom::SeedGeometry;
 use super::bo_task::{BoConfig, Mhc4Task};
 use super::readout::Mhc4Evaluation;
 use crate::capture::{CudaResult, cuda_error, target_name};
 use baux::artifact::json::{Value, json};
-use baux::semantics::optimizer::MAX_HISTORY;
-use baux_cuda_device::ScoreStats;
+use baux::semantics::optimizer::{MAX_HISTORY, NeighborValueEstimator, RadiusController};
+use cudadev::ScoreStats;
 use std::fs;
 use std::io::{BufWriter, Write};
+
+pub(super) fn configure_task(task: &Mhc4Task, model: &mut FbtModel) -> CudaResult<()> {
+    if let Some(corpus) = &task.corpus {
+        model.configure_causal(&corpus.batch)
+    } else {
+        model.configure_mhc4(&task.prompt, task.targets.len(), Some(&task.targets))
+    }
+}
+
+pub(super) struct BoLoop {
+    pub(super) controller: RadiusController,
+    pub(super) history: NeighborValueEstimator,
+    pub(super) geometry: SeedGeometry,
+    pub(super) current_stats: ScoreStats,
+    pub(super) current_nlls: Vec<f32>,
+    pub(super) best_reward: f32,
+    pub(super) accepted_rounds: usize,
+    pub(super) round_wall: f64,
+    pub(super) proposal_ms: f32,
+    pub(super) eval_ms: f32,
+    pub(super) incumbent_ms: f32,
+    pub(super) restore_ms: f32,
+    pub(super) candidate_tokens: usize,
+    pub(super) incumbent_tokens: usize,
+    pub(super) committed_tokens: usize,
+    pub(super) total_observations: usize,
+    pub(super) observations: Vec<Value>,
+    pub(super) stage_profiles: Vec<Value>,
+    pub(super) validation_records: Vec<Value>,
+    pub(super) candidate: Option<Mhc4Evaluation>,
+    pub(super) stats: Option<ScoreStats>,
+}
 
 pub(super) fn validate_tasks(
     model: &mut FbtModel,
@@ -183,10 +215,6 @@ fn build_summary(
         .candidate_tokens
         .checked_add(state.incumbent_tokens)
         .ok_or("CUDA mHC-4 evaluated-token count overflow")?;
-    let shape_name = match cfg.trust_shape {
-        baux::semantics::mhc4::ScaleShape::Scalar => "scalar",
-        baux::semantics::mhc4::ScaleShape::TensorFamilyStatic => "tensor-family-static",
-    };
     Ok(json!({
         "schema": "baux.cuda.mhc4-bo-round.v7",
         "target": target_name(&model.context)?,
@@ -221,7 +249,7 @@ fn build_summary(
             "used_for_acceptance": false, "excluded_from_round_timing": true
         },
         "proposal": {
-            "trust_region_shape": shape_name, "method": "independent", "distribution": "gaussian", "full_coordinate_innovation": true,
+            "method": "independent", "distribution": "gaussian", "full_coordinate_innovation": true,
             "arms": cfg.arms, "candidates": cfg.candidates, "candidates_per_arm": cfg.candidates / cfg.arms,
             "radius_initial": cfg.radius, "radius_final": state.controller.radius(), "radius_min": cfg.radius_min, "radius_max": cfg.radius_max,
             "device_ms": state.proposal_ms, "logical_parameter_coordinates": params.0, "materialized_physical_elements": params.1

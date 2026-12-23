@@ -1,38 +1,40 @@
 //! Issue regional proposals while respecting per-slot capacity.
 
 use baux::semantics::key::Key;
-use rand::RngCore;
-use rand::seq::SliceRandom;
 
 use super::super::selection::{CandidateSegment, pool_region, pool_scores};
 use super::*;
 use crate::candidates::{SobolStep, build_pool};
+use crate::hash::Prng;
 use crate::optimizer::multi_tr::MultiTrustRegionState;
 use crate::posterior::{RemappedPool, materialize_selected};
 
 fn restart_slot(
-    multi_tr: &mut MultiTrustRegionState,
+    multi_tr: MultiTrustRegionState,
     region: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(), ENNError> {
-    let center = multi_tr
+    rng: Prng,
+) -> Result<(MultiTrustRegionState, Prng), ENNError> {
+    let (center, rng) = multi_tr
         .choose_center(region, rng)
         .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-    multi_tr
+    let next = multi_tr
         .restart_region(region, &center.view())
-        .map_err(|error| ENNError::InvalidParameter(error.to_string()))
+        .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
+    Ok((next, rng))
 }
 
 pub(super) fn restart_inactive(
-    multi_tr: &mut MultiTrustRegionState,
-    rng: &mut dyn RngCore,
-) -> Result<(), ENNError> {
+    mut multi_tr: MultiTrustRegionState,
+    mut rng: Prng,
+) -> Result<(MultiTrustRegionState, Prng), ENNError> {
     for region in 0..multi_tr.num_regions() {
         if !multi_tr.active_mask[region] {
-            restart_slot(multi_tr, region, rng)?;
+            let (next_tr, next_rng) = restart_slot(multi_tr, region, rng)?;
+            multi_tr = next_tr;
+            rng = next_rng;
         }
     }
-    Ok(())
+    Ok((multi_tr, rng))
 }
 
 struct RegionSpec {
@@ -46,12 +48,14 @@ struct RegionSpec {
     upper: Array1<f64>,
 }
 
+type CollectedSpecs = (BayesOptimizer, Vec<RegionSpec>, Option<Array2<f64>>, Prng);
+
 fn collect_specs(
-    optimizer: &mut BayesOptimizer,
+    mut optimizer: BayesOptimizer,
     batches: Vec<crate::optimizer::RegionBatch>,
     ls_ref: Option<ArrayView1<f64>>,
-    rng: &mut dyn RngCore,
-) -> Result<(Vec<RegionSpec>, Option<Array2<f64>>), ENNError> {
+    mut rng: Prng,
+) -> Result<CollectedSpecs, ENNError> {
     let num_dim = optimizer.num_dim();
     let config = optimizer.proposals.config().clone();
     let pending_points = match optimizer.regions.as_ref() {
@@ -83,8 +87,11 @@ fn collect_specs(
         };
         let num_candidates = config.num_candidates(num_dim, batch.len);
         optimizer.telemetry.num_candidates += num_candidates;
-        let key = Key::new(rng.next_u64());
-        let sobol = optimizer.proposals.advance_sobol(num_candidates)?;
+        let (next_rng, seed) = rng.next_u64();
+        rng = next_rng;
+        let key = Key::new(seed);
+        let (proposals, sobol) = optimizer.proposals.advance_sobol(num_candidates)?;
+        optimizer.proposals = proposals;
         specs.push(RegionSpec {
             region: batch.region,
             arms: batch.len,
@@ -96,15 +103,15 @@ fn collect_specs(
             upper,
         });
     }
-    Ok((specs, pending_points))
+    Ok((optimizer, specs, pending_points, rng))
 }
 
 fn select_regions(
     optimizer: &BayesOptimizer,
     specs: &[RegionSpec],
     pending_points: Option<&Array2<f64>>,
-    rng: &mut dyn RngCore,
-) -> Result<(Array2<f64>, Vec<CandidateSegment>), ENNError> {
+    mut rng: Prng,
+) -> Result<(Array2<f64>, Vec<CandidateSegment>, Prng), ENNError> {
     let TrustRegionState::Multi { state, .. } = optimizer.regions.as_ref() else {
         unreachable!("select_regions requires TrustRegionState::Multi");
     };
@@ -127,13 +134,14 @@ fn select_regions(
             config.num_pert,
             spec.sobol.as_ref(),
         )?;
-        let selected = match pending_points {
+        let (selected, next_rng) = match pending_points {
             Some(points) => {
                 let remapped = RemappedPool::exclude_pending(&pool, points, spec.arms)?;
                 pool_region(optimizer, state, spec.region, &remapped, spec.arms, rng)?
             }
             None => pool_region(optimizer, state, spec.region, &pool, spec.arms, rng)?,
         };
+        rng = next_rng;
         let end = offset + selected.nrows();
         segments.push(CandidateSegment {
             start: offset,
@@ -148,7 +156,7 @@ fn select_regions(
     let views = blocks.iter().map(|b| b.view()).collect::<Vec<_>>();
     let combined = ndarray::concatenate(Axis(0), &views)
         .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-    Ok((combined, segments))
+    Ok((combined, segments, rng))
 }
 
 fn joint_regions(
@@ -156,8 +164,8 @@ fn joint_regions(
     specs: &[RegionSpec],
     pending_points: Option<&Array2<f64>>,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(Array2<f64>, Vec<CandidateSegment>), ENNError> {
+    mut rng: Prng,
+) -> Result<(Array2<f64>, Vec<CandidateSegment>, Prng), ENNError> {
     let TrustRegionState::Multi { state, .. } = optimizer.regions.as_ref() else {
         unreachable!("joint_regions requires TrustRegionState::Multi");
     };
@@ -178,19 +186,20 @@ fn joint_regions(
             config.num_pert,
             spec.sobol.as_ref(),
         )?;
-        let scores = match pending_points {
+        let (scores, next_rng) = match pending_points {
             Some(points) => {
                 let remapped = RemappedPool::exclude_pending(&pool, points, spec.arms)?;
                 pool_scores(optimizer, state, spec.region, &remapped, rng)?
             }
             None => pool_scores(optimizer, state, spec.region, &pool, rng)?,
         };
+        rng = next_rng;
         for (cand, score) in scores.into_iter().enumerate() {
             scored.push((score, spec_idx, cand));
         }
     }
 
-    scored.shuffle(rng);
+    let (rng, mut scored) = rng.shuffle(scored);
     scored.sort_by(|left, right| {
         use baux::semantics::optimizer::surrogate::BetterScore;
         BetterScore(right.0).cmp(&BetterScore(left.0))
@@ -243,33 +252,7 @@ fn joint_regions(
     let views = blocks.iter().map(|b| b.view()).collect::<Vec<_>>();
     let combined = ndarray::concatenate(Axis(0), &views)
         .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
-    Ok((combined, winners))
-}
-
-#[cfg(test)]
-fn exclude_pending(
-    candidates: Array2<f64>,
-    pending: &Array2<f64>,
-    arms: usize,
-) -> Result<Array2<f64>, ENNError> {
-    let keep = candidates
-        .rows()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(row, candidate)| {
-            pending
-                .rows()
-                .into_iter()
-                .all(|point| point != candidate)
-                .then_some(row)
-        })
-        .collect::<Vec<_>>();
-    if keep.len() < arms {
-        return Err(ENNError::InvalidParameter(
-            "candidate pool has too few points distinct from pending evaluations".into(),
-        ));
-    }
-    Ok(candidates.select(Axis(0), &keep))
+    Ok((combined, winners, rng))
 }
 
 fn append_pending(
@@ -320,10 +303,17 @@ fn append_pending(
 }
 
 fn allocate_idle(
-    state: &mut MultiTrustRegionState,
+    mut state: MultiTrustRegionState,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<Vec<crate::optimizer::RegionBatch>, ENNError> {
+    mut rng: Prng,
+) -> Result<
+    (
+        MultiTrustRegionState,
+        Vec<crate::optimizer::RegionBatch>,
+        Prng,
+    ),
+    ENNError,
+> {
     if num_arms == 0 {
         return Err(ENNError::InvalidParameter(
             "regional allocation inputs are invalid".into(),
@@ -331,7 +321,9 @@ fn allocate_idle(
     }
     for slot in 0..state.num_regions() {
         if state.is_pending(slot) == Some(false) && !state.active_mask[slot] {
-            restart_slot(state, slot, rng)?;
+            let (next_state, next_rng) = restart_slot(state, slot, rng)?;
+            state = next_state;
+            rng = next_rng;
         }
     }
     if state.allocation_policy() == crate::optimizer::AllocationPolicy::JointAcquisition {
@@ -352,18 +344,19 @@ fn allocate_idle(
                 "all regional slots have outstanding evaluations".into(),
             ));
         }
-        return Ok(batches);
+        return Ok((state, batches, rng));
     }
-    state
+    let batches = state
         .allocate(num_arms)
-        .map_err(|error| ENNError::InvalidParameter(error.to_string()))
+        .map_err(|error| ENNError::InvalidParameter(error.to_string()))?;
+    Ok((state, batches, rng))
 }
 
 fn ask_warmup(
     optimizer: BayesOptimizer,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(BayesOptimizer, Option<Array2<f64>>), ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Option<Array2<f64>>, Prng), ENNError> {
     if matches!(
         optimizer.regions.as_ref(),
         TrustRegionState::Multi {
@@ -376,21 +369,26 @@ fn ask_warmup(
         ));
     }
     if !optimizer.warmup.in_init() {
-        return Ok((optimizer, None));
+        return Ok((optimizer, None, rng));
     }
     let state = InitStrategyState::new(optimizer.warmup.kind, optimizer.warmup.budget);
-    let (optimizer, x) = ask_init(&state, optimizer, num_arms, rng)?;
-    let (mut optimizer, ids) = optimizer.issue_ids(x.nrows())?;
-    if let TrustRegionState::Multi { pending, .. } = optimizer.trust_mut() {
-        *pending = Some(PendingProposal {
-            outcomes: vec![EvaluationStatus::Pending; x.nrows()],
-            ids,
-            arms: None,
-            x: x.clone(),
-            ordered_tell_allowed: true,
-        });
-    }
-    Ok((optimizer, Some(x)))
+    let (optimizer, x, rng) = ask_init(&state, optimizer, num_arms, rng)?;
+    let (optimizer, ids) = optimizer.issue_ids(x.nrows())?;
+    let x_saved = x.clone();
+    let optimizer = optimizer.update_regions(|regions| match regions {
+        TrustRegionState::Multi { state, .. } => TrustRegionState::Multi {
+            state,
+            pending: Some(PendingProposal {
+                outcomes: vec![EvaluationStatus::Pending; x_saved.nrows()],
+                ids,
+                arms: None,
+                x: x_saved,
+                ordered_tell_allowed: true,
+            }),
+        },
+        other => other,
+    });
+    Ok((optimizer, Some(x), rng))
 }
 
 fn record_proposal(
@@ -398,88 +396,100 @@ fn record_proposal(
     segments: &[CandidateSegment],
     selected: &Array2<f64>,
 ) -> Result<BayesOptimizer, ENNError> {
-    let (mut optimizer, ids) =
+    let (optimizer, ids) =
         optimizer.issue_ids(segments.iter().map(|segment| segment.arms).sum())?;
-    let TrustRegionState::Multi { state, pending } = optimizer.trust_mut() else {
+    optimizer.map_regions(|regions| {
+        let TrustRegionState::Multi { mut state, pending } = regions else {
+            unreachable!("ask_multi requires TrustRegionState::Multi");
+        };
+        let mut tickets = Vec::with_capacity(segments.len());
+        for segment in segments {
+            match state.issue(segment.region) {
+                Ok((next_state, ticket)) => {
+                    state = next_state;
+                    tickets.push(ticket);
+                }
+                Err(error) => {
+                    return Err(ENNError::InvalidParameter(error.to_string()));
+                }
+            }
+        }
+        let arms = segments
+            .iter()
+            .zip(tickets.iter().copied())
+            .flat_map(|(segment, ticket)| {
+                std::iter::repeat_n(
+                    crate::optimizer::RegionProvenance {
+                        slot: segment.region,
+                        generation: ticket.region.generation,
+                        ticket,
+                    },
+                    segment.arms,
+                )
+            })
+            .collect::<Vec<_>>();
+        let next = PendingProposal {
+            ids,
+            outcomes: vec![EvaluationStatus::Pending; arms.len()],
+            arms: Some(arms),
+            x: selected.clone(),
+            ordered_tell_allowed: true,
+        };
+        let next_pending = if let Some(existing) = pending.as_ref() {
+            Some(append_pending(&state, existing, next)?)
+        } else {
+            Some(next)
+        };
+        Ok(TrustRegionState::Multi {
+            state,
+            pending: next_pending,
+        })
+    })
+}
+
+fn sync_models(
+    mut optimizer: BayesOptimizer,
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
+    let Some(models) = optimizer.local_models.take() else {
+        return Ok((optimizer, rng));
+    };
+    let TrustRegionState::Multi { state, .. } = optimizer.regions.as_ref() else {
         unreachable!("ask_multi requires TrustRegionState::Multi");
     };
-    let mut tickets = Vec::with_capacity(segments.len());
-    for segment in segments {
-        match state.issue(segment.region) {
-            Ok(ticket) => tickets.push(ticket),
-            Err(error) => {
-                for ticket in tickets {
-                    let _ = state.retire(ticket);
-                }
-                return Err(ENNError::InvalidParameter(error.to_string()));
-            }
-        }
-    }
-    let arms = segments
-        .iter()
-        .zip(tickets.iter().copied())
-        .flat_map(|(segment, ticket)| {
-            std::iter::repeat_n(
-                crate::optimizer::RegionProvenance {
-                    slot: segment.region,
-                    generation: ticket.region.generation,
-                    ticket,
-                },
-                segment.arms,
-            )
-        })
-        .collect::<Vec<_>>();
-    let next = PendingProposal {
-        ids,
-        outcomes: vec![EvaluationStatus::Pending; arms.len()],
-        arms: Some(arms),
-        x: selected.clone(),
-        ordered_tell_allowed: true,
-    };
-    if let Some(existing) = pending.as_ref() {
-        match append_pending(state, existing, next) {
-            Ok(combined) => *pending = Some(combined),
-            Err(error) => {
-                for ticket in tickets {
-                    let _ = state.retire(ticket);
-                }
-                return Err(error);
-            }
-        }
-    } else {
-        *pending = Some(next);
-    }
-    Ok(optimizer)
+    let (synced, next_rng) = models.sync(state, rng)?;
+    optimizer.local_models = Some(synced);
+    Ok((optimizer, next_rng))
 }
 
 pub(in crate::strategy) fn ask_multi(
-    mut optimizer: BayesOptimizer,
+    optimizer: BayesOptimizer,
     num_arms: usize,
-    rng: &mut dyn RngCore,
-) -> Result<(BayesOptimizer, Array2<f64>), ENNError> {
-    let (next_opt, warmup_x) = ask_warmup(optimizer, num_arms, rng)?;
-    optimizer = next_opt;
+    rng: Prng,
+) -> Result<(BayesOptimizer, Array2<f64>, Prng), ENNError> {
+    let (optimizer, warmup_x, rng) = ask_warmup(optimizer, num_arms, rng)?;
     if let Some(x) = warmup_x {
-        return Ok((optimizer, x));
+        return Ok((optimizer, x, rng));
     }
 
-    let batches = match optimizer.trust_mut() {
-        TrustRegionState::Multi { state, .. } => allocate_idle(state, num_arms, rng)?,
-        _ => unreachable!("ask_multi requires TrustRegionState::Multi"),
-    };
-
-    if let Some(models) = optimizer.local_models.take() {
-        let TrustRegionState::Multi { state, .. } = optimizer.regions.as_ref() else {
+    let (optimizer, (batches, rng)) = optimizer.fold_regions(|regions| {
+        let TrustRegionState::Multi { state, pending } = regions else {
             unreachable!("ask_multi requires TrustRegionState::Multi");
         };
-        optimizer.local_models = Some(models.sync(state, rng)?);
-    }
+        let (state, batches, rng) = allocate_idle(state, num_arms, rng)?;
+        Ok((TrustRegionState::Multi { state, pending }, (batches, rng)))
+    })?;
+    let (mut optimizer, rng) = sync_models(optimizer, rng)?;
 
     let lengthscales = optimizer.surrogate().and_then(|s| s.lengthscales());
-    let ls_ref: Option<ArrayView1<f64>> = lengthscales.as_ref().map(|ls| ls.view());
     optimizer.telemetry.num_candidates = 0;
     optimizer.telemetry.dt_sel = 0.0;
-    let (specs, pending_points) = collect_specs(&mut optimizer, batches, ls_ref, rng)?;
+    let (mut optimizer, specs, pending_points, rng) = collect_specs(
+        optimizer,
+        batches,
+        lengthscales.as_ref().map(|ls| ls.view()),
+        rng,
+    )?;
 
     if specs.is_empty() {
         return Err(ENNError::InvalidParameter(
@@ -492,23 +502,47 @@ pub(in crate::strategy) fn ask_multi(
         TrustRegionState::Multi { state, .. }
             if state.allocation_policy() == crate::optimizer::AllocationPolicy::JointAcquisition
     );
-    let start = std::time::Instant::now();
-    let (selected, segments) = if is_joint {
+    let (selected, segments, rng) = if is_joint {
         joint_regions(&optimizer, &specs, pending_points.as_ref(), num_arms, rng)?
     } else {
         select_regions(&optimizer, &specs, pending_points.as_ref(), rng)?
     };
-    optimizer.telemetry.dt_sel += start.elapsed().as_secs_f64();
+    optimizer.telemetry.dt_sel = 0.0;
 
-    optimizer = record_proposal(optimizer, &segments, &selected)?;
-    Ok((optimizer, selected))
+    let optimizer = record_proposal(optimizer, &segments, &selected)?;
+    Ok((optimizer, selected, rng))
 }
 
 #[cfg(test)]
 mod tests {
-    use ndarray::array;
+    use ndarray::{Array2, Axis, array};
 
-    use super::exclude_pending;
+    use crate::error::ENNError;
+
+    fn exclude_pending(
+        candidates: Array2<f64>,
+        pending: &Array2<f64>,
+        arms: usize,
+    ) -> Result<Array2<f64>, ENNError> {
+        let keep = candidates
+            .rows()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(row, candidate)| {
+                pending
+                    .rows()
+                    .into_iter()
+                    .all(|point| point != candidate)
+                    .then_some(row)
+            })
+            .collect::<Vec<_>>();
+        if keep.len() < arms {
+            return Err(ENNError::InvalidParameter(
+                "candidate pool has too few points distinct from pending evaluations".into(),
+            ));
+        }
+        Ok(candidates.select(Axis(0), &keep))
+    }
 
     #[test]
     fn pending_exclusion() {

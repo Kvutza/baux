@@ -113,12 +113,19 @@ impl DlMatrix2D {
     pub fn cuda(device_ptr: u64, rows: usize, cols: usize, dtype: DLDataType) -> CudaResult<Self> {
         let rows_i64 = i64::try_from(rows).map_err(|_| "cuVS matrix row count overflows i64")?;
         let cols_i64 = i64::try_from(cols).map_err(|_| "cuVS matrix col count overflows i64")?;
+        let mut device_id: i32 = 0;
+        let mut cu_dev: cuda_core::sys::CUdevice = 0;
+        if unsafe { cuda_core::sys::cuCtxGetDevice(&mut cu_dev) }
+            == cuda_core::sys::cudaError_enum_CUDA_SUCCESS
+        {
+            device_id = cu_dev as i32;
+        }
         Ok(Self {
             shape: [rows_i64, cols_i64],
             data: device_ptr as usize as *mut c_void,
             device: DLDevice {
                 device_type: DLDeviceType::kDLCUDA,
-                device_id: 0,
+                device_id,
             },
             dtype,
         })

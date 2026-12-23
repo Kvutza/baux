@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
 
 import numpy as np
 
+from ._bostep import ask_bo as ask
+from ._bostep import init_bo as init
+from ._bostep import tell_bo as tell
+from ._submit import cancel, complete, import_observations
 from .bo import AskId
-from .functional import ask, cancel, complete, import_observations, init, tell
+from .config.optimizer import OptimizerConfig
+from .config.presets import turbo_enn
+from .region import RegionalSearchPolicy
 from .state import OptimizerState
-from .turbo.config import OptimizerConfig, RegionalSearchPolicy, turbo_enn
 
 
 class Space:
@@ -68,16 +72,18 @@ class Loop:
         self.space = space
         resolved_config = turbo_enn() if config is None else config
         self._regional = isinstance(resolved_config.trust_region, RegionalSearchPolicy)
-        self.state: OptimizerState = init(
+        st = init(
             space.bounds,
             resolved_config,
             seed=seed,
         )
+        assert isinstance(st, OptimizerState)
+        self.state: OptimizerState = st
         self._seen: dict[str, tuple[np.ndarray, float, float | None]] = {}
         self._issued: dict[tuple[float, ...], AskId] = {}
 
     @property
-    def optimizer(self) -> Any:
+    def optimizer(self) -> OptimizerState:
         return self.state
 
     def check_health(self) -> None:
@@ -115,10 +121,12 @@ class Loop:
         if identity is None:
             if self._regional:
                 self.state, _ = import_observations(
-                    self.state, point[None, :], y, y_var=noise
+                    self.state, point[None, :], y, y_var=noise, return_mu=False
                 )
             else:
-                self.state, _ = tell(self.state, point[None, :], y, y_var=noise)
+                self.state, _ = tell(
+                    self.state, point[None, :], y, y_var=noise, return_mu=False
+                )
         else:
             self.state = complete(self.state, [identity], y, y_var=noise)
             self._issued.pop(point_key)
@@ -139,9 +147,27 @@ class Loop:
     def _equal(left, right):
         return np.array_equal(left[0], right[0]) and left[1:] == right[1:]
 
+    def _prunestale(self, occupied: list[np.ndarray]) -> None:
+        if not (self._regional and self._issued):
+            return
+        live_keys = {tuple(p.tolist()) for p in occupied}
+        stale = [k for k in self._issued if k not in live_keys]
+        if stale:
+            self.state = cancel(self.state, [self._issued.pop(k) for k in stale])
+
+    def _recordissue(self, point: np.ndarray, identity: AskId | None) -> None:
+        if identity is None:
+            return
+        key = tuple(point.tolist())
+        prev = self._issued.get(key)
+        if prev is not None:
+            self.state = cancel(self.state, [prev])
+        self._issued[key] = identity
+
     def suggest(self, pending: Sequence[Mapping[str, float]]) -> dict[str, float]:
         self.check_health()
         occupied = [self.space.encode(point) for point in pending]
+        self._prunestale(occupied)
         for _ in range(32):
             self.state, batch = ask(self.state, 1)
             point = batch.points[0]
@@ -149,8 +175,7 @@ class Loop:
             proposal = self.space.decode(point)
             point_re = self.space.encode(proposal)
             if not any(np.array_equal(point_re, other) for other in occupied):
-                if identity is not None:
-                    self._issued[tuple(point_re.tolist())] = identity
+                self._recordissue(point_re, identity)
                 return proposal
             if identity is not None:
                 self.state = cancel(self.state, [identity])

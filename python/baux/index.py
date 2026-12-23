@@ -21,7 +21,6 @@ class NeighborIndex(Enum):
     USEARCH = auto()
     BPANN_DISK = auto()
     METAL = auto()
-    OPENCL = auto()
     CUDA = auto()
     WEBGPU = auto()
 
@@ -44,7 +43,6 @@ INDEX_NAMES: dict[NeighborIndex, str] = {
     NeighborIndex.USEARCH: "usearch",
     NeighborIndex.BPANN_DISK: "bpann_disk",
     NeighborIndex.METAL: "metal",
-    NeighborIndex.OPENCL: "opencl",
     NeighborIndex.CUDA: "cuda",
     NeighborIndex.WEBGPU: "webgpu",
 }

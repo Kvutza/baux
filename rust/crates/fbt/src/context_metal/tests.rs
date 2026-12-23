@@ -270,16 +270,20 @@ fn check_gap(mode: IndexMode) -> Result<(), String> {
             probe.fixture.kv[token * 128] = 0x4000; // Block 1: k[0] = 2.
             probe.fixture.kv[(token + 64) * 128 + 64] = 0x3c00; // Block 2: v[0] = 1.
         }
-        let qkv = slice_mut::<u16>(&probe.qkv, 128 * 640)?;
+        // SAFETY: Test-local buffer setup before GPU dispatch.
+        let qkv = unsafe { slice_mut::<u16>(&probe.qkv, 128 * 640)? };
         qkv.fill(0);
         for row in 0..128 {
             qkv[row * 640] = 0x4800; // Head 0: q[0] = 8; other heads are zero.
             probe.fixture.queries[row * 512] = 0x4800;
         }
         probe.fixture.tree = Fixture::pyramid(probe.fixture.layout, &probe.fixture.kv);
-        slice_mut::<u16>(&probe.kv, probe.fixture.kv.len())?.copy_from_slice(&probe.fixture.kv);
-        slice_mut::<u16>(&probe.tree, probe.fixture.tree.len())?
-            .copy_from_slice(&probe.fixture.tree);
+        // SAFETY: Test-local buffer uploads before GPU dispatch.
+        unsafe {
+            slice_mut::<u16>(&probe.kv, probe.fixture.kv.len())?.copy_from_slice(&probe.fixture.kv);
+            slice_mut::<u16>(&probe.tree, probe.fixture.tree.len())?
+                .copy_from_slice(&probe.fixture.tree);
+        }
         let first = probe.run(mode, true, true)?;
         for selected in first.0.chunks_exact(8) {
             assert_eq!(selected, &[0, 6, 7, 1, 2, 3, 4, 5]);

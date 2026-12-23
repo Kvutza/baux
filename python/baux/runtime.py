@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 from typing import Literal
 
-BackendName = Literal["cpu", "cuda", "metal", "opencl", "webgpu"]
+BackendName = Literal["cpu", "cuda", "metal", "webgpu"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +44,7 @@ def capabilities(*, probe: bool = False) -> tuple[BackendCapabilities, ...]:
     ``device_posterior`` describes FP32 device queries and DLPack moments/draws
     for explicit CUDA/Metal indices, scale_x=False, and unbounded outputs.
     """
-    from . import baux_rust
+    from . import bx
 
     frameworks = tuple(name for name in ("torch", "jax") if find_spec(name) is not None)
     return tuple(
@@ -69,7 +69,7 @@ def capabilities(*, probe: bool = False) -> tuple[BackendCapabilities, ...]:
             host_operations=tuple(row["host_operations"]),
             array_frameworks=frameworks,
         )
-        for row in baux_rust.capabilities(probe=probe)
+        for row in bx.capabilities(probe=probe)
     )
 
 

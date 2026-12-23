@@ -1,0 +1,149 @@
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_binary", "app_rust_library", "app_rust_test")
+load("//admin:targets.bzl", "PORTABLE_CRATES", "PORTABLE_TEST_CRATES", "RUST_EDITION")
+
+_PROGRAM_DEPS = select({
+    "//:macos-arm64": [
+        "//admin/buck2/iree:runtime",
+        "//admin/buck2/tvm:bridge",
+        "//admin/buck2/tvm:ffi",
+        "//admin/buck2/tvm:runtime",
+        "//admin/buck2/tvm:compiler",
+        "//admin/buck2/pjrt:runtime",
+    ],
+    "DEFAULT": [],
+})
+
+_LIB_SRCS = glob(
+    ["src/**/*.rs"],
+    exclude = [
+        "src/exports.rs",
+        "src/tvm/importer.rs",
+        "src/tvm/mlir.rs",
+        "src/tvm/mlir_parse.rs",
+    ],
+)
+
+_DEPS = [
+    "//rust/crates/baux/ir/executor:executor",
+    "//rust/crates/baux/ir/hlo:hlo",
+    "//rust/crates/baux/ir/plan:plan",
+    "//rust/crates/baux/ir/synth:synth",
+    "//rust/crates/baux/ir/uop:uop",
+    "//rust/crates/baux/semantics:semantics",
+] + ["//rust:" + crate for crate in PORTABLE_CRATES]
+
+_TEST_DEPS = _DEPS + ["//rust:" + crate for crate in PORTABLE_TEST_CRATES if crate not in PORTABLE_CRATES] + _PROGRAM_DEPS
+
+filegroup(
+    name = "source",
+    srcs = glob([
+        "src/**/*.h",
+        "src/**/*.rs",
+        "src/**/*.sh",
+        "tests/**/*.rs",
+    ]) + ["Cargo.toml"],
+    visibility = ["PUBLIC"],
+)
+
+export_file(
+    name = "header",
+    src = "src/portable.h",
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "portable",
+    srcs = _LIB_SRCS,
+    crate = "portable",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    visibility = ["PUBLIC"],
+    deps = _DEPS,
+)
+
+app_rust_binary(
+    name = "hlo-import",
+    srcs = [
+        "src/tvm/importer.rs",
+        "src/tvm/mlir.rs",
+        "src/tvm/mlir_parse.rs",
+        "src/tvm/graph.rs",
+    ],
+    crate_root = "src/tvm/importer.rs",
+    edition = RUST_EDITION,
+    deps = ["//admin/buck2/iree:compiler", "//rust:deser", "//rust:deser-json"],
+    rpath = True,
+    runtime_dependency_handling = "symlink",
+    rustc_flags = ["-Clink-arg=-Wl,-rpath,@loader_path"],
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "program",
+    srcs = ["src/exports.rs"],
+    crate = "program",
+    crate_root = "src/exports.rs",
+    edition = RUST_EDITION,
+    dlopen_enable = True,
+    deps = [":portable"] + _PROGRAM_DEPS,
+    rustc_flags = ["-Clink-arg=-Wl,-rpath,@loader_path"],
+    visibility = ["PUBLIC"],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+genrule(
+    name = "bundle",
+    srcs = ["src/bundle.sh"],
+    out = "baux-program",
+    cmd = 'sh "$SRCDIR/src/bundle.sh" "$(location :program[shared])" "$(location //admin/buck2/iree:build[library])" "$(location :header)" "$OUT" "$(location //admin/buck2/tvm:build[bridge])" "$(location //admin/buck2/tvm:ffi-library)" "$(location //admin/buck2/tvm:runtime-library)" "$(location //admin/buck2/tvm:compiler-library)" "$(location //admin/buck2/tvm:metal-library)" "$(location //admin/buck2/tvm:build[license])" "$(location //admin/buck2/tvm:build[ffi-license])" "$(location //admin/buck2/tvm:build[notice])" "$(location //admin/buck2/iree:compiler-library)" "$(location :hlo-import)" "$(location //admin/buck2/pjrt:bridge)" "$(location //admin/buck2/pjrt:build[library])" "$(location //admin/buck2/pjrt:build[license])"',
+    visibility = ["PUBLIC"],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+app_rust_test(
+    name = "portable-unit",
+    srcs = _LIB_SRCS,
+    crate = "portable",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    deps = _TEST_DEPS,
+    resources = select({
+        "//:macos-arm64": [":hlo-import"],
+        "DEFAULT": [],
+    }),
+    run_env = select({
+        "//:macos-arm64": {"BAUX_MLIR_IMPORTER": "$(location :hlo-import)"},
+        "DEFAULT": {},
+    }),
+    visibility = ["PUBLIC"],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+app_rust_test(
+    name = "portable-hlo",
+    srcs = ["tests/ir_hlo.rs"],
+    crate_root = "tests/ir_hlo.rs",
+    edition = RUST_EDITION,
+    deps = [
+        ":portable",
+        "//rust/crates/baux/ir/hlo:hlo",
+        "//rust/crates/baux/ir/uop:uop",
+        "//rust:tempfile",
+    ] + _PROGRAM_DEPS,
+    resources = select({
+        "//:macos-arm64": [":hlo-import"],
+        "DEFAULT": [],
+    }),
+    run_env = select({
+        "//:macos-arm64": {"BAUX_MLIR_IMPORTER": "$(location :hlo-import)"},
+        "DEFAULT": {},
+    }),
+    visibility = ["PUBLIC"],
+    target_compatible_with = ["prelude//os/constraints:macos"],
+)
+
+alias(
+    name = "tvm-test",
+    actual = ":portable-unit",
+    visibility = ["PUBLIC"],
+)

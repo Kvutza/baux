@@ -1,100 +1,6 @@
-use super::fbt::{FBT_THREADS, PISA_QUERIES, PisaShape, ROUTE_THREADS, RouteShape};
-use super::fbt_math::{reduce_max, reduce_sum, sigmoid};
-use cuda_device::{DisjointSlice, thread, warp};
-
-pub const PISA_GROUP_HEADS: usize = 4;
-pub const PISA_HEAD_GROUPS: u32 = 2; // 8 / 4
-
-#[inline(always)]
-pub unsafe fn reduce_pair(scores: *mut f32, ids: *mut u32, tid: u32, stride: u32) {
-    if tid < stride {
-        let right = tid + stride;
-        let left_score = scores.add(tid as usize).read();
-        let right_score = scores.add(right as usize).read();
-        let left_id = ids.add(tid as usize).read();
-        let right_id = ids.add(right as usize).read();
-        if right_score > left_score || (right_score == left_score && right_id < left_id) {
-            scores.add(tid as usize).write(right_score);
-            ids.add(tid as usize).write(right_id);
-        }
-    }
-}
-
-#[inline(always)]
-pub unsafe fn find_initial(
-    scores_input: &[f32],
-    row: u32,
-    tid: u32,
-    shape: RouteShape,
-) -> (f32, u32) {
-    let mut score = f32::NEG_INFINITY;
-    let mut id = tid;
-    let mut expert = tid;
-    while expert < shape.experts {
-        let candidate = *scores_input.get_unchecked((row * shape.experts + expert) as usize);
-        if candidate > score {
-            score = candidate;
-            id = expert;
-        }
-        expert += ROUTE_THREADS;
-    }
-    (score, id)
-}
-
-#[inline(always)]
-pub unsafe fn find_next(
-    scores_input: &[f32],
-    best_ids: *mut u32,
-    row: u32,
-    tid: u32,
-    selected: u32,
-    position: u32,
-    shape: RouteShape,
-) -> (f32, u32) {
-    let mut next_score = f32::NEG_INFINITY;
-    let mut next_id = tid;
-    let mut expert = tid;
-    while expert < shape.experts {
-        let mut excluded = expert == selected;
-        let mut earlier = 0;
-        while earlier < position {
-            excluded = excluded || expert == best_ids.add(earlier as usize).read();
-            earlier += 1;
-        }
-        let candidate = *scores_input.get_unchecked((row * shape.experts + expert) as usize);
-        if !excluded && candidate > next_score {
-            next_score = candidate;
-            next_id = expert;
-        }
-        expert += ROUTE_THREADS;
-    }
-    (next_score, next_id)
-}
-
-#[inline(always)]
-pub unsafe fn write_routes(
-    mut experts_out: DisjointSlice<u32>,
-    mut weights_out: DisjointSlice<f32>,
-    mut margin_out: DisjointSlice<f32>,
-    best_scores: *mut f32,
-    best_ids: *mut u32,
-    row: u32,
-    shape: RouteShape,
-) {
-    let denominator = sigmoid(best_scores.read())
-        + sigmoid(best_scores.add(1).read())
-        + sigmoid(best_scores.add(2).read());
-    let mut route = 0;
-    while route < shape.top_k {
-        let destination = (row * shape.top_k + route) as usize;
-        *experts_out.get_unchecked_mut(destination) = best_ids.add(route as usize).read();
-        *weights_out.get_unchecked_mut(destination) =
-            sigmoid(best_scores.add(route as usize).read()) / denominator;
-        route += 1;
-    }
-    *margin_out.get_unchecked_mut(row as usize) =
-        best_scores.add(2).read() - best_scores.add(3).read();
-}
+use super::fbt_math::{reduce_max, reduce_sum};
+use super::fbt_types::{FBT_THREADS, PISA_GROUP_HEADS, PisaShape};
+use cuda_device::{DisjointSlice, warp};
 
 #[inline(always)]
 pub unsafe fn attention_load(
@@ -308,7 +214,7 @@ pub unsafe fn multihead_step(
     } else {
         (0.0, 0.0)
     };
-    let selected_tokens = shape.selected << 6;
+    let _selected_tokens = shape.selected << 6;
     let mut head = 0;
     while head < PISA_GROUP_HEADS as u32 {
         let query = head << 6;
@@ -374,17 +280,16 @@ pub unsafe fn multihead_init(
     queries: *mut f32,
     selected_blocks: *mut u32,
     row: u32,
-    head_base: u32,
     tid: u32,
     shape: PisaShape,
 ) {
-    if tid < (PISA_QUERIES as u32) {
-        let index = (head_base << 6) + tid;
-        let source = u64::from(row) * u64::from(shape.query_stride) + u64::from(index);
-        queries
-            .add(tid as usize)
-            .write(*qkv.get_unchecked(source as usize));
-    }
+    let q_row = u64::from(row) * u64::from(shape.query_stride);
+    let q0 = (q_row + u64::from(tid)) as usize;
+    let q1 = q0 + 256;
+    queries.add(tid as usize).write(*qkv.get_unchecked(q0));
+    queries
+        .add(tid as usize + 256)
+        .write(*qkv.get_unchecked(q1));
     if tid < 8 {
         selected_blocks
             .add(tid as usize)
@@ -407,10 +312,8 @@ pub unsafe fn multihead_accum(
     selected_tokens: u32,
     shape: PisaShape,
 ) {
-    let mut sum0 = 0.0_f32;
-    let mut sum1 = 0.0_f32;
-    let mut sum2 = 0.0_f32;
-    let mut sum3 = 0.0_f32;
+    let (mut s0, mut s1, mut s2, mut s3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+    let (mut s4, mut s5, mut s6, mut s7) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
     let mut index = group;
     while index < selected_tokens {
         let slot = index >> 6;
@@ -423,18 +326,26 @@ pub unsafe fn multihead_accum(
                 + u64::from(shape.key_offset + 64 + dim);
             let value = *kv.get_unchecked(value_index as usize);
             let idx = index as usize;
-            sum0 += scores.add(idx).read() * value;
-            sum1 += scores.add(idx + 512).read() * value;
-            sum2 += scores.add(idx + 1024).read() * value;
-            sum3 += scores.add(idx + 1536).read() * value;
+            s0 += scores.add(idx).read() * value;
+            s1 += scores.add(idx + 512).read() * value;
+            s2 += scores.add(idx + 1024).read() * value;
+            s3 += scores.add(idx + 1536).read() * value;
+            s4 += scores.add(idx + 2048).read() * value;
+            s5 += scores.add(idx + 2560).read() * value;
+            s6 += scores.add(idx + 3072).read() * value;
+            s7 += scores.add(idx + 3584).read() * value;
         }
         index += groups;
     }
     let t = tid as usize;
-    values.add(t).write(sum0);
-    values.add(t + 256).write(sum1);
-    values.add(t + 512).write(sum2);
-    values.add(t + 768).write(sum3);
+    values.add(t).write(s0);
+    values.add(t + 256).write(s1);
+    values.add(t + 512).write(s2);
+    values.add(t + 768).write(s3);
+    values.add(t + 1024).write(s4);
+    values.add(t + 1280).write(s5);
+    values.add(t + 1536).write(s6);
+    values.add(t + 1792).write(s7);
 }
 
 #[inline(always)]
@@ -443,24 +354,20 @@ pub unsafe fn multihead_write(
     totals: *mut f32,
     mut output: DisjointSlice<f32>,
     row: u32,
-    head_base: u32,
     tid: u32,
-    _groups: u32,
-    _shape: PisaShape,
 ) {
-    if tid < 64 {
-        let mut head = 0;
-        while head < PISA_GROUP_HEADS as u32 {
-            let base = ((head << 8) + tid) as usize;
-            let sum = values.add(base).read()
-                + values.add(base + 64).read()
-                + values.add(base + 128).read()
-                + values.add(base + 192).read();
-            let destination =
-                ((u64::from(row) << 9) + u64::from(((head_base + head) << 6) + tid)) as usize;
-            let total = totals.add(head as usize).read();
-            *output.get_unchecked_mut(destination) = sum / total;
-            head += 1;
-        }
+    let (dim, h0) = (tid & 63, tid >> 6);
+    let mut step = 0u32;
+    while step < 2 {
+        let head = h0 + (step << 2);
+        let base = ((head << 8) + dim) as usize;
+        let sum = values.add(base).read()
+            + values.add(base + 64).read()
+            + values.add(base + 128).read()
+            + values.add(base + 192).read();
+        let destination = ((u64::from(row) << 9) + u64::from((head << 6) + dim)) as usize;
+        let total = totals.add(head as usize).read();
+        *output.get_unchecked_mut(destination) = sum / total;
+        step += 1;
     }
 }

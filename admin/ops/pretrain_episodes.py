@@ -123,8 +123,8 @@ def _selectsplit(
         if not available:
             raise ValueError(
                 f"{split} has only {len(selected)} document-aligned episodes "
-                f"with {prompt_tokens} prompt + {generated_tokens} continuation tokens; "
-                f"requires {count}"
+                f"with {prompt_tokens} prompt + {generated_tokens} "
+                f"continuation tokens; requires {count}"
             )
         bucket = min(available, key=lambda b: used[b] / quotas[b])
         selected.append(candidates[bucket].pop())
@@ -228,7 +228,10 @@ def write_episodes(
         "generated_tokens": generated_tokens,
         "window_stride": max(1, (prompt_tokens + generated_tokens) // 4),
         "boundaries": "end-of-text-delimited files; no cross-file windows",
-        "provenance": "repository, commit, path, content ID, source split, immutable token-pool offset",
+        "provenance": (
+            "repository, commit, path, content ID, source split, "
+            "immutable token-pool offset"
+        ),
         "selection": "one deterministic window per source document",
         "splits": splits,
     }

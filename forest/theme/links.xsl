@@ -7,7 +7,7 @@
     <xsl:variable name="check-href"
       select="translate(normalize-space($raw-href), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ&#9;&#10;&#13; ', 'abcdefghijklmnopqrstuvwxyz')" />
     <xsl:variable name="unsafe-scheme"
-      select="starts-with($check-href, 'javascript:') or starts-with($check-href, 'vbscript:') or starts-with($check-href, 'data:') or starts-with($check-href, 'blob:') or starts-with($check-href, 'file:')" />
+      select="starts-with($check-href, 'javascript:') or starts-with($check-href, 'vbscript:') or starts-with($check-href, 'data:') or starts-with($check-href, 'blob:') or starts-with($check-href, 'file:') or starts-with($check-href, 'http:') or starts-with($check-href, '//')" />
     <a>
       <xsl:attribute name="href">
         <xsl:choose>

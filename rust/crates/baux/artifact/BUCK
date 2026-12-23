@@ -1,0 +1,52 @@
+load("//admin/buck2:reindeer_rules.bzl", "app_rust_library", "app_rust_test")
+load("//admin:targets.bzl", "ARTIFACT_CRATES", "ARTIFACT_TEST_CRATES", "RUST_EDITION")
+
+_SRCS = glob([
+    "src/**/*.html",
+    "src/**/*.js",
+    "src/**/*.rs",
+])
+
+_HOST_CRATES = ["charming", "kuva", "redb"]
+_BASE_DEPS = [
+    "//rust/crates/baux/artifact/artcore:artcore",
+    "//rust/crates/baux/artifact/wire:wire",
+    "//rust/crates/baux/semantics:semantics",
+]
+_DEPS = _BASE_DEPS + ["//rust:" + crate for crate in ARTIFACT_CRATES]
+_WASM_DEPS = _BASE_DEPS + ["//rust:" + crate for crate in ARTIFACT_CRATES if crate not in _HOST_CRATES]
+_TEST_DEPS = _BASE_DEPS + ["//rust:" + crate for crate in ARTIFACT_TEST_CRATES]
+
+filegroup(
+    name = "source",
+    srcs = _SRCS + ["Cargo.toml"],
+    visibility = ["PUBLIC"],
+)
+
+app_rust_library(
+    name = "artifact",
+    srcs = _SRCS,
+    crate = "artifact",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    features = select({
+        "//:wasm32-emscripten": [],
+        "DEFAULT": ["host-db"],
+    }),
+    visibility = ["PUBLIC"],
+    deps = select({
+        "//:wasm32-emscripten": _WASM_DEPS,
+        "DEFAULT": _DEPS,
+    }),
+)
+
+app_rust_test(
+    name = "artifact-unit",
+    srcs = _SRCS,
+    crate = "artifact",
+    crate_root = "src/lib.rs",
+    edition = RUST_EDITION,
+    features = ["host-db"],
+    visibility = ["PUBLIC"],
+    deps = _TEST_DEPS,
+)

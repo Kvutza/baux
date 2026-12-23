@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo import config as cfg
-from baux.turbo.config import (
+from baux import config as cfg
+from baux.config import (
     AcquisitionKind,
     CandidateConfig,
     CandidateSampler,
@@ -106,6 +106,9 @@ def test_029():
 def test_030():
     acq = UCBAcquisitionConfig()
     assert acq.beta == 1.0
+    for beta in (float("nan"), float("inf"), 0.0, -1.0):
+        with pytest.raises(ValueError, match="beta must be finite and > 0"):
+            UCBAcquisitionConfig(beta=beta)
 
 
 def test_031():
@@ -162,6 +165,7 @@ def test_035():
         ValueError, match="ParetoAcquisitionConfig requires NDSOptimizerConfig"
     ):
         OptimizerConfig(
+            surrogate=ENNSurrogate(),
             acquisition=ParetoAcquisitionConfig(),
             acq_optimizer=RAASPOptimizerConfig(),
         )

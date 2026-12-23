@@ -1,5 +1,7 @@
-import Mathlib.Data.Nat.Basic
-import Mathlib.Tactic
+module
+
+public import Mathlib.Data.Nat.Basic
+public import Mathlib.Logic.Function.Basic
 
 /-!
 # Ownership of strided GPU tile accesses
@@ -13,6 +15,8 @@ model shader compilation, physical memory, the numerical kernel body, barriers,
 SIMD reductions, or emitted device instructions. The loop variant concerns the
 outer indexing loop; termination of called sampling routines is separate.
 -/
+
+@[expose] public section
 
 namespace BauxResearch.Semantics.Dispatch
 
@@ -31,7 +35,7 @@ theorem scalarLane (width lane iteration : ℕ) (bound : lane < width) :
 /-- The iteration number is recovered from every scalar-loop access. -/
 theorem scalarIter (width lane iteration : ℕ) (bound : lane < width) :
     scalar width lane iteration / width = iteration := by
-  have positive : 0 < width := by omega
+  have positive : 0 < width := Nat.lt_of_le_of_lt (Nat.zero_le lane) bound
   simp [scalar, Nat.add_mul_div_left _ _ positive, Nat.div_eq_of_lt bound]
 
 /-- Distinct lane/iteration pairs cannot write the same scalar element. -/
@@ -87,7 +91,12 @@ theorem packedCover (width length element : ℕ) (positive : 0 < width)
 /-- Every guarded local access remains inside its declared enclosing allocation. -/
 theorem addressBound (offset length capacity item : ℕ)
     (allocated : offset + length ≤ capacity) (inside : item < length) :
-    offset + item < capacity := by omega
+    offset + item < capacity :=
+  Nat.lt_of_lt_of_le (Nat.add_lt_add_left inside offset) allocated
+
+private theorem addExact {bits a b : ℕ} (fits : a + b < 2 ^ bits) :
+    (BitVec.ofNat bits a + BitVec.ofNat bits b).toNat = a + b := by
+  rw [BitVec.ofNat_add_ofNat, BitVec.toNat_ofNat, Nat.mod_eq_of_lt fits]
 
 /-- An allocated range within the machine address space also prevents address wrap.
 This is an element-address result; byte scaling and physical allocation are separate. -/
@@ -96,16 +105,13 @@ theorem machineAddress (bits offset length capacity item : ℕ)
     (inside : item < length) :
     (BitVec.ofNat bits offset + BitVec.ofNat bits item).toNat = offset + item := by
   have address := addressBound offset length capacity item allocated inside
-  have bound : offset + item < 2 ^ bits := by omega
-  have offsetBound : offset < 2 ^ bits := by omega
-  have itemBound : item < 2 ^ bits := by omega
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt offsetBound, Nat.mod_eq_of_lt itemBound, Nat.mod_eq_of_lt bound]
+  exact addExact (Nat.lt_of_lt_of_le address addressSpace)
 
 /-- A bound on length plus stride also covers the final increment before exit. -/
 theorem stepBound (bits length stride item : ℕ)
     (capacity : length + stride ≤ 2 ^ bits) (active : item < length) :
-    item + stride < 2 ^ bits := by omega
+    item + stride < 2 ^ bits :=
+  Nat.lt_of_lt_of_le (Nat.add_lt_add_right active stride) capacity
 
 /-- Every active positive-stride step strictly decreases the remaining work. -/
 theorem stepProgress (length stride item : ℕ) (positive : 0 < stride)
@@ -115,21 +121,16 @@ theorem stepProgress (length stride item : ℕ) (positive : 0 < stride)
 /-- Machine addition agrees with natural addition under the loop's no-wrap bound. -/
 theorem machineStep (bits length stride item : ℕ)
     (capacity : length + stride ≤ 2 ^ bits) (active : item < length) :
-    (BitVec.ofNat bits item + BitVec.ofNat bits stride).toNat = item + stride := by
-  have bound := stepBound bits length stride item capacity active
-  have itemBound : item < 2 ^ bits := by omega
-  have strideBound : stride < 2 ^ bits := by omega
-  simp only [BitVec.toNat_add, BitVec.toNat_ofNat,
-    Nat.mod_eq_of_lt itemBound, Nat.mod_eq_of_lt strideBound, Nat.mod_eq_of_lt bound]
+    (BitVec.ofNat bits item + BitVec.ofNat bits stride).toNat = item + stride :=
+  addExact (stepBound bits length stride item capacity active)
 
 /-- Every active scalar or packed increment fits uint32 for a 65536-element tile. -/
 theorem tileStep (length stride item : ℕ) (tileBound : length ≤ 65536)
     (strideBound : stride ≤ 512) (active : item < length) :
-    (BitVec.ofNat 32 item + BitVec.ofNat 32 stride).toNat = item + stride := by
-  apply machineStep 32 length stride item
-  · norm_num
-    omega
-  · exact active
+    (BitVec.ofNat 32 item + BitVec.ofNat 32 stride).toNat = item + stride :=
+  machineStep 32 length stride item
+    (Nat.le_trans (Nat.add_le_add tileBound strideBound) (by decide : 65536 + 512 ≤ 2 ^ 32))
+    active
 
 /-- Distinct scalar-element writes commute, independently of execution order.
 This models writes of already computed values, not reads from mutable inputs. -/

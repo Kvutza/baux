@@ -3,18 +3,17 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from baux.turbo.optimizer_fixtures import (
+from baux._fixtures.capture import output_path
+from baux._fixtures.catalog import (
     EXPECTED_OPTIMIZER_FIXTURE_NAMES,
     FIXTURE_GENERATOR_ENTRIES,
     PREFIX_CONFIG,
     catalog_names,
     entry_name,
-    load_fixture,
     name_prefix,
-    output_path,
     subdir_entry,
 )
-from baux.turbo.optimizer_fixtures.replay import FIXTURES_ROOT, _config
+from baux._fixtures.replay import FIXTURES_ROOT, _config, load_fixture
 
 
 def test_catalogfixturenames():

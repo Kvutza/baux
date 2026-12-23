@@ -1,18 +1,16 @@
 //! Regression tests for Morbo acquisition / incumbent RNG contracts.
 
-use super::{select_thompson, select_ucb};
+use super::{CandidateSegment, select_indices, thompson_segments, ucb_segments};
 use crate::config::{AcquisitionConfig, InitStrategy, OptimizerConfig, SurrogateConfig, turbo_enn};
+use crate::enn_math::argmax_tie;
 use crate::error::ENNError;
+use crate::hash::Prng;
 use crate::morbo::{MorboTRSettings, Rescalarize};
 use crate::optimizer::BayesOptimizer;
 use crate::strategy::Strategy;
 use crate::surrogate::{BoxedSurrogate, ENNSurrogateConfig, Surrogate, SurrogatePrediction};
 use crate::trust_region::{TRLengthConfig, TrustRegionConfig};
-use crate::util::argmax_tie;
 use ndarray::{Array1, Array2, Array3, ArrayView2, array};
-use rand::RngCore;
-use rand::SeedableRng;
-use rand::rngs::StdRng;
 
 struct TieSurrogate {
     sample_value: f64,
@@ -28,9 +26,9 @@ impl Surrogate for ArmDraws {
         _x: &ArrayView2<f64>,
         _y: &ArrayView2<f64>,
         _yvar: Option<&ArrayView2<f64>>,
-        _rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError> {
-        Ok(self)
+        rng: Prng,
+    ) -> Result<(BoxedSurrogate, Prng), ENNError> {
+        Ok((self, rng))
     }
 
     fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
@@ -44,14 +42,15 @@ impl Surrogate for ArmDraws {
         &self,
         x: &ArrayView2<f64>,
         num_samples: usize,
-        _rng: &mut dyn RngCore,
-    ) -> Result<Array3<f64>, ENNError> {
+        rng: Prng,
+    ) -> Result<(Array3<f64>, Prng), ENNError> {
         assert_eq!(x.nrows(), 3);
         assert_eq!(num_samples, 2);
-        Ok(
+        Ok((
             Array3::from_shape_vec((2, 3, 1), vec![3.0, 1.0, 2.0, 0.0, 4.0, 1.0])
                 .expect("fixed posterior shape"),
-        )
+            rng,
+        ))
     }
 
     fn lengthscales(&self) -> Option<Array1<f64>> {
@@ -65,9 +64,9 @@ impl Surrogate for TieSurrogate {
         _x: &ArrayView2<f64>,
         _y: &ArrayView2<f64>,
         _yvar: Option<&ArrayView2<f64>>,
-        _rng: &mut dyn RngCore,
-    ) -> Result<BoxedSurrogate, ENNError> {
-        Ok(self)
+        rng: Prng,
+    ) -> Result<(BoxedSurrogate, Prng), ENNError> {
+        Ok((self, rng))
     }
 
     fn predict(&self, x: &ArrayView2<f64>) -> Result<SurrogatePrediction, ENNError> {
@@ -83,11 +82,14 @@ impl Surrogate for TieSurrogate {
         &self,
         x: &ArrayView2<f64>,
         num_samples: usize,
-        _rng: &mut dyn RngCore,
-    ) -> Result<Array3<f64>, ENNError> {
+        rng: Prng,
+    ) -> Result<(Array3<f64>, Prng), ENNError> {
         let n = x.nrows();
         let m = 2usize;
-        Ok(Array3::from_elem((num_samples, n, m), self.sample_value))
+        Ok((
+            Array3::from_elem((num_samples, n, m), self.sample_value),
+            rng,
+        ))
     }
 
     fn lengthscales(&self) -> Option<Array1<f64>> {
@@ -97,7 +99,7 @@ impl Surrogate for TieSurrogate {
 
 fn morbo_ready(seed: u64) -> BayesOptimizer {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(seed);
+    let rng = Prng::from_seed(seed);
     let mut cfg = turbo_enn();
     cfg.trust_region = TrustRegionConfig::Morbo(MorboTRSettings {
         num_metrics: 2,
@@ -106,25 +108,32 @@ fn morbo_ready(seed: u64) -> BayesOptimizer {
         rescalarize: Rescalarize::OnRestart,
         noise_aware: false,
     });
-    let mut opt = BayesOptimizer::new_strategy(bounds, cfg, Strategy::turbo(), &mut rng).unwrap();
+    let (opt, _) = BayesOptimizer::new_strategy(bounds, cfg, Strategy::turbo(), rng).unwrap();
     let y_fit = array![[1.0, 2.0], [2.0, 1.0], [1.5, 1.5]];
     let y_inc = array![2.0, 1.0];
-    let morbo_slot = opt.trust_mut().morbo_mut().expect("morbo tr");
-    let mut morbo = morbo_slot.clone();
-    morbo = morbo.set_arms(2);
-    morbo = morbo.update(&y_fit.view(), &y_inc.view()).unwrap();
-    *morbo_slot = morbo;
-    opt
+    opt.update_regions(|r| {
+        r.set_arms(2)
+            .tell_update(&y_fit.view(), &y_inc.view(), y_fit.nrows())
+            .unwrap()
+    })
 }
 
 #[test]
 fn thompson_draws() {
-    let mut rng = StdRng::seed_from_u64(9);
-    let optimizer =
-        BayesOptimizer::new_strategy(array![[0.0, 1.0]], turbo_enn(), Strategy::turbo(), &mut rng)
+    let rng = Prng::from_seed(9);
+    let (optimizer, rng) =
+        BayesOptimizer::new_strategy(array![[0.0, 1.0]], turbo_enn(), Strategy::turbo(), rng)
             .unwrap();
     let candidates = array![[0.1], [0.2], [0.3]];
-    let selected = select_thompson(&optimizer, &ArmDraws, &candidates.view(), 2, &mut rng).unwrap();
+    let seg = [CandidateSegment {
+        start: 0,
+        end: candidates.nrows(),
+        arms: 2,
+        region: 0,
+    }];
+    let (indices, _) =
+        thompson_segments(&optimizer, &ArmDraws, &candidates.view(), &seg, rng).unwrap();
+    let selected = select_indices(&candidates.view(), &indices);
     assert_eq!(selected, array![[0.1], [0.2]]);
 }
 
@@ -137,10 +146,17 @@ fn morbo_rng2() {
         mu: 0.0,
         se: 0.0,
     };
+    let seg = [CandidateSegment {
+        start: 0,
+        end: x_cand.nrows(),
+        arms: 2,
+        region: 0,
+    }];
     let mut picks = Vec::new();
     for seed in 0..40u64 {
-        let mut rng = StdRng::seed_from_u64(seed);
-        let out = select_thompson(&opt, &sur, &x_cand.view(), 2, &mut rng).unwrap();
+        let rng = Prng::from_seed(seed);
+        let (indices, _) = thompson_segments(&opt, &sur, &x_cand.view(), &seg, rng).unwrap();
+        let out = select_indices(&x_cand.view(), &indices);
         picks.push(format!("{:.8},{:.8}", out[[0, 0]], out[[0, 1]]));
     }
     let unique: std::collections::HashSet<String> = picks.into_iter().collect();
@@ -166,10 +182,17 @@ fn morbo_rng3() {
         mu: 1.0,
         se: 0.0,
     };
+    let seg = [CandidateSegment {
+        start: 0,
+        end: x_cand.nrows(),
+        arms: 2,
+        region: 0,
+    }];
     let mut picks = Vec::new();
     for seed in 0..40u64 {
-        let mut rng = StdRng::seed_from_u64(seed);
-        let out = select_ucb(&opt, &sur, &x_cand.view(), 2, 1.0, &mut rng).unwrap();
+        let rng = Prng::from_seed(seed);
+        let (indices, _) = ucb_segments(&opt, &sur, &x_cand.view(), &seg, 1.0, rng).unwrap();
+        let out = select_indices(&x_cand.view(), &indices);
         picks.push(format!("{:.8},{:.8}", out[[0, 0]], out[[0, 1]]));
     }
     let unique: std::collections::HashSet<String> = picks.into_iter().collect();
@@ -182,7 +205,7 @@ fn morbo_rng3() {
 #[test]
 fn morbo_tell() {
     let bounds = array![[-1.0, 1.0], [-1.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(14);
+    let rng = Prng::from_seed(14);
     let mut cfg = turbo_enn();
     cfg.acquisition = AcquisitionConfig::Pareto;
     cfg.candidates.min_candidates = 32;
@@ -195,13 +218,9 @@ fn morbo_tell() {
         rescalarize: Rescalarize::OnRestart,
         noise_aware: false,
     });
-    let mut opt = BayesOptimizer::new_strategy(
-        bounds,
-        cfg,
-        Strategy::hybrid(InitStrategy::LHD, 8),
-        &mut rng,
-    )
-    .unwrap();
+    let (mut opt, mut rng) =
+        BayesOptimizer::new_strategy(bounds, cfg, Strategy::hybrid(InitStrategy::LHD, 8), rng)
+            .unwrap();
     let y_fit = array![
         [1.0, 0.5],
         [0.8, 0.9],
@@ -213,11 +232,13 @@ fn morbo_tell() {
         [0.5, 0.6],
     ];
     for i in 0..4 {
-        let (next_opt, x) = opt.ask(2, &mut rng).unwrap();
+        let (next_opt, x, next_rng) = opt.ask(2, rng).unwrap();
         let y = y_fit.slice(ndarray::s![i * 2..i * 2 + 2, ..]);
-        opt = next_opt.tell(&x.view(), &y, None, &mut rng).unwrap();
+        let (next_opt, next_rng) = next_opt.tell(&x.view(), &y, None, next_rng).unwrap();
+        opt = next_opt;
+        rng = next_rng;
     }
-    let (opt, x_arms) = opt.ask(2, &mut rng).unwrap();
+    let (opt, x_arms, _) = opt.ask(2, rng).unwrap();
     assert_eq!(x_arms.nrows(), 2);
     assert!(opt.trust_region().is_morbo());
 }
@@ -225,7 +246,7 @@ fn morbo_tell() {
 #[test]
 fn morbo_turbo() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(302);
+    let rng = Prng::from_seed(302);
     let mut cfg = turbo_enn();
     cfg.candidates.num_candidates_factor = 1.0;
     cfg.candidates.num_candidates_per_arm = Some(32);
@@ -236,13 +257,9 @@ fn morbo_turbo() {
         rescalarize: Rescalarize::OnRestart,
         noise_aware: false,
     });
-    let mut opt = BayesOptimizer::new_strategy(
-        bounds,
-        cfg,
-        Strategy::hybrid(InitStrategy::LHD, 8),
-        &mut rng,
-    )
-    .unwrap();
+    let (mut opt, mut rng) =
+        BayesOptimizer::new_strategy(bounds, cfg, Strategy::hybrid(InitStrategy::LHD, 8), rng)
+            .unwrap();
     let y_fit = array![
         [1.0, 0.5],
         [0.8, 0.9],
@@ -254,9 +271,11 @@ fn morbo_turbo() {
         [0.5, 0.6],
     ];
     for i in 0..4 {
-        let (next_opt, x) = opt.ask(2, &mut rng).unwrap();
+        let (next_opt, x, next_rng) = opt.ask(2, rng).unwrap();
         let y = y_fit.slice(ndarray::s![i * 2..i * 2 + 2, ..]);
-        opt = next_opt.tell(&x.view(), &y, None, &mut rng).unwrap();
+        let (next_opt, next_rng) = next_opt.tell(&x.view(), &y, None, next_rng).unwrap();
+        opt = next_opt;
+        rng = next_rng;
     }
     let w0 = opt
         .trust_region()
@@ -264,7 +283,7 @@ fn morbo_turbo() {
         .expect("morbo tr")
         .weights()
         .to_owned();
-    let (mut opt, _) = opt.ask(2, &mut rng).unwrap();
+    let (opt, _, rng) = opt.ask(2, rng).unwrap();
     let w1 = opt
         .trust_region()
         .morbo()
@@ -272,10 +291,12 @@ fn morbo_turbo() {
         .weights()
         .to_owned();
     assert_eq!(w0, w1);
-    let morbo_slot = opt.trust_mut().morbo_mut().expect("morbo tr");
-    let mut morbo = morbo_slot.clone();
-    morbo = morbo.restart(Some(&mut rng));
-    *morbo_slot = morbo;
+    let (opt, _) = opt
+        .fold_regions(|r| {
+            let (r, rng) = r.restart(Some(rng));
+            Ok((r, rng))
+        })
+        .unwrap();
     let w2 = opt
         .trust_region()
         .morbo()
@@ -288,7 +309,7 @@ fn morbo_turbo() {
 #[test]
 fn morbo_turbo2() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(301);
+    let rng = Prng::from_seed(301);
     let mut cfg = turbo_enn();
     cfg.candidates.num_candidates_factor = 1.0;
     cfg.candidates.num_candidates_per_arm = Some(32);
@@ -299,13 +320,9 @@ fn morbo_turbo2() {
         rescalarize: Rescalarize::OnPropose,
         noise_aware: false,
     });
-    let mut opt = BayesOptimizer::new_strategy(
-        bounds,
-        cfg,
-        Strategy::hybrid(InitStrategy::LHD, 8),
-        &mut rng,
-    )
-    .unwrap();
+    let (mut opt, mut rng) =
+        BayesOptimizer::new_strategy(bounds, cfg, Strategy::hybrid(InitStrategy::LHD, 8), rng)
+            .unwrap();
     let y_fit = array![
         [1.0, 0.5],
         [0.8, 0.9],
@@ -317,9 +334,11 @@ fn morbo_turbo2() {
         [0.5, 0.6],
     ];
     for i in 0..4 {
-        let (next_opt, x) = opt.ask(2, &mut rng).unwrap();
+        let (next_opt, x, next_rng) = opt.ask(2, rng).unwrap();
         let y = y_fit.slice(ndarray::s![i * 2..i * 2 + 2, ..]);
-        opt = next_opt.tell(&x.view(), &y, None, &mut rng).unwrap();
+        let (next_opt, next_rng) = next_opt.tell(&x.view(), &y, None, next_rng).unwrap();
+        opt = next_opt;
+        rng = next_rng;
     }
     let w0 = opt
         .trust_region()
@@ -327,7 +346,7 @@ fn morbo_turbo2() {
         .expect("morbo tr")
         .weights()
         .to_owned();
-    let (opt, _) = opt.ask(2, &mut rng).unwrap();
+    let (opt, _, _) = opt.ask(2, rng).unwrap();
     let w1 = opt
         .trust_region()
         .morbo()
@@ -351,7 +370,7 @@ fn surrogate_predicts() {
 
 fn morbo_obs(seed: u64) -> BayesOptimizer {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(seed);
+    let rng = Prng::from_seed(seed);
     let mut cfg = turbo_enn();
     cfg.trust_region = TrustRegionConfig::Morbo(MorboTRSettings {
         num_metrics: 2,
@@ -360,18 +379,18 @@ fn morbo_obs(seed: u64) -> BayesOptimizer {
         rescalarize: Rescalarize::OnRestart,
         noise_aware: false,
     });
-    let mut opt = BayesOptimizer::new_strategy(bounds, cfg, Strategy::turbo(), &mut rng).unwrap();
+    let (opt, rng) = BayesOptimizer::new_strategy(bounds, cfg, Strategy::turbo(), rng).unwrap();
     let y_fit = array![[1.0, 2.0], [2.0, 1.0], [1.5, 1.5]];
     let y_inc = array![1.0, 2.0];
-    let morbo_slot = opt.trust_mut().morbo_mut().expect("morbo tr");
-    let mut morbo = morbo_slot.clone();
-    morbo = morbo.set_arms(2);
-    morbo = morbo.update(&y_fit.view(), &y_inc.view()).unwrap();
-    *morbo_slot = morbo;
+    let opt = opt.update_regions(|r| {
+        r.set_arms(2)
+            .tell_update(&y_fit.view(), &y_inc.view(), y_fit.nrows())
+            .unwrap()
+    });
     let x = array![[0.2, 0.3], [0.4, 0.5], [0.6, 0.7]];
     let y = array![[1.0, 2.0], [1.0, 2.0], [1.0, 2.0]];
-    let delta = opt.add_observations(&x.view(), &y.view()).unwrap();
-    let (posterior, _) = opt.posterior.fit_delta(&delta, None, &mut rng).unwrap();
+    let (mut opt, delta) = opt.add_observations(&x.view(), &y.view()).unwrap();
+    let (posterior, _, _) = opt.posterior.fit_delta(&delta, None, rng).unwrap();
     opt.posterior = posterior;
     opt
 }
@@ -380,9 +399,9 @@ fn morbo_obs(seed: u64) -> BayesOptimizer {
 fn morbo_rng() {
     let mut indices = Vec::new();
     for seed in 0..40u64 {
-        let mut opt = morbo_obs(seed);
-        let mut rng = StdRng::seed_from_u64(seed + 1000);
-        opt.update_incumbent(&mut rng).unwrap();
+        let opt = morbo_obs(seed);
+        let rng = Prng::from_seed(seed + 1000);
+        let (opt, _) = opt.update_incumbent(rng).unwrap();
         let x_inc = opt.unit_incumbent().expect("incumbent x");
         indices.push(format!("{:.8},{:.8}", x_inc[0], x_inc[1]));
     }
@@ -394,16 +413,13 @@ fn morbo_rng() {
 }
 
 fn argmax_scores(scores: &ndarray::Array1<f64>) -> usize {
-    argmax_tie(
-        scores.as_slice().unwrap_or(&[]),
-        &mut StdRng::seed_from_u64(0),
-    )
+    argmax_tie(scores.as_slice().unwrap_or(&[]), Prng::from_seed(0)).0
 }
 
 #[test]
 fn morbo_selection() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(9001);
+    let rng = Prng::from_seed(9001);
     let mut cfg = OptimizerConfig {
         surrogate: SurrogateConfig::ENN(ENNSurrogateConfig {
             k: 3,
@@ -422,11 +438,11 @@ fn morbo_selection() {
     };
     cfg.noise_aware = true;
 
-    let opt = BayesOptimizer::new_strategy(bounds, cfg, Strategy::turbo(), &mut rng).unwrap();
+    let (opt, rng) = BayesOptimizer::new_strategy(bounds, cfg, Strategy::turbo(), rng).unwrap();
 
     let x = array![[0.02, 0.02], [0.98, 0.02], [0.02, 0.98], [0.60, 0.60],];
     let y = array![[2.0, 2.0], [50.0, 1.0], [1.0, 50.0], [3.0, 3.0],];
-    let opt = opt.tell(&x.view(), &y.view(), None, &mut rng).unwrap();
+    let (opt, _) = opt.tell(&x.view(), &y.view(), None, rng).unwrap();
 
     let sur = opt.surrogate().expect("enn surrogate");
     let y_all = opt.y_obs().expect("y observations");
@@ -482,7 +498,7 @@ fn morbo_selection() {
 #[test]
 fn fork_isolation() {
     let bounds = array![[0.0, 1.0], [0.0, 1.0]];
-    let mut rng = StdRng::seed_from_u64(55);
+    let rng = Prng::from_seed(55);
     let mut cfg = turbo_enn();
     cfg.trust_region = TrustRegionConfig::Morbo(MorboTRSettings {
         num_metrics: 2,
@@ -491,28 +507,20 @@ fn fork_isolation() {
         rescalarize: Rescalarize::OnRestart,
         noise_aware: false,
     });
-    let opt = BayesOptimizer::new_strategy(
-        bounds,
-        cfg,
-        Strategy::hybrid(InitStrategy::LHD, 4),
-        &mut rng,
-    )
-    .unwrap();
+    let (opt, rng) =
+        BayesOptimizer::new_strategy(bounds, cfg, Strategy::hybrid(InitStrategy::LHD, 4), rng)
+            .unwrap();
 
     let fork_a = opt.fork().unwrap();
     let fork_b = opt.fork().unwrap();
 
-    let (fork_a, x_a) = fork_a.ask(2, &mut rng).unwrap();
+    let (fork_a, x_a, rng) = fork_a.ask(2, rng).unwrap();
     let y_a = array![[1.0, 0.5], [0.8, 0.9]];
-    let fork_a = fork_a
-        .tell(&x_a.view(), &y_a.view(), None, &mut rng)
-        .unwrap();
+    let (fork_a, rng) = fork_a.tell(&x_a.view(), &y_a.view(), None, rng).unwrap();
 
-    let (fork_b, x_b) = fork_b.ask(2, &mut rng).unwrap();
+    let (fork_b, x_b, rng) = fork_b.ask(2, rng).unwrap();
     let y_b = array![[0.2, 0.3], [0.4, 0.7]];
-    let fork_b = fork_b
-        .tell(&x_b.view(), &y_b.view(), None, &mut rng)
-        .unwrap();
+    let (fork_b, _) = fork_b.tell(&x_b.view(), &y_b.view(), None, rng).unwrap();
 
     assert_eq!(fork_a.obs_count(), 2);
     assert_eq!(fork_b.obs_count(), 2);

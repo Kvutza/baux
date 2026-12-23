@@ -9,6 +9,11 @@ const TRAJ_HEAD: TableDefinition<&str, &[u8]> = TableDefinition::new("traj-head-
 const STEP_LOG: TableDefinition<(&str, u32), &[u8]> = TableDefinition::new("step-log-v1");
 
 pub fn default_dir(root: &Path) -> PathBuf {
+    if let Some(dir) = std::env::var_os("BAUX_INCREMENTAL_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
+    }
     root.join(".cache/baux/incremental")
 }
 

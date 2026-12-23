@@ -54,12 +54,18 @@ pub(crate) fn normalize_key(s: &str) -> String {
     }
 }
 
+/// Namespaces that refer to extracted BAUX local code (the `crate::` roots).
+/// Any item whose top-level namespace is not listed here is treated as external
+/// so that an unlisted dependency fails loud instead of silently becoming
+/// "verified local code".
+const LOCAL_NAMESPACES: &[&str] = &["semantics", "baux_optimizer_extraction"];
+
 fn external_item(rec: &AeneasRecord) -> bool {
     if rec.span.contains("'/rustc/") || rec.span.contains("/.cargo/") {
         return true;
     }
     let trimmed = rec.rust_item.trim_start_matches('&');
-    [
+    if [
         "core::",
         "alloc::",
         "std::",
@@ -79,6 +85,11 @@ fn external_item(rec: &AeneasRecord) -> bool {
     ]
     .iter()
     .any(|prefix| trimmed.starts_with(prefix))
+    {
+        return true;
+    }
+    let top = trimmed.split("::").next().unwrap_or(trimmed);
+    !LOCAL_NAMESPACES.contains(&top)
 }
 
 fn impl_type(rust_item: &str) -> Option<&str> {
@@ -134,12 +145,10 @@ fn index_span(
     };
     let src_file = &after_q1[..q2];
     let after_q2 = &after_q1[q2 + 1..];
-    if !has_impl {
-        if let Some(stem) = Path::new(src_file).file_stem().and_then(|s| s.to_str()) {
-            aeneas_by_key
-                .entry(format!("free::{stem}::{short_func}"))
-                .or_insert_with(|| rec.clone());
-        }
+    if !has_impl && let Some(stem) = Path::new(src_file).file_stem().and_then(|s| s.to_str()) {
+        aeneas_by_key
+            .entry(format!("free::{stem}::{short_func}"))
+            .or_insert_with(|| rec.clone());
     }
     index_lines(aeneas_by_key, rec, src_file, after_q2, short_func);
 }
@@ -185,10 +194,10 @@ fn body_snippet(lines: &[&str], start: usize, extracted_mode: bool) -> (String, 
     let mut body_lines = Vec::new();
     let mut lean_name = String::new();
     while j < lines.len() && !body_boundary(lines[j], extracted_mode) && body_lines.len() < 32 {
-        if lean_name.is_empty() {
-            if let Some((_, nm)) = parse_decl(lines[j]) {
-                lean_name = nm;
-            }
+        if lean_name.is_empty()
+            && let Some((_, nm)) = parse_decl(lines[j])
+        {
+            lean_name = nm;
         }
         body_lines.push(lines[j]);
         j += 1;

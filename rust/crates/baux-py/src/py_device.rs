@@ -4,7 +4,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-#[pyclass(name = "Device", module = "baux", frozen)]
+#[pyclass(name = "Device", module = "baux", frozen, from_py_object)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PyDevice {
     pub(crate) kind: &'static str,
@@ -20,7 +20,6 @@ impl PyDevice {
             "cpu" => Ok(Self::cpu()),
             "metal" => Ok(Self { kind: "metal" }),
             "cuda" => Ok(Self { kind: "cuda" }),
-            "opencl" => Ok(Self { kind: "opencl" }),
             "webgpu" | "web_gpu" | "wgpu" => Ok(Self { kind: "webgpu" }),
             _ => Err(PyValueError::new_err(format!("Unknown device: {name}"))),
         }
@@ -153,7 +152,6 @@ pub(crate) fn parse_driver(index_driver: &str) -> PyResult<baux::IndexDriver> {
             Ok(baux::IndexDriver::BpAnnDisk)
         }
         "METAL" | "metal" => Ok(baux::IndexDriver::Metal),
-        "OPENCL" | "OpenCL" | "opencl" | "ocl" => Ok(baux::IndexDriver::OpenCl),
         "WEBGPU" | "WebGpu" | "WebGPU" | "webgpu" | "web_gpu" | "wgpu" => {
             Ok(baux::IndexDriver::WebGpu)
         }
@@ -200,7 +198,7 @@ pub(crate) fn parse_storage(
     enn_storage: Option<&str>,
     storage: Option<&str>,
     work_dir: Option<&str>,
-    driver: baux::IndexDriver,
+    _driver: baux::IndexDriver,
 ) -> PyResult<baux::EnnStorage> {
     let choice = storage.or(enn_storage);
     match choice {

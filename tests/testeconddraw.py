@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import baux
 import numpy as np
-from baux.enn.enn_params import ENNParams, PosteriorFlags
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
 
 
 def test_001():
@@ -28,38 +28,27 @@ def test_001():
 
 
 def test_002():
-    d = 3
     train_x = np.array([[10.0, 0.0, 0.0], [0.0, 10.0, 0.0]], dtype=float)
     train_y = np.array([[0.0], [0.0]], dtype=float)
     model = baux.enn_init(train_x, train_y, train_yvar=None)
-    x_test = np.zeros((1, d), dtype=float)
-    x_whatif = np.zeros((1, d), dtype=float)
+    x_test = np.zeros((1, 3), dtype=float)
+    x_whatif = np.zeros((1, 3), dtype=float)
     y_whatif = np.array([[5.0]], dtype=float)
-    _dist_before, neighbors_before = model.nearest_neighbors(
+    neighbors_before = model.nearest_neighbors(
         x_test, search_k=2, exclude_nearest=False
-    )
+    )[1]
     params = ENNParams(k_neighbors=1, epistemic_scale=1.0, aleatoric_scale=1.0)
     flags = PosteriorFlags(exclude_nearest=False, observation_noise=True)
     seeds = [123, 124]
     draws1, idx1 = model.conditional_draw(
-        x_whatif,
-        y_whatif,
-        x_test,
-        params=params,
-        function_seeds=seeds,
-        flags=flags,
+        x_whatif, y_whatif, x_test, params=params, function_seeds=seeds, flags=flags
     )
     draws2, idx2 = model.conditional_draw(
-        x_whatif,
-        y_whatif,
-        x_test,
-        params=params,
-        function_seeds=seeds,
-        flags=flags,
+        x_whatif, y_whatif, x_test, params=params, function_seeds=seeds, flags=flags
     )
-    _dist_after, neighbors_after = model.nearest_neighbors(
+    neighbors_after = model.nearest_neighbors(
         x_test, search_k=2, exclude_nearest=False
-    )
+    )[1]
     assert np.all(neighbors_before == neighbors_after)
     assert draws1.shape == (1, 1, len(seeds))
     assert np.allclose(draws1, draws2)

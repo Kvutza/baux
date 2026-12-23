@@ -173,11 +173,20 @@ impl ChainedObservation {
                 drift_variance_floor,
                 ..
             } => {
-                let steps_diff = to_step.abs_diff(from_step).max(1) as f64;
-                base_noise + drift_variance_floor * steps_diff.sqrt()
+                let steps = to_step.abs_diff(from_step).max(1);
+                base_noise + drift_variance_floor * pos_sqrt(steps)
             }
         }
     }
+}
+
+fn pos_sqrt(steps: u64) -> f64 {
+    let x = steps as f64;
+    let mut y = (steps.isqrt().max(1)) as f64;
+    for _ in 0..6 {
+        y = 0.5 * (y + x / y);
+    }
+    y
 }
 
 #[cfg(kani)]

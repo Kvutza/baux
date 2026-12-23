@@ -61,5 +61,6 @@ def test_001():
         delta_mib = (after - before) / (1024 * 1024)
         np.testing.assert_allclose(got, y[:, 0], rtol=0, atol=0)
         assert delta_mib < 0.55 * train_x_mib, (
-            f"row_y iteration charged {delta_mib:.1f} MiB; train_x is {train_x_mib:.1f} MiB"
+            f"row_y iteration charged {delta_mib:.1f} MiB; "
+            f"train_x is {train_x_mib:.1f} MiB"
         )

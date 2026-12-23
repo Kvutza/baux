@@ -1,11 +1,11 @@
 //! Integration tests for BPANN indexing and search behavior.
 
 use baux::neighbor_index::BpannBackend;
-use baux::neighbor_index::backend::open_stride;
 use baux::neighbor_index::index::kmeans::PartitionTree;
 use baux::neighbor_index::index::page::closest_child;
 use baux::neighbor_index::index::{BpannIndex, LEAF_CAPACITY};
 use baux::neighbor_index::mmap_store::MmapColumnStore;
+use baux::neighbor_index::store::open_stride;
 use ndarray::array;
 use std::sync::Mutex;
 use tempfile::TempDir;

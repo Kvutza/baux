@@ -9,11 +9,21 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
 pub enum Kind {
-    Paired = 0,
-    Combined = 1,
-    Separate = 2,
+    Paired,
+    Combined,
+    Separate,
+}
+
+impl Kind {
+    #[inline(always)]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Paired => 0,
+            Self::Combined => 1,
+            Self::Separate => 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

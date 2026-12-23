@@ -7,14 +7,14 @@
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.enn_init}](api-enn.html#baux.enn_init)}}
   \pre{
 baux.enn_init(
-    train_x: Any,
-    train_y: Any,
-    train_yvar: Any = None,
+    train_x: ArrayLike,
+    train_y: ArrayLike,
+    train_yvar: ArrayLike | None = None,
     *,
     scale_x: bool = False,
-    stiefel: Stiefel | np.ndarray | None = None,
-    affine: Affine | tuple[Any, Any, Any] | None = None,
-    **options: Any,
+    stiefel: StiefelInput | None = None,
+    affine: AffineInput | None = None,
+    **options: Unpack[EnnInitKw],
 ) -> ENNState
   }
   \p{Create an ENN dataset and neighbor index.}
@@ -52,13 +52,13 @@ assert len(state2) == 6
 print("posterior mu:", np.round(post.mu[:, 0], 4), "se_epi:", np.round(post.se_epi[:, 0], 4))
 }
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L843)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L362)}
 }
 
 \<section>[id]{baux.append}[class]{api-entry}[data-symbol]{baux.append}[data-kind]{function}[data-module]{baux.functional}{
   \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.append}](api-enn.html#baux.append)}}
   \pre{
-baux.append(state: ENNState, x: Any, y: Any, y_var: Any = None) -> ENNState
+baux.append(state: ENNState, x: ArrayLike, y: ArrayLike, y_var: ArrayLike | None = None) -> ENNState
   }
   \p{Append observations to an ENN state.}
   \<dl>[class]{api-contract}{
@@ -71,7 +71,7 @@ baux.append(state: ENNState, x: Any, y: Any, y_var: Any = None) -> ENNState
     \<dt>{Returns}
     \<dd>{A new \code{ENNState} containing the old and new rows.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L925)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L384)}
 }
 
 \<section>[id]{baux.fit}[class]{api-entry}[data-symbol]{baux.fit}[data-kind]{function}[data-module]{baux.functional}{
@@ -84,7 +84,7 @@ baux.fit(
     num_candidates: int = 100,
     num_samples: int = 10,
     infer_aleatoric: bool = True,
-    key: Any = None,
+    key: SeedLike | None = None,
     seed: int | Generator | None = None,
     warm: ENNParams | None = None,
 ) -> ENNParams
@@ -92,7 +92,7 @@ baux.fit(
   \p{Fit ENN variance scales for a neighbor count.}
   \p{Returns \code{ENNParams}; the dataset is unchanged. \code{k}: number of neighbors. \code{num_candidates}: parameter-search budget. \code{num_samples}: leave-one-out sample budget.}
   \p{\code{infer_aleatoric} controls fitting the aleatoric scale. \code{warm} supplies previous parameters. \code{key} takes precedence over \code{seed}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L983)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L452)}
 }
 
 \<section>[id]{baux.posterior}[class]{api-entry}[data-symbol]{baux.posterior}[data-kind]{function}[data-module]{baux.functional}{
@@ -100,7 +100,7 @@ baux.fit(
   \pre{
 baux.posterior(
     state: ENNState,
-    x: Any,
+    x: ArrayLike,
     params: ENNParams,
     *,
     flags: PosteriorFlags | None = None,
@@ -118,7 +118,7 @@ baux.posterior(
     \<dt>{Returns}
     \<dd>{An \code{ENNNormal} with \code{mu}, \code{se}, \code{se_epi} and \code{se_ale} arrays of shape \code{(Q, M)}.}
   }
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L949)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L412)}
 }
 
 \<section>[id]{baux.sample}[class]{api-entry}[data-symbol]{baux.sample}[data-kind]{function}[data-module]{baux.functional}{
@@ -126,12 +126,12 @@ baux.posterior(
   \pre{
 baux.sample(
     state: ENNState,
-    x: Any,
+    x: ArrayLike,
     params: ENNParams,
     *,
-    key: Any = None,
+    key: _rust.Key | bytes | int | None = None,
     num_draws: int = 1,
-    seeds: Any = None,
+    seeds: _eq.SeedSeq | None = None,
     flags: PosteriorFlags | None = None,
 ) -> tuple[np.ndarray, np.ndarray]
   }
@@ -139,7 +139,7 @@ baux.sample(
   \p{\code{x}: \code{(Q, D)} queries. Returns \code{(draws, neighbor_ids)}; \code{draws} has shape \code{(Q, M, S)}.}
   \p{\code{num_draws} sets \code{S} when seeds are generated from \code{key}. Explicit \code{seeds} overrides that generation and determines the draw count. Reusing function seeds couples queries through shared observation-level randomness.}
   \p{\code{flags} has the same meaning as in \code{posterior}; observation noise is excluded by default.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L956)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L423)}
 }
 
 \<section>[id]{baux.ensure_sync}[class]{api-entry}[data-symbol]{baux.ensure_sync}[data-kind]{function}[data-module]{baux.enn.enn_state}{
@@ -149,7 +149,7 @@ baux.ensure_sync(state: ENNState) -> ENNState
   }
   \p{Synchronize pending observations with the neighbor index.}
   \p{Flushes pending data to the search index and returns an updated \code{ENNState}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L1024)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L489)}
 }
 
 \<section>[id]{baux.persist_index}[class]{api-entry}[data-symbol]{baux.persist_index}[data-kind]{function}[data-module]{baux.enn.enn_state}{
@@ -159,7 +159,7 @@ baux.persist_index(state: ENNState) -> ENNState
   }
   \p{Persist the neighbor index to disk storage.}
   \p{Commits indexed points to backing files and returns an updated \code{ENNState}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L1038)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L496)}
 }
 
 \<section>[id]{baux.ENNState}[class]{api-entry}[data-symbol]{baux.ENNState}[data-kind]{class}[data-module]{baux.enn}{
@@ -170,7 +170,7 @@ class baux.ENNState  (frozen dataclass; constructed via baux.enn_init)
   \p{A dataset and index for functional ENN queries.}
   \p{Construct it with \code{enn_init}, then use \code{append} to add data. \code{x}, \code{y} and optional \code{y_var} are read-only arrays; \code{len(state)}, \code{num_dim} and \code{num_outputs} describe their dimensions.}
   \p{\code{key} is derived from the stored data and options. Fitted parameters are returned separately by \code{fit}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L147)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_state.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_state.py#L70)}
 }
 
 \<section>[id]{baux.ENNParams}[class]{api-entry}[data-symbol]{baux.ENNParams}[data-kind]{class}[data-module]{baux.enn}{
@@ -180,7 +180,7 @@ baux.ENNParams(k_neighbors: int, epistemic_scale: float, aleatoric_scale: float)
   }
   \p{Parameters required for an ENN prediction.}
   \p{\code{k_neighbors}: neighbor count. \code{epistemic_scale} and \code{aleatoric_scale}: variance multipliers. Usually returned by \code{fit}.}
-  \<p>[class]{api-source}{[Source in \code{python/baux/enn/enn_params.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/enn_params.py#L10)}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/posterior_flags.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/posterior_flags.py#L105)}
 }
 
 \<section>[id]{baux.NeighborIndex}[class]{api-entry}[data-symbol]{baux.NeighborIndex}[data-kind]{class}[data-module]{baux.index}{
@@ -189,7 +189,7 @@ baux.ENNParams(k_neighbors: int, epistemic_scale: float, aleatoric_scale: float)
 class baux.NeighborIndex(enum.Enum)
   }
   \p{Select a nearest-neighbor backend.}
-  \p{Members: \code{FLAT}, \code{AUTO}, \code{USEARCH}, \code{BPANN_DISK}, \code{METAL}, \code{OPENCL}, \code{CUDA}. Supply a member as \code{index} to \code{baux.enn()}. Availability depends on the native build and hardware.}
+  \p{Members: \code{FLAT}, \code{AUTO}, \code{USEARCH}, \code{BPANN_DISK}, \code{METAL}, \code{CUDA}. Supply a member as \code{index} to \code{baux.enn()}. Availability depends on the native build and hardware.}
   \<p>[class]{api-source}{[Source in \code{python/baux/index.py}](https://github.com/Kvutza/baux/blob/main/python/baux/index.py#L16)}
 }
 
@@ -201,4 +201,46 @@ class baux.DistanceMetric(enum.Enum)
   \p{Select the index distance.}
   \p{Members: \code{SQUARED_L2} and \code{COSINE}. The native optimizer's ENN configuration requires \code{SQUARED_L2}. This enum is separate from the geometry names accepted by \code{with_geometry}.}
   \<p>[class]{api-source}{[Source in \code{python/baux/index.py}](https://github.com/Kvutza/baux/blob/main/python/baux/index.py#L9)}
+}
+
+\<section>[id]{baux.ENNSurrogate}[class]{api-entry}[data-symbol]{baux.ENNSurrogate}[data-kind]{class}[data-module]{baux.enn.surrogate_config}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.ENNSurrogate}](api-enn.html#baux.ENNSurrogate)}}
+  \pre{
+baux.ENNSurrogate(
+    k: int | None = None,
+    fit: SurrogateFit = SurrogateFit(),
+    scale_x: bool = False,
+    index_driver: NeighborIndex = NeighborIndex.FLAT,
+    distance_metric: DistanceMetric = DistanceMetric.SQUARED_L2,
+    enn_storage: str | None = None,
+    work_dir: str | os.PathLike[str] | None = None,
+    y_bounds: np.ndarray | None = None,
+    metric_learning: Any = "none",
+    tied_dims: tuple[tuple[int, ...], ...] | None = None,
+    unscaled_dims: tuple[int, ...] | None = None,
+    geometry: str = "euclidean",
+    local_k: int = 4,
+    stiefel: Any = None,
+    affine: Any = None,
+    stiefel_rank: int | None = None,
+    calibrate_alpha: float | None = None,
+)
+  }
+  \p{Configuration record for an Epistemic Nearest Neighbors surrogate.}
+  \p{Available directly as \code{baux.ENNSurrogate}, \code{baux.enn.ENNSurrogate}, and \code{baux.surrogate.ENNSurrogate}. Use [\code{enn}](api-pipelines.html#baux.enn) in pipeline expressions or construct \code{ENNSurrogate} directly when assembling an [\code{OptimizerConfig}](api-configuration.html#baux.OptimizerConfig).}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/surrogate_config.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/surrogate_config.py#L40)}
+}
+
+\<section>[id]{baux.SurrogateFit}[class]{api-entry}[data-symbol]{baux.SurrogateFit}[data-kind]{class}[data-module]{baux.enn.surrogate_config}{
+  \<div>[class]{api-entry-header}{\<h2>[class]{api-entry-title}{[\code{baux.SurrogateFit}](api-enn.html#baux.SurrogateFit)}}
+  \pre{
+baux.SurrogateFit(
+    num_samples: int | None = None,
+    num_candidates: int | None = None,
+    infer_aleatoric_variance_scale: bool = True,
+)
+  }
+  \p{Hyperparameter search budget for leave-one-out ENN variance-scale fitting.}
+  \p{Available as \code{baux.SurrogateFit}, \code{baux.enn.SurrogateFit}, and \code{baux.surrogate.SurrogateFit}.}
+  \<p>[class]{api-source}{[Source in \code{python/baux/enn/surrogate_config.py}](https://github.com/Kvutza/baux/blob/main/python/baux/enn/surrogate_config.py#L17)}
 }

@@ -19,6 +19,66 @@ fn buffers(inputs: &[TvmTensor]) -> Result<Vec<metal::Buffer>, String> {
         .collect()
 }
 
+fn export_outputs(outputs: Vec<(metal::Buffer, usize)>) -> Result<Vec<TvmTensor>, String> {
+    outputs
+        .into_iter()
+        .map(|(buffer, count)| {
+            let pointer = buffer.as_ptr().cast();
+            // outputs() completed its copy and retains no writable alias.
+            unsafe {
+                TvmTensor::import_metal(tensor(count, "float32")?, pointer, 0, Arc::new(buffer))
+            }
+        })
+        .collect()
+}
+
+fn tvm_native(state: &Mutex<State>, inputs: &[TvmTensor]) -> Result<Vec<TvmTensor>, String> {
+    metal::objc::rc::autoreleasepool(|| {
+        let buffers = buffers(inputs)?;
+        let mut state = state.lock().map_err(|_| "FBT scorer mutex poisoned")?;
+        state.execute_on(&buffers)?;
+        export_outputs(state.outputs()?)
+    })
+}
+
+fn tvm_wrapper(
+    compiled: &TvmExecutable,
+    program: &Executable,
+    inputs: &[TensorBuffer],
+) -> Result<Vec<TensorBuffer>, String> {
+    let tensors = inputs
+        .iter()
+        .map(|input| {
+            let (pointer, offset) = unsafe { input.metal()? };
+            // Keep the complete portable input, including its optimizer lease,
+            // alive until TVM has released all tensor aliases.
+            unsafe {
+                TvmTensor::import_metal(
+                    input.spec().clone(),
+                    pointer,
+                    offset,
+                    Arc::new(input.clone()),
+                )
+            }
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let result = compiled.run(&tensors.iter().collect::<Vec<_>>())?;
+    result
+        .into_iter()
+        .map(|value| {
+            let (pointer, offset) = unsafe { value.metal()? };
+            unsafe {
+                program.import_metal(
+                    value.spec().clone(),
+                    pointer,
+                    usize::try_from(offset).map_err(|e| e.to_string())?,
+                    Arc::new(value),
+                )
+            }
+        })
+        .collect()
+}
+
 pub(super) fn forward(
     state: Arc<Mutex<State>>,
     inputs: Vec<Tensor>,
@@ -26,61 +86,9 @@ pub(super) fn forward(
 ) -> Result<Executable, String> {
     let compiled =
         TvmExecutable::native(inputs.clone(), outputs.clone(), "metal", move |inputs| {
-            metal::objc::rc::autoreleasepool(|| {
-                let buffers = buffers(inputs)?;
-                let mut state = state.lock().map_err(|_| "FBT scorer mutex poisoned")?;
-                state.execute_on(&buffers)?;
-                state
-                    .outputs()?
-                    .into_iter()
-                    .map(|(buffer, count)| {
-                        let pointer = buffer.as_ptr().cast();
-                        // outputs() completed its copy and retains no writable
-                        // alias.
-                        unsafe {
-                            TvmTensor::import_metal(
-                                tensor(count, "float32")?,
-                                pointer,
-                                0,
-                                Arc::new(buffer),
-                            )
-                        }
-                    })
-                    .collect()
-            })
+            tvm_native(&state, inputs)
         })?;
     Executable::native("metal", inputs, outputs, move |program, inputs| {
-        let tensors = inputs
-            .iter()
-            .map(|input| {
-                let (pointer, offset) = unsafe { input.metal()? };
-                // Keep the complete portable input, including its optimizer
-                // lease, alive until TVM has released all
-                // tensor aliases.
-                unsafe {
-                    TvmTensor::import_metal(
-                        input.spec().clone(),
-                        pointer,
-                        offset,
-                        Arc::new(input.clone()),
-                    )
-                }
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let result = compiled.run(&tensors.iter().collect::<Vec<_>>())?;
-        result
-            .into_iter()
-            .map(|value| {
-                let (pointer, offset) = unsafe { value.metal()? };
-                unsafe {
-                    program.import_metal(
-                        value.spec().clone(),
-                        pointer,
-                        usize::try_from(offset).map_err(|e| e.to_string())?,
-                        Arc::new(value),
-                    )
-                }
-            })
-            .collect()
+        tvm_wrapper(&compiled, program, inputs)
     })
 }

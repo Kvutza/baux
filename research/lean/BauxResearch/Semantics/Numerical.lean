@@ -2,7 +2,7 @@ import BauxResearch.Semantics.NumericalRuntime
 import BauxResearch.Semantics.Optimizer
 import FloatLib.Floats.Formats.BinaryInterchange.Arithmetic.SqrtSemantics
 import FloatLib.Floats.Formats.BinaryInterchange.Analysis.Error
-import FloatLib.Floats.Formats.BinaryInterchange.Operations.Compare.Proof
+import FloatLib.Floats.Formats.BinaryInterchange.Operations.Compare.Finite
 
 /-!
 # Checking the actual scalar arithmetic at the acceptance boundary
@@ -33,20 +33,19 @@ theorem thresholdReal (multiplier variance actual : Word)
     Model.toReal actual = Model.roundAt FloatFormat.binary64
       (Model.toReal multiplier * Model.roundAt FloatFormat.binary64
         (Real.sqrt (Model.toReal variance))) := by
-  obtain ⟨hm, hv, ha, hd, he⟩ := thresholdParts multiplier variance actual checked
-  have hs := Model.isFinite_sqrt_of_isFinite variance (by decide) hv hd
+  obtain ⟨_hm, hv, ha, hd, he⟩ := thresholdParts multiplier variance actual checked
   have ht : Model.isFinite (threshold multiplier variance) = true := he ▸ ha
   rw [he]
   unfold threshold
-  rw [Model.toReal_mul_eq_roundAt multiplier (Model.sqrt variance) (by decide) hm hs ht]
+  rw [Model.toReal_mul_eq_roundAt multiplier (Model.sqrt variance) (by decide) ht]
   rw [Model.toReal_sqrt_eq_roundAt variance (by decide) hv hd]
 
 /-- This error budget is derived from both IEEE nearest-even rounding operations. -/
 noncomputable def roundBudget (multiplier variance : Word) : ℝ :=
   let exact := Real.sqrt (Model.toReal variance)
   let rounded := Model.roundAt FloatFormat.binary64 exact
-  Model.epsilonAt FloatFormat.binary64 (Model.toReal multiplier * rounded) +
-    |Model.toReal multiplier| * Model.epsilonAt FloatFormat.binary64 exact
+  Model.halfUlpAt FloatFormat.binary64 (Model.toReal multiplier * rounded) +
+    |Model.toReal multiplier| * Model.halfUlpAt FloatFormat.binary64 exact
 
 /-- No caller-supplied rounding cap: the checked words determine the half-ULP budget. -/
 theorem thresholdError (multiplier variance actual : Word)
@@ -63,8 +62,8 @@ theorem thresholdError (multiplier variance actual : Word)
           Model.toReal multiplier * rounded| +
         |Model.toReal multiplier * rounded - Model.toReal multiplier * exact| :=
       abs_sub_le _ _ _
-    _ ≤ Model.epsilonAt FloatFormat.binary64 (Model.toReal multiplier * rounded) +
-        |Model.toReal multiplier| * Model.epsilonAt FloatFormat.binary64 exact := by
+    _ ≤ Model.halfUlpAt FloatFormat.binary64 (Model.toReal multiplier * rounded) +
+        |Model.toReal multiplier| * Model.halfUlpAt FloatFormat.binary64 exact := by
       apply add_le_add hp
       rw [← mul_sub, abs_mul]
       exact mul_le_mul_of_nonneg_left hs (abs_nonneg _)
@@ -160,7 +159,7 @@ theorem sqrtPerturb (x y : ℝ) :
 theorem productError (multiplier scale exact bound : ℝ)
     (hscale : |scale - exact| ≤ bound) :
     |Model.roundAt FloatFormat.binary64 (multiplier * scale) - multiplier * exact| ≤
-      Model.epsilonAt FloatFormat.binary64 (multiplier * scale) +
+      Model.halfUlpAt FloatFormat.binary64 (multiplier * scale) +
         |multiplier| * bound := by
   calc
     _ ≤ |Model.roundAt FloatFormat.binary64 (multiplier * scale) - multiplier * scale| +
@@ -178,7 +177,7 @@ theorem sourceReal (kind : UInt8) (multiplier left right actual : Word)
       sourceCore kind multiplier left right actual = true := by
     simpa [sourceCheck, Bool.and_eq_true] using checked
   obtain ⟨hc, hs⟩ := parts
-  obtain ⟨hm, hl, ha, hdl, hr, hdr⟩ := sourceParts multiplier left right actual hc
+  obtain ⟨_hm, hl, ha, hdl, hr, hdr⟩ := sourceParts multiplier left right actual hc
   by_cases h0 : kind = 0
   · have ht : checkThreshold multiplier left actual = true := by
       simpa [sourceCore, h0] using hs
@@ -188,20 +187,18 @@ theorem sourceReal (kind : UInt8) (multiplier left right actual : Word)
       simpa [sourceCore, h0, h1] using hs
     have hf := (thresholdParts multiplier (Model.add left right) actual ht).2.1
     have result := thresholdReal multiplier (Model.add left right) actual ht
-    rw [Model.toReal_add_eq_roundAt left right (by decide) hl hr hf] at result
+    rw [Model.toReal_add_eq_roundAt left right (by decide) hf] at result
     simpa [sourceRounded, h0, h1] using result
   by_cases h2 : kind = 2
   · have parts : Model.isFinite (sourceScale kind left right) = true ∧
         actual = Model.mul multiplier (sourceScale kind left right) := by
       simpa [sourceCore, h0, h1, h2, Bool.and_eq_true] using hs
-    have hsl := Model.isFinite_sqrt_of_isFinite left (by decide) hl hdl
-    have hsr := Model.isFinite_sqrt_of_isFinite right (by decide) hr hdr
     have hsum : Model.isFinite (Model.add (Model.sqrt left) (Model.sqrt right)) = true := by
       simpa [sourceScale, h0, h1] using parts.1
     rw [parts.2] at ha ⊢
-    rw [Model.toReal_mul_eq_roundAt multiplier _ (by decide) hm parts.1 ha]
+    rw [Model.toReal_mul_eq_roundAt multiplier _ (by decide) ha]
     simp only [sourceScale, h0, h1, ite_false]
-    rw [Model.toReal_add_eq_roundAt _ _ (by decide) hsl hsr hsum,
+    rw [Model.toReal_add_eq_roundAt _ _ (by decide) hsum,
       Model.toReal_sqrt_eq_roundAt left (by decide) hl hdl,
       Model.toReal_sqrt_eq_roundAt right (by decide) hr hdr]
     simp [sourceRounded, h0, h1]
@@ -218,7 +215,7 @@ noncomputable def sourceIdeal (kind : UInt8) (multiplier left right : Word) : �
 for square-root sensitivity to rounding its input sum, including at zero. -/
 noncomputable def sourceBudget (kind : UInt8) (multiplier left right : Word) : ℝ :=
   let r := Model.roundAt FloatFormat.binary64
-  let e := Model.epsilonAt FloatFormat.binary64
+  let e := Model.halfUlpAt FloatFormat.binary64
   let k := Model.toReal multiplier
   let l := Model.toReal left
   let v := Model.toReal right
@@ -237,7 +234,7 @@ theorem sourceError (kind : UInt8) (multiplier left right actual : Word)
       sourceBudget kind multiplier left right := by
   rw [sourceReal kind multiplier left right actual checked]
   let r := Model.roundAt FloatFormat.binary64
-  let e := Model.epsilonAt FloatFormat.binary64
+  let e := Model.halfUlpAt FloatFormat.binary64
   let l := Model.toReal left
   let v := Model.toReal right
   by_cases h0 : kind = 0

@@ -11,13 +11,13 @@ class TestHypervolumeContract:
 
     def test_001(self):
         """hypervolume2d_max must exist and be callable."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         assert callable(hypervolume2d_max)
 
     def test_signaturecontract3(self):
         """Function signature must match contract: (y, ref_point) -> float."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         sig = inspect.signature(hypervolume2d_max)
         params = list(sig.parameters.keys())
@@ -27,7 +27,7 @@ class TestHypervolumeContract:
 
     def test_002(self):
         """Valid 2D input returns non-negative float."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[1.0, 0.5], [0.5, 1.0]])
         ref = np.array([0.0, 0.0])
@@ -37,7 +37,7 @@ class TestHypervolumeContract:
 
     def test_003(self):
         """Empty input array returns 0.0."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([]).reshape(0, 2)
         ref = np.array([0.0, 0.0])
@@ -46,7 +46,7 @@ class TestHypervolumeContract:
 
     def test_004(self):
         """When no points dominate ref_point, returns 0.0."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[-1.0, -1.0], [-0.5, -0.5]])  # All below ref
         ref = np.array([0.0, 0.0])
@@ -55,7 +55,7 @@ class TestHypervolumeContract:
 
     def test_invalidyndimraises(self):
         """1D y array raises ValueError."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([1.0, 0.5])
         ref = np.array([0.0, 0.0])
@@ -64,7 +64,7 @@ class TestHypervolumeContract:
 
     def test_invalidyshaperaises(self):
         """Y with wrong second dimension raises ValueError."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[1.0, 0.5, 0.3]])  # 3D instead of 2D
         ref = np.array([0.0, 0.0])
@@ -73,7 +73,7 @@ class TestHypervolumeContract:
 
     def test_005(self):
         """ref_point with wrong shape raises ValueError."""
-        from baux.turbo.hypervolume import hypervolume2d_max
+        from baux.hypervolume import hypervolume2d_max
 
         y = np.array([[1.0, 0.5]])
         ref = np.array([0.0])  # Wrong shape
@@ -164,13 +164,13 @@ class Test_001:
 
     def test_weightedstatsexists(self):
         """WeightedStats dataclass exists."""
-        from baux.enn.weighted_stats import WeightedStats
+        from baux.enn.enn_query import WeightedStats
 
         assert inspect.isclass(WeightedStats)
 
     def test_weightedstatsfields(self):
         """WeightedStats has expected fields."""
-        from baux.enn.weighted_stats import WeightedStats
+        from baux.enn.enn_query import WeightedStats
 
         # Create instance with dummy data
         ws = WeightedStats(
@@ -191,7 +191,7 @@ class Test_001:
 
     def test_013(self):
         """WeightedStats is frozen (immutable)."""
-        from baux.enn.weighted_stats import WeightedStats
+        from baux.enn.enn_query import WeightedStats
 
         ws = WeightedStats(
             w_normalized=np.array([0.5]),
@@ -204,21 +204,21 @@ class Test_001:
 
         # Attempting to modify should raise
         with pytest.raises((AttributeError, TypeError)):
-            ws.mu = np.array([1.0])
+            ws.mu = np.array([1.0])  # ty: ignore[invalid-assignment]
 
 
 class TestEnnUtilContract:
-    """API contract tests for enn_util functions."""
+    """API contract tests for enn_math functions."""
 
     def test_standardizeyexists(self):
         """standardize_y function exists."""
-        from baux.enn.enn_util import standardize_y
+        from baux.enn.enn_math import standardize_y
 
         assert callable(standardize_y)
 
     def test_014(self):
         """standardize_y returns (center, scale) tuple."""
-        from baux.enn.enn_util import standardize_y
+        from baux.enn.enn_math import standardize_y
 
         y = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
         center, scale = standardize_y(y)
@@ -228,13 +228,13 @@ class TestEnnUtilContract:
 
     def test_015(self):
         """sobol_indices function exists."""
-        from baux.enn.enn_util import sobol_indices
+        from baux.enn.enn_math import sobol_indices
 
         assert callable(sobol_indices)
 
     def test_016(self):
         """sobol_indices has signature (x, y) -> array."""
-        from baux.enn.enn_util import sobol_indices
+        from baux.enn.enn_math import sobol_indices
 
         sig = inspect.signature(sobol_indices)
         params = list(sig.parameters.keys())
@@ -242,12 +242,28 @@ class TestEnnUtilContract:
 
     def test_017(self):
         """pareto2d_max function exists."""
-        from baux.enn.enn_util import pareto2d_max
+        from baux.enn.enn_math import pareto2d_max
 
         assert callable(pareto2d_max)
 
     def test_018(self):
         """pareto_arms function exists."""
-        from baux.enn.enn_util import pareto_arms
+        from baux.enn.enn_math import pareto_arms
 
         assert callable(pareto_arms)
+
+    def test_paretoarmsvalid(self):
+        """pareto_arms rejects negative se and non-finite coordinates."""
+        from baux import bx
+
+        util = bx.util
+        x = np.array([[0.0], [1.0]])
+        mu = np.array([0.5, 1.0])
+        with pytest.raises(ValueError, match="non-negative"):
+            util.pareto_arms(x, mu, np.array([-0.1, 0.2]), 1, 7)
+        with pytest.raises(ValueError, match="finite"):
+            util.pareto_arms(np.array([[np.nan], [1.0]]), mu, np.ones(2), 1, 7)
+        with pytest.raises(ValueError, match="finite"):
+            util.pareto_arms(np.array([[np.inf], [1.0]]), mu, np.ones(2), 1, 7)
+        out = util.pareto_arms(x, mu, np.array([0.0, 0.0]), 1, 7)
+        assert out.shape == (1, 1) and np.all(np.isfinite(out))

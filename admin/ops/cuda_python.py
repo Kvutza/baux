@@ -29,7 +29,7 @@ def run_round(session, seeds: list[int], neighbors: int, reward: float, accept: 
     "extension",
     required=False,
     type=click.Path(exists=True, dir_okay=False, path_type=Path),
-    default=ROOT / "rust/target/release/libbaux_rust.so",
+    default=ROOT / "rust/target/release/libbx.so",
 )
 def main(extension: Path) -> None:
     extension = extension.resolve()
@@ -37,7 +37,7 @@ def main(extension: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="baux-cuda-python-") as directory:
         package = Path(directory) / "baux"
         shutil.copytree(ROOT / "python/baux", package)
-        shutil.copy2(extension, package / "baux_rust.so")
+        shutil.copy2(extension, package / "bx.so")
         sys.path.insert(0, directory)
 
         from baux.experimental import ResidentBoSession
@@ -75,7 +75,8 @@ def main(extension: Path) -> None:
             cuda_trial = run_round(cuda, seeds, neighbors, reward, accept)
             if cpu_trial[:2] != cuda_trial[:2]:
                 raise click.ClickException(
-                    f"CUDA Python choice {cuda_trial[:2]} differs from CPU {cpu_trial[:2]}"
+                    f"CUDA Python choice {cuda_trial[:2]} "
+                    f"differs from CPU {cpu_trial[:2]}"
                 )
             tolerance = 2.0e-5 * max(abs(cpu_trial[2]), 1.0)
             if not math.isclose(cpu_trial[2], cuda_trial[2], abs_tol=tolerance):

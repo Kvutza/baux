@@ -3,7 +3,7 @@
 //! Manifests are the durable record. Redb indexes those manifests; neither
 //! the database nor a Beads note is the owner of training measurements.
 
-use baux::artifact::json::{self, Value, json};
+use crate::artifact::json::{self, Value, json};
 use deser::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Read;
@@ -39,29 +39,7 @@ pub use dashboard::{serve, write_html};
 #[cfg(all(feature = "host-db", not(target_arch = "wasm32")))]
 pub use plot::compare;
 
-pub fn file_digest(path: &Path) -> Result<String, String> {
-    let meta = fs::metadata(path).map_err(|e| format!("stat {}: {e}", path.display()))?;
-    let mtime = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let cache_key = digest(format!("v2:{}:{}:{mtime}", path.display(), meta.len()).as_bytes());
-    let cache_dir = Path::new(".cache/baux/digests");
-    let cache_path = cache_dir.join(format!("{cache_key}.blake3"));
-    if mtime > 0
-        && let Ok(cached) = fs::read_to_string(&cache_path)
-        && cached.len() == 64
-    {
-        return Ok(cached);
-    }
-    let result = baux::artifact::blake3::hash_file(path).map_err(|e| format!("hash {e}"))?;
-    if mtime > 0 && fs::create_dir_all(cache_dir).is_ok() {
-        let _ = fs::write(&cache_path, &result);
-    }
-    Ok(result)
-}
+pub use crate::artifact::blake3::file_digest;
 
 /// Construct provenance before launching a worker. No work is attributed by
 /// guess.
@@ -81,7 +59,7 @@ pub fn start_worker(
     commit: &str,
     worker: &Path,
 ) -> Result<Record, String> {
-    let config_value: Value = baux::artifact::toml::from_str(config).map_err(|e| e.to_string())?;
+    let config_value: Value = crate::artifact::toml::from_str(config).map_err(|e| e.to_string())?;
     let binding_path = root.join(".cache/baux/task.json");
     let binding = match fs::read_to_string(&binding_path) {
         Ok(text) => {
@@ -208,7 +186,7 @@ pub fn finish(root: &Path, record: &mut Record, result: &Result<(), String>) -> 
 /// Association with a finished run is distinct from live directory contents.
 pub struct GpuEvidence {
     pub sealed: bool,
-    pub captures: Vec<(baux::artifact::gpu::Receipt, baux::artifact::gpu::Record)>,
+    pub captures: Vec<(crate::artifact::gpu::Receipt, crate::artifact::gpu::Record)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -247,7 +225,7 @@ fn read_seal(record: &Record) -> Result<Option<GpuSet>, String> {
     if bytes.len() as u64 > SEAL_LIMIT {
         return Err("GPU run seal is too large".into());
     }
-    let seal: GpuSeal = baux::artifact::cbor::from_slice(&bytes)
+    let seal: GpuSeal = crate::artifact::cbor::from_slice(&bytes)
         .map_err(|error| format!("GPU run seal: {error}"))?;
     if seal.payload.schema != 1
         || seal.payload.run != record.id
@@ -262,7 +240,8 @@ fn read_seal(record: &Record) -> Result<Option<GpuSet>, String> {
     {
         return Err("GPU run seal has invalid run or record identities".into());
     }
-    let payload = baux::artifact::cbor::to_vec(&seal.payload).map_err(|error| error.to_string())?;
+    let payload =
+        crate::artifact::cbor::to_vec(&seal.payload).map_err(|error| error.to_string())?;
     let sha_ok = || {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(&payload)) == seal.sha256
@@ -280,17 +259,17 @@ fn read_seal(record: &Record) -> Result<Option<GpuSet>, String> {
 /// authenticity nor execution; its checksum detects accidental modification.
 pub fn gpu_records(record: &Record) -> Result<GpuEvidence, String> {
     let root = Path::new(&record.output).join("gpu");
-    if record.status != "running" {
-        if let Some(seal) = read_seal(record)? {
-            return Ok(GpuEvidence {
-                sealed: true,
-                captures: baux::artifact::gpu::selected(&root, &seal.ids)?,
-            });
-        }
+    if record.status != "running"
+        && let Some(seal) = read_seal(record)?
+    {
+        return Ok(GpuEvidence {
+            sealed: true,
+            captures: crate::artifact::gpu::selected(&root, &seal.ids)?,
+        });
     }
     Ok(GpuEvidence {
         sealed: false,
-        captures: baux::artifact::gpu::records(&root)?,
+        captures: crate::artifact::gpu::records(&root)?,
     })
 }
 
@@ -307,14 +286,14 @@ fn seal_gpu(record: &Record) -> Result<(), String> {
     let payload = GpuSet {
         schema: 1,
         run: record.id.clone(),
-        ids: baux::artifact::gpu::records(&root.join("gpu"))?
+        ids: crate::artifact::gpu::records(&root.join("gpu"))?
             .into_iter()
             .map(|(receipt, _)| receipt.id)
             .collect(),
     };
     let payload_bytes =
-        baux::artifact::cbor::to_vec(&payload).map_err(|error| error.to_string())?;
-    let bytes = baux::artifact::cbor::to_vec(&GpuSeal {
+        crate::artifact::cbor::to_vec(&payload).map_err(|error| error.to_string())?;
+    let bytes = crate::artifact::cbor::to_vec(&GpuSeal {
         sha256: digest(&payload_bytes),
         payload,
     })
@@ -435,7 +414,7 @@ pub fn publish(root: &Path, record: &Record) -> Result<(), String> {
     atomic(&Path::new(&record.output).join("run.cbor"), &bytes)?;
     atomic(
         &Path::new(&record.output).join("provenance.cbor"),
-        &baux::artifact::cbor::to_vec(&graph(std::slice::from_ref(record)))
+        &crate::artifact::cbor::to_vec(&graph(std::slice::from_ref(record)))
             .map_err(|e| e.to_string())?,
     )?;
     atomic(
@@ -538,8 +517,8 @@ fn baseline(root: &Path, anchor: Option<&Record>) -> Result<Value, String> {
 }
 
 const OPTIMIZER_PATHS: &[&str] = &[
+    "evals/python",
     "examples/tuning",
-    "experiments",
     "rust/crates/optimizer",
     "rust/crates/ennx/src/bf16_metal",
     "rust/crates/ennx/src/bf16_search.metal",
@@ -547,8 +526,7 @@ const OPTIMIZER_PATHS: &[&str] = &[
     "rust/crates/ennx/src/fbt_generation",
     "rust/crates/ennx/src/optimizer",
     "rust/crates/ennx/src/posterior",
-    "rust/crates/baux/src/resident_metal",
-    "rust/crates/baux/src/resident_search.metal",
+    "rust/crates/baux/metalopt/src",
     "rust/crates/baux/src/fbt_generation",
     "rust/crates/baux/src/fbt_moe",
     "rust/crates/baux/src/muon",

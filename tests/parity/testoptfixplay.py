@@ -1,12 +1,8 @@
 from __future__ import annotations
 
 import pytest
-from baux.turbo.optimizer_fixtures import (
-    EXPECTED_OPTIMIZER_FIXTURE_NAMES,
-    load_fixture,
-    replay_check,
-)
-from baux.turbo.optimizer_fixtures.replay import _config
+from baux._fixtures.catalog import EXPECTED_OPTIMIZER_FIXTURE_NAMES
+from baux._fixtures.replay import _config, load_fixture, replay_check
 
 pytest.importorskip("baux._rust")
 

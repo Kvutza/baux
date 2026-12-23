@@ -1,8 +1,12 @@
 [package]
 name = "baux-cuda-device"
-version = "0.0.6"
+version = "0.0.8"
 edition = "2024"
+license.workspace = true
 publish = false
+
+[lib]
+name = "cudadev"
 
 [lints]
 workspace = true
@@ -13,6 +17,7 @@ cuda = []
 cuda-device = []
 
 [dependencies]
+baux-semantics = { path = "../../baux/semantics", features = ["cuda"] }
 cuda-core.workspace = true
 cuda-device.workspace = true
 cuda-host.workspace = true

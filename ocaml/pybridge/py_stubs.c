@@ -139,16 +139,6 @@ CAMLprim value baux_py_to_int(value v_obj) {
   CAMLreturn(Val_long(n));
 }
 
-CAMLprim value baux_py_to_float(value v_obj) {
-  CAMLparam1(v_obj);
-  PyObject *o = require_live(v_obj, "Py_obj.to_float: null handle");
-  double d = PyFloat_AsDouble(o);
-  if (d == -1.0 && PyErr_Occurred()) {
-    raise_py_error_in_ocaml("Expected Python float");
-  }
-  CAMLreturn(caml_copy_double(d));
-}
-
 CAMLprim value baux_py_to_f64_array(value v_obj) {
   CAMLparam1(v_obj);
   CAMLlocal1(arr);
@@ -161,6 +151,10 @@ CAMLprim value baux_py_to_f64_array(value v_obj) {
         (strcmp(view.format, "d") == 0 || strcmp(view.format, "=d") == 0 ||
          strcmp(view.format, "<d") == 0)) {
       Py_ssize_t n = view.shape[0];
+      if (n < 0 || (size_t)n > (size_t)Max_wosize / Double_wosize) {
+        PyBuffer_Release(&view);
+        caml_invalid_argument("1D float buffer length out of range");
+      }
       const double *src = (const double *)view.buf;
       arr = caml_alloc_float_array((mlsize_t)n);
       for (Py_ssize_t i = 0; i < n; i++) {
@@ -179,27 +173,21 @@ CAMLprim value baux_py_to_f64_array(value v_obj) {
     raise_py_error_in_ocaml("Expected 1D float sequence");
   }
   Py_ssize_t n = PySequence_Fast_GET_SIZE(seq);
-  PyObject **items = PySequence_Fast_ITEMS(seq);
-  double *tmp = (double *)malloc((size_t)(n > 0 ? n : 1) * sizeof(double));
-  if (tmp == NULL) {
+  if (n < 0 || (size_t)n > (size_t)Max_wosize / Double_wosize) {
     Py_DECREF(seq);
-    caml_raise_out_of_memory();
+    caml_invalid_argument("1D float sequence length out of range");
   }
+  arr = caml_alloc_float_array((mlsize_t)n);
+  PyObject **items = PySequence_Fast_ITEMS(seq);
   for (Py_ssize_t i = 0; i < n; i++) {
     double v = PyFloat_AsDouble(items[i]);
     if (v == -1.0 && PyErr_Occurred()) {
-      free(tmp);
       Py_DECREF(seq);
       raise_py_error_in_ocaml("Non-numeric coordinate in sequence");
     }
-    tmp[i] = v;
+    Double_flat_field(arr, i) = v;
   }
   Py_DECREF(seq);
-  arr = caml_alloc_float_array((mlsize_t)n);
-  for (Py_ssize_t i = 0; i < n; i++) {
-    Double_flat_field(arr, i) = tmp[i];
-  }
-  free(tmp);
   CAMLreturn(arr);
 }
 
@@ -370,7 +358,9 @@ CAMLprim value baux_py_matrix_get_byte(value v_slot, value v_r, value v_c) {
 CAMLprim value baux_py_output_create(value v_count) {
   CAMLparam1(v_count);
   Py_ssize_t n = (Py_ssize_t)Long_val(v_count);
-  if (n < 0) caml_invalid_argument("Negative output count");
+  if (n < 0 || n > PY_SSIZE_T_MAX / (Py_ssize_t)sizeof(double)) {
+    caml_invalid_argument("Invalid output count");
+  }
   PyObject *ba = PyByteArray_FromStringAndSize(NULL, n * (Py_ssize_t)sizeof(double));
   if (ba == NULL) raise_py_error_in_ocaml("PyByteArray_FromStringAndSize failed");
   CAMLreturn(alloc_py_slot(ba, 1));
@@ -379,8 +369,8 @@ CAMLprim value baux_py_output_create(value v_count) {
 CAMLprim value baux_py_output_set(value v_buf, value v_idx, double val) {
   PyObject *ba = PY_SLOT(v_buf)->obj;
   long idx = Long_val(v_idx);
-  if (ba != NULL && idx >= 0 &&
-      (idx + 1) * (Py_ssize_t)sizeof(double) <= PyByteArray_GET_SIZE(ba)) {
+  if (ba != NULL && PyByteArray_Check(ba) && idx >= 0 &&
+      (Py_ssize_t)idx < PyByteArray_GET_SIZE(ba) / (Py_ssize_t)sizeof(double)) {
     double *dst = (double *)PyByteArray_AS_STRING(ba);
     dst[idx] = val;
   }
@@ -389,6 +379,18 @@ CAMLprim value baux_py_output_set(value v_buf, value v_idx, double val) {
 
 CAMLprim value baux_py_output_set_byte(value v_buf, value v_idx, value v_val) {
   return baux_py_output_set(v_buf, v_idx, Double_val(v_val));
+}
+
+CAMLprim value baux_py_gil_release(value v_unit) {
+  (void)v_unit;
+  PyThreadState *saved = PyEval_SaveThread();
+  return caml_copy_nativeint((intnat)saved);
+}
+
+CAMLprim value baux_py_gil_acquire(value v_state) {
+  PyThreadState *saved = (PyThreadState *)Nativeint_val(v_state);
+  PyEval_RestoreThread(saved);
+  return Val_unit;
 }
 
 /* --- Callback Registration & Stealing Python C-Extension Entrypoints --- */

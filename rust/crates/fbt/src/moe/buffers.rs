@@ -335,9 +335,13 @@ impl Buffers {
 impl HnetScratch {
     pub(super) fn reset_sequence(&self) -> Result<(), String> {
         let d = WIDTH as usize;
-        crate::apple_gpu::slice_mut::<f32>(&self.q_state, d)?.fill(0.0);
-        crate::apple_gpu::slice_mut::<f32>(&self.ema_in, d)?.fill(0.0);
-        crate::apple_gpu::slice_mut::<f32>(&self.ema_out, d)?.fill(0.0);
+        // SAFETY: Resetting scratch buffers while no GPU work is active on
+        // `HnetScratch`.
+        unsafe {
+            crate::apple_gpu::slice_mut::<f32>(&self.q_state, d)?.fill(0.0);
+            crate::apple_gpu::slice_mut::<f32>(&self.ema_in, d)?.fill(0.0);
+            crate::apple_gpu::slice_mut::<f32>(&self.ema_out, d)?.fill(0.0);
+        }
         self.tile_seen.set(false);
         self.ema_parity.set(0);
         Ok(())

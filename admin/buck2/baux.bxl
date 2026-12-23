@@ -9,9 +9,11 @@ def _labels(node):
     vals = node.get_attr("labels")
     return vals if vals != None else []
 
-def _is_excluded(node, include_gpu, include_pages):
+def _is_excluded(node, include_gpu, include_pages, include_slow = False):
     labels = _labels(node)
     if "research" in labels:
+        return True
+    if not include_slow and "slow" in labels:
         return True
     if not include_gpu and "gpu" in labels:
         return True
@@ -19,12 +21,19 @@ def _is_excluded(node, include_gpu, include_pages):
         return True
     return False
 
-def _test_universe(ctx):
+def _uquery_test_universe(ctx):
     return (
-        ctx.cquery().eval("root//admin/buck2/tests/...") +
-        ctx.cquery().eval("root//rust/crates/...") +
-        ctx.cquery().eval("root//ocaml/...")
+        ctx.uquery().eval("root//admin/buck2/tests/...") +
+        ctx.uquery().eval("root//rust/crates/...") +
+        ctx.uquery().eval("root//ocaml/...")
     )
+
+def _configure_compatible_tests(ctx, uquery_nodes):
+    if len(uquery_nodes) == 0:
+        return []
+    raw_labels = [str(n.label) for n in uquery_nodes]
+    tset = ctx.target_universe(raw_labels, keep_going = True).target_set()
+    return ctx.cquery().kind(".*test", tset)
 
 def _clean_path(p):
     for _ in range(len(p)):
@@ -75,47 +84,52 @@ def _impacted_tests_impl(ctx):
         return
 
     include_gpu = getattr(ctx.cli_args, "include_gpu", getattr(ctx.cli_args, "include-gpu", False))
-    include_pages = getattr(ctx.cli_args, "include_pages", getattr(ctx.cli_args, "include-pages", True))
+    explicit_pages = getattr(ctx.cli_args, "include_pages", getattr(ctx.cli_args, "include-pages", False))
 
     build_files = []
     src_files = []
+    touches_pages = False
     for f in files:
         f_clean = _clean_path(f)
+        if (
+            f_clean.startswith("forest/") or
+            f_clean.startswith("admin/ui/") or
+            f_clean.endswith("wasm.bzl") or
+            f_clean in ("tests/test_pages.py", "tests/test_repl.py", "admin/tools/verify_docs.py") or
+            "pages" in f_clean or
+            "repl" in f_clean
+        ):
+            touches_pages = True
         if f_clean == "BUCK" or f_clean.endswith("/BUCK") or f_clean.endswith(".bzl") or f_clean.endswith(".bxl"):
             build_files.append(f_clean)
         else:
             src_files.append(f_clean)
+    include_pages = explicit_pages or touches_pages
 
-    found = {}
-    univ_set = ctx.target_universe("root//...", keep_going = True).universe_target_set()
+    uq = ctx.uquery()
+    test_univ = _uquery_test_universe(ctx)
+    candidates = {}
 
     if src_files:
-        src_paths = ["root//" + f for f in src_files]
-        owned = ctx.cquery().owner(src_paths, univ_set)
-        rdeps = ctx.cquery().rdeps(univ_set, owned)
-        tests = ctx.cquery().kind(".*test", rdeps + owned)
-        for n in tests:
-            found[str(n.label.raw_target())] = n
+        owned = uq.owner(src_files)
+        rdeps = uq.rdeps(test_univ, owned)
+        for n in uq.kind(".*test", rdeps + owned):
+            candidates[str(n.label)] = n
 
     for f in build_files:
         if f == "BUCK" or f.endswith(".bzl") or f.endswith(".bxl"):
-            admin_tests = ctx.target_universe("root//admin/buck2/tests/...", keep_going = True).target_set()
-            tests = ctx.cquery().kind(".*test", admin_tests)
-            for n in tests:
-                found[str(n.label.raw_target())] = n
+            for n in uq.kind(".*test", test_univ):
+                candidates[str(n.label)] = n
         elif f.endswith("/BUCK"):
             pkg = f[:-len("/BUCK")]
-            pkg_targets = ctx.target_universe("root//" + pkg + ":...", keep_going = True).target_set()
-            tests = ctx.cquery().kind(".*test", pkg_targets)
-            for n in tests:
-                found[str(n.label.raw_target())] = n
-            pkg_rdeps = ctx.cquery().rdeps(univ_set, pkg_targets)
-            tests_rdeps = ctx.cquery().kind(".*test", pkg_rdeps)
-            for n in tests_rdeps:
-                found[str(n.label.raw_target())] = n
+            pkg_nodes = uq.eval("root//" + pkg + ":")
+            rdeps = uq.rdeps(test_univ, pkg_nodes)
+            for n in uq.kind(".*test", pkg_nodes + rdeps):
+                candidates[str(n.label)] = n
 
-    candidate_nodes = [n for n in found.values() if not _is_excluded(n, include_gpu, include_pages)]
-    for t in sorted({str(n.label.raw_target()): True for n in candidate_nodes}.keys()):
+    configured = _configure_compatible_tests(ctx, list(candidates.values()))
+    kept = [n for n in configured if not _is_excluded(n, include_gpu, include_pages)]
+    for t in sorted({str(n.label.raw_target()): True for n in kept}.keys()):
         ctx.output.print(t)
 
 impacted_tests = bxl_main(
@@ -123,14 +137,14 @@ impacted_tests = bxl_main(
     cli_args = {
         "files": cli_args.list(cli_args.string(), default = []),
         "include-gpu": cli_args.bool(False),
-        "include-pages": cli_args.bool(True),
+        "include-pages": cli_args.bool(False),
     },
 )
 
 def _cpu_tests_impl(ctx):
-    tests_set = ctx.target_universe("root//admin/buck2/tests/...", keep_going = True).target_set()
-    tests = ctx.cquery().kind(".*test", tests_set)
-    kept = [n for n in tests if not _is_excluded(n, include_gpu = False, include_pages = False)]
+    uquery_tests = ctx.uquery().kind(".*test", _uquery_test_universe(ctx))
+    configured = _configure_compatible_tests(ctx, uquery_tests)
+    kept = [n for n in configured if not _is_excluded(n, include_gpu = False, include_pages = False)]
     for t in sorted({str(n.label.raw_target()): True for n in kept}.keys()):
         ctx.output.print(t)
 

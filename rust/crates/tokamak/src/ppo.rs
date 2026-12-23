@@ -12,34 +12,59 @@
 //! - **Candle Framework**: HuggingFace Candle (<https://github.com/huggingface/candle>,
 //!   `candle-core` & `candle-nn` `v0.9.2` with Apple `metal` backend).
 
+mod flat;
+pub use flat::FlatPpo;
+
 use super::{
     ACTION_DIM, MLP_LAYERS, OBS_DIM, TOKAGYM_ACT, TOKAGYM_LAYERS, TOKAGYM_OBS, TOKAGYM_PARAMS,
     TOTAL_PARAMS,
 };
+use baux::Prng;
 use candle_core::{DType, Device, Tensor, Var};
 use candle_nn::{AdamW, Optimizer, ParamsAdamW};
-use rand::Rng;
-use rand_distr::StandardNormal;
 
 const CRITIC_HIDDEN: usize = 128;
 const GAMMA: f32 = 0.99;
 const GAE_LAMBDA: f32 = 0.95;
-const CLIP_EPS: f64 = 0.2;
-const VF_COEF: f64 = 0.5;
-const ENT_COEF: f64 = 0.005;
-const PPO_EPOCHS: usize = 4;
+pub(super) const CLIP_EPS: f64 = 0.2;
+pub(super) const VF_COEF: f64 = 0.5;
+pub(super) const ENT_COEF: f64 = 0.005;
+pub(super) const PPO_EPOCHS: usize = 4;
 const BATCH_EPISODES: usize = 8;
-const INIT_LOGSTD: f32 = -2.302_585_1; // ln(0.10)
+pub(super) const INIT_LOGSTD: f32 = -core::f32::consts::LN_10; // ln(0.10)
 
-fn metal_device() -> Result<Device, String> {
+pub(super) fn metal_device() -> Result<Device, String> {
     #[cfg(all(target_os = "macos", feature = "metal"))]
     {
-        return Device::new_metal(0).map_err(|e| format!("Candle Metal device: {e}"));
+        Device::new_metal(0).map_err(|e| format!("Candle Metal device: {e}"))
     }
     #[cfg(not(all(target_os = "macos", feature = "metal")))]
     {
         Ok(Device::Cpu)
     }
+}
+
+pub(super) fn clipped_loss(
+    lp_new: &Tensor,
+    lp_old: &Tensor,
+    adv_t: &Tensor,
+    clip_eps: f64,
+) -> Result<Tensor, String> {
+    let ratio = lp_new
+        .sub(lp_old)
+        .and_then(|d| d.clamp(-10.0f32, 10.0f32))
+        .and_then(|c| c.exp())
+        .map_err(|e| e.to_string())?;
+    let surr_unclipped = ratio.mul(adv_t).map_err(|e| e.to_string())?;
+    let surr_clipped = ratio
+        .clamp((1.0 - clip_eps) as f32, (1.0 + clip_eps) as f32)
+        .and_then(|r| r.mul(adv_t))
+        .map_err(|e| e.to_string())?;
+    surr_unclipped
+        .minimum(&surr_clipped)
+        .and_then(|m| m.mean_all())
+        .and_then(|m| m.neg())
+        .map_err(|e| e.to_string())
 }
 
 /// Metal-compatible ELU activation: `relu(x) + (exp(-relu(-x)) - 1)`.
@@ -81,7 +106,7 @@ impl CandlePpo {
     /// Initializes Actor from `init_weights` (`160,531` TORAX or `136,712`
     /// TokaGym parameters) and Critic with Kaiming uniform initialization
     /// on the Metal GPU device.
-    pub fn new(init_weights: &[f64], rng: &mut dyn rand::RngCore) -> Result<Self, String> {
+    pub fn new(init_weights: &[f64], rng: Prng) -> Result<(Self, Prng), String> {
         let (obs_dim, action_dim, layers) = match init_weights.len() {
             TOTAL_PARAMS => (OBS_DIM, ACTION_DIM, &MLP_LAYERS),
             TOKAGYM_PARAMS => (TOKAGYM_OBS, TOKAGYM_ACT, &TOKAGYM_LAYERS),
@@ -91,7 +116,7 @@ impl CandlePpo {
         let (actor_w, actor_b) = build_actor(init_weights, layers, &device)?;
         let log_std = Var::from_slice(&vec![INIT_LOGSTD; action_dim], (1, action_dim), &device)
             .map_err(|e| e.to_string())?;
-        let (critic_w, critic_b) = build_critic(obs_dim, rng, &device)?;
+        let (critic_w, critic_b, rng) = build_critic(obs_dim, rng, &device)?;
 
         let mut vars = Vec::with_capacity(15);
         vars.extend(actor_w.iter().cloned());
@@ -108,19 +133,22 @@ impl CandlePpo {
             weight_decay: 0.0,
         };
         let opt = AdamW::new(vars, params).map_err(|e| e.to_string())?;
-        Ok(Self {
-            device,
-            obs_dim,
-            action_dim,
-            total_params: init_weights.len(),
-            actor_w,
-            actor_b,
-            log_std,
-            critic_w,
-            critic_b,
-            opt,
-            buffer: Vec::with_capacity(BATCH_EPISODES),
-        })
+        Ok((
+            Self {
+                device,
+                obs_dim,
+                action_dim,
+                total_params: init_weights.len(),
+                actor_w,
+                actor_b,
+                log_std,
+                critic_w,
+                critic_b,
+                opt,
+                buffer: Vec::with_capacity(BATCH_EPISODES),
+            },
+            rng,
+        ))
     }
 
     /// Returns whether the agent is executing on an Apple Metal GPU device.
@@ -155,10 +183,10 @@ impl CandlePpo {
         &self,
         steps: usize,
         deterministic: bool,
-        rng: &mut dyn rand::RngCore,
-    ) -> Result<Vec<f32>, String> {
+        mut rng: Prng,
+    ) -> Result<(Vec<f32>, Prng), String> {
         if deterministic {
-            return Ok(vec![0.0f32; steps * self.action_dim]);
+            return Ok((vec![0.0f32; steps * self.action_dim], rng));
         }
         let log_std_vec = self
             .log_std
@@ -173,11 +201,12 @@ impl CandlePpo {
         let mut eps = Vec::with_capacity(steps * self.action_dim);
         for _ in 0..steps {
             for &s in &stds {
-                let z: f32 = rng.sample(StandardNormal);
-                eps.push(z * s);
+                let (next_rng, z) = rng.standard_normal();
+                rng = next_rng;
+                eps.push((z as f32) * s);
             }
         }
-        Ok(eps)
+        Ok((eps, rng))
     }
 
     /// Records a completed episode trajectory and runs a multi-epoch PPO update
@@ -200,9 +229,9 @@ impl CandlePpo {
         if self.buffer.len() < BATCH_EPISODES {
             return Ok((self, false));
         }
-        self.ppo_update()?;
-        self.buffer.clear();
-        Ok((self, true))
+        let mut next = self.ppo_update()?;
+        next.buffer.clear();
+        Ok((next, true))
     }
 
     fn actor_forward(&self, obs: &Tensor) -> candle_core::Result<Tensor> {
@@ -231,30 +260,16 @@ impl CandlePpo {
     }
 
     fn ppo_epoch(
-        &mut self,
+        mut self,
         obs_t: &Tensor,
         u_t: &Tensor,
         lp_old: &Tensor,
         adv_t: &Tensor,
         ret_t: &Tensor,
-    ) -> Result<(), String> {
+    ) -> Result<Self, String> {
         let mean = self.actor_forward(obs_t).map_err(|e| e.to_string())?;
         let (lp_new, entropy) = self.gauss_logprob(u_t, &mean).map_err(|e| e.to_string())?;
-        let ratio = lp_new
-            .sub(lp_old)
-            .and_then(|d| d.clamp(-10.0f32, 10.0f32))
-            .and_then(|c| c.exp())
-            .map_err(|e| e.to_string())?;
-        let surr_unclipped = ratio.mul(adv_t).map_err(|e| e.to_string())?;
-        let surr_clipped = ratio
-            .clamp((1.0 - CLIP_EPS) as f32, (1.0 + CLIP_EPS) as f32)
-            .and_then(|r| r.mul(adv_t))
-            .map_err(|e| e.to_string())?;
-        let policy_loss = surr_unclipped
-            .minimum(&surr_clipped)
-            .and_then(|m| m.mean_all())
-            .and_then(|m| m.neg())
-            .map_err(|e| e.to_string())?;
+        let policy_loss = clipped_loss(&lp_new, lp_old, adv_t, CLIP_EPS)?;
         let v_loss = self
             .critic_forward(obs_t)
             .and_then(|v| v.sub(ret_t))
@@ -269,10 +284,11 @@ impl CandlePpo {
             .map_err(|e| e.to_string())?;
         self.opt
             .backward_step(&total_loss)
-            .map_err(|e| format!("Candle PPO backward_step: {e}"))
+            .map_err(|e| format!("Candle PPO backward_step: {e}"))?;
+        Ok(self)
     }
 
-    fn ppo_update(&mut self) -> Result<(), String> {
+    fn ppo_update(mut self) -> Result<Self, String> {
         let total_steps: usize = self.buffer.iter().map(|ep| ep.steps).sum();
         let mut all_obs = Vec::with_capacity(total_steps * self.obs_dim);
         let mut all_u = Vec::with_capacity(total_steps * self.action_dim);
@@ -299,9 +315,9 @@ impl CandlePpo {
         let ret_t =
             Tensor::from_vec(ret_vec, total_steps, &self.device).map_err(|e| e.to_string())?;
         for _ in 0..PPO_EPOCHS {
-            self.ppo_epoch(&obs_t, &u_t, &lp_old, &adv_t, &ret_t)?;
+            self = self.ppo_epoch(&obs_t, &u_t, &lp_old, &adv_t, &ret_t)?;
         }
-        Ok(())
+        Ok(self)
     }
 }
 
@@ -340,17 +356,23 @@ fn build_actor(
 fn kaiming_var(
     fan_in: usize,
     fan_out: usize,
-    rng: &mut dyn rand::RngCore,
+    mut rng: Prng,
     device: &Device,
-) -> Result<(Var, Var), String> {
+) -> Result<(Var, Var, Prng), String> {
     let w_bound = (3.0 / (fan_in as f32)).sqrt();
     let b_bound = 1.0 / (fan_in as f32).sqrt();
-    let w_vec: Vec<f32> = (0..fan_in * fan_out)
-        .map(|_| rng.gen_range(-w_bound..w_bound))
-        .collect();
-    let b_vec: Vec<f32> = (0..fan_out)
-        .map(|_| rng.gen_range(-b_bound..b_bound))
-        .collect();
+    let mut w_vec = Vec::with_capacity(fan_in * fan_out);
+    for _ in 0..fan_in * fan_out {
+        let (next_rng, v) = rng.range_f32(-w_bound, w_bound);
+        rng = next_rng;
+        w_vec.push(v);
+    }
+    let mut b_vec = Vec::with_capacity(fan_out);
+    for _ in 0..fan_out {
+        let (next_rng, v) = rng.range_f32(-b_bound, b_bound);
+        rng = next_rng;
+        b_vec.push(v);
+    }
     let w = Var::from_slice(&w_vec, (fan_in, fan_out), device)
         .and_then(|v| {
             if v.dtype() == DType::F32 {
@@ -361,18 +383,18 @@ fn kaiming_var(
         })
         .map_err(|e| e.to_string())?;
     let b = Var::from_slice(&b_vec, fan_out, device).map_err(|e| e.to_string())?;
-    Ok((w, b))
+    Ok((w, b, rng))
 }
 
 fn build_critic(
     obs_dim: usize,
-    rng: &mut dyn rand::RngCore,
+    rng: Prng,
     device: &Device,
-) -> Result<([Var; 3], [Var; 3]), String> {
-    let (w_in, b_in) = kaiming_var(obs_dim, CRITIC_HIDDEN, rng, device)?;
-    let (w_mid, b_mid) = kaiming_var(CRITIC_HIDDEN, CRITIC_HIDDEN, rng, device)?;
-    let (w_out, b_out) = kaiming_var(CRITIC_HIDDEN, 1, rng, device)?;
-    Ok(([w_in, w_mid, w_out], [b_in, b_mid, b_out]))
+) -> Result<([Var; 3], [Var; 3], Prng), String> {
+    let (w_in, b_in, rng) = kaiming_var(obs_dim, CRITIC_HIDDEN, rng, device)?;
+    let (w_mid, b_mid, rng) = kaiming_var(CRITIC_HIDDEN, CRITIC_HIDDEN, rng, device)?;
+    let (w_out, b_out, rng) = kaiming_var(CRITIC_HIDDEN, 1, rng, device)?;
+    Ok(([w_in, w_mid, w_out], [b_in, b_mid, b_out], rng))
 }
 
 fn compute_gae(buffer: &[EpisodeStepBatch], values: &[f32]) -> (Vec<f32>, Vec<f32>) {
@@ -413,9 +435,9 @@ mod tests {
 
     #[test]
     fn candle_metal() {
-        let mut rng = baux::prng(42);
+        let rng = baux::prng(42);
         let init_weights = vec![0.0f64; TOTAL_PARAMS];
-        let mut agent = CandlePpo::new(&init_weights, &mut rng).expect("init CandlePpo");
+        let (mut agent, mut rng) = CandlePpo::new(&init_weights, rng).expect("init CandlePpo");
         #[cfg(all(target_os = "macos", feature = "metal"))]
         assert!(agent.is_metal(), "CandlePpo must run on Apple Metal GPU");
 
@@ -423,9 +445,10 @@ mod tests {
         let mut updated = false;
         for round in 0..BATCH_EPISODES {
             let weights = agent.actor_weights().expect("export actor weights");
-            let eps = agent
-                .sample_noise(steps, round == 0, &mut rng)
+            let (eps, next_rng) = agent
+                .sample_noise(steps, round == 0, rng)
                 .expect("sample noise");
+            rng = next_rng;
             let (score, obs, u, rewards) = rollout_traj(&weights, &eps, steps);
             assert!(score.is_finite());
             let (next_agent, did_update) = agent.record_step(obs, u, rewards).expect("ppo step");
@@ -453,9 +476,10 @@ mod tests {
         let mut unit = vec![0.0f64; dim];
         let mut stepped = false;
         for r in 0..4 {
-            let raw = agent
-                .sample_unit(r == 0, &mut rng, &mut unit)
+            let (raw, next_rng) = agent
+                .sample_unit(r == 0, rng, &mut unit)
                 .expect("sample unit");
+            rng = next_rng;
             let score: f64 = -unit.iter().map(|&u| (u - 0.8) * (u - 0.8)).sum::<f64>();
             let (next_agent, did_step) = agent.observe(&raw, score).expect("observe");
             agent = next_agent;
@@ -464,189 +488,5 @@ mod tests {
             }
         }
         assert!(stepped);
-    }
-}
-
-/// Diagonal Gaussian Actor-Critic PPO agent on Apple Silicon Metal GPU
-/// (`Device::new_metal(0)`) for arbitrary-dimension black-box physics domains
-/// ($D \in [1, 2 \times 10^6]$) in `[0, 1]^D`.
-pub struct FlatPpo {
-    device: Device,
-    dim: usize,
-    mean: Var,
-    log_std: Var,
-    val_base: Var,
-    opt: AdamW,
-    batch_u: Vec<f32>,
-    batch_r: Vec<f32>,
-    batch_cap: usize,
-}
-
-impl FlatPpo {
-    pub fn new(dim: usize, batch_cap: usize) -> Result<Self, String> {
-        if dim == 0 {
-            return Err("FlatPpo requires positive dimension".into());
-        }
-        let device = metal_device()?;
-        let mean =
-            Var::from_slice(&vec![0.5f32; dim], (1, dim), &device).map_err(|e| e.to_string())?;
-        let log_std = Var::from_slice(&vec![INIT_LOGSTD; dim], (1, dim), &device)
-            .map_err(|e| e.to_string())?;
-        let val_base = Var::from_slice(&[0.0f32], (1,), &device).map_err(|e| e.to_string())?;
-        let params = ParamsAdamW {
-            lr: 2.0e-2,
-            beta1: 0.9,
-            beta2: 0.999,
-            eps: 1.0e-8,
-            weight_decay: 0.0,
-        };
-        let opt = AdamW::new(
-            vec![mean.clone(), log_std.clone(), val_base.clone()],
-            params,
-        )
-        .map_err(|e| e.to_string())?;
-        let cap = batch_cap.max(2);
-        Ok(Self {
-            device,
-            dim,
-            mean,
-            log_std,
-            val_base,
-            opt,
-            batch_u: Vec::with_capacity(cap * dim),
-            batch_r: Vec::with_capacity(cap),
-            batch_cap: cap,
-        })
-    }
-
-    pub fn is_metal(&self) -> bool {
-        self.device.is_metal()
-    }
-
-    pub fn sample_unit(
-        &self,
-        deterministic: bool,
-        rng: &mut dyn rand::RngCore,
-        out: &mut [f64],
-    ) -> Result<Vec<f32>, String> {
-        if out.len() != self.dim {
-            return Err("FlatPpo::sample_unit output length mismatch".into());
-        }
-        let mu = self
-            .mean
-            .as_tensor()
-            .flatten_all()
-            .and_then(|t| t.to_vec1::<f32>())
-            .map_err(|e| e.to_string())?;
-        if deterministic {
-            let mut raw = Vec::with_capacity(self.dim);
-            for j in 0..self.dim {
-                let c = mu[j].clamp(0.0, 1.0);
-                raw.push(c);
-                out[j] = f64::from(c);
-            }
-            return Ok(raw);
-        }
-        let ls = self
-            .log_std
-            .as_tensor()
-            .flatten_all()
-            .and_then(|t| t.to_vec1::<f32>())
-            .map_err(|e| e.to_string())?;
-        let mut raw = Vec::with_capacity(self.dim);
-        for j in 0..self.dim {
-            let std = ls[j].clamp(-4.5, -0.5).exp();
-            let z: f32 = rng.sample(StandardNormal);
-            let a = mu[j] + z * std;
-            raw.push(a);
-            out[j] = f64::from(a.clamp(0.0, 1.0));
-        }
-        Ok(raw)
-    }
-
-    pub fn observe(mut self, raw_u: &[f32], reward: f64) -> Result<(Self, bool), String> {
-        if raw_u.len() != self.dim {
-            return Err("FlatPpo::observe action dimension mismatch".into());
-        }
-        self.batch_u.extend_from_slice(raw_u);
-        self.batch_r.push(reward as f32);
-        if self.batch_r.len() < self.batch_cap {
-            return Ok((self, false));
-        }
-        self.step_ppo()?;
-        self.batch_u.clear();
-        self.batch_r.clear();
-        Ok((self, true))
-    }
-
-    fn log_prob(&self, u_t: &Tensor) -> candle_core::Result<(Tensor, Tensor)> {
-        let mu = self.mean.as_tensor().clamp(0.0f32, 1.0f32)?;
-        let ls = self.log_std.as_tensor().clamp(-4.5f32, -0.5f32)?;
-        let std = ls.exp()?;
-        let diff = u_t.broadcast_sub(&mu)?.broadcast_div(&std)?;
-        let term = diff.sqr()?.broadcast_add(&ls.affine(2.0, 0.0)?)?;
-        let lp = term.mean(1)?.affine(-0.5, 0.0)?;
-        let ent = ls.mean_all()?;
-        Ok((lp, ent))
-    }
-
-    fn step_ppo(&mut self) -> Result<(), String> {
-        let n = self.batch_r.len();
-        let u_t = Tensor::from_slice(&self.batch_u, (n, self.dim), &self.device)
-            .map_err(|e| e.to_string())?;
-        let r_mean = self.batch_r.iter().sum::<f32>() / (n as f32);
-        let r_var = self
-            .batch_r
-            .iter()
-            .map(|&r| (r - r_mean) * (r - r_mean))
-            .sum::<f32>()
-            / (n as f32);
-        let r_std = (r_var + 1.0e-8).sqrt();
-        let norm_r: Vec<f32> = self.batch_r.iter().map(|&r| (r - r_mean) / r_std).collect();
-        let v0 = self
-            .val_base
-            .as_tensor()
-            .to_vec1::<f32>()
-            .map_err(|e| e.to_string())?[0];
-        let adv_vec: Vec<f32> = norm_r.iter().map(|&r| r - v0).collect();
-        let adv_t = Tensor::from_vec(adv_vec, n, &self.device).map_err(|e| e.to_string())?;
-        let ret_t = Tensor::from_vec(norm_r, n, &self.device).map_err(|e| e.to_string())?;
-
-        let (lp_old_t, _) = self.log_prob(&u_t).map_err(|e| e.to_string())?;
-        let lp_old = lp_old_t.detach();
-
-        for _ in 0..PPO_EPOCHS {
-            let (lp_new, ent) = self.log_prob(&u_t).map_err(|e| e.to_string())?;
-            let ratio = lp_new
-                .sub(&lp_old)
-                .and_then(|d| d.clamp(-10.0f32, 10.0f32))
-                .and_then(|d| d.exp())
-                .map_err(|e| e.to_string())?;
-            let s_un = ratio.mul(&adv_t).map_err(|e| e.to_string())?;
-            let s_cl = ratio
-                .clamp((1.0 - CLIP_EPS) as f32, (1.0 + CLIP_EPS) as f32)
-                .and_then(|r| r.mul(&adv_t))
-                .map_err(|e| e.to_string())?;
-            let p_loss = s_un
-                .minimum(&s_cl)
-                .and_then(|m| m.mean_all())
-                .and_then(|m| m.neg())
-                .map_err(|e| e.to_string())?;
-            let v_loss = ret_t
-                .broadcast_sub(self.val_base.as_tensor())
-                .and_then(|d| d.sqr())
-                .and_then(|s| s.mean_all())
-                .and_then(|m| m.affine(VF_COEF, 0.0))
-                .map_err(|e| e.to_string())?;
-            let e_loss = ent.affine(-ENT_COEF, 0.0).map_err(|e| e.to_string())?;
-            let loss = p_loss
-                .add(&v_loss)
-                .and_then(|l| l.add(&e_loss))
-                .map_err(|e| e.to_string())?;
-            self.opt
-                .backward_step(&loss)
-                .map_err(|e| format!("FlatPpo Metal backward_step: {e}"))?;
-        }
-        Ok(())
     }
 }

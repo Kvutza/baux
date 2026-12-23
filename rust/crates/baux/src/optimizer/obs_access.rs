@@ -2,21 +2,24 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ndarray::{Array1, Array2, ArrayView2};
-use rand::RngCore;
+use ndarray::{Array1, Array2};
 
-use super::{BayesOptimizer, ObservationDelta};
+use super::BayesOptimizer;
 use crate::config::SurrogateConfig;
 #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
 use crate::disk_bpann::DiskBpannEnnBackend;
 use crate::error::ENNError;
 use crate::optimizer_dispatch::{VarianceGate, variance_gate};
 use crate::scratch::ImLog;
-use crate::surrogate::{BoxedSurrogate, ENNSurrogate, Surrogate};
+use crate::surrogate::{
+    BoxedSurrogate, ENNSurrogate, KrigSurrogate, SignedCoresetSurrogate, Surrogate,
+};
+
+mod mutate;
 
 /// Closed storage backend: persistent [`ImLog`] observation chunks, disk mmap,
-/// `Arc`-shared built-in [`ENNSurrogate`], or `Arc`-shared external surrogate
-/// (`PythonSurrogateAdapter` / `baux.gp()`).
+/// `Arc`-shared built-in surrogates (`ENN`, `Krig`, `SignedCoreset`), or an
+/// external `dyn Surrogate` adapter (`PythonSurrogateAdapter` / `baux.gp()`).
 #[derive(Clone)]
 pub enum PosteriorBackend {
     Empirical {
@@ -29,6 +32,8 @@ pub enum PosteriorBackend {
         store: Arc<DiskBpannEnnBackend>,
     },
     Enn(Arc<ENNSurrogate>),
+    Krig(Arc<KrigSurrogate>),
+    Coreset(Arc<SignedCoresetSurrogate>),
     External(Arc<BoxedSurrogate>),
 }
 
@@ -46,6 +51,12 @@ impl PosteriorStore {
             None => match config {
                 SurrogateConfig::ENN(enn_config) => {
                     PosteriorBackend::Enn(Arc::new(ENNSurrogate::new(enn_config.clone())))
+                }
+                SurrogateConfig::Krig(krig_cfg) => {
+                    PosteriorBackend::Krig(Arc::new(KrigSurrogate::new(*krig_cfg)))
+                }
+                SurrogateConfig::SignedCoreset(coreset_cfg) => {
+                    PosteriorBackend::Coreset(Arc::new(SignedCoresetSurrogate::new(*coreset_cfg)))
                 }
                 SurrogateConfig::None => PosteriorBackend::Empirical {
                     x_log: ImLog::empty(),
@@ -113,7 +124,38 @@ impl PosteriorStore {
                 PosteriorBackend::Disk { store: s2, .. },
             ) => Arc::ptr_eq(s1, s2),
             (PosteriorBackend::Enn(e1), PosteriorBackend::Enn(e2)) => Arc::ptr_eq(e1, e2),
+            (PosteriorBackend::Krig(k1), PosteriorBackend::Krig(k2)) => Arc::ptr_eq(k1, k2),
+            (PosteriorBackend::Coreset(c1), PosteriorBackend::Coreset(c2)) => Arc::ptr_eq(c1, c2),
             (PosteriorBackend::External(x1), PosteriorBackend::External(x2)) => Arc::ptr_eq(x1, x2),
+            _ => false,
+        }
+    }
+
+    pub fn shares_slabs(&self, other: &Self) -> bool {
+        if self.shares_storage(other) {
+            return true;
+        }
+        match (&self.backend, &other.backend) {
+            (PosteriorBackend::Enn(e1), PosteriorBackend::Enn(e2)) => {
+                if let (Some(m1), Some(m2)) = (e1.model(), e2.model())
+                    && let (Some((x1, y1, _)), Some((x2, y2, _))) =
+                        (m1.backend.memory_logs(), m2.backend.memory_logs())
+                {
+                    return x1.shares_slabs(x2) && y1.shares_slabs(y2);
+                }
+                false
+            }
+            (
+                PosteriorBackend::Empirical {
+                    x_log: x1,
+                    y_log: y1,
+                },
+                PosteriorBackend::Empirical {
+                    x_log: x2,
+                    y_log: y2,
+                },
+            ) => x1.shares_slabs(x2) && y1.shares_slabs(y2),
+            (PosteriorBackend::Coreset(c1), PosteriorBackend::Coreset(c2)) => c1.shares_slabs(c2),
             _ => false,
         }
     }
@@ -132,7 +174,10 @@ impl PosteriorStore {
     pub fn has_surrogate(&self) -> bool {
         matches!(
             self.backend,
-            PosteriorBackend::Enn(_) | PosteriorBackend::External(_)
+            PosteriorBackend::Enn(_)
+                | PosteriorBackend::Krig(_)
+                | PosteriorBackend::Coreset(_)
+                | PosteriorBackend::External(_)
         )
     }
 
@@ -146,29 +191,9 @@ impl PosteriorStore {
     pub fn surrogate(&self) -> Option<&(dyn Surrogate + Send + Sync)> {
         match &self.backend {
             PosteriorBackend::Enn(s) => Some(s.as_ref()),
+            PosteriorBackend::Krig(s) => Some(s.as_ref()),
+            PosteriorBackend::Coreset(s) => Some(s.as_ref()),
             PosteriorBackend::External(s) => Some(s.as_ref().as_ref()),
-            PosteriorBackend::Empirical { .. } => None,
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { .. } => None,
-        }
-    }
-
-    pub fn surrogate_mut(&mut self) -> Option<&mut (dyn Surrogate + Send + Sync)> {
-        match &mut self.backend {
-            PosteriorBackend::Enn(s) => {
-                let inner: &mut ENNSurrogate = Arc::make_mut(s);
-                Some(inner)
-            }
-            PosteriorBackend::External(s) => {
-                if Arc::strong_count(s) > 1 {
-                    let cloned = s.clone_box().ok()?;
-                    *s = Arc::new(cloned);
-                }
-                match Arc::get_mut(s) {
-                    Some(boxed) => Some(boxed.as_mut()),
-                    None => None,
-                }
-            }
             PosteriorBackend::Empirical { .. } => None,
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
             PosteriorBackend::Disk { .. } => None,
@@ -196,6 +221,8 @@ impl PosteriorStore {
     pub fn obs_count(&self) -> usize {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.observation_count().unwrap_or(0),
+            PosteriorBackend::Krig(s) => s.observation_count().unwrap_or(0),
+            PosteriorBackend::Coreset(s) => s.observation_count().unwrap_or(0),
             PosteriorBackend::External(s) => s.observation_count().unwrap_or(0),
             PosteriorBackend::Empirical { x_log, .. } => x_log.nrows(),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
@@ -206,6 +233,8 @@ impl PosteriorStore {
     pub fn x_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.x_row(idx),
+            PosteriorBackend::Krig(s) => s.x_row(idx),
+            PosteriorBackend::Coreset(s) => s.x_row(idx),
             PosteriorBackend::External(s) => s.x_row(idx),
             PosteriorBackend::Empirical { x_log, .. } => x_log.checked_row(idx),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
@@ -216,6 +245,8 @@ impl PosteriorStore {
     pub fn y_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.y_row(idx),
+            PosteriorBackend::Krig(s) => s.y_row(idx),
+            PosteriorBackend::Coreset(s) => s.y_row(idx),
             PosteriorBackend::External(s) => s.y_row(idx),
             PosteriorBackend::Empirical { y_log, .. } => y_log.checked_row(idx),
             #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
@@ -228,6 +259,8 @@ impl PosteriorStore {
     pub fn x_slice(&self, idx: usize) -> Result<Cow<'_, [f64]>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.x_slice(idx),
+            PosteriorBackend::Krig(s) => s.x_slice(idx),
+            PosteriorBackend::Coreset(s) => s.x_slice(idx),
             PosteriorBackend::External(s) => s.x_slice(idx),
             PosteriorBackend::Empirical { x_log, .. } => {
                 x_log.checked_slice(idx).map(Cow::Borrowed)
@@ -242,6 +275,8 @@ impl PosteriorStore {
     pub fn y_slice(&self, idx: usize) -> Result<Cow<'_, [f64]>, ENNError> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.y_slice(idx),
+            PosteriorBackend::Krig(s) => s.y_slice(idx),
+            PosteriorBackend::Coreset(s) => s.y_slice(idx),
             PosteriorBackend::External(s) => s.y_slice(idx),
             PosteriorBackend::Empirical { y_log, .. } => {
                 y_log.checked_slice(idx).map(Cow::Borrowed)
@@ -254,6 +289,8 @@ impl PosteriorStore {
     pub fn unit_obs(&self) -> Option<Array2<f64>> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.observations_x().ok().flatten(),
+            PosteriorBackend::Krig(s) => s.observations_x().ok().flatten(),
+            PosteriorBackend::Coreset(s) => s.observations_x().ok().flatten(),
             PosteriorBackend::External(s) => s.observations_x().ok().flatten(),
             PosteriorBackend::Empirical { x_log, .. } => {
                 (!x_log.is_empty()).then(|| x_log.to_array())
@@ -273,6 +310,8 @@ impl PosteriorStore {
     pub fn y_obs(&self) -> Option<Array2<f64>> {
         match &self.backend {
             PosteriorBackend::Enn(s) => s.observations_y().ok().flatten(),
+            PosteriorBackend::Krig(s) => s.observations_y().ok().flatten(),
+            PosteriorBackend::Coreset(s) => s.observations_y().ok().flatten(),
             PosteriorBackend::External(s) => s.observations_y().ok().flatten(),
             PosteriorBackend::Empirical { y_log, .. } => {
                 (!y_log.is_empty()).then(|| y_log.to_array())
@@ -285,315 +324,6 @@ impl PosteriorStore {
                 }
                 let rows: Vec<Array1<f64>> = (0..n).filter_map(|i| store.row_y(i).ok()).collect();
                 (rows.len() == n).then(|| stack_rows(&rows))
-            }
-        }
-    }
-
-    pub fn push_empirical(&mut self, x_row: Array1<f64>, y_row: Array1<f64>) {
-        if let PosteriorBackend::Empirical { x_log, y_log } = &mut self.backend {
-            let prev_x = std::mem::take(x_log);
-            let prev_y = std::mem::take(y_log);
-            *x_log = prev_x
-                .push_slice(x_row.as_slice().unwrap_or(&x_row.to_vec()))
-                .expect("empirical x_row shape mismatch");
-            *y_log = prev_y
-                .push_slice(y_row.as_slice().unwrap_or(&y_row.to_vec()))
-                .expect("empirical y_row shape mismatch");
-        }
-    }
-
-    pub fn append_empirical(
-        &mut self,
-        x: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-    ) -> Result<(), ENNError> {
-        if let PosteriorBackend::Empirical { x_log, y_log } = &mut self.backend {
-            let prev_x = std::mem::take(x_log);
-            let prev_y = std::mem::take(y_log);
-            *x_log = prev_x.push_rows(x)?;
-            *y_log = prev_y.push_rows(y)?;
-        }
-        Ok(())
-    }
-
-    pub fn append_disk(
-        &mut self,
-        x: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-    ) -> Result<(), ENNError> {
-        #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-        if let PosteriorBackend::Disk { store, .. } = &mut self.backend {
-            let taken = std::mem::replace(store, Arc::clone(store));
-            let inner = Arc::try_unwrap(taken).unwrap_or_else(|arc| (*arc).clone());
-            let updated = inner.append_rows(x, y, None)?;
-            *store = Arc::new(updated);
-        }
-        #[cfg(not(all(feature = "disk-bpann", not(target_arch = "wasm32"))))]
-        let _ = (x, y);
-        Ok(())
-    }
-
-    pub fn append(
-        mut self,
-        x: &ArrayView2<f64>,
-        y: &ArrayView2<f64>,
-        yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<Self, ENNError> {
-        self = self.check_variance(yvar.is_some())?;
-        match self.backend {
-            PosteriorBackend::Empirical { x_log, y_log } => {
-                self.backend = PosteriorBackend::Empirical {
-                    x_log: x_log.push_rows(x)?,
-                    y_log: y_log.push_rows(y)?,
-                };
-                Ok(self)
-            }
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { work_dir, store } => {
-                let inner = Arc::try_unwrap(store).unwrap_or_else(|arc| (*arc).clone());
-                let updated = inner.append_rows(x, y, yvar)?;
-                self.backend = PosteriorBackend::Disk {
-                    work_dir,
-                    store: Arc::new(updated),
-                };
-                Ok(self)
-            }
-            PosteriorBackend::Enn(enn) => {
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let updated = inner.append(x, y, yvar, rng)?;
-                self.backend = PosteriorBackend::Enn(Arc::new(updated));
-                Ok(self)
-            }
-            PosteriorBackend::External(ext) => {
-                let boxed = match Arc::try_unwrap(ext) {
-                    Ok(b) => b,
-                    Err(arc) => arc.clone_box()?,
-                };
-                let updated = boxed.with_append(x, y, yvar, rng)?;
-                self.backend = PosteriorBackend::External(Arc::new(updated));
-                Ok(self)
-            }
-        }
-    }
-
-    pub fn fit_delta(
-        mut self,
-        delta: &ObservationDelta,
-        yvar: Option<&ArrayView2<f64>>,
-        rng: &mut dyn RngCore,
-    ) -> Result<(Self, Option<f64>), ENNError> {
-        let ncols = delta.y_new.ncols();
-        if let Some(nm) = self.surrogate().and_then(|s| s.fitted_metrics()) {
-            if nm != ncols {
-                return Err(ENNError::InvalidParameter(format!(
-                    "y has {ncols} metric columns but the fitted model has {nm}; changing output \
-                     width is unsupported"
-                )));
-            }
-        }
-        match self.backend {
-            PosteriorBackend::Enn(enn) => {
-                let start = std::time::Instant::now();
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let updated = inner.append(&delta.x_view(), &delta.y_view(), yvar, rng)?;
-                self.backend = PosteriorBackend::Enn(Arc::new(updated));
-                Ok((self, Some(start.elapsed().as_secs_f64())))
-            }
-            PosteriorBackend::External(ext) => {
-                let start = std::time::Instant::now();
-                let boxed = match Arc::try_unwrap(ext) {
-                    Ok(b) => b,
-                    Err(arc) => arc.clone_box()?,
-                };
-                let updated = boxed.with_append(&delta.x_view(), &delta.y_view(), yvar, rng)?;
-                self.backend = PosteriorBackend::External(Arc::new(updated));
-                Ok((self, Some(start.elapsed().as_secs_f64())))
-            }
-            _ => Ok((self, None)),
-        }
-    }
-
-    pub fn clear(mut self) -> Result<Self, ENNError> {
-        match self.backend {
-            PosteriorBackend::Enn(enn) => {
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let cleared = inner.cleared()?;
-                self.backend = PosteriorBackend::Enn(Arc::new(cleared));
-                Ok(self)
-            }
-            PosteriorBackend::External(ext) => {
-                let boxed = match Arc::try_unwrap(ext) {
-                    Ok(b) => b,
-                    Err(arc) => arc.clone_box()?,
-                };
-                let cleared = boxed.cleared()?;
-                self.backend = PosteriorBackend::External(Arc::new(cleared));
-                Ok(self)
-            }
-            PosteriorBackend::Empirical { x_log, .. } => {
-                let ncols = x_log.ncols();
-                self.backend = PosteriorBackend::Empirical {
-                    x_log: ImLog::with_cols(ncols),
-                    y_log: ImLog::empty(),
-                };
-                Ok(self)
-            }
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { work_dir, store } => {
-                let (nd, nm) = (store.num_dim(), store.num_metrics());
-                let _ = std::fs::remove_dir_all(&work_dir);
-                let fresh = DiskBpannEnnBackend::new_thresholds(
-                    work_dir.clone(),
-                    nd,
-                    nm,
-                    usize::MAX,
-                    usize::MAX,
-                )?;
-                self.backend = PosteriorBackend::Disk {
-                    work_dir,
-                    store: Arc::new(fresh),
-                };
-                Ok(self)
-            }
-        }
-    }
-
-    pub fn thaw(mut self, bytes: &[u8], pos: &mut usize) -> Result<Self, ENNError> {
-        match self.backend {
-            PosteriorBackend::Enn(enn) => {
-                let inner = Arc::try_unwrap(enn).unwrap_or_else(|arc| (*arc).clone());
-                let thawed = inner.with_thawed(bytes, pos)?;
-                self.backend = PosteriorBackend::Enn(Arc::new(thawed));
-                Ok(self)
-            }
-            PosteriorBackend::External(ext) => {
-                let boxed = match Arc::try_unwrap(ext) {
-                    Ok(b) => b,
-                    Err(arc) => arc.clone_box()?,
-                };
-                let thawed = boxed.with_thawed(bytes, pos)?;
-                self.backend = PosteriorBackend::External(Arc::new(thawed));
-                Ok(self)
-            }
-            PosteriorBackend::Empirical { .. } => self.clear(),
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { .. } => self.clear(),
-        }
-    }
-
-    pub fn schedule_flush(&mut self) -> Result<(), ENNError> {
-        match &mut self.backend {
-            PosteriorBackend::Enn(s) => {
-                s.schedule_flush()?;
-            }
-            PosteriorBackend::External(s) => {
-                s.schedule_flush()?;
-            }
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { store, .. } => {
-                let inner = (**store).clone();
-                let updated = inner.schedule_flush()?;
-                *store = Arc::new(updated);
-            }
-            PosteriorBackend::Empirical { .. } => {}
-        }
-        Ok(())
-    }
-
-    pub fn wait_flush(&mut self) -> Result<(), ENNError> {
-        match &mut self.backend {
-            PosteriorBackend::Enn(s) => {
-                s.wait_flush()?;
-            }
-            PosteriorBackend::External(s) => {
-                s.wait_flush()?;
-            }
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { store, .. } => {
-                let inner = (**store).clone();
-                let updated = inner.wait_flush()?;
-                *store = Arc::new(updated);
-            }
-            PosteriorBackend::Empirical { .. } => {}
-        }
-        Ok(())
-    }
-
-    pub fn release_pages(&mut self) -> Result<(), ENNError> {
-        match &mut self.backend {
-            PosteriorBackend::Enn(s) => {
-                s.release_pages()?;
-            }
-            PosteriorBackend::External(s) => {
-                s.release_pages()?;
-            }
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { store, .. } => {
-                let inner = (**store).clone();
-                let updated = inner.release_pages()?;
-                *store = Arc::new(updated);
-            }
-            PosteriorBackend::Empirical { .. } => {}
-        }
-        Ok(())
-    }
-
-    pub fn try_clone(&self) -> Result<Self, ENNError> {
-        Ok(self.clone())
-    }
-
-    pub fn fork(&self) -> Result<Self, ENNError> {
-        Ok(self.clone())
-    }
-
-    pub(crate) fn hash_state(&self, buf: &mut Vec<u8>) {
-        let hash_rows = |buf: &mut Vec<u8>| {
-            let n = self.obs_count();
-            buf.extend_from_slice(&n.to_le_bytes());
-            for i in 0..n {
-                if let Ok(x_row) = self.x_slice(i) {
-                    for &v in x_row.iter() {
-                        buf.extend_from_slice(&v.to_bits().to_le_bytes());
-                    }
-                }
-                if let Ok(y_row) = self.y_slice(i) {
-                    for &v in y_row.iter() {
-                        buf.extend_from_slice(&v.to_bits().to_le_bytes());
-                    }
-                }
-            }
-        };
-        buf.push(match self.yvar_mode {
-            None => 0,
-            Some(false) => 1,
-            Some(true) => 2,
-        });
-        match &self.backend {
-            PosteriorBackend::Enn(s) => {
-                buf.push(2);
-                let before = buf.len();
-                <ENNSurrogate as Surrogate>::hash_surrogate(s.as_ref(), buf);
-                if buf.len() == before {
-                    hash_rows(buf);
-                }
-            }
-            PosteriorBackend::External(s) => {
-                buf.push(2);
-                let before = buf.len();
-                s.hash_surrogate(buf);
-                if buf.len() == before {
-                    hash_rows(buf);
-                }
-            }
-            PosteriorBackend::Empirical { .. } => {
-                buf.push(0);
-                hash_rows(buf);
-            }
-            #[cfg(all(feature = "disk-bpann", not(target_arch = "wasm32")))]
-            PosteriorBackend::Disk { .. } => {
-                buf.push(1);
-                hash_rows(buf);
             }
         }
     }
@@ -611,11 +341,9 @@ impl Default for PosteriorStore {
     }
 }
 
-const _: () = {
+const _: fn() = || {
     fn assert_sync<T: Send + Sync>() {}
-    fn check() {
-        assert_sync::<PosteriorStore>();
-    }
+    assert_sync::<PosteriorStore>();
 };
 
 /// Public accessor for optimizer observation row reads.
@@ -624,10 +352,6 @@ pub struct ObsAccess<'a> {
 }
 
 impl<'a> ObsAccess<'a> {
-    pub fn observations_empty(&self) -> bool {
-        self.opt.posterior.obs_count() == 0
-    }
-
     pub fn x_row(&self, idx: usize) -> Result<Array1<f64>, ENNError> {
         self.opt.posterior.x_row(idx)
     }

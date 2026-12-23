@@ -72,7 +72,7 @@ fn intermediate_score(
     let child_offset = if child_level == 0 {
         0
     } else {
-        2 * LEAVES - (2 * LEAVES >> child_level)
+        2 * LEAVES - ((2 * LEAVES) >> child_level)
     };
     let mut grouped_score = 0.0f32;
     for head in 0..QUERY_HEADS {
@@ -503,9 +503,9 @@ fn pisa_latency() -> Result<(), String> {
                 } else {
                     let encoder = command.new_compute_command_encoder();
                     if part == 0 {
-                        pisa.select_from(&encoder, &qkv, &pisa.pyramid, 0, ROWS);
+                        pisa.select_from(encoder, &qkv, &pisa.pyramid, 0, ROWS);
                     } else {
-                        pisa.attend_from(&encoder, &qkv, &pisa.pyramid, 0, ROWS);
+                        pisa.attend_from(encoder, &qkv, &pisa.pyramid, 0, ROWS);
                     }
                     encoder.end_encoding();
                 }

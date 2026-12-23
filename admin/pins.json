@@ -1,0 +1,68 @@
+{
+  "cuda_oxide": {
+    "rev": "55fa80345539beebb59a657c2c4498cb591bf224",
+    "rust_toolchain": "nightly-2026-08-28",
+    "llvm_major": 21,
+    "cuda_toolkit": "13.3",
+    "cuda_package": "cuda-toolkit-13-3",
+    "modal_image": "im-tZRy6QPZXIJyPrv4zZqPOM"
+  },
+  "pyodide": {
+    "version": "0.27.5",
+    "url": "https://cdn.jsdelivr.net/pyodide/v0.27.5/full/",
+    "files": [
+      {
+        "name": "pyodide.js",
+        "size": 14928,
+        "sha256": "7fdbe66e53f68f6a4e93c295a667371759be093d2bd402bb44545514584039b6"
+      },
+      {
+        "name": "pyodide.asm.js",
+        "size": 1253804,
+        "sha256": "3a889f073e628c2196c705b42fa0e955ba2e25c034b1e3dd589c35be675bc01b"
+      },
+      {
+        "name": "pyodide.asm.wasm",
+        "size": 10103326,
+        "sha256": "f7fefe563134714a17abd65516d94960e8dbd96fe6778a7a842947fc9686b3a1"
+      },
+      {
+        "name": "python_stdlib.zip",
+        "size": 2358894,
+        "sha256": "6030964967e447c887abc46c5f0967c55688644d759496de82a3ef09f49f5cba"
+      },
+      {
+        "name": "pyodide-lock.json",
+        "size": 112205,
+        "sha256": "be1807745da93daa09d360b109c17a0e526e74d664d1f1b9870aafcce98ce426"
+      },
+      {
+        "name": "numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl",
+        "size": 3106119,
+        "sha256": "d9cc75a959bbfb14efe05e26ca04cb2c85acbdad8b0a07a1c0140c4b820b4eec"
+      }
+    ]
+  },
+  "sleef": {
+    "version": "3.9.0",
+    "sha256": "af60856abac08a3b5e72a8d156dd71fec1f7ac23de8ee67793f45f9edcdf0908"
+  },
+  "stack_v3": {
+    "id": "HuggingFaceCode/stack-v3-train",
+    "rev": "1f61b735bc0a5698345ce2196730f24bfa467f33"
+  },
+  "mbpp": {
+    "id": "google-research-datasets/mbpp",
+    "rev": "5a8a3b632e28582ab85087da984bef822e34e415",
+    "source_rev": "f82046ba5aabbbb427dbfd38a254d26bff08b533",
+    "sha256": "ccf64ceae9c5403bf50a044cb6d505bfd2a2963ee58338ba268fd65beab92a9f"
+  },
+  "pythia_12b": {
+    "id": "EleutherAI/pythia-12b",
+    "rev": "bb1e3e710cdf6b524461d543cfb5ba773f0a81b6",
+    "sha256": "c24618a1b3e6a38167beff1c72cffd126c3a66254347304b50547d12c5f25624"
+  },
+  "scipy_bench": {
+    "rev": "b7f8d4533c66ebbb33b91b41056f3535a35845a7"
+  }
+}

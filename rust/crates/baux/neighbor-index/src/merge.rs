@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::mmap_store::MmapColumnStore;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::mmap_store::MmapColumnStore;
 
 #[allow(clippy::too_many_arguments)]
 pub fn merge_candidates(
@@ -20,7 +20,7 @@ pub fn merge_candidates(
         use std::collections::hash_map::Entry;
         if let Entry::Vacant(e) = seen.entry(id) {
             let row = train_x.row_slice(id as usize)?;
-            let dist = baux::neighbor_index::distance::sq_l2(
+            let dist = crate::neighbor_index::distance::sq_l2(
                 ndarray::ArrayView1::from(query),
                 ndarray::ArrayView1::from(row),
                 scale_x,
@@ -73,7 +73,7 @@ pub fn merge_dist(
 
 #[cfg(test)]
 mod tests {
-    use baux::neighbor_index::mmap_store::MmapColumnStore;
+    use crate::neighbor_index::mmap_store::MmapColumnStore;
     use ndarray::array;
     use tempfile::TempDir;
 
@@ -84,7 +84,7 @@ mod tests {
         store = store
             .mmap_append(&array![[0.0, 0.0], [1.0, 0.0]].view())
             .unwrap();
-        let merged = baux::neighbor_index::merge::merge_candidates(
+        let merged = crate::neighbor_index::merge::merge_candidates(
             &store,
             &[0.0, 0.0],
             &[(0, 0.0)],
@@ -97,6 +97,6 @@ mod tests {
         )
         .unwrap();
         assert!(!merged.is_empty());
-        let _ = baux::neighbor_index::merge::merge_dist(&[(0, 0.0)], &[(1, 1.0)], 1, 2, false);
+        let _ = crate::neighbor_index::merge::merge_dist(&[(0, 0.0)], &[(1, 1.0)], 1, 2, false);
     }
 }

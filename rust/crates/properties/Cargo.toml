@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[lib]
+name = "properties"
+
 [lints]
 workspace = true
 
@@ -13,7 +16,7 @@ workspace = true
 baux.workspace = true
 baux-fbt = { workspace = true, default-features = false }
 baux-tokamak = { workspace = true, default-features = false }
-hegeltest = { version = "=0.50.2", features = ["static-engine"] }
+hegeltest = "=0.54.5"
 ndarray.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

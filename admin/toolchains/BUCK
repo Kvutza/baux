@@ -1,8 +1,16 @@
+load("@prelude//platforms:defs.bzl", "host_configuration")
 load(":cxx.bzl", "baux_cxx_toolchain")
+load(":platform.bzl", "cached_execution_platform")
 load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
-load("@prelude//toolchains:python.bzl", "remote_python_toolchain")
+load(
+    "@prelude//toolchains:python.bzl",
+    "remote_python_toolchain",
+    "system_python_bootstrap_toolchain",
+    "system_python_toolchain",
+)
 load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
 load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load(":native_archives.bzl", "python_bundles")
 load(":rust.bzl", "pinned_rust_toolchain")
 load(":wasm.bzl", "toolchain_alias", "wasm_archives", "wasm_toolchains")
 
@@ -23,6 +31,8 @@ constraint_value(
 )
 
 wasm_archives()
+
+python_bundles()
 
 pinned_rust_toolchain(name = "rust-host")
 baux_cxx_toolchain(name = "cxx-host")
@@ -46,6 +56,21 @@ toolchain_alias(
 )
 alias(name = "cxx_no_default_deps", actual = ":cxx", visibility = ["PUBLIC"])
 system_genrule_toolchain(name = "genrule", visibility = ["PUBLIC"])
-remote_python_toolchain(name = "python", visibility = ["PUBLIC"])
+_USE_SYS_PY = read_config("baux", "system_python", "") == "1"
+
+(
+    system_python_toolchain if _USE_SYS_PY else remote_python_toolchain
+)(name = "python", visibility = ["PUBLIC"])
+[
+    system_python_bootstrap_toolchain(name = "python_bootstrap", visibility = ["PUBLIC"])
+    for _ in ([1] if _USE_SYS_PY else [])
+]
 noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
 remote_test_execution_toolchain(name = "remote_test_execution", visibility = ["PUBLIC"])
+
+cached_execution_platform(
+    name = "cached-platform",
+    cpu_configuration = host_configuration.cpu,
+    os_configuration = host_configuration.os,
+    visibility = ["PUBLIC"],
+)

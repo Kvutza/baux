@@ -5,15 +5,15 @@
 //! A probe must confirm that their method bodies are retained in LLBC.
 
 use ndarray::{Array2, ArrayView2};
-use rand::RngCore;
 
+use crate::hash::Prng;
 use crate::{BayesOptimizer, ENNError};
 
 pub fn optimizer_ask(
     optimizer: BayesOptimizer,
     num_arms: usize,
-    rng: &mut (impl RngCore + ?Sized),
-) -> Result<(BayesOptimizer, Array2<f64>), ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Array2<f64>, Prng), ENNError> {
     optimizer.ask_natural(num_arms, rng)
 }
 
@@ -22,8 +22,8 @@ pub fn optimizer_tell(
     x: &ArrayView2<f64>,
     y: &ArrayView2<f64>,
     yvar: Option<&ArrayView2<f64>>,
-    rng: &mut (impl RngCore + ?Sized),
-) -> Result<BayesOptimizer, ENNError> {
+    rng: Prng,
+) -> Result<(BayesOptimizer, Prng), ENNError> {
     optimizer.tell_natural(x, y, yvar, rng)
 }
 

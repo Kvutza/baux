@@ -9,9 +9,12 @@ use crate::py_model::PyENN;
 
 /// Python wrapper for subsample_loglik
 #[pyfunction(name = "subsample_loglik")]
-#[pyo3(signature = (model, x, y, k_values, epistemic_scales, aleatoric_scales, p, seed=None, y_std=None))]
+#[pyo3(signature = (
+    model, x, y, k_values, epistemic_scales, aleatoric_scales, p,
+    seed=None, y_std=None
+))]
 pub fn subsample_py(
-    model: &PyENN,
+    model: PyRef<'_, PyENN>,
     x: PyReadonlyArray2<f64>,
     y: PyReadonlyArray2<f64>,
     k_values: Vec<i32>,
@@ -21,27 +24,31 @@ pub fn subsample_py(
     seed: Option<u64>,
     y_std: Option<PyReadonlyArray1<f64>>,
 ) -> PyResult<Vec<f64>> {
-    let mut rng = baux::prng(baux::resolve_seed(seed));
+    let rng = baux::prng(baux::resolve_seed(seed));
 
     let paramss = fit_params(&k_values, &epistemic_scales, &aleatoric_scales)?;
     let y_std_arr = y_std.as_ref().map(|v| v.as_array());
     baux::subsample_loglik(
-        &model.inner,
+        &model.as_super().inner,
         &x.as_array(),
         &y.as_array(),
         &paramss,
         p,
-        &mut rng,
+        rng,
         y_std_arr.as_ref(),
     )
+    .map(|(scores, _)| scores)
     .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 
 /// Identity-based likelihood for subsets or reordered training rows.
 #[pyfunction(name = "row_loglik")]
-#[pyo3(signature = (model, rows, k_values, epistemic_scales, aleatoric_scales, p, seed=None, y_std=None))]
+#[pyo3(signature = (
+    model, rows, k_values, epistemic_scales, aleatoric_scales, p,
+    seed=None, y_std=None
+))]
 pub fn rows_py(
-    model: &PyENN,
+    model: PyRef<'_, PyENN>,
     rows: Vec<usize>,
     k_values: Vec<i32>,
     epistemic_scales: Vec<f64>,
@@ -50,17 +57,18 @@ pub fn rows_py(
     seed: Option<u64>,
     y_std: Option<PyReadonlyArray1<f64>>,
 ) -> PyResult<Vec<f64>> {
-    let mut rng = baux::prng(baux::resolve_seed(seed));
+    let rng = baux::prng(baux::resolve_seed(seed));
     let paramss = fit_params(&k_values, &epistemic_scales, &aleatoric_scales)?;
     let y_std_arr = y_std.as_ref().map(|v| v.as_array());
     baux::row_loglik(
-        &model.inner,
+        &model.as_super().inner,
         &rows,
         &paramss,
         p,
-        &mut rng,
+        rng,
         y_std_arr.as_ref(),
     )
+    .map(|(scores, _)| scores)
     .map_err(|e| PyValueError::new_err(e.to_string()))
 }
 

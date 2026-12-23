@@ -24,7 +24,7 @@ pub enum ModelInitialization {
     /// Glorot & Bengio (2010) uniform initialization, applied per matrix.
     /// https://proceedings.mlr.press/v9/glorot10a.html
     XavierUniform,
-    /// Initialization derived for `pisa-mhc4-v1`.
+    /// Initialization derived for `mhc4`.
     ///
     /// Projection columns have fixed second moments, residual writers are
     /// scaled by the squared physical-layer visit multiplicities, router
@@ -33,6 +33,6 @@ pub enum ModelInitialization {
     /// (Su et al., 2021, arXiv:2104.09864; Radford et al., 2019; Shoeybi et
     /// al., 2019, arXiv:1909.08053; Xie et al., 2025, "mHC:
     /// Manifold-Constrained Hyper-Connections", arXiv:2512.24880).
-    #[deser(alias = "fbt-pisa1-mhc4")]
-    PisaMhc4,
+    #[deser(alias = "pisa-mhc4", alias = "fbt-pisa1-mhc4")]
+    Mhc4,
 }

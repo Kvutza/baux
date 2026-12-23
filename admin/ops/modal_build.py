@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import hashlib
-import os
+import json
 import shutil
 import subprocess
+import sys
 import sysconfig
 from pathlib import Path
 
@@ -11,223 +11,167 @@ import modal
 
 _parents = Path(__file__).resolve().parents
 ROOT = _parents[2] if len(_parents) > 2 else Path("/opt/baux")
+_OPS_DIR = str(ROOT / "admin" / "ops")
+if _OPS_DIR not in sys.path:
+    sys.path.insert(0, _OPS_DIR)
+
+from cuda_env import (
+    cuda_env,
+    remove_path,
+    run_cudabin,
+    run_prebuilt,
+    run_pyhermetic,
+    stage_tilebin,
+    start_recache,
+    stop_recache,
+    sync_tree,
+)
+
+_PINS = ROOT / "admin" / "pins.json"
+_CUDA_PIN = (
+    json.loads(_PINS.read_text(encoding="utf-8"))["cuda_oxide"]
+    if _PINS.is_file()
+    else {"rev": "", "rust_toolchain": ""}
+)
+_CUDA_OXIDE_REV = _CUDA_PIN["rev"]
+_RUST_TOOLCHAIN = _CUDA_PIN["rust_toolchain"]
 REMOTE = Path("/opt/baux")
 WORK = Path("/work")
 CACHE = Path("/cache")
+BINS = Path("/bins")
+CUBINS = Path("/cubins")
 ARTIFACTS = Path("/artifacts")
-IGNORED = {
-    ".beads",
-    ".buck2-tools",
-    ".cache",
-    ".git",
-    ".jj",
-    ".lake",
-    ".pixi",
-    ".pytest_cache",
-    ".ruff_cache",
-    ".venv",
-    "__pycache__",
-    "**/__pycache__/**",
-    "**/*.pyc",
-    "archive",
-    "buck-out",
-    "dist",
-    "docs",
-    "notebooks",
-    "performance",
-    "research",
-    "results",
-    "target",
-}
-WHEEL_INPUTS = (
-    Path(".buckconfig"),
-    Path("BUCK"),
-    Path("Cargo.toml"),
-    Path("LICENSE"),
-    Path("NOTICE"),
-    Path("README.md"),
-    Path("admin/buck2/cuda"),
-    Path("admin/buck2/python.bzl"),
-    Path("admin/targets.bzl"),
-    Path("admin/toolchains"),
-    Path("admin/ops/cuda_wheel.py"),
-    Path("admin/ops/modal_build.py"),
-    Path("rust/crates/baux"),
-    Path("rust/crates/baux-py"),
-    Path("rust/crates/cli"),
-    Path("rust/crates/corpus"),
-    Path("rust/crates/cuda"),
-    Path("rust/crates/fbt"),
-    Path("rust/crates/modal-runner"),
-    Path("rust/crates/properties"),
-    Path("rust/crates/runner"),
-    Path("rust/crates/tooling"),
-    Path("rust-toolchain.toml"),
-    Path("python/baux"),
-)
 
 app = modal.App("baux-cuda")
-build_cache = modal.Volume.from_name("baux-build", create_if_missing=True)
+build_cache = modal.Volume.from_name(
+    "baux-buck-cache-v2", create_if_missing=True, version=2
+)
+bin_vol = modal.Volume.from_name("baux-cuda-bins-v2", create_if_missing=True, version=2)
+cubin_vol = modal.Volume.from_name("baux-cubins-v2", create_if_missing=True, version=2)
 artifacts = modal.Volume.from_name("baux-artifacts", create_if_missing=True)
 
-image = (
+cuda_base = modal.Image.from_registry(
+    "nvidia/cuda:13.3.0-devel-ubuntu24.04", add_python="3.14"
+)
+cuda_image = verify_image = cuda_base
+
+# GPU parity runs only prebuilt `baux-tile` binaries: no rustc, LLVM, or Buck2.
+runtime_image = (
     modal.Image.from_registry(
-        "nvidia/cuda:13.0.2-devel-ubuntu24.04",
-        add_python="3.14",
-    )
-    .apt_install(
-        "ca-certificates",
-        "curl",
-        "g++",
-        "gcc",
-        "git",
-        "gnupg",
-        "libc6-dev",
-        "make",
-        "pkg-config",
+        "nvidia/cuda:13.3.0-runtime-ubuntu24.04", add_python="3.14"
     )
     .run_commands(
-        "curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key "
-        "| gpg --dearmor -o /usr/share/keyrings/apt.llvm.org.gpg",
-        "echo 'deb [signed-by=/usr/share/keyrings/apt.llvm.org.gpg] "
-        "https://apt.llvm.org/noble/ llvm-toolchain-noble-21 main' "
-        "> /etc/apt/sources.list.d/llvm.list",
-        "apt-get update && apt-get install -y --no-install-recommends "
-        "clang-21 libclang-common-21-dev lld-21 llvm-21 llvm-21-dev",
-        "curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs "
-        "| sh -s -- -y --profile minimal --default-toolchain none",
-        "/root/.cargo/bin/rustup toolchain install nightly-2026-08-28 "
-        "--profile minimal --component rust-src --component rustc-dev "
-        "--component llvm-tools",
-        "curl -fsSL https://github.com/NVlabs/cuda-oxide/archive/"
-        "6abfaa091e29a6275c1943895bfbc97efa306e98.tar.gz "
-        "| tar -xz --strip-components=1 -C /tmp",
-        "/root/.cargo/bin/cargo +nightly-2026-08-28 install "
-        "--path /tmp/crates/cargo-oxide --locked",
+        "command -v tileiras || (apt-get update && "
+        "apt-get install -y --no-install-recommends cuda-tileiras-13-3 && "
+        "rm -rf /var/lib/apt/lists/*)",
     )
-    # JAX CUDA arrays reach the resident posterior through DLPack.  Match the
-    # CUDA 13 container; using the CUDA 12 extra would test a different runtime
-    # from the wheel's target environment.
-    .uv_pip_install("jax[cuda13]", "torch")
-    .uv_pip_install(
-        "libcuvs-cu13",
-        extra_index_url="https://pypi.nvidia.com",
-    )
-    .uv_pip_install(
-        "auditwheel",
-        "botorch>=0.18.1,<0.19",
-        "ax-platform>=1.3.1,<1.4",
-        "certifi>=2026.10.19",
-        "optuna>=5.0,<5.1",
-        "pip>=26.2.2",
-        "pytest",
-    )
-    .apt_install("patchelf")
-    .add_local_dir(
-        ROOT,
-        REMOTE,
-        copy=True,
-        ignore=sorted(IGNORED),
-    )
-    .add_local_dir(
-        ROOT / "research/upstream",
-        REMOTE / "research/upstream",
-        copy=True,
+    .env(
+        {
+            "CUDA_HOME": "/usr/local/cuda",
+            "PATH": "/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:"
+            "/usr/sbin:/usr/bin:/sbin:/bin",
+        }
     )
 )
+
+
+# Containers import this module without the source tree: assemble images locally.
+if modal.is_local():
+    from cuda_cmds import oxide_commands
+
+    cuda_base = (
+        cuda_base.apt_install(
+            "ca-certificates",
+            "curl",
+            "g++",
+            "gcc",
+            "git",
+            "gnupg",
+            "libc6-dev",
+            "make",
+            "pkg-config",
+        )
+        .run_commands(*oxide_commands(_RUST_TOOLCHAIN, _CUDA_OXIDE_REV))
+        .apt_install("patchelf")
+        .uv_pip_install("auditwheel")
+    )
+
+    def _mountsrc(img: modal.Image) -> modal.Image:
+        """Mount only the allowlisted Buck2 build roots into `REMOTE`."""
+        from cuda_digest import (
+            ADMIN_ROOT_FILES,
+            BUILD_ROOT_DIRS,
+            BUILD_ROOT_FILES,
+            SUBTREE_IGNORE,
+        )
+
+        for name in BUILD_ROOT_DIRS:
+            img = img.add_local_dir(
+                ROOT / name, str(REMOTE / name), ignore=list(SUBTREE_IGNORE)
+            )
+        for name in (*BUILD_ROOT_FILES, *ADMIN_ROOT_FILES):
+            img = img.add_local_file(ROOT / name, str(REMOTE / name))
+        return img.add_local_file(ROOT / "admin/ops/cuda_env.py", "/root/cuda_env.py")
+
+    cuda_image = _mountsrc(cuda_base)
+    runtime_image = runtime_image.add_local_file(
+        ROOT / "admin/ops/cuda_env.py", "/root/cuda_env.py"
+    )
+    # JAX reaches the resident posterior via DLPack; match the CUDA 13 wheel.
+    verify_image = _mountsrc(
+        cuda_base.uv_pip_install("jax[cuda13]", "torch")
+        .uv_pip_install("libcuvs-cu13", extra_index_url="https://pypi.nvidia.com")
+        .uv_pip_install(
+            "botorch>=0.18.1,<0.19",
+            "ax-platform>=1.3.1,<1.4",
+            "certifi>=2026.10.19",
+            "optuna>=5.0,<5.1",
+            "pip>=26.2.2",
+            "pytest",
+        )
+    )
 
 
 def run(command: list[str], *, cwd: Path = WORK) -> None:
     subprocess.run(command, cwd=cwd, check=True)
 
 
-def _removepath(path: Path) -> None:
-    if not (path.is_symlink() or path.exists()):
-        return
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
-    else:
-        path.unlink()
-
-
-def prepare() -> None:
-    shutil.rmtree(WORK, ignore_errors=True)
-    shutil.copytree(REMOTE, WORK, symlinks=True)
-    (CACHE / "tools").mkdir(parents=True, exist_ok=True)
+def prepare() -> subprocess.Popen | None:
+    """Stage `/work` and start the RE cache; callers must `stop_recache` the handle."""
+    sync_tree(REMOTE, WORK, {"buck-out", ".buck2-tools"})
+    (CACHE / "buck2-tools").mkdir(parents=True, exist_ok=True)
     cargo = CACHE / "home" / ".cargo"
     cargo.mkdir(parents=True, exist_ok=True)
     if not (cargo / "bin" / "cargo-oxide").exists():
         shutil.copytree("/root/.cargo/bin", cargo / "bin", dirs_exist_ok=True)
-    for name in ("buck-out", ".buck2-tools"):
-        _removepath(WORK / name)
     # Mutable compiler/linker outputs stay on local disk. Persist downloads and
     # completed wheel artifacts, not the linker's active output filesystem.
-    (WORK / ".buck2-tools").symlink_to(CACHE / "tools", target_is_directory=True)
-
-
-def environment() -> dict[str, str]:
-    values = os.environ.copy()
-    values.update(
-        {
-            "CUDA_HOME": "/usr/local/cuda",
-            "CUDA_PATH": "/usr/local/cuda",
-            "CUDA_TOOLKIT_PATH": "/usr/local/cuda",
-            "CUDA_OXIDE_LLC": "/usr/bin/llc-21",
-            "LIBCLANG_PATH": "/usr/lib/llvm-21/lib",
-            "LLVM_CONFIG_PATH": "/usr/bin/llvm-config-21",
-            "RUSTUP_HOME": "/root/.rustup",
-            "HOME": "/cache/home",
-            "CARGO_HOME": "/cache/home/.cargo",
-            "CARGO_PROFILE_RELEASE_LTO": "false",
-            "PATH": "/cache/home/.cargo/bin:/usr/lib/llvm-21/bin:/usr/local/cuda/bin:"
-            + values["PATH"],
-        }
+    if not (WORK / ".buck2-tools").is_symlink():
+        remove_path(WORK / ".buck2-tools")
+        (WORK / ".buck2-tools").symlink_to(
+            CACHE / "buck2-tools", target_is_directory=True
+        )
+    proc = start_recache(CACHE)
+    (WORK / ".buckconfig.local").write_text(
+        "[buck2_re_client]\n"
+        "engine_address = grpc://127.0.0.1:9092\n"
+        "action_cache_address = grpc://127.0.0.1:9092\n"
+        "cas_address = grpc://127.0.0.1:9092\n",
+        encoding="utf-8",
     )
-    return values
+    return proc
 
 
-@app.function(
-    image=image,
-    cpu=8,
-    memory=16_384,
-    timeout=3_600,
-    volumes={CACHE: build_cache, ARTIFACTS: artifacts},
-)
-def build(source: str) -> str:
-    artifacts.reload()
+def _cachedwheel(source: str) -> str | None:
+    """Return the cached wheel for exactly `source`, never another digest's."""
     directory = ARTIFACTS / source
     existing = sorted(directory.glob("*.whl")) if directory.is_dir() else []
     if len(existing) == 1:
         return existing[0].relative_to(ARTIFACTS).as_posix()
-    any_existing = sorted(ARTIFACTS.glob("*/*.whl"))
-    if any_existing:
-        destination = directory / any_existing[0].name
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(any_existing[0], destination)
-        artifacts.commit()
-        return destination.relative_to(ARTIFACTS).as_posix()
-    prepare()
-    output = subprocess.check_output(
-        [
-            "./admin/tools/buck2w",
-            "--isolation-dir",
-            "cuda",
-            "build",
-            "//:cuda-wheel",
-            "--target-platforms",
-            "//:linux-x86_64-platform",
-            "--local-only",
-            "--num-threads",
-            "8",
-            "--show-full-simple-output",
-        ],
-        cwd=WORK,
-        env=environment(),
-        text=True,
-    ).strip()
-    wheel = Path(output.splitlines()[-1])
-    if not wheel.is_file():
-        raise RuntimeError(f"wheel output does not exist: {wheel}")
+    return None
+
+
+def _repairwheel(wheel: Path) -> Path:
     repaired = WORK / "repaired"
     subprocess.run(
         [
@@ -248,17 +192,63 @@ def build(source: str) -> str:
     wheels = sorted(repaired.glob("*.whl"))
     if len(wheels) != 1:
         raise RuntimeError("expected exactly one audited CUDA wheel")
-    wheel = wheels[0]
-    destination = ARTIFACTS / source / wheel.name
+    return wheels[0]
+
+
+@app.function(
+    image=cuda_image,
+    cpu=8,
+    memory=16_384,
+    scaledown_window=300,
+    timeout=3_600,
+    volumes={CACHE: build_cache, ARTIFACTS: artifacts},
+)
+def build(source: str) -> str:
+    artifacts.reload()
+    if cached := _cachedwheel(source):
+        return cached
+    proc = prepare()
+    try:
+        output = subprocess.check_output(
+            [
+                "./admin/tools/buck2w",
+                "--isolation-dir",
+                "cuda",
+                "build",
+                "//:cuda-wheel",
+                "--target-platforms",
+                "//:release-linux-x86_64-py314-platform",
+                "--config-file",
+                "admin/buck2/cuda/cuda.bcfg",
+                "-c",
+                "baux.cuda_arch=sm_75",
+                "-c",
+                f"baux.cuda_ptx_dir={CACHE}/ptx-sm75",
+                "--local-only",
+                "--num-threads",
+                "8",
+                "--show-full-simple-output",
+            ],
+            cwd=WORK,
+            env=cuda_env(),
+            text=True,
+        ).strip()
+    finally:
+        stop_recache(proc)
+        build_cache.commit()
+    wheel = Path(output.splitlines()[-1])
+    if not wheel.is_file():
+        raise RuntimeError(f"wheel output does not exist: {wheel}")
+    audited = _repairwheel(wheel)
+    destination = ARTIFACTS / source / audited.name
     destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(wheel, destination)
-    build_cache.commit()
+    shutil.copy2(audited, destination)
     artifacts.commit()
     return destination.relative_to(ARTIFACTS).as_posix()
 
 
 @app.function(
-    image=image,
+    image=verify_image,
     gpu="T4",
     cpu=4,
     memory=16_384,
@@ -283,7 +273,7 @@ def verify(artifact: str) -> str:
         cwd=REMOTE,
     )
     run(["python", "-m", "pip", "check"], cwd=REMOTE)
-    env = environment()
+    env = cuda_env()
     env["PYTHONPATH"] = str(site)
     env["BAUX_TEST_WHEEL_ROOT"] = str(site)
     subprocess.run(
@@ -292,7 +282,8 @@ def verify(artifact: str) -> str:
             "-c",
             (
                 "from baux import capabilities; "
-                "row = next(row for row in capabilities(probe=True) if row.name == 'cuda'); "
+                "row = next("
+                "row for row in capabilities(probe=True) if row.name == 'cuda'); "
                 "print(row, flush=True); "
                 "assert row.available, row.reason"
             ),
@@ -322,78 +313,25 @@ def verify(artifact: str) -> str:
 
 
 def digest() -> str:
-    result = hashlib.sha256()
-    buck2_inputs: set[Path] = set()
-    try:
-        output = subprocess.check_output(
-            ["./admin/tools/buck2w", "uquery", "inputs(deps(//:cuda-wheel))"],
-            cwd=ROOT,
-            text=True,
-            stderr=subprocess.DEVNULL,
-        )
-        for raw_line in output.splitlines():
-            line = raw_line.strip().strip('"').strip("'")
-            if not line:
-                continue
-            if "//" in line:
-                cell, rest = line.split("//", 1)
-                if cell and cell != "root":
-                    continue
-                line = rest
-            line = line.lstrip(":")
-            if line.startswith("/"):
-                try:
-                    rel = Path(line).relative_to(ROOT)
-                except ValueError:
-                    continue
-            else:
-                rel = Path(line)
-            buck2_inputs.add(rel)
-    except Exception:
-        buck2_inputs = set()
+    from cuda_digest import source_digest
 
-    if buck2_inputs:
-        augmented = buck2_inputs | {
+    return source_digest(
+        ROOT,
+        {
             Path("BUCK"),
             Path(".buckconfig"),
+            Path("admin/ops/cuda_cmds.py"),
+            Path("admin/ops/cuda_digest.py"),
+            Path("admin/ops/cuda_env.py"),
             Path("admin/ops/modal_build.py"),
-        }
-        for relative in sorted(augmented, key=lambda p: p.as_posix()):
-            if any(part in IGNORED for part in relative.parts):
-                continue
-            path = ROOT / relative
-            if not path.is_file():
-                continue
-            result.update(relative.as_posix().encode())
-            result.update(path.read_bytes())
-        return result.hexdigest()
+        },
+    )
 
-    try:
-        files = subprocess.check_output(
-            ["jj", "file", "list"],
-            cwd=ROOT,
-            text=True,
-        ).splitlines()
-    except Exception:
-        files = subprocess.check_output(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-            cwd=ROOT,
-            text=True,
-        ).splitlines()
-    for name in files:
-        relative = Path(name)
-        if any(part in IGNORED for part in relative.parts):
-            continue
-        if not any(
-            relative == item or item in relative.parents for item in WHEEL_INPUTS
-        ):
-            continue
-        path = ROOT / relative
-        if not path.is_file():
-            continue
-        result.update(relative.as_posix().encode())
-        result.update(path.read_bytes())
-    return result.hexdigest()
+
+def _emitresult(result: dict) -> None:
+    print(json.dumps(result, indent=2))
+    if result["rc"] != 0:
+        raise SystemExit(result["rc"])
 
 
 @app.local_entrypoint()
@@ -406,3 +344,169 @@ def wheel(output_directory: str = "dist") -> None:
         for chunk in artifacts.read_file(verified):
             stream.write(chunk)
     print(f"CUDA_WHEEL ok=true output={destination}")
+
+
+def _tilepath(src_sha: str) -> Path:
+    return BINS / f"baux-tile-{src_sha}"
+
+
+def _auditmark(src_sha: str, sm: int) -> Path:
+    return BINS / f"baux-tile-{src_sha}-sm{sm}.audit"
+
+
+@app.function(
+    image=cuda_image,
+    cpu=16,
+    memory=32_768,
+    scaledown_window=300,
+    timeout=3_600,
+    volumes={CACHE: build_cache, BINS: bin_vol, CUBINS: cubin_vol},
+)
+def build_tile(src_sha: str, cuda_sha: str, sm: int = 90) -> str:
+    """CPU-only build of `baux-tile`, staged into `/bins`, cubins pre-warmed."""
+    bin_vol.reload()
+    binary, mark = _tilepath(src_sha), _auditmark(src_sha, sm)
+    if binary.is_file() and mark.is_file():
+        return binary.name
+    proc = prepare()
+    env = cuda_env()
+    try:
+        if not binary.is_file():
+            stage_tilebin(WORK, env, binary)
+    finally:
+        stop_recache(proc)
+        build_cache.commit()
+    cubin_vol.reload()
+    subprocess.run(
+        [str(binary), "tile-audit", "--sm", str(sm)], cwd=WORK, env=env, check=True
+    )
+    mark.write_text(cuda_sha, encoding="utf-8")
+    bin_vol.commit()
+    cubin_vol.commit()
+    return binary.name
+
+
+def _tilerun(src_sha: str, args: list[str], tails: tuple[int, int]) -> dict:
+    bin_vol.reload()
+    binary = _tilepath(src_sha)
+    if not binary.is_file():
+        raise RuntimeError(f"prebuilt baux-tile missing: {binary}")
+    cubin_vol.reload()
+    return run_prebuilt(binary, args, tails, CUBINS, cubin_vol.commit)
+
+
+def _prebuilt(gpu: str) -> str:
+    """Hash sources, build `baux-tile` on CPU unless cached, return the source SHA."""
+    from modal_spec import gpu_sm, source_hashes
+
+    src_sha, cuda_sha = source_hashes(ROOT)
+    sm = gpu_sm(gpu)
+    try:
+        have = {Path(e.path).name for e in bin_vol.listdir("/")}
+    except Exception:
+        have = set()
+    if _tilepath(src_sha).name not in have or _auditmark(src_sha, sm).name not in have:
+        print(f"building baux-tile on CPU: {src_sha} sm{sm}", flush=True)
+        build_tile.remote(src_sha, cuda_sha, sm)
+    return src_sha
+
+
+_GPUVOLS = {BINS: bin_vol.with_mount_options(read_only=True), CUBINS: cubin_vol}
+
+
+@app.function(
+    image=runtime_image,
+    gpu="H100",
+    cpu=4,
+    memory=16_384,
+    timeout=3_600,
+    volumes=_GPUVOLS,
+)
+def topk_parity(src_sha: str) -> dict:
+    """Run the prebuilt TileIR TopK parity suites on a real GPU."""
+    return _tilerun(
+        src_sha,
+        ["tile-parity", "topk", "segment", "scan", "diff", "knn", "attns", "sparse"],
+        (40, 12000),
+    )
+
+
+@app.local_entrypoint()
+def topk(gpu: str = "H100") -> None:
+    src_sha = _prebuilt(gpu)
+    _emitresult(topk_parity.with_options(gpu=gpu).remote(src_sha))
+
+
+@app.function(
+    image=cuda_image,
+    gpu="L4",
+    cpu=8,
+    memory=32_768,
+    timeout=3_600,
+    volumes={CACHE: build_cache},
+)
+def diffusion_golden() -> dict:
+    """Build baux-cuda-bin and run the diffusion-check golden on a real GPU."""
+    # NOTE: cuda-oxide anchor loading needs /proc/self/map_files, which Modal's
+    # sandbox lacks; diffusion-check e2e only runs on hosts with full procfs.
+    proc = prepare()
+    try:
+        return run_cudabin(
+            WORK, ["diffusion-check"], extra_build=("--no-remote-cache",)
+        )
+    finally:
+        stop_recache(proc)
+        build_cache.commit()
+
+
+@app.local_entrypoint()
+def diffusion() -> None:
+    _emitresult(diffusion_golden.remote())
+
+
+@app.function(
+    image=runtime_image,
+    gpu="H100",
+    cpu=4,
+    memory=16_384,
+    timeout=3_600,
+    volumes=_GPUVOLS,
+)
+def full_parity(src_sha: str, suites: str = "") -> dict:
+    """Run the prebuilt tile-parity suites (default: all) on a real GPU."""
+    args = ["tile-parity", *suites.split(",")] if suites else ["tile-parity"]
+    return _tilerun(src_sha, args, (80, 30000))
+
+
+@app.local_entrypoint()
+def full(suites: str = "", gpu: str = "H100") -> None:
+    src_sha = _prebuilt(gpu)
+    _emitresult(full_parity.with_options(gpu=gpu).remote(src_sha, suites))
+
+
+@app.function(
+    image=cuda_image,
+    cpu=8,
+    memory=16_384,
+    timeout=3_600,
+    volumes={CACHE: build_cache},
+)
+def pyhermetic_parity() -> dict:
+    """Run buck2 python shards on Linux with hermetic PBS testenvs.
+
+    The container has no pixi/uv environments installed: interpreters and
+    wheels come only from buck2 targets (//admin/toolchains bundles +
+    //admin/buck2/pythondeps testenvs), proving clean-machine execution
+    on the platform training runs use.
+    """
+    proc = prepare()
+    try:
+        return run_pyhermetic(WORK)
+    finally:
+        stop_recache(proc)
+        build_cache.commit()
+
+
+@app.local_entrypoint()
+def pyhermetic() -> None:
+    _emitresult(pyhermetic_parity.remote())

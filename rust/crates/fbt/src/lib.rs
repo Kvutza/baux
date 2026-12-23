@@ -22,29 +22,45 @@
 //!   Specialization in Mixture-of-Experts Language Models"*, ACL 2024,
 //!   arXiv:2401.06066).
 
-#![allow(clippy::pedantic, clippy::nursery, clippy::cargo)]
-
 #[cfg(test)]
 pub(crate) use baux::TRLengthConfig;
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
+pub(crate) use baux::apple_gpu;
+#[cfg(any(
+    test,
+    all(any(target_os = "macos", target_os = "ios"), feature = "metal")
+))]
 pub(crate) use baux::artifact::pretrain as pretrain_data;
 pub use baux::semantics::context;
+#[cfg(any(
+    test,
+    all(any(target_os = "macos", target_os = "ios"), feature = "metal")
+))]
 pub(crate) use baux::{
     ProposalDistribution, config, forward_program, hash, objective_observation,
-    response_observation, search, tensor_store, traits, trust_region, weights,
+    response_observation, tensor_store, traits, trust_region,
 };
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub(crate) use baux::{apple_gpu, resident_metal};
+pub(crate) use metalopt::{self, search};
 
-pub mod base_policy;
+#[cfg(any(
+    test,
+    all(any(target_os = "macos", target_os = "ios"), feature = "metal")
+))]
 pub(crate) use base_policy::BasePolicyManifest;
+pub use fbtcore::base_policy;
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
+pub use moe::bayes_op;
+#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
+pub use moe::serve;
 pub mod muon;
-pub mod recon_ref;
+pub use fbtcore::recon_ref;
 pub use recon_ref as reconstruction;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod hnet_metal;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod mps;
-pub mod text;
+pub use fbtcore::text;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub use mps as fbt_mps;
 
@@ -52,30 +68,22 @@ pub use mps as fbt_mps;
     test,
     all(any(target_os = "macos", target_os = "ios"), feature = "metal")
 ))]
-mod code_overlap;
+pub(crate) use fbtcore::code_overlap;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod context_metal;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub mod micro;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub use micro as fbt_micro;
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
 pub mod moe;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub use moe as fbt_moe;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
 pub mod nn;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
 pub mod pisa;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
 pub use pisa as fbt_pisa;
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-pub use pisa as fbt_pisa1;
-#[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
-#[allow(dead_code)]
 pub mod tensor;
 
 #[cfg(all(any(target_os = "macos", target_os = "ios"), feature = "metal"))]
@@ -147,8 +155,31 @@ mod shader_archive_tests {
                 )
                 .unwrap();
         }
+        let boep_tops = crate::moe::bayes_op::state::tops_src();
+        for entry in [
+            "boep_ro_logits_h16",
+            "boep_ro_lse_vec",
+            "boep_ro_exp_pg",
+            "boep_ro_delta_bf16",
+            "boep_ro_grad_bf16",
+            "boep_tcross_hh",
+            "boep_tgram_xx",
+        ] {
+            runtime
+                .compile_at(
+                    &boep_tops,
+                    "boep_tops",
+                    entry,
+                    true,
+                    Some(4 << 16),
+                    &[],
+                    Some(directory.path()),
+                )
+                .unwrap();
+        }
         let records = baux::artifact::gpu::records(directory.path()).unwrap();
-        assert_eq!(records.len(), 6);
+        assert_eq!(records.len(), 13);
+        let mut spilled = Vec::new();
         for (_, record) in records {
             let blob = record.output.expect("native binary output present");
             let bytes = std::fs::read(
@@ -159,16 +190,19 @@ mod shader_archive_tests {
             )
             .unwrap();
             let metrics = archive_metrics(&bytes).expect("valid Apple GPU archive metrics");
+            println!(
+                "  kernel {:<22} text={:6}B spill={:4}B",
+                record.recipe.entry, metrics.text_bytes, metrics.spill_bytes
+            );
             assert!(
                 metrics.text_bytes > 0,
                 "{} has empty machine code",
                 record.recipe.entry
             );
-            assert_eq!(
-                metrics.spill_bytes, 0,
-                "kernel {} spilled {} bytes/thread to stack",
-                record.recipe.entry, metrics.spill_bytes
-            );
+            if metrics.spill_bytes != 0 {
+                spilled.push((record.recipe.entry, metrics.spill_bytes));
+            }
         }
+        assert!(spilled.is_empty(), "spilled kernels: {spilled:?}");
     }
 }

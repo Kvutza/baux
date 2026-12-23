@@ -3,10 +3,11 @@
 use deser::{Deserialize, Serialize};
 
 /// Policy for admitting observations into regional models and incumbents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[deser(rename_all = "snake_case")]
 pub enum SharingPolicy {
     /// Admit observations inside the region's L_inf hyper-rectangle bounds.
+    #[default]
     BoxContain,
     /// Admit observations inside the region's weighted L2 RMS ellipsoid ball.
     EllipsoidBall,
@@ -14,12 +15,6 @@ pub enum SharingPolicy {
     NearestCenter,
     /// Admit only observations proposed by this region.
     OriginOnly,
-}
-
-impl Default for SharingPolicy {
-    fn default() -> Self {
-        Self::BoxContain
-    }
 }
 
 impl SharingPolicy {
@@ -202,9 +197,10 @@ impl Default for RestartCenterPolicy {
 }
 
 /// Policy used to divide a candidate budget among active region slots.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AllocationPolicy {
     /// Auer UCB1 bandit over min-max normalized region incumbent rewards.
+    #[default]
     IncumbentUcb1,
     /// Favor the least-evaluated active slots, with stable slot-order ties.
     LeastTrials,
@@ -213,39 +209,23 @@ pub enum AllocationPolicy {
     JointAcquisition,
 }
 
-impl Default for AllocationPolicy {
-    fn default() -> Self {
-        Self::IncumbentUcb1
-    }
-}
-
 /// Policy for regional observations when a slot starts a new generation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RestartMemoryPolicy {
     /// Start with an empty local model, as a new search trajectory.
+    #[default]
     Fresh,
     /// Refit the new generation on observations previously relevant to the
     /// slot.
     RetainRelevant,
 }
 
-impl Default for RestartMemoryPolicy {
-    fn default() -> Self {
-        Self::Fresh
-    }
-}
-
 /// Numerical method used to update a region's trust-region controller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RegionController {
     /// TuRBO-style success and failure counters adapt region length.
+    #[default]
     Turbo,
     /// Keep the configured length fixed while retaining relevance and credit.
     FixedRadius,
-}
-
-impl Default for RegionController {
-    fn default() -> Self {
-        Self::Turbo
-    }
 }

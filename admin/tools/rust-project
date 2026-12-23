@@ -1,0 +1,55 @@
+#!/usr/bin/env dotslash
+
+{
+  "name": "rust-project",
+  "platforms": {
+    "macos-aarch64": {
+      "size": 815606,
+      "hash": "sha256",
+      "digest": "4df108a93a59515984681c4c5b91ff0f8668cd67a7c2aa669926874f39a8803f",
+      "format": "zst",
+      "path": "rust-project-aarch64-apple-darwin",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/rust-project-aarch64-apple-darwin.zst"
+        }
+      ]
+    },
+    "linux-aarch64": {
+      "size": 936174,
+      "hash": "sha256",
+      "digest": "b24ef20b25e887f177d3a8038f240bbda987765e306d9e3548aab704553c11ab",
+      "format": "zst",
+      "path": "rust-project-aarch64-unknown-linux-musl",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/rust-project-aarch64-unknown-linux-musl.zst"
+        }
+      ]
+    },
+    "macos-x86_64": {
+      "size": 873068,
+      "hash": "sha256",
+      "digest": "42874fa048df35a7937255f13f0f3babd7894f09086af639f5385a51a47276f6",
+      "format": "zst",
+      "path": "rust-project-x86_64-apple-darwin",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/rust-project-x86_64-apple-darwin.zst"
+        }
+      ]
+    },
+    "linux-x86_64": {
+      "size": 1005895,
+      "hash": "sha256",
+      "digest": "88dc8b2b8374a6a68feca479327246fd06f685e14f608c598e940b96be0e8f63",
+      "format": "zst",
+      "path": "rust-project-x86_64-unknown-linux-musl",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/rust-project-x86_64-unknown-linux-musl.zst"
+        }
+      ]
+    }
+  }
+}

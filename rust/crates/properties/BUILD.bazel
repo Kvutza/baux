@@ -8,7 +8,8 @@ exports_files(["Cargo.toml"])
 
 rust_test(
     name = "properties_test",
-    srcs = ["src/lib.rs"],
+    srcs = ["src/lib.rs", "src/enn_diff.rs"],
+    compile_data = ["src/abi_read.metal", "src/check_pool.metal"],
     aliases = aliases(),
     crate_name = "baux_properties",
     crate_root = "src/lib.rs",

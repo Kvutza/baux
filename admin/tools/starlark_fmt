@@ -1,0 +1,55 @@
+#!/usr/bin/env dotslash
+
+{
+  "name": "starlark_fmt",
+  "platforms": {
+    "macos-aarch64": {
+      "size": 1923042,
+      "hash": "sha256",
+      "digest": "6d6e27dcfda7fc169e98e8e25c48f566a1ef263ebffff5783863199207f940c3",
+      "format": "zst",
+      "path": "starlark_fmt-aarch64-apple-darwin",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/starlark_fmt-aarch64-apple-darwin.zst"
+        }
+      ]
+    },
+    "linux-aarch64": {
+      "size": 2095320,
+      "hash": "sha256",
+      "digest": "782f45552db15e8647c8f38737fe8129b8707ca41cf3571ba4aafcccacaaa843",
+      "format": "zst",
+      "path": "starlark_fmt-aarch64-unknown-linux-musl",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/starlark_fmt-aarch64-unknown-linux-musl.zst"
+        }
+      ]
+    },
+    "macos-x86_64": {
+      "size": 2044663,
+      "hash": "sha256",
+      "digest": "705aa41ecbb5eb321ffb7335bfcfb0f8f580ca701706285a64b9eb7a275afefd",
+      "format": "zst",
+      "path": "starlark_fmt-x86_64-apple-darwin",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/starlark_fmt-x86_64-apple-darwin.zst"
+        }
+      ]
+    },
+    "linux-x86_64": {
+      "size": 2214505,
+      "hash": "sha256",
+      "digest": "b6ca2ab99a03f341e0654ccd222d0c787a7aafbc62f3e9fbeebb40554e1cbfc5",
+      "format": "zst",
+      "path": "starlark_fmt-x86_64-unknown-linux-musl",
+      "providers": [
+        {
+          "url": "https://github.com/facebook/buck2/releases/download/2026-12-01/starlark_fmt-x86_64-unknown-linux-musl.zst"
+        }
+      ]
+    }
+  }
+}

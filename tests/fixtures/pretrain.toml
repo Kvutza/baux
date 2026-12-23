@@ -1,0 +1,30 @@
+# Reference fields for the single-candidate mHC-4 pretrain recipe.
+version = 4
+model = "mhc4"
+recipe = "stack-v3-rust-go-v1"
+window-tokens = 1048576
+rounds = 1000
+check-interval = 25
+stage-samples = 3
+
+[optimizer]
+algorithm = "bayesian-search"
+arms = 1
+candidates = 1
+distribution = "gaussian"
+acquisition = "thompson"
+
+[optimizer.surrogate]
+neighbors = 10
+neighbor-rule = "fixed"
+epistemic-scale = 0.05
+aleatoric-scale = 0.05
+y-scale = 1.0
+fit = "leave-one-out"
+fit-candidates = 30
+fit-samples = 10
+
+[optimizer.trust-region]
+initial = 0.02
+min = 0.01
+max = 0.2

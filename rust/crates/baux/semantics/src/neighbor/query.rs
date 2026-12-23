@@ -50,10 +50,10 @@ pub fn neighbor_weight<T: Real>(dist: T, epistemic: T, aleatoric: T, yvar_scaled
     T::ONE / total.max(T::NOISE_FLOOR)
 }
 
-/// `ConstParamTy` posterior error law returning `(se_total, se_epi, se_ale)`
-/// over [`Real`].
+/// Compile-time specialized (`const L: u8`) posterior error law returning
+/// `(se_total, se_epi, se_ale)` over [`Real`].
 #[inline(always)]
-pub fn error_law<const L: UncertaintyLaw, T: Real>(
+pub fn error_law<const L: u8, T: Real>(
     denom: T,
     inv_denom: T,
     weighted_noise: T,
@@ -63,13 +63,13 @@ pub fn error_law<const L: UncertaintyLaw, T: Real>(
     scale: T,
 ) -> (T, T, T) {
     match L {
-        UncertaintyLaw::InversePrecision => {
+        0 => {
             let total = (inv_denom + weighted_noise).max(T::NOISE_FLOOR).sqrt() * scale;
             let epi = inv_denom.max(T::ZERO).sqrt() * scale;
             let ale = weighted_noise.max(T::ZERO).sqrt() * scale;
             (total, epi, ale)
         }
-        UncertaintyLaw::BiasVariance => {
+        1 => {
             let geom_var = epistemic * dist_var;
             let noise_var = sq_noise / (denom * denom).max(T::VAR_FLOOR);
             let total = (noise_var + geom_var).max(T::NOISE_FLOOR).sqrt() * scale;
@@ -77,17 +77,49 @@ pub fn error_law<const L: UncertaintyLaw, T: Real>(
             let ale = noise_var.max(T::ZERO).sqrt() * scale;
             (total, epi, ale)
         }
-        UncertaintyLaw::Geometric => {
+        _ => {
             let se = (epistemic * dist_var).max(T::NOISE_FLOOR).sqrt() * scale;
             (se, se, T::ZERO)
         }
     }
 }
 
+#[inline]
+fn adaptive_count<T: Real>(
+    topk: &[(T, u32)],
+    variances: Option<&[T]>,
+    epistemic: T,
+    aleatoric: T,
+    scale_sq: T,
+) -> usize {
+    let mut p_sum = T::ZERO;
+    let mut n_sum = T::ZERO;
+    let mut best_risk = T::INFINITY;
+    let mut chosen = 1usize;
+    for (rank, &(dist, idx)) in topk.iter().enumerate() {
+        let yv = variances
+            .and_then(|v| v.get(idx as usize))
+            .copied()
+            .unwrap_or(T::ZERO)
+            .max(T::ZERO);
+        let nz = aleatoric + yv / scale_sq;
+        let p = neighbor_weight(dist, epistemic, nz, T::ZERO);
+        p_sum += p;
+        n_sum += p * p * nz;
+        let v_err = n_sum / (p_sum * p_sum).max(T::VAR_FLOOR);
+        let risk = epistemic * dist + v_err;
+        if risk < best_risk {
+            best_risk = risk;
+            chosen = rank + 1;
+        }
+    }
+    chosen.clamp(1, topk.len())
+}
+
 /// Evaluate `#![no_std]` ENN posterior directly from a sorted [`TopK`]
 /// `(distance, index)` slice and optional heteroscedastic `variances` (`yvar`).
 #[inline]
-pub fn posterior_topk<const L: UncertaintyLaw, T: Real>(
+pub fn posterior_topk<const L: u8, T: Real>(
     topk: &[(T, u32)],
     outcomes: &[T],
     variances: Option<&[T]>,
@@ -96,8 +128,7 @@ pub fn posterior_topk<const L: UncertaintyLaw, T: Real>(
     scale: T,
     adaptive: bool,
 ) -> Posterior<T> {
-    let mut count = topk.len();
-    if count == 0 {
+    if topk.is_empty() {
         let fallback = outcomes.first().copied().unwrap_or(T::ZERO);
         let ale = aleatoric.max(T::NOISE_FLOOR).sqrt() * scale;
         return Posterior {
@@ -109,6 +140,11 @@ pub fn posterior_topk<const L: UncertaintyLaw, T: Real>(
         };
     }
     let scale_sq = (scale * scale).max(T::NOISE_FLOOR);
+    let count = if adaptive {
+        adaptive_count(topk, variances, epistemic, aleatoric, scale_sq)
+    } else {
+        topk.len()
+    };
     let noise_at = |idx: usize| -> T {
         let yv = variances
             .and_then(|v| v.get(idx))
@@ -117,25 +153,6 @@ pub fn posterior_topk<const L: UncertaintyLaw, T: Real>(
             .max(T::ZERO);
         aleatoric + yv / scale_sq
     };
-    if adaptive {
-        let mut p_sum = T::ZERO;
-        let mut n_sum = T::ZERO;
-        let mut best_risk = T::INFINITY;
-        let mut chosen = 1usize;
-        for (rank, &(dist, idx)) in topk.iter().enumerate() {
-            let nz = noise_at(idx as usize);
-            let p = neighbor_weight(dist, epistemic, nz, T::ZERO);
-            p_sum += p;
-            n_sum += p * p * nz;
-            let v_err = n_sum / (p_sum * p_sum).max(T::VAR_FLOOR);
-            let risk = epistemic * dist + v_err;
-            if risk < best_risk {
-                best_risk = risk;
-                chosen = rank + 1;
-            }
-        }
-        count = chosen.clamp(1, topk.len());
-    }
     let used = &topk[..count];
     let mut denom = T::ZERO;
     for &(dist, idx) in used {
@@ -182,7 +199,7 @@ pub fn posterior_topk<const L: UncertaintyLaw, T: Real>(
 /// `d_k^2`, converted internally to linear radii `sigma = sqrt(max(d_k^2,
 /// NOISE_FLOOR))`.
 #[allow(clippy::too_many_arguments)]
-pub fn posterior_const<const M: MetricKind, const L: UncertaintyLaw, T: Real>(
+pub fn posterior_const<const M: u8, const L: u8, T: Real>(
     distances: &[T],
     local_scales: Option<&[T]>,
     query_scale: T,
@@ -209,7 +226,7 @@ pub fn posterior_const<const M: MetricKind, const L: UncertaintyLaw, T: Real>(
             .max(T::NOISE_FLOOR)
             .sqrt();
         let d = eval_metric::<M, T>(raw_d, s_q, s_h);
-        topk.push(d, i as u32);
+        topk = topk.push(d, i as u32);
     }
     if topk.is_empty() {
         let fallback = excluded.unwrap_or(0).min(outcomes.len().saturating_sub(1));
@@ -233,204 +250,76 @@ pub fn posterior_const<const M: MetricKind, const L: UncertaintyLaw, T: Real>(
     )
 }
 
+/// Runtime posterior model specification for [`posterior_eval`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PostModel<T: Real> {
+    pub metric: DistanceMetric,
+    pub law: UncertaintyLaw,
+    pub neighbors: usize,
+    pub epistemic: T,
+    pub aleatoric: T,
+    pub scale: T,
+    pub adaptive: bool,
+}
+
 /// Runtime-dispatched counterpart to [`posterior_const`] over `(DistanceMetric,
 /// UncertaintyLaw)`.
-#[allow(clippy::too_many_arguments)]
 pub fn posterior_eval<T: Real>(
-    metric: DistanceMetric,
-    law: UncertaintyLaw,
+    model: PostModel<T>,
     distances: &[T],
     local_scales: Option<&[T]>,
     query_scale: T,
     outcomes: &[T],
     variances: Option<&[T]>,
-    neighbors: usize,
-    epistemic: T,
-    aleatoric: T,
-    scale: T,
     excluded: Option<usize>,
-    adaptive: bool,
 ) -> Posterior<T> {
-    match (MetricKind::from_metric(metric), law) {
-        (MetricKind::Euclidean, UncertaintyLaw::InversePrecision) => {
-            posterior_const::<{ MetricKind::Euclidean }, { UncertaintyLaw::InversePrecision }, T>(
+    macro_rules! run_post {
+        ($m:ident, $l:ident) => {
+            posterior_const::<{ MetricKind::$m.tag() }, { UncertaintyLaw::$l.tag() }, T>(
                 distances,
                 local_scales,
                 query_scale,
                 outcomes,
                 variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
+                model.neighbors,
+                model.epistemic,
+                model.aleatoric,
+                model.scale,
                 excluded,
-                adaptive,
+                model.adaptive,
             )
+        };
+    }
+    match (MetricKind::from_metric(model.metric), model.law) {
+        (MetricKind::Euclidean, UncertaintyLaw::InversePrecision) => {
+            run_post!(Euclidean, InversePrecision)
         }
         (MetricKind::Euclidean, UncertaintyLaw::BiasVariance) => {
-            posterior_const::<{ MetricKind::Euclidean }, { UncertaintyLaw::BiasVariance }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Euclidean, BiasVariance)
         }
-        (MetricKind::Euclidean, UncertaintyLaw::Geometric) => {
-            posterior_const::<{ MetricKind::Euclidean }, { UncertaintyLaw::Geometric }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
-        }
+        (MetricKind::Euclidean, UncertaintyLaw::Geometric) => run_post!(Euclidean, Geometric),
         (MetricKind::Conformal, UncertaintyLaw::InversePrecision) => {
-            posterior_const::<{ MetricKind::Conformal }, { UncertaintyLaw::InversePrecision }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Conformal, InversePrecision)
         }
         (MetricKind::Conformal, UncertaintyLaw::BiasVariance) => {
-            posterior_const::<{ MetricKind::Conformal }, { UncertaintyLaw::BiasVariance }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Conformal, BiasVariance)
         }
-        (MetricKind::Conformal, UncertaintyLaw::Geometric) => {
-            posterior_const::<{ MetricKind::Conformal }, { UncertaintyLaw::Geometric }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
-        }
+        (MetricKind::Conformal, UncertaintyLaw::Geometric) => run_post!(Conformal, Geometric),
         (MetricKind::Hyperbolic, UncertaintyLaw::InversePrecision) => {
-            posterior_const::<{ MetricKind::Hyperbolic }, { UncertaintyLaw::InversePrecision }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Hyperbolic, InversePrecision)
         }
         (MetricKind::Hyperbolic, UncertaintyLaw::BiasVariance) => {
-            posterior_const::<{ MetricKind::Hyperbolic }, { UncertaintyLaw::BiasVariance }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Hyperbolic, BiasVariance)
         }
-        (MetricKind::Hyperbolic, UncertaintyLaw::Geometric) => {
-            posterior_const::<{ MetricKind::Hyperbolic }, { UncertaintyLaw::Geometric }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
-        }
+        (MetricKind::Hyperbolic, UncertaintyLaw::Geometric) => run_post!(Hyperbolic, Geometric),
         (MetricKind::Wasserstein, UncertaintyLaw::InversePrecision) => {
-            posterior_const::<{ MetricKind::Wasserstein }, { UncertaintyLaw::InversePrecision }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Wasserstein, InversePrecision)
         }
         (MetricKind::Wasserstein, UncertaintyLaw::BiasVariance) => {
-            posterior_const::<{ MetricKind::Wasserstein }, { UncertaintyLaw::BiasVariance }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Wasserstein, BiasVariance)
         }
         (MetricKind::Wasserstein, UncertaintyLaw::Geometric) => {
-            posterior_const::<{ MetricKind::Wasserstein }, { UncertaintyLaw::Geometric }, T>(
-                distances,
-                local_scales,
-                query_scale,
-                outcomes,
-                variances,
-                neighbors,
-                epistemic,
-                aleatoric,
-                scale,
-                excluded,
-                adaptive,
-            )
+            run_post!(Wasserstein, Geometric)
         }
     }
 }
@@ -482,19 +371,21 @@ pub(crate) fn query_posterior(
         var_buf[i] = f64::from(variances[i]);
     }
     posterior_eval::<f64>(
-        DistanceMetric::Euclidean,
-        law,
+        PostModel {
+            metric: DistanceMetric::Euclidean,
+            law,
+            neighbors,
+            epistemic,
+            aleatoric,
+            scale,
+            adaptive,
+        },
         &distances[..n],
         None,
         1.0,
         &out_buf[..n],
         Some(&var_buf[..n]),
-        neighbors,
-        epistemic,
-        aleatoric,
-        scale,
         excluded,
-        adaptive,
     )
 }
 

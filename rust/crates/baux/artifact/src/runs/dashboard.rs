@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use charming::Chart;
 use charming::{component, element, series};
 
-use baux::artifact::json::Value;
-use baux::artifact::runs::plot;
-use baux::artifact::runs::{Record, atomic, directory};
+use crate::artifact::json::Value;
+use crate::artifact::runs::plot;
+use crate::artifact::runs::{Record, atomic, directory};
 
 #[path = "dashboard/html.rs"]
 mod html;

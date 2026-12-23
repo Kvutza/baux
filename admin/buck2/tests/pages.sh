@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+export PYTHONDONTWRITEBYTECODE=1
 
 if [ "${BAUX_TEST_WHEEL:-}" != "" ] && [ -x "${BAUX_TEST_PYTHON:-}" ]; then
     test_dir=$(mktemp -d "${TMPDIR:-/tmp}/baux-pages.XXXXXX")

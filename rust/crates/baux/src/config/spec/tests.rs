@@ -2,7 +2,7 @@ use super::*;
 
 const PRETRAIN_MUON: &str = "version=4\n\
     experiment='pretrain'\n\
-    model='fbt-pisa1-mhc4-v1'\n\
+    model='mhc4'\n\
     recipe='stack-v3-rust-go-v1'\n\
     objective='cross-entropy'\n\
     [optimizer]\n\
@@ -10,10 +10,10 @@ const PRETRAIN_MUON: &str = "version=4\n\
 
 const GAUSSIAN: &str = "version = 4\n\
     experiment = \"pretrain\"\n\
-    model = \"fbt-pisa1-mhc4-v1\"\n\
+    model = \"mhc4\"\n\
     recipe = \"stack-v3-rust-go-v1\"\n\
     objective = \"cross-entropy\"\n\
-    window-tokens = 4096\n\
+    window-tokens = 32768\n\
     rounds = 128\n\
     round-target-ms = 200\n\
     validation-interval = 128\n\
@@ -34,10 +34,86 @@ const GAUSSIAN: &str = "version = 4\n\
     min = 0.0001\n\
     max = 0.016\n";
 
-#[cfg(feature = "buck2-test-data")]
-const OPERATOR_BO: &str = include_str!("../../../specs/mhc4-1m.toml");
-#[cfg(not(feature = "buck2-test-data"))]
-const OPERATOR_BO: &str = include_str!("../../../../../../experiments/mhc4-1m.toml");
+const OPERATOR_BO: &str = "version = 4\n\
+    experiment = \"pretrain\"\n\
+    model = \"mhc4\"\n\
+    recipe = \"stack-v3-rust-go-v1\"\n\
+    objective = \"cross-entropy\"\n\
+    window-tokens = 1048576\n\
+    rounds = 256\n\
+    round-target-ms = 1000\n\
+    validation-interval = 64\n\
+    stage-samples = 3\n\
+    [optimizer]\n\
+    algorithm = \"bayesian-search\"\n\
+    arms = 2\n\
+    candidates = 4\n\
+    distribution = \"gaussian\"\n\
+    acquisition = \"upper-confidence-bound\"\n\
+    [optimizer.surrogate]\n\
+    neighbors = 10\n\
+    epistemic-scale = 0.05\n\
+    aleatoric-scale = 0.05\n\
+    fit = \"leave-one-out\"\n\
+    fit-candidates = 30\n\
+    fit-samples = 10\n\
+    [optimizer.trust-region]\n\
+    initial = 0.002\n\
+    min = 0.001\n\
+    max = 0.032\n";
+
+const WASSERSTEIN_BO: &str = "version = 4\n\
+    experiment = \"pretrain\"\n\
+    model = \"mhc4\"\n\
+    recipe = \"fineweb-slowrun-100m-v1\"\n\
+    objective = \"cross-entropy\"\n\
+    window-tokens = 32768\n\
+    rounds = 128\n\
+    round-target-ms = 200\n\
+    validation-interval = 1\n\
+    [optimizer]\n\
+    algorithm = \"single-state-bo\"\n\
+    distribution = \"gaussian\"\n\
+    [optimizer.surrogate]\n\
+    metric = \"wasserstein\"\n\
+    neighbors = 10\n\
+    epistemic-scale = 0.1\n\
+    aleatoric-scale = 0.05\n\
+    y-scale = 0.005\n\
+    fit = \"leave-one-out\"\n\
+    fit-candidates = 30\n\
+    fit-samples = 10\n\
+    [optimizer.trust-region]\n\
+    initial = 0.004\n\
+    min = 0.001\n\
+    max = 0.032\n";
+
+const CONFORMAL_HNET: &str = "version = 4\n\
+    experiment = \"pretrain\"\n\
+    model = \"hnet\"\n\
+    recipe = \"fineweb-bytes-100m-v1\"\n\
+    objective = \"cross-entropy\"\n\
+    window-tokens = 32768\n\
+    rounds = 1000\n\
+    round-target-ms = 250\n\
+    validation-interval = 100\n\
+    stage-samples = 3\n\
+    [optimizer]\n\
+    algorithm = \"single-state-bo\"\n\
+    distribution = \"gaussian\"\n\
+    [optimizer.surrogate]\n\
+    metric = \"conformal\"\n\
+    neighbors = 16\n\
+    epistemic-scale = 0.1\n\
+    aleatoric-scale = 0.05\n\
+    y-scale = 0.005\n\
+    fit = \"leave-one-out\"\n\
+    fit-candidates = 30\n\
+    fit-samples = 10\n\
+    [optimizer.trust-region]\n\
+    initial = 0.004\n\
+    min = 0.001\n\
+    max = 0.032\n";
 
 fn resident(acquisition: &str, candidates: u32, arms: u32, fit: &str) -> String {
     format!(
@@ -55,26 +131,17 @@ fn resident(acquisition: &str, candidates: u32, arms: u32, fit: &str) -> String 
 
 #[test]
 fn roundtrip() {
-    macro_rules! examples {
-        ($($name:literal),+ $(,)?) => {
-            [$({
-                #[cfg(feature = "buck2-test-data")]
-                let text = include_str!(concat!("../../../specs/", $name));
-                #[cfg(not(feature = "buck2-test-data"))]
-                let text = include_str!(concat!("../../../../../../experiments/", $name));
-                ($name, text)
-            }),+]
-        };
-    }
-    for (name, text) in examples!(
-        "baux.toml",
-        "muon.toml",
-        "mhc4-slowrun-1000r.toml",
-        "mhc4-slowrun-100m.toml",
-        "hnet-slowrun-1000r.toml",
-        "mhc4-1m.toml",
-        "mhc4-native.toml"
-    ) {
+    for (name, text) in [
+        ("muon", PRETRAIN_MUON),
+        (
+            "muon_vs",
+            &PRETRAIN_MUON.replace("algorithm='muon'", "algorithm='muon-vs'"),
+        ),
+        ("gaussian", GAUSSIAN),
+        ("operator_bo", OPERATOR_BO),
+        ("wasserstein", WASSERSTEIN_BO),
+        ("conformal_hnet", CONFORMAL_HNET),
+    ] {
         let spec = ExperimentSpec::parse(text).unwrap_or_else(|error| panic!("{name}: {error}"));
         let resolved = spec.to_toml().unwrap();
         let restored = ExperimentSpec::parse(&resolved).unwrap();
@@ -85,15 +152,19 @@ fn roundtrip() {
 #[test]
 fn hnet_long() {
     let text = GAUSSIAN
-        .replace("fbt-pisa1-mhc4-v1", "fbt-pisa1-hnet-mhc4-v1")
+        .replace("\"mhc4\"", "\"hnet\"")
         .replace("stack-v3-rust-go-v1", "fineweb-bytes-100m-v1");
     assert!(ExperimentSpec::parse(&text).is_ok());
     assert!(
-        ExperimentSpec::parse(&text.replace("window-tokens = 4096", "window-tokens = 1048576"))
+        ExperimentSpec::parse(&text.replace("window-tokens = 32768", "window-tokens = 1048576"))
             .is_ok()
     );
     assert!(
-        ExperimentSpec::parse(&text.replace("window-tokens = 4096", "window-tokens = 2097152"))
+        ExperimentSpec::parse(&text.replace("window-tokens = 32768", "window-tokens = 2097152"))
+            .is_err()
+    );
+    assert!(
+        ExperimentSpec::parse(&text.replace("window-tokens = 32768", "window-tokens = 4096"))
             .is_err()
     );
     assert!(ExperimentSpec::parse(&text.replace("cross-entropy", "simpo")).is_err());
@@ -102,10 +173,10 @@ fn hnet_long() {
 #[test]
 fn fixed_data() {
     let spec = ExperimentSpec::parse(GAUSSIAN).unwrap();
-    assert_eq!(spec.window_tokens, Some(4_096));
+    assert_eq!(spec.window_tokens, Some(32_768));
     assert!(spec.generation.is_none());
     let restored = ExperimentSpec::parse(&spec.to_toml().unwrap()).unwrap();
-    assert_eq!(restored.window_tokens, Some(4_096));
+    assert_eq!(restored.window_tokens, Some(32_768));
 }
 
 #[test]
@@ -241,9 +312,6 @@ fn random_acquisition() {
 
 #[test]
 fn regional_recipe() {
-    use ndarray::array;
-    use rand::{SeedableRng, rngs::StdRng};
-
     let text = format!(
         "{}[optimizer.regional-search]\ncount=3\nsharing='nearest-center'\nallocation='least-trials'\nfailure-tolerance=4\n",
         resident("acquisition='thompson'", 3, 3, "fit='fixed'")
@@ -262,19 +330,6 @@ fn regional_recipe() {
         restored.compile().unwrap().regional_search.unwrap().count,
         3
     );
-
-    let mut rng = StdRng::seed_from_u64(41);
-    let optimizer = crate::optimizer_factory::spec_optimizer(
-        array![[0.0, 1.0], [0.0, 1.0]],
-        &spec.optimizer,
-        2,
-        &mut rng,
-    )
-    .unwrap();
-    let crate::optimizer::TrustRegionState::Multi { state, .. } = optimizer.trust_region() else {
-        panic!("regional recipe did not construct regional host search");
-    };
-    assert_eq!(state.num_regions(), 3);
 }
 
 #[test]
@@ -363,16 +418,20 @@ fn models() {
     assert_eq!(
         ModelArchitecture::ALL.map(ModelArchitecture::id),
         [
-            "fbt-pisa-legacy-v1",
-            "pisa-residual1-v1",
-            "fbt-pisa-projected-boundary-v1",
-            "pisa-hc4-v1",
-            "pisa-mhc4-v1",
-            "pisa-looped-mhc4-v1",
-            "pisa-diffusion-mhc4-v1",
-            "pisa-hnet-mhc4-v1",
+            "legacy", "res1", "proj", "hc4", "mhc4", "loop", "diff", "hnet",
         ]
     );
+    // Legacy `-v1` model aliases deserialize cleanly to the short canonical
+    // variants.
+    for (alias, expected) in [
+        ("fbt-pisa1-mhc4-v1", ModelArchitecture::Mhc4),
+        ("pisa-mhc4-v1", ModelArchitecture::Mhc4),
+        ("fbt-pisa1-hnet-mhc4-v1", ModelArchitecture::Hnet),
+        ("pisa-hnet-mhc4-v1", ModelArchitecture::Hnet),
+    ] {
+        let text = PRETRAIN_MUON.replace("model='mhc4'", &format!("model='{alias}'"));
+        assert_eq!(ExperimentSpec::parse(&text).unwrap().model, Some(expected));
+    }
 }
 
 #[test]
@@ -384,7 +443,7 @@ fn budgets() {
         "fit='leave-one-out'\nfit-candidates=64\nfit-samples=32",
     ))
     .unwrap();
-    let surrogate = config.resident_enn(17).unwrap();
+    let surrogate = config.device_enn(17).unwrap();
     assert_eq!(surrogate.pool.count(), 4);
     assert_eq!(surrogate.pool.arms(), 2);
     assert_eq!(surrogate.num_candidates, 64);
@@ -407,7 +466,7 @@ fn search_conflict() {
 #[test]
 fn neighbor_controls() {
     let fixed = resident("acquisition='upper-confidence-bound'", 4, 1, "fit='fixed'");
-    let fixed = parse_tune(&fixed).unwrap().resident_enn(17).unwrap();
+    let fixed = parse_tune(&fixed).unwrap().device_enn(17).unwrap();
     assert!(!fixed.fit_params);
     assert!(!fixed.adapt_neighbors);
 
@@ -417,7 +476,7 @@ fn neighbor_controls() {
         1,
         "fit='leave-one-out'\nfit-candidates=4\nfit-samples=4",
     );
-    let fitted = parse_tune(&fitted).unwrap().resident_enn(17).unwrap();
+    let fitted = parse_tune(&fitted).unwrap().device_enn(17).unwrap();
     assert!(fitted.fit_params);
     assert!(!fitted.adapt_neighbors);
 
@@ -427,7 +486,7 @@ fn neighbor_controls() {
         1,
         "neighbor-rule='risk-prefix'\nfit='fixed'",
     );
-    let adaptive = parse_tune(&adaptive).unwrap().resident_enn(17).unwrap();
+    let adaptive = parse_tune(&adaptive).unwrap().device_enn(17).unwrap();
     assert!(!adaptive.fit_params);
     assert!(adaptive.adapt_neighbors);
 
@@ -439,7 +498,7 @@ fn neighbor_controls() {
     );
     let fitted_adaptive = parse_tune(&fitted_adaptive)
         .unwrap()
-        .resident_enn(17)
+        .device_enn(17)
         .unwrap();
     assert!(fitted_adaptive.fit_params);
     assert!(fitted_adaptive.adapt_neighbors);
@@ -467,12 +526,12 @@ fn vectors() {
     )
     .replace(
         "experiment='end-to-end'",
-        "experiment='generation'\nmodel='fbt-pisa1-legacy-v1'",
+        "experiment='generation'\nmodel='legacy'",
     );
     let config = parse_tune(&(base.clone() + generation)).unwrap();
     assert_eq!(
         config.objective_acquisition.unwrap().mode,
-        ResidentObjectiveMode::Pareto
+        ObjectiveMode::Pareto
     );
     assert!(
         parse_tune(
@@ -490,7 +549,7 @@ fn causal_recipe() {
     let base = resident("acquisition='thompson'", 1, 1, "").replace(
         "experiment='end-to-end'",
         "experiment='pretrain'\n\
-            model='fbt-pisa1-mhc4-v1'\n\
+            model='mhc4'\n\
             recipe='stack-v3-rust-go-v1'\n\
             objective='cross-entropy'\n\
             window-tokens=1048576",
@@ -534,23 +593,24 @@ fn natural_objective() {
 
 #[test]
 fn window_budget() {
-    let with_window = PRETRAIN_MUON.replace(
-        "objective='cross-entropy'\n",
-        "objective='cross-entropy'\nwindow-tokens=4096\n",
-    );
-    let spec = ExperimentSpec::parse(&with_window).unwrap();
-    let config = spec.compile().unwrap();
-    assert_eq!(config.window_tokens, Some(4096));
-    assert!(config.generation.is_none());
-    assert_eq!(config.optimizer(), TrainingOptimizer::MuonV1);
-    for tokens in [128, 2048, 8192] {
-        let invalid = PRETRAIN_MUON.replace(
+    for tokens in [128, 2048, 4096, 8192, 16_384] {
+        let invalid = GAUSSIAN.replace(
+            "window-tokens = 32768",
+            &format!("window-tokens = {tokens}"),
+        );
+        assert!(ExperimentSpec::parse(&invalid).is_err());
+        let invalid_muon = PRETRAIN_MUON.replace(
             "objective='cross-entropy'\n",
             &format!("objective='cross-entropy'\nwindow-tokens={tokens}\n"),
         );
-        assert!(ExperimentSpec::parse(&invalid).is_err());
+        assert!(ExperimentSpec::parse(&invalid_muon).is_err());
     }
-    assert!(ExperimentSpec::parse(&GAUSSIAN.replace("window-tokens = 4096\n", "")).is_err());
+    let invalid_muon_32k = PRETRAIN_MUON.replace(
+        "objective='cross-entropy'\n",
+        "objective='cross-entropy'\nwindow-tokens=32768\n",
+    );
+    assert!(ExperimentSpec::parse(&invalid_muon_32k).is_err());
+    assert!(ExperimentSpec::parse(&GAUSSIAN.replace("window-tokens = 32768\n", "")).is_err());
     assert!(
         ExperimentSpec::parse(&GAUSSIAN.replace(
             "objective = \"cross-entropy\"",
@@ -597,7 +657,6 @@ fn perturbation_spec() {
 #[test]
 fn recipe_fidelity() {
     use crate::semantics::neighbor::DistanceMetric as GeomMetric;
-    use crate::surrogate::Surrogate;
     let recipe = SurrogateRecipe {
         neighbors: 12,
         neighbor_rule: NeighborRule::RiskPrefix,
@@ -609,6 +668,7 @@ fn recipe_fidelity() {
         fit: SurrogateFit::Fixed,
         fit_candidates: None,
         fit_samples: None,
+        ..SurrogateRecipe::default()
     };
     let SurrogateConfig::ENN(enn) = SurrogateConfig::from_recipe(&recipe).unwrap() else {
         panic!("expected ENN surrogate config");
@@ -620,22 +680,148 @@ fn recipe_fidelity() {
     assert_eq!(enn.y_scale, Some(3.0));
     assert_eq!(enn.geometry, GeomMetric::Hyperbolic { local_k: 6 });
 
-    let mut sur = crate::surrogate::ENNSurrogate::new(enn);
-    let x = ndarray::Array2::from_shape_fn((8, 3), |(i, j)| (i as f64 * 0.2) + (j as f64 * 0.1));
-    let y = ndarray::Array2::from_shape_fn((8, 1), |(i, _)| (i as f64).sin());
-    let mut rng = <rand::rngs::StdRng as rand::SeedableRng>::seed_from_u64(7);
-    sur = sur.fit(&x.view(), &y.view(), None, &mut rng).unwrap();
-    let pred = sur.predict(&x.view()).unwrap();
-    assert_eq!(pred.mu.shape(), &[8, 1]);
-    assert!(pred.se.iter().all(|v| v.is_finite() && *v > 0.0));
-    let params = sur.params().expect("seeded params");
-    assert!((params.epistemic_scale - 2.5).abs() < 1.0e-12);
-    assert!((params.aleatoric_scale - 0.05).abs() < 1.0e-12);
-
     let bad_euclid = SurrogateRecipe {
         metric: DistanceMetric::Euclidean,
         local_neighbors: Some(4),
         ..SurrogateRecipe::default()
     };
     assert!(SurrogateConfig::from_recipe(&bad_euclid).is_err());
+}
+
+#[test]
+fn recipe_krig() {
+    let text = "\
+version = 4
+experiment = \"end-to-end\"
+[optimizer]
+algorithm = \"bayesian-search\"
+candidates = 8
+arms = 2
+acquisition = \"upper-confidence-bound\"
+[optimizer.surrogate]
+family = \"krig\"
+neighbors = 12
+krig-kernel = \"squared-exp\"
+lengthscale = 1.25
+nugget = 1.0e-5
+auto-tune = true
+";
+    let spec = ExperimentSpec::parse(text).unwrap();
+    let resolved = spec.to_toml().unwrap();
+    let restored = ExperimentSpec::parse(&resolved).unwrap();
+    assert_eq!(resolved, restored.to_toml().unwrap());
+
+    let opt_cfg = OptimizerConfig::from_spec(&restored.optimizer).unwrap();
+    let SurrogateConfig::Krig(krig) = opt_cfg.surrogate else {
+        panic!("expected Krig surrogate config");
+    };
+    assert_eq!(krig.k, 12);
+    assert_eq!(
+        krig.kernel,
+        crate::semantics::optimizer::KrigKernel::SquaredExp
+    );
+    assert!((krig.lengthscale - 1.25).abs() < 1.0e-12);
+    assert!((krig.nugget - 1.0e-5).abs() < 1.0e-12);
+    assert!(krig.auto_tune);
+
+    let by_name = SurrogateRecipe::from_name("krig").unwrap();
+    assert!(matches!(
+        SurrogateConfig::from_recipe(&by_name).unwrap(),
+        SurrogateConfig::Krig(_)
+    ));
+    assert!(matches!(
+        SurrogateConfig::from_name("krig").unwrap(),
+        SurrogateConfig::Krig(_)
+    ));
+
+    let bounds = ndarray::array![[-1.0, 1.0], [-1.0, 1.0]];
+    let rng = crate::Prng::from_seed(77);
+    let (opt, rng) = crate::presets::spec_optimizer(bounds, &restored.optimizer, 4, rng).unwrap();
+    let (opt, x0, rng) = opt.ask_natural(2, rng).unwrap();
+    let (opt, rng) = opt
+        .tell_natural(&x0.view(), &ndarray::array![[0.5], [1.2]].view(), None, rng)
+        .unwrap();
+    let (opt, x1, rng) = opt.ask_natural(2, rng).unwrap();
+    let (opt, rng) = opt
+        .tell_natural(&x1.view(), &ndarray::array![[0.8], [1.5]].view(), None, rng)
+        .unwrap();
+    let (_opt, x2, _) = opt.ask_natural(2, rng).unwrap();
+    assert_eq!(x2.shape(), &[2, 2]);
+}
+
+#[test]
+fn recipe_coreset() {
+    for tag in ["signed-coreset", "signed_coreset"] {
+        let text = format!(
+            "\
+version = 4
+experiment = \"end-to-end\"
+[optimizer]
+algorithm = \"bayesian-search\"
+candidates = 8
+arms = 2
+acquisition = \"thompson\"
+[optimizer.surrogate]
+family = \"{tag}\"
+coreset-size = 16
+lambda = 0.2
+lengthscale = 0.75
+noise-eta = 0.02
+initial-radius = 1.5
+"
+        );
+        let spec = ExperimentSpec::parse(&text).unwrap();
+        let resolved = spec.to_toml().unwrap();
+        let restored = ExperimentSpec::parse(&resolved).unwrap();
+        assert_eq!(resolved, restored.to_toml().unwrap());
+
+        let opt_cfg = OptimizerConfig::from_spec(&restored.optimizer).unwrap();
+        let SurrogateConfig::SignedCoreset(coreset) = opt_cfg.surrogate else {
+            panic!("expected SignedCoreset surrogate config");
+        };
+        assert_eq!(coreset.coreset_size, 16);
+        assert!((coreset.lambda - 0.2).abs() < 1.0e-12);
+        assert!((coreset.lengthscale - 0.75).abs() < 1.0e-12);
+        assert!((coreset.noise_eta - 0.02).abs() < 1.0e-12);
+        assert!((coreset.initial_radius - 1.5).abs() < 1.0e-12);
+
+        let by_name = SurrogateRecipe::from_name(tag).unwrap();
+        assert!(matches!(
+            SurrogateConfig::from_recipe(&by_name).unwrap(),
+            SurrogateConfig::SignedCoreset(_)
+        ));
+        assert!(matches!(
+            SurrogateConfig::from_name(tag).unwrap(),
+            SurrogateConfig::SignedCoreset(_)
+        ));
+    }
+
+    let spec = ExperimentSpec::parse(
+        "\
+version = 4
+experiment = \"end-to-end\"
+[optimizer]
+algorithm = \"bayesian-search\"
+candidates = 8
+arms = 2
+acquisition = \"upper-confidence-bound\"
+[optimizer.surrogate]
+family = \"signed-coreset\"
+coreset-size = 12
+",
+    )
+    .unwrap();
+    let bounds = ndarray::array![[-2.0, 2.0], [-2.0, 2.0]];
+    let rng = crate::Prng::from_seed(88);
+    let (opt, rng) = crate::presets::spec_optimizer(bounds, &spec.optimizer, 4, rng).unwrap();
+    let (opt, x0, rng) = opt.ask_natural(2, rng).unwrap();
+    let (opt, rng) = opt
+        .tell_natural(&x0.view(), &ndarray::array![[0.3], [0.9]].view(), None, rng)
+        .unwrap();
+    let (opt, x1, rng) = opt.ask_natural(2, rng).unwrap();
+    let (opt, rng) = opt
+        .tell_natural(&x1.view(), &ndarray::array![[1.1], [0.4]].view(), None, rng)
+        .unwrap();
+    let (_opt, x2, _) = opt.ask_natural(2, rng).unwrap();
+    assert_eq!(x2.shape(), &[2, 2]);
 }

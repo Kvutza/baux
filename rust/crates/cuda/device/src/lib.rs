@@ -1,49 +1,39 @@
-#![allow(incomplete_features, internal_features, unsafe_op_in_unsafe_fn)]
+#![allow(
+    incomplete_features,
+    internal_features,
+    unexpected_cfgs,
+    unsafe_op_in_unsafe_fn
+)]
 #![feature(
     f16,
     adt_const_params,
     contracts,
     diagnostic_on_move,
-    diagnostic_on_type_error,
     negative_impls,
     portable_simd
 )]
 
+extern crate alloc;
 extern crate self as baux;
-
-#[macro_use]
-mod macros {
-    macro_rules! buck_mod {
-        ($item:item) => {
-            $item
-        };
-    }
-}
-
-#[cfg(buck_build)]
-buck_mod! {
-    #[path = "../../baux-source/semantics/src/lib.rs"]
-    pub mod semantics;
-}
-#[cfg(not(buck_build))]
-#[path = "../../../baux/semantics/src/lib.rs"]
-pub mod semantics;
 
 use cuda_device::{DisjointSlice, SharedArray, cuda_module, kernel, launch_contract, thread};
 
 mod neighbor_shape;
-pub use baux::semantics::abi::{ArmDecision, PoolDispatch, SelectHeader};
+pub use baux::semantics::abi::{ArmDecision, EmArg, GemmArg, PoolDispatch, SelectHeader};
 pub use neighbor_shape::NeighborShape;
+pub mod boep;
 mod knn;
+pub use boep::boep_kernels;
 pub use knn::{
     BatchParams, BatchValue, CAND_TILE, DrawParams, KNN_K, KNN_THREADS, KNN_WARPS, KnnParams,
     MergeParams, POST_MAX_K, PosteriorParams, WeightedParams, make_pool,
 };
-mod diffusion;
 mod fbt;
 mod fbt_cache;
 mod fbt_eval;
+mod fbt_f16;
 mod fbt_gemm;
+mod fbt_hist;
 mod fbt_math;
 mod fbt_moe;
 mod fbt_obj;
@@ -52,13 +42,14 @@ mod fbt_pisa;
 mod fbt_pool;
 mod fbt_route;
 mod fbt_stream;
+mod fbt_turing;
 mod fbt_types;
 pub mod muon;
 mod pisa_refine;
 mod pisa_score;
 mod pisa_select;
+pub mod ptx;
 mod trial_knn;
-pub use diffusion::diffusion_model;
 pub use fbt::{
     FbtShape, FeedbackShape, GaussianShape, MatmulShape, Mhc4EncodeShape, Mhc4Point, MoeShape,
     NeighborPoint, ObjectiveShape, PisaShape, RouteShape, RoutedTile, ScoreStats, ShardStats,
@@ -75,7 +66,6 @@ const WARPS: usize = (THREADS / 32) as usize;
 pub use baux::semantics::neighbor::MAX_HISTORY;
 pub const MAX_DEPTH: usize = 8;
 
-buck_mod! {
 #[rustfmt::skip]
 #[cuda_module]
 pub mod trials {
@@ -83,26 +73,56 @@ pub mod trials {
 
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn neighbor_distances(pool: &[f32], history: &[f32], weights: &[f32], mut distances: DisjointSlice<f32>, shape: NeighborShape) {
+    pub fn neighbor_distances(
+        pool: &[f32],
+        history: &[f32],
+        weights: &[f32],
+        mut distances: DisjointSlice<f32>,
+        shape: NeighborShape,
+    ) {
         knn::run_neighbors(pool, history, weights, &mut distances, shape);
     }
 
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn scan_rows(rows: &[f32], queries: &[f32], mut distances: DisjointSlice<f32>, mut indices: DisjointSlice<u32>, params: KnnParams) {
+    pub fn scan_rows(
+        rows: &[f32],
+        queries: &[f32],
+        mut distances: DisjointSlice<f32>,
+        mut indices: DisjointSlice<u32>,
+        params: KnnParams,
+    ) {
         knn::run_scanrows(rows, queries, &mut distances, &mut indices, params);
     }
 
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn scan_warps(rows: &[f32], queries: &[f32], mut distances: DisjointSlice<f32>, mut indices: DisjointSlice<u32>, params: KnnParams) {
+    pub fn scan_warps(
+        rows: &[f32],
+        queries: &[f32],
+        mut distances: DisjointSlice<f32>,
+        mut indices: DisjointSlice<u32>,
+        params: KnnParams,
+    ) {
         knn::run_scanwarps(rows, queries, &mut distances, &mut indices, params);
     }
 
     #[kernel(unchecked_indexing)]
     #[launch_contract(domain = 1, block = (256, 1, 1), dynamic_shared = 0)]
-    pub fn merge_topk(input_distances: &[f32], input_indices: &[u32], mut output_distances: DisjointSlice<f32>, mut output_indices: DisjointSlice<u32>, params: MergeParams) {
-        knn::run_mergetopk(input_distances, input_indices, &mut output_distances, &mut output_indices, params);
+    pub fn merge_topk(
+        input_distances: &[f32],
+        input_indices: &[u32],
+        mut output_distances: DisjointSlice<f32>,
+        mut output_indices: DisjointSlice<u32>,
+        params: MergeParams,
+    ) {
+        knn::run_mergetopk(
+            input_distances,
+            input_indices,
+            &mut output_distances,
+            &mut output_indices,
+            params,
+        );
     }
 
     #[kernel(unchecked_indexing)]
@@ -136,7 +156,6 @@ pub mod trials {
         indices: &[u32],
         outcomes: &[f32],
         variances: &[f32],
-        scales: &[f32],
         mut weights_out: DisjointSlice<f32>,
         mut l2_out: DisjointSlice<f32>,
         mut means: DisjointSlice<f32>,
@@ -147,11 +166,12 @@ pub mod trials {
         params: WeightedParams,
     ) {
         trial_knn::run_postfull(
-            distances,
-            indices,
-            outcomes,
-            variances,
-            scales,
+            trial_knn::FullIn {
+                distances,
+                indices,
+                outcomes,
+                variances,
+            },
             &mut weights_out,
             &mut l2_out,
             &mut means,
@@ -337,5 +357,4 @@ pub mod trials {
             dispatch,
         );
     }
-}
 }

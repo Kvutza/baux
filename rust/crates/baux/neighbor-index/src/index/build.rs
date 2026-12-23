@@ -4,11 +4,11 @@ use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use baux::neighbor_index::error::BpannError;
-use baux::neighbor_index::index::kmeans::{PartitionNode, PartitionTree};
-use baux::neighbor_index::index::page::{Page, write_index};
-use baux::neighbor_index::index::persist_atomic::skip_bytes;
-use baux::neighbor_index::tuning::BpannTuning;
+use crate::neighbor_index::error::BpannError;
+use crate::neighbor_index::index::kmeans::{PartitionNode, PartitionTree};
+use crate::neighbor_index::index::page::{Page, write_index};
+use crate::neighbor_index::index::persist_atomic::skip_bytes;
+use crate::neighbor_index::tuning::BpannTuning;
 
 pub const LEAF_CAPACITY: usize = 32;
 pub const SKIP_NEIGHBORS: usize = 3;
@@ -31,11 +31,9 @@ pub struct BpannIndex {
     pub index_dir: PathBuf,
 }
 
-const _: () = {
+const _: fn() = || {
     fn assert_sync<T: Send + Sync>() {}
-    fn check() {
-        assert_sync::<BpannIndex>();
-    }
+    assert_sync::<BpannIndex>();
 };
 
 /// Skip edges are written only for the middle row-count band. Limits come from
@@ -341,6 +339,7 @@ impl BpannIndex {
         Ok(index)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn build_tree(
         row_ids: &[u32],
         vectors: &[Vec<f32>],
@@ -386,13 +385,13 @@ impl BpannIndex {
         let header_path = index_dir.join("header.json");
         let text = fs::read_to_string(&header_path)
             .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
-        let header: IndexHeader = baux::artifact::json::from_str(&text)
-            .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
+        let header: IndexHeader =
+            wire::json::from_str(&text).map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
         let pages_path = index_dir.join("pages.bin");
         let file =
             File::open(&pages_path).map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
         let mut reader = BufReader::new(file);
-        let pages = baux::neighbor_index::index::page::read_index(&mut reader)
+        let pages = crate::neighbor_index::index::page::read_index(&mut reader)
             .map_err(|e| BpannError::InvalidParameter(e.to_string()))?;
         let skip_edges = read_edges(&index_dir.join("skip_edges.bin"))?;
         let page_map = build_map(&pages);
@@ -406,7 +405,7 @@ impl BpannIndex {
     }
 
     pub fn persist(&self) -> Result<(), BpannError> {
-        baux::neighbor_index::index::persist_atomic::persist_files(
+        crate::neighbor_index::index::persist_atomic::persist_files(
             &self.index_dir,
             &self.header,
             &self.pages,
@@ -555,7 +554,7 @@ fn build_edges(pages: &[Page], k: usize) -> HashMap<u32, Vec<u32>> {
             .iter()
             .enumerate()
             .filter(|(j, _)| *j != i)
-            .map(|(_, (id_b, cb))| (*id_b, baux::neighbor_index::distance::l2_f32(ca, cb)))
+            .map(|(_, (id_b, cb))| (*id_b, crate::neighbor_index::distance::l2_f32(ca, cb)))
             .collect();
         dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
         let neighbors: Vec<u32> = dists.into_iter().take(k).map(|(id, _)| id).collect();
@@ -572,23 +571,39 @@ fn read_edges(path: &Path) -> Result<HashMap<u32, Vec<u32>>, BpannError> {
     if data.len() < 4 {
         return Ok(HashMap::new());
     }
-    let n = u32::from_le_bytes(data[0..4].try_into().unwrap()) as usize;
+    let n = u32::from_le_bytes(
+        data[0..4]
+            .try_into()
+            .expect("fixed-width slice converts infallibly"),
+    ) as usize;
     let mut off = 4;
     let mut out = HashMap::new();
     for _ in 0..n {
         if off + 8 > data.len() {
             break;
         }
-        let from = u32::from_le_bytes(data[off..off + 4].try_into().unwrap());
+        let from = u32::from_le_bytes(
+            data[off..off + 4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        );
         off += 4;
-        let m = u32::from_le_bytes(data[off..off + 4].try_into().unwrap()) as usize;
+        let m = u32::from_le_bytes(
+            data[off..off + 4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        ) as usize;
         off += 4;
         let mut tos = Vec::with_capacity(m);
         for _ in 0..m {
             if off + 4 > data.len() {
                 break;
             }
-            tos.push(u32::from_le_bytes(data[off..off + 4].try_into().unwrap()));
+            tos.push(u32::from_le_bytes(
+                data[off..off + 4]
+                    .try_into()
+                    .expect("fixed-width slice converts infallibly"),
+            ));
             off += 4;
         }
         out.insert(from, tos);

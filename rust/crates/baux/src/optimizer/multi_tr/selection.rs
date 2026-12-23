@@ -4,6 +4,8 @@ use super::*;
 
 impl MultiTrustRegionState {
     /// Divide a flat candidate budget among active regions with a UCB policy.
+    ///
+    /// The budget must be positive; a zero budget is rejected.
     pub fn allocate(&self, budget: usize) -> Result<Vec<RegionBatch>, TrustRegionError> {
         self.ledger
             .allocate(budget, &self.active_mask)
@@ -32,6 +34,9 @@ impl MultiTrustRegionState {
 
     /// Select `num_arms` candidates globally while avoiding duplicate
     /// perturbations.
+    ///
+    /// Requires a non-empty candidate list and `1 <= num_arms <=
+    /// candidates.len()`; any other combination is rejected.
     pub fn select(
         &self,
         candidates: &[RegionCandidate],

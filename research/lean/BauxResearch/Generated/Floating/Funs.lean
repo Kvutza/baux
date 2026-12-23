@@ -22,15 +22,6 @@ set_option maxRecDepth 2048
 
 namespace BauxResearch.Generated.Floating
 
-/-- Trait implementation: [core::clone::impls::{impl core::clone::Clone for f64}]
-    Source: '/rustc/library/core/src/clone.rs', lines 713:16-713:39; this code is generated from a macro invocation at: '/rustc/library/core/src/clone.rs', lines 728:4-733:5
-    Name pattern: [core::clone::Clone<f64>] -/
-@[reducible, rust_trait_impl "core::clone::Clone<f64>"]
-def F64.Insts.CoreCloneClone : core.clone.Clone
-  BauxResearch.Extraction.Native.F64 := {
-  clone := BauxResearch.Extraction.Native.F64.clone
-}
-
 /-- [baux_semantics::float::bits::single_from]:
     Source: 'src/float/bits.rs', lines 134:0-136:1
     Visibility: public -/
@@ -60,15 +51,13 @@ def float.bits.double_bits
   BauxResearch.Extraction.Native.F64.toBits val
 
 /-- [baux_semantics::random::INV_2P53]
-    Source: 'src/random.rs', lines 16:0-16:47 -/
+    Source: 'src/random.rs', lines 22:0-22:60 -/
 @[global_simps, irreducible]
 def random.INV_2P53 : Result BauxResearch.Extraction.Native.F64 :=
-  ok (BauxResearch.Extraction.Native.F64.div
-    (BauxResearch.Extraction.Native.F64.literal false 1 1)
-    (BauxResearch.Extraction.Native.F64.literal false 9007199254740992 1))
+  BauxResearch.Extraction.Native.F64.fromBits 4368491638549381120#u64
 
 /-- [baux_semantics::random::u64_f53]:
-    Source: 'src/random.rs', lines 26:0-28:1
+    Source: 'src/random.rs', lines 32:0-34:1
     Visibility: public -/
 def random.u64_f53
   (x : Std.U64) : Result BauxResearch.Extraction.Native.F64 := do
@@ -78,7 +67,7 @@ def random.u64_f53
   ok (BauxResearch.Extraction.Native.F64.mul fl fl1)
 
 /-- [baux_semantics::random::box_muller]:
-    Source: 'src/random.rs', lines 34:0-36:1
+    Source: 'src/random.rs', lines 40:0-42:1
     Visibility: public -/
 def random.box_muller
   (u1 : BauxResearch.Extraction.Native.F64)
@@ -97,235 +86,5 @@ def random.box_muller
   let fl5 ← lift (BauxResearch.Extraction.Native.F64.mul fl4 u2)
   let fl6 ← BauxResearch.Extraction.Native.F64.cos fl5
   ok (BauxResearch.Extraction.Native.F64.mul fl2 fl6)
-
-/-- [baux_semantics::random::from_unit]: loop body 1:
-    Source: 'src/random.rs', lines 103:8-107:9
-    Visibility: public -/
-@[rust_loop_body]
-def random.from_unit_loop0_loop0.body
-  (x_unit : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize) (i : Std.Usize) (iter : core.ops.range.Range Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64)) (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64))
-  := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done result)
-  | some j =>
-    let a ← Slice.index_usize bounds j
-    let lower ← Array.index_usize a 0#usize
-    let upper ← Array.index_usize a 1#usize
-    let i1 ← i * d
-    let i2 ← i1 + j
-    let fl ← Slice.index_usize x_unit i2
-    let fl1 ← lift (BauxResearch.Extraction.Native.F64.sub upper lower)
-    let fl2 ← lift (BauxResearch.Extraction.Native.F64.mul fl fl1)
-    let i3 ← i1 + j
-    let (_, index_mut_back) ←
-      alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-        BauxResearch.Extraction.Native.F64) result i3
-    let fl3 ← lift (BauxResearch.Extraction.Native.F64.add lower fl2)
-    let result1 := index_mut_back fl3
-    ok (cont (iter1, result1))
-
-/-- [baux_semantics::random::from_unit]: loop 1:
-    Source: 'src/random.rs', lines 103:8-107:9
-    Visibility: public -/
-@[rust_loop]
-def random.from_unit_loop0_loop0
-  (iter : core.ops.range.Range Std.Usize)
-  (x_unit : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  (i : Std.Usize) :
-  Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (iter1, result1) => random.from_unit_loop0_loop0.body x_unit bounds d
-      i iter1 result1)
-    (iter, result)
-
-/-- [baux_semantics::random::from_unit]: loop body 0:
-    Source: 'src/random.rs', lines 102:4-108:5
-    Visibility: public -/
-@[rust_loop_body]
-def random.from_unit_loop0.body
-  (x_unit : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize) (iter : core.ops.range.Range Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64)) (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64))
-  := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done result)
-  | some i =>
-    let result1 ←
-      random.from_unit_loop0_loop0 { start := 0#usize, «end» := d } x_unit
-        bounds d result i
-    ok (cont (iter1, result1))
-
-/-- [baux_semantics::random::from_unit]: loop 0:
-    Source: 'src/random.rs', lines 102:4-108:5
-    Visibility: public -/
-@[rust_loop]
-def random.from_unit_loop0
-  (iter : core.ops.range.Range Std.Usize)
-  (x_unit : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
-  Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (iter1, result1) => random.from_unit_loop0.body x_unit bounds d iter1
-      result1)
-    (iter, result)
-
-/-- [baux_semantics::random::from_unit]:
-    Source: 'src/random.rs', lines 100:0-110:1
-    Visibility: public -/
-def random.from_unit
-  (x_unit : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (n : Std.Usize) (d : Std.Usize) :
-  Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  := do
-  let i ← n * d
-  let result ←
-    alloc.vec.from_elem F64.Insts.CoreCloneClone
-      (BauxResearch.Extraction.Native.F64.literal false 0 1) i
-  random.from_unit_loop0 { start := 0#usize, «end» := n } x_unit bounds d
-    result
-
-/-- [baux_semantics::random::to_unit]: loop body 1:
-    Source: 'src/random.rs', lines 116:8-125:9
-    Visibility: public -/
-@[rust_loop_body]
-def random.to_unit_loop0_loop0.body
-  (x : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize) (i : Std.Usize) (iter : core.ops.range.Range Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64)) (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64))
-  := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done result)
-  | some j =>
-    let a ← Slice.index_usize bounds j
-    let lower ← Array.index_usize a 0#usize
-    let upper ← Array.index_usize a 1#usize
-    let range ← lift (BauxResearch.Extraction.Native.F64.sub upper lower)
-    let b ←
-      lift (BauxResearch.Extraction.Native.F64.gt range
-        (BauxResearch.Extraction.Native.F64.literal false 0 1))
-    if b
-    then
-      let i1 ← i * d
-      let i2 ← i1 + j
-      let fl ← Slice.index_usize x i2
-      let fl1 ← lift (BauxResearch.Extraction.Native.F64.sub fl lower)
-      let i3 ← i1 + j
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          BauxResearch.Extraction.Native.F64) result i3
-      let fl2 ← lift (BauxResearch.Extraction.Native.F64.div fl1 range)
-      let result1 := index_mut_back fl2
-      ok (cont (iter1, result1))
-    else
-      let i1 ← i * d
-      let i2 ← i1 + j
-      let (_, index_mut_back) ←
-        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice
-          BauxResearch.Extraction.Native.F64) result i2
-      let result1 :=
-        index_mut_back
-          (BauxResearch.Extraction.Native.F64.literal false 5 10)
-      ok (cont (iter1, result1))
-
-/-- [baux_semantics::random::to_unit]: loop 1:
-    Source: 'src/random.rs', lines 116:8-125:9
-    Visibility: public -/
-@[rust_loop]
-def random.to_unit_loop0_loop0
-  (iter : core.ops.range.Range Std.Usize)
-  (x : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  (i : Std.Usize) :
-  Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (iter1, result1) => random.to_unit_loop0_loop0.body x bounds d i iter1
-      result1)
-    (iter, result)
-
-/-- [baux_semantics::random::to_unit]: loop body 0:
-    Source: 'src/random.rs', lines 115:4-126:5
-    Visibility: public -/
-@[rust_loop_body]
-def random.to_unit_loop0.body
-  (x : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize) (iter : core.ops.range.Range Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64)) (alloc.vec.Vec
-    BauxResearch.Extraction.Native.F64))
-  := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done result)
-  | some i =>
-    let result1 ←
-      random.to_unit_loop0_loop0 { start := 0#usize, «end» := d } x bounds d
-        result i
-    ok (cont (iter1, result1))
-
-/-- [baux_semantics::random::to_unit]: loop 0:
-    Source: 'src/random.rs', lines 115:4-126:5
-    Visibility: public -/
-@[rust_loop]
-def random.to_unit_loop0
-  (iter : core.ops.range.Range Std.Usize)
-  (x : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (d : Std.Usize)
-  (result : alloc.vec.Vec BauxResearch.Extraction.Native.F64) :
-  Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  := do
-  loop
-    (fun (iter1, result1) => random.to_unit_loop0.body x bounds d iter1
-      result1)
-    (iter, result)
-
-/-- [baux_semantics::random::to_unit]:
-    Source: 'src/random.rs', lines 113:0-128:1
-    Visibility: public -/
-def random.to_unit
-  (x : Slice BauxResearch.Extraction.Native.F64)
-  (bounds : Slice (Array BauxResearch.Extraction.Native.F64 2#usize))
-  (n : Std.Usize) (d : Std.Usize) :
-  Result (alloc.vec.Vec BauxResearch.Extraction.Native.F64)
-  := do
-  let i ← n * d
-  let result ←
-    alloc.vec.from_elem F64.Insts.CoreCloneClone
-      (BauxResearch.Extraction.Native.F64.literal false 0 1) i
-  random.to_unit_loop0 { start := 0#usize, «end» := n } x bounds d result
 
 end BauxResearch.Generated.Floating

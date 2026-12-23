@@ -24,11 +24,11 @@ enum Action {
         prompt: u32,
         visits: u32,
         temperature: f32,
-        seed: u64,
+        reps: u32,
         unroll: u32,
         chunk: u32,
     },
-    Mhc4(mhc4::Config),
+    Mhc4(Box<mhc4::Config>),
     Wheel {
         output: PathBuf,
     },
@@ -73,7 +73,7 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
     let mut prompt = 128_u32;
     let mut visits = 2_u32;
     let mut temperature = 0.8_f32;
-    let mut seed = 17_u64;
+    let mut reps = 1_u32;
     let mut unroll = 2_u32;
     let mut chunk = 0_u32;
     while let Some(flag) = args.next() {
@@ -86,19 +86,20 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
             Some("--prompt") => prompt = value.to_string_lossy().parse()?,
             Some("--visits") => visits = value.to_string_lossy().parse()?,
             Some("--temperature") => temperature = value.to_string_lossy().parse()?,
-            Some("--seed") => seed = value.to_string_lossy().parse()?,
+            Some("--reps") => reps = value.to_string_lossy().parse()?,
             Some("--unroll") => unroll = value.to_string_lossy().parse()?,
             Some("--chunk") => chunk = value.to_string_lossy().parse()?,
             _ => {
                 return Err(io::Error::other(
                     "usage: baux-modal generate --output DIR --context N --prompt N --visits N \
-                     --temperature F --seed N --unroll N",
+                     --temperature F --reps N --unroll N",
                 )
                 .into());
             }
         }
     }
-    if context == 0
+    if reps == 0
+        || context == 0
         || prompt == 0
         || prompt >= context
         || visits == 0
@@ -107,7 +108,9 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
         || unroll == 0
         || unroll > 32
         || (chunk != 0
-            && (!(64..=4096).contains(&chunk) || !chunk.is_power_of_two() || context % chunk != 0))
+            && (!(64..=4096).contains(&chunk)
+                || !chunk.is_power_of_two()
+                || !context.is_multiple_of(chunk)))
     {
         return Err(
             io::Error::other("invalid generation dimensions or sampling parameters").into(),
@@ -119,7 +122,7 @@ fn parse_generate<I: Iterator<Item = std::ffi::OsString>>(mut args: I) -> Result
         prompt,
         visits,
         temperature,
-        seed,
+        reps,
         unroll,
         chunk,
     })
@@ -146,7 +149,7 @@ fn parse_args() -> Result<Action> {
         Some("bo") => parse_bo(args),
         Some("image") if args.next().is_none() => Ok(Action::Image),
         Some("generate") => parse_generate(args),
-        Some("mhc4") => Ok(Action::Mhc4(mhc4::parse(args)?)),
+        Some("mhc4") => Ok(Action::Mhc4(Box::new(mhc4::parse(args)?))),
         Some("wheel") => parse_wheel(args),
         _ => Err(io::Error::other("usage: baux-modal <bo | generate | image | wheel>").into()),
     }
@@ -179,7 +182,7 @@ fn wheel_path() -> String {
 
 fn bo_cmd(candidates: u32, history: u32, iterations: u32) -> String {
     format!(
-        "set -euo pipefail; cd /opt/baux; CARGO_HOME=/cache/cargo CARGO_TARGET_DIR=/cache/target \
+        "set -euo pipefail; cd /opt/baux; BAUX_CUDA_BIN=/cache/target/release/baux-cuda \
          ./admin/tools/cuda-run build; /cache/target/release/baux-cuda parity; \
          /cache/target/release/baux-cuda bf16-curve \
          {candidates} {history} {iterations} > /tmp/baux-bo-result.json; cat \
@@ -187,6 +190,7 @@ fn bo_cmd(candidates: u32, history: u32, iterations: u32) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn generation_cmd(
     context: u32,
     prompt: u32,
@@ -201,10 +205,10 @@ fn generation_cmd(
     if std::env::var_os("BAUX_CUDA_PROFILE").is_some() {
         env.push_str("export BAUX_CUDA_PROFILE=1; ");
     }
-    if let Ok(rows) = std::env::var("BAUX_CUDA_REPAIR_CHUNK") {
-        if let Ok(rows) = rows.parse::<u32>() {
-            env.push_str(&format!("export BAUX_CUDA_REPAIR_CHUNK={rows}; "));
-        }
+    if let Ok(rows) = std::env::var("BAUX_CUDA_REPAIR_CHUNK")
+        && let Ok(rows) = rows.parse::<u32>()
+    {
+        env.push_str(&format!("export BAUX_CUDA_REPAIR_CHUNK={rows}; "));
     }
     let prompt_arg = if prompt_file {
         " /tmp/baux-prompt.json"
@@ -212,8 +216,8 @@ fn generation_cmd(
         ""
     };
     format!(
-        "set -euo pipefail; cd /opt/baux; {env}CARGO_HOME=/cache/cargo \
-         CARGO_TARGET_DIR=/cache/target ./admin/tools/cuda-run build; test -f \
+        "set -euo pipefail; cd /opt/baux; {env}BAUX_CUDA_BIN=/cache/target/release/baux-cuda \
+         ./admin/tools/cuda-run build; test -f \
          /ckpt/looped-571e8175/checkpoint.safetensors; /cache/target/release/baux-cuda \
          model-check; /cache/target/release/baux-cuda diffusion-check; \
          /cache/target/release/baux-cuda context 4096 128 1; rm -rf /tmp/baux-generation; \
@@ -425,25 +429,28 @@ async fn run() -> Result<()> {
             prompt,
             visits,
             temperature,
-            seed,
+            reps,
             unroll,
             chunk,
         } => {
-            generation_run(
-                &mut client,
-                &app,
-                &output,
-                context,
-                prompt,
-                visits,
-                temperature,
-                seed,
-                unroll,
-                chunk,
-            )
-            .await
+            for rep in 0..reps {
+                generation_run(
+                    &mut client,
+                    &app,
+                    &output.join(format!("rep-{rep:05}")),
+                    context,
+                    prompt,
+                    visits,
+                    temperature,
+                    baux::tune_seed("generate", "seed", rep, 0),
+                    unroll,
+                    chunk,
+                )
+                .await?;
+            }
+            Ok(())
         }
-        Action::Mhc4(config) => mhc4::run(&mut client, &app, config).await,
+        Action::Mhc4(config) => mhc4::run(&mut client, &app, *config).await,
         Action::Wheel { output } => wheel_run(&mut client, &app, &output).await,
     }
 }

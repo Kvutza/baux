@@ -120,6 +120,7 @@ impl ContextKernels {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode(
         &self,
         encoder: &ComputeCommandEncoderRef,
@@ -385,7 +386,7 @@ impl ContextCache {
         let rows = u32::try_from(values.len() / (2 * WIDTH) as usize).map_err(|e| e.to_string())?;
         let end = start.checked_add(rows).ok_or("KV write range overflow")?;
         if values.is_empty()
-            || values.len() % (2 * WIDTH) as usize != 0
+            || !values.len().is_multiple_of((2 * WIDTH) as usize)
             || start > self.filled
             || end > self.layout.tokens
         {
@@ -406,9 +407,9 @@ impl ContextCache {
         }
         let command = self.runtime.queue.new_command_buffer();
         let encoder = command.new_compute_command_encoder();
-        self.rebuild(&encoder, start / BLOCK, end.div_ceil(BLOCK));
+        self.rebuild(encoder, start / BLOCK, end.div_ceil(BLOCK));
         encoder.end_encoding();
-        let ms = complete(&command)?;
+        let ms = complete(command)?;
         self.filled = self.filled.max(end);
         Ok(ms)
     }
@@ -437,7 +438,7 @@ impl ContextCache {
         let rows =
             u32::try_from(queries.len() / (HEADS * WIDTH) as usize).map_err(|e| e.to_string())?;
         self.layout.range(start, rows)?;
-        if queries.len() % (HEADS * WIDTH) as usize != 0 || start + rows > self.filled {
+        if !queries.len().is_multiple_of((HEADS * WIDTH) as usize) || start + rows > self.filled {
             return Err(
                 "queries must cover complete heads within the initialized KV prefix".into(),
             );
@@ -461,11 +462,11 @@ impl ContextCache {
         {
             encoder.set_buffer(index as u64, Some(buffer), 0);
         }
-        bytes(&encoder, 4, &[start, rows]);
+        bytes(encoder, 4, &[start, rows]);
         encoder.set_buffer(5, Some(&self.kv), 0);
         encoder.dispatch_thread_groups(thread_group(u64::from(rows / 4)), thread_group(128));
         encoder.end_encoding();
-        let device_ms = complete(&command)?;
+        let device_ms = complete(command)?;
         // SAFETY: buffers are initialized by the completed dispatch over
         // exactly these rows.
         let (blocks, values) = unsafe {

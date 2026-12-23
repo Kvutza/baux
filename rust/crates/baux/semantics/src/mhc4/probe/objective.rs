@@ -75,15 +75,17 @@ impl Fixture {
                 expected.squared_difference_batch_sum += difference * difference;
             }
         }
-        for octile in 0..8 {
+        for (octile, slot) in expected.patch_nll_octiles.iter_mut().enumerate() {
             let (mut sum, mut count) = (0.0_f32, 0);
             for base in (0..tokens).step_by(64) {
-                for i in base + octile * 8..(base + (octile + 1) * 8).min(tokens) {
-                    sum += losses[i];
+                let start = (base + octile * 8).min(tokens);
+                let end = (base + (octile + 1) * 8).min(tokens);
+                for &loss in &losses[start..end] {
+                    sum += loss;
                     count += 1;
                 }
             }
-            expected.patch_nll_octiles[octile] = if count == 0 {
+            *slot = if count == 0 {
                 f32::NAN
             } else {
                 sum / count as f32

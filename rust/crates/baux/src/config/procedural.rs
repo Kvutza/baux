@@ -4,8 +4,8 @@ use super::RunConfig;
 use crate::procedural_pool::ProceduralPool;
 
 impl RunConfig {
-    pub fn resident_pool(&self) -> Result<ProceduralPool, String> {
-        self.proposal_pool.unwrap_or_default().resolve_resident()
+    pub fn device_pool(&self) -> Result<ProceduralPool, String> {
+        self.proposal_pool.unwrap_or_default().resolve_device()
     }
 }
 
@@ -28,8 +28,8 @@ mod tests {
     #[test]
     fn default_pool() {
         let explicit = parse_tune(&document(1, 4)).unwrap();
-        assert_eq!(explicit.resident_pool().unwrap().count(), 4);
-        assert_eq!(explicit.resident_enn(17).unwrap().ask.acquisition.seed, 17);
+        assert_eq!(explicit.device_pool().unwrap().count(), 4);
+        assert_eq!(explicit.device_enn(17).unwrap().ask.acquisition.seed, 17);
     }
 
     #[test]
@@ -43,7 +43,7 @@ mod tests {
     fn fixed_layouts() {
         for (arms, slots) in [(1, 1), (1, 4), (2, 2), (4, 1)] {
             let config = parse_tune(&document(arms, arms * slots)).unwrap();
-            let pool = config.resident_enn(0).unwrap().pool;
+            let pool = config.device_enn(0).unwrap().pool;
             assert_eq!(pool.arms(), arms);
             assert_eq!(pool.slots(), slots);
             assert_eq!(pool.count(), arms * slots);

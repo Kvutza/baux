@@ -1,7 +1,6 @@
 buildscript.run = false
 
 ['cfg(target_os = "macos")']
-extra_deps = ["//admin/buck2/native:openmp-macos"]
 rustc_flags = [
   "-Clink-arg=-undefined",
   "-Clink-arg=dynamic_lookup",

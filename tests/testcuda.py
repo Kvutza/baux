@@ -62,7 +62,7 @@ def test_run(monkeypatch, tmp_path):
     recipes = package / "data" / "recipes"
     binaries.mkdir(parents=True)
     recipes.mkdir(parents=True)
-    for name in ("baux-runner", "baux-corpus", "baux-cuda"):
+    for name in ("baux", "baux-corpus", "baux-cuda"):
         (binaries / name).write_bytes(name.encode())
     (package / "source.sha256").write_text("a" * 64, encoding="utf-8")
     (recipes / "test.toml").write_text("", encoding="utf-8")

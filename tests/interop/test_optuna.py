@@ -97,10 +97,10 @@ def test_spaces(config):
     with pytest.raises(ValueError, match="outside"):
         trial.suggest_float("other", 0, 1)
     study.tell(trial, state=TrialState.FAIL)
+    multi = optuna.create_study(
+        sampler=Sampler(space(), config=config), directions=["minimize", "maximize"]
+    )
     with pytest.raises(ValueError, match="one objective"):
-        multi = optuna.create_study(
-            sampler=Sampler(space(), config=config), directions=["minimize", "maximize"]
-        )
         suggest(multi.ask())
     with pytest.raises(RuntimeError, match="n_jobs"):
         sampler.reseed_rng()

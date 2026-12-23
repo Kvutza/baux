@@ -5,17 +5,15 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 /// Python wrapper for MultiTrustRegion state machine
-#[pyclass(name = "MultiTrustRegion", frozen)]
+#[pyclass(name = "MultiTrustRegion", frozen, from_py_object)]
 #[derive(Clone)]
 pub struct PyMultiTrustRegion {
     pub(crate) inner: baux::experimental::MultiTrustRegionState,
 }
 
 const _: () = {
-    fn assert_sync<T: Send + Sync>() {}
-    fn check() {
-        assert_sync::<PyMultiTrustRegion>();
-    }
+    const fn assert_sync<T: Send + Sync>() {}
+    assert_sync::<PyMultiTrustRegion>();
 };
 
 #[pymethods]
@@ -30,7 +28,7 @@ impl PyMultiTrustRegion {
     ) -> PyResult<Self> {
         use baux::experimental::{MultiTrustRegionConfig, MultiTrustRegionState, SharingPolicy};
 
-        let mut rng = baux::prng(baux::resolve_seed(seed));
+        let rng = baux::prng(baux::resolve_seed(seed));
         let policy = match sharing_policy {
             "box_contain" => SharingPolicy::BoxContain,
             "ellipsoid_ball" => SharingPolicy::EllipsoidBall,
@@ -46,7 +44,7 @@ impl PyMultiTrustRegion {
         let mut config = MultiTrustRegionConfig::new(num_regions, Default::default());
         config.sharing_policy = policy;
 
-        let state = MultiTrustRegionState::new(num_dim, config, None, &mut rng)
+        let (state, _rng) = MultiTrustRegionState::new(num_dim, config, None, rng)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
 
         Ok(Self { inner: state })
@@ -83,11 +81,16 @@ impl PyMultiTrustRegion {
         y_batch: PyReadonlyArray1<'_, f64>,
         y_var: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let _ = y_var;
-        let mut inner = self.inner.clone();
+        if y_var.is_some() {
+            return Err(pyo3::exceptions::PyNotImplementedError::new_err(
+                "MultiTrustRegion.tell does not support y_var",
+            ));
+        }
         let x_view = x_batch.as_array();
         let y_view = y_batch.as_array();
-        inner
+        let inner = self
+            .inner
+            .clone()
             .tell_update(&x_view, &y_view)
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(Self { inner })
@@ -168,8 +171,9 @@ impl PyMultiTrustRegion {
         region: usize,
         new_center: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Self> {
-        let mut inner = self.inner.clone();
-        inner
+        let inner = self
+            .inner
+            .clone()
             .restart_region(region, &new_center.as_array())
             .map_err(|e| PyValueError::new_err(e.to_string()))?;
         Ok(Self { inner })

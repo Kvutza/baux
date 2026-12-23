@@ -9,7 +9,7 @@
 //! backend: moments, parameter batches, and shared-seed joint draws. The
 //! current interface narrows host f64 inputs to f32 and downloads its results.
 //! Kernel neighbor limits still apply; empty models and output transformations
-//! have host handling. Metal/OpenCL accelerate neighbor search but use the CPU
+//! have host handling. Metal accelerates neighbor search but uses the CPU
 //! general posterior and draw implementation. Their fused trial selectors are
 //! distinct operations and do not establish device-array ENN posterior support.
 //! The separate `device_posterior` interface now provides native CUDA/Metal
@@ -25,7 +25,6 @@ pub enum Backend {
     Cpu,
     Cuda,
     Metal,
-    OpenCl,
     #[deser(rename = "webgpu")]
     WebGpu,
 }
@@ -36,7 +35,6 @@ impl Backend {
             Self::Cpu => "cpu",
             Self::Cuda => "cuda",
             Self::Metal => "metal",
-            Self::OpenCl => "opencl",
             Self::WebGpu => "webgpu",
         }
     }
@@ -51,42 +49,8 @@ impl Backend {
                 feature = "cuda"
             )),
             Self::Metal => cfg!(all(target_os = "macos", feature = "metal")),
-            Self::OpenCl => cfg!(feature = "opencl"),
             Self::WebGpu => cfg!(target_arch = "wasm32"),
         }
-    }
-
-    /// Exercise the native neighbor implementation. This can initialize a GPU
-    /// runtime and compile kernels, so capability inspection does not call it
-    /// unless the caller explicitly requests a runtime probe.
-    pub fn probe(self) -> Result<(), String> {
-        use crate::index::IndexDriver;
-        use crate::knn::KnnIndex;
-        if !self.compiled() {
-            return Err(format!(
-                "{} backend was not compiled into this library",
-                self.name()
-            ));
-        }
-        let driver = match self {
-            Self::Cpu => IndexDriver::Exact,
-            Self::Cuda => IndexDriver::Cuda,
-            Self::Metal => IndexDriver::Metal,
-            Self::OpenCl => IndexDriver::OpenCl,
-            Self::WebGpu => IndexDriver::WebGpu,
-        };
-        let rows = ndarray::array![[0.0]];
-        let index = KnnIndex::new(&rows.view(), driver).map_err(|error| error.to_string())?;
-        let (distance, indices) = index
-            .search(&rows.view(), 1)
-            .map_err(|error| error.to_string())?;
-        if distance[[0, 0]] != 0.0 || indices[[0, 0]] != 0 {
-            return Err(format!(
-                "{} neighbor probe returned an incorrect result",
-                self.name()
-            ));
-        }
-        Ok(())
     }
 }
 
@@ -176,13 +140,7 @@ pub struct Capability {
     pub support: Support,
 }
 
-const BACKENDS: [Backend; 5] = [
-    Backend::Cpu,
-    Backend::Cuda,
-    Backend::Metal,
-    Backend::OpenCl,
-    Backend::WebGpu,
-];
+const BACKENDS: [Backend; 4] = [Backend::Cpu, Backend::Cuda, Backend::Metal, Backend::WebGpu];
 
 const OPS: [Operation; 11] = [
     Operation::ExactDist,
@@ -234,10 +192,6 @@ pub fn support(backend: Backend, operation: Operation) -> Support {
             Operation::NeighborSearch | Operation::TrialSearch | Operation::WeightSelect,
         ) => Support::Direct,
         (
-            Backend::OpenCl,
-            Operation::NeighborSearch | Operation::TrialSearch | Operation::WeightSelect,
-        ) => Support::Direct,
-        (
             _,
             Operation::Posterior
             | Operation::PosteriorBatch
@@ -270,7 +224,6 @@ mod tests {
 
     #[test]
     fn compiled_support() {
-        Backend::Cpu.probe().unwrap();
         assert_eq!(Backend::WebGpu.name(), "webgpu");
         assert_eq!(Backend::WebGpu.compiled(), cfg!(target_arch = "wasm32"));
         for &backend in backends() {
@@ -285,7 +238,6 @@ mod tests {
                 }
             );
             if !backend.compiled() {
-                assert!(backend.probe().is_err());
                 assert!(
                     operations()
                         .iter()

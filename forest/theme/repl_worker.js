@@ -1,4 +1,4 @@
-/* Web Worker hosting self-hosted Pyodide + baux_rust WASM + OxCaml + sync WebGPU RPC */
+/* Web Worker hosting self-hosted Pyodide + bx WASM + OxCaml + sync WebGPU RPC */
 "use strict";
 
 importScripts("./pyodide/pyodide.js");
@@ -1033,6 +1033,11 @@ def _json_scalar(val):
         return None
 
 
+def _clean_round(val, ndigits):
+    fv = _json_scalar(val)
+    return None if fv is None else round(fv, ndigits)
+
+
 def _clean_float_list(seq, limit=128):
     out = []
     try:
@@ -1113,7 +1118,9 @@ def _extract_fig(raw):
         coils_out = []
         for c in (raw.get("coils") or [])[:40]:
             try:
-                coils_out.append([round(float(x), 4) for x in c[:6]])
+                vals = [_clean_round(x, 4) for x in c[:6]]
+                if all(v is not None for v in vals):
+                    coils_out.append(vals)
             except Exception:
                 pass
         curves_sub = _sanitize_curves(raw.get("curves")) if isinstance(raw.get("curves"), dict) else None
@@ -1254,19 +1261,19 @@ def _summarize_state(ns):
                     xa = np.asarray(x_raw, dtype=float)
                     start = max(0, xa.shape[0] - 8)
                     for idx in range(start, xa.shape[0]):
-                        row_x = [round(float(z), 4) for z in xa[idx, :6].tolist()]
+                        row_x = [_clean_round(z, 4) for z in xa[idx, :6].tolist()]
                         recent_rows.append({
                             "obs": idx + 1,
-                            "y": round(float(prim[idx]), 6),
+                            "y": _clean_round(prim[idx], 6),
                             "x": row_x,
-                            "best_so_far": round(float(best_trace[idx]), 6) if best_trace[idx] is not None else None,
+                            "best_so_far": _clean_round(best_trace[idx], 6) if best_trace[idx] is not None else None,
                         })
 
         best_x_val = getattr(opt, "best_x", None)
         best_x_list = None
         if best_x_val is not None:
             arr = np.asarray(best_x_val, dtype=float).ravel()
-            best_x_list = [round(float(z), 5) for z in arr[:8].tolist()]
+            best_x_list = [_clean_round(z, 5) for z in arr[:8].tolist()]
 
         best_params_repr = None
         bp = getattr(opt, "best_params", None)
@@ -1458,7 +1465,7 @@ def _baux_exec_script(src, reset_ns=False):
         "elapsed_ms": round(dt_ms, 2),
         "state": summary,
         "scope": scope,
-    })
+    }, allow_nan=False)
 
 
 def _baux_repl_push(line):
@@ -1508,7 +1515,7 @@ def _baux_repl_push(line):
         "elapsed_ms": round(dt_ms, 2),
         "state": summary,
         "scope": scope,
-    })
+    }, allow_nan=False)
 
 
 def _baux_complete(prefix):
@@ -1574,7 +1581,7 @@ async function ensureRuntime() {
 
     applyInterruptBuffer(pyodide);
     // Register all bauxgpu_* C symbols on Emscripten wasmImports BEFORE
-    // instantiating baux_rust.cpython-312-wasm32-emscripten.so.
+    // instantiating bx.cpython-312-wasm32-emscripten.so.
     registerWebGpuSymbols(pyodide);
 
     self.postMessage({
@@ -1592,9 +1599,9 @@ async function ensureRuntime() {
       pyodide.FS.writeFile("/home/pyodide/baux_env.json", new Uint8Array(envBuf));
     }
 
-    const soPath = "/home/pyodide/baux_pkg/baux/baux_rust.cpython-312-wasm32-emscripten.so";
+    const soPath = "/home/pyodide/baux_pkg/baux/bx.cpython-312-wasm32-emscripten.so";
     if (!pyodide.FS.analyzePath(soPath).exists) {
-      throw new Error("Missing compiled baux_rust.cpython-312-wasm32-emscripten.so in baux_py.zip");
+      throw new Error("Missing compiled bx.cpython-312-wasm32-emscripten.so in baux_py.zip");
     }
 
     await Promise.all([

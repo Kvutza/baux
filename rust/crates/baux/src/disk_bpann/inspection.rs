@@ -1,6 +1,6 @@
 //! Disk backend shape and search status.
 
-use super::enn_backend::DiskBpannEnnBackend;
+use super::enn::DiskBpannEnnBackend;
 use crate::index::IndexDriver;
 
 impl DiskBpannEnnBackend {

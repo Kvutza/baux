@@ -1,22 +1,63 @@
 [workspace]
 members = [
+  "rust/crates/baux/ir/synth",
+  "rust/crates/baux/ir/fuse",
+  "rust/crates/baux/ir/belief",
+  "rust/crates/baux/ir/krig",
+  "rust/crates/baux/ir/implpool",
+  "rust/crates/baux/ir/schedule",
+  "rust/crates/baux/ir/tilebc",
+  "rust/crates/baux/ir/tileir",
+  "rust/crates/baux/ir/tiles",
+  "rust/crates/baux/ir/msl",
+  "rust/crates/baux/ir/egraph",
+  "rust/crates/baux/ir/executor",
+  "rust/crates/baux/ir/cpu",
+  "rust/crates/baux/ir/bo",
+  "rust/crates/baux/ir/plan",
+  "rust/crates/baux/ir/hlo",
+  "rust/crates/baux/ir/decode",
+  "rust/crates/baux/ir/layout",
+  "rust/crates/baux/ir/ops",
+  "rust/crates/baux/ir/hardcaml",
+  "rust/crates/baux/ir/uop",
   "rust/crates/baux",
+  "rust/crates/baux/artifact",
+  "rust/crates/baux/artifact/artcore",
+  "rust/crates/baux/artifact/wire",
+  "rust/crates/baux/autotune",
+  "rust/crates/baux/autotune/tunecore",
+  "rust/crates/baux/bayesop",
+  "rust/crates/baux/bayesop/bodense",
+  "rust/crates/baux/bayesop/boexec",
+  "rust/crates/baux/bayesop/boops",
+  "rust/crates/baux/bayesop/bolow",
+  "rust/crates/baux/bayesop/bomhc",
+  "rust/crates/baux/bayesop/bostream",
+  "rust/crates/baux/engine",
+  "rust/crates/baux/ir",
+  "rust/crates/baux/leaf",
+  "rust/crates/baux/neighbor-index",
+  "rust/crates/baux/optcore",
+  "rust/crates/baux/portable",
+  "rust/crates/baux/metalopt",
+  "rust/crates/baux/semantics",
   "rust/crates/baux-py",
   "rust/crates/cli",
   "rust/crates/corpus",
   "rust/crates/cuda",
   "rust/crates/cuda/device",
   "rust/crates/fbt",
+  "rust/crates/fbt/fbtcore",
   "rust/crates/modal-runner",
   "rust/crates/properties",
-  "rust/crates/runner",
   "rust/crates/tokamak",
   "rust/crates/tooling",
 ]
 resolver = "2"
 
 [workspace.package]
-version = "0.0.6"
+version = "0.0.8"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
@@ -26,12 +67,53 @@ keywords = ["black-box", "optimization"]
 categories = ["science", "simulation"]
 
 [workspace.dependencies]
-candle-core = "=0.9.2"
-candle-nn = "=0.9.2"
+synth = { path = "rust/crates/baux/ir/synth", version = "=0.0.8", default-features = false }
+fuse = { path = "rust/crates/baux/ir/fuse", version = "=0.0.8", default-features = false }
+belief = { path = "rust/crates/baux/ir/belief", version = "=0.0.8", default-features = false }
+krig = { path = "rust/crates/baux/ir/krig", version = "=0.0.8", default-features = false }
+implpool = { path = "rust/crates/baux/ir/implpool", version = "=0.0.8", default-features = false }
+schedule = { path = "rust/crates/baux/ir/schedule", version = "=0.0.8", default-features = false }
+tilebc = { path = "rust/crates/baux/ir/tilebc", version = "=0.0.8", default-features = false }
+tileir = { path = "rust/crates/baux/ir/tileir", version = "=0.0.8", default-features = false }
+tiles = { path = "rust/crates/baux/ir/tiles", version = "=0.0.8", default-features = false }
+msl = { path = "rust/crates/baux/ir/msl", version = "=0.0.8", default-features = false }
+egraph = { path = "rust/crates/baux/ir/egraph", version = "=0.0.8", default-features = false }
+executor = { path = "rust/crates/baux/ir/executor", version = "=0.0.8", default-features = false }
+cpu = { path = "rust/crates/baux/ir/cpu", version = "=0.0.8", default-features = false }
+bo = { path = "rust/crates/baux/ir/bo", version = "=0.0.8", default-features = false }
+plan = { path = "rust/crates/baux/ir/plan", version = "=0.0.8", default-features = false }
+hlo = { path = "rust/crates/baux/ir/hlo", version = "=0.0.8", default-features = false }
+decode = { path = "rust/crates/baux/ir/decode", version = "=0.0.8", default-features = false }
+layout = { path = "rust/crates/baux/ir/layout", version = "=0.0.8", default-features = false }
+ops = { path = "rust/crates/baux/ir/ops", version = "=0.0.8", default-features = false }
+hardcaml = { path = "rust/crates/baux/ir/hardcaml", version = "=0.0.8", default-features = false }
+uop = { path = "rust/crates/baux/ir/uop", version = "=0.0.8", default-features = false }
+candle-core = "=0.11.1"
+candle-nn = "=0.11.1"
 clap = { version = "4.6", features = ["derive"] }
-baux = { path = "rust/crates/baux", version = "=0.0.6", default-features = false }
-baux-fbt = { path = "rust/crates/fbt", version = "=0.0.6", default-features = false }
-baux-tokamak = { path = "rust/crates/tokamak", version = "=0.0.6", default-features = false }
+baux = { path = "rust/crates/baux", version = "=0.0.8", default-features = false }
+artcore = { path = "rust/crates/baux/artifact/artcore", version = "=0.0.8", default-features = false }
+baux-artifact = { path = "rust/crates/baux/artifact", version = "=0.0.8", default-features = false }
+wire = { path = "rust/crates/baux/artifact/wire", version = "=0.0.8", default-features = false }
+baux-autotune = { path = "rust/crates/baux/autotune", version = "=0.0.8", default-features = false }
+tunecore = { path = "rust/crates/baux/autotune/tunecore", version = "=0.0.8", default-features = false }
+baux-bayesop = { path = "rust/crates/baux/bayesop", version = "=0.0.8", default-features = false }
+bodense = { path = "rust/crates/baux/bayesop/bodense", version = "=0.0.8", default-features = false }
+boexec = { path = "rust/crates/baux/bayesop/boexec", version = "=0.0.8", default-features = false }
+boops = { path = "rust/crates/baux/bayesop/boops", version = "=0.0.8", default-features = false }
+bolow = { path = "rust/crates/baux/bayesop/bolow", version = "=0.0.8", default-features = false }
+bomhc = { path = "rust/crates/baux/bayesop/bomhc", version = "=0.0.8", default-features = false }
+bostream = { path = "rust/crates/baux/bayesop/bostream", version = "=0.0.8", default-features = false }
+baux-engine = { path = "rust/crates/baux/engine", version = "=0.0.8", default-features = false }
+leaf = { path = "rust/crates/baux/leaf", version = "=0.0.8", default-features = false }
+optcore = { path = "rust/crates/baux/optcore", version = "=0.0.8", default-features = false }
+baux-neighbor-index = { path = "rust/crates/baux/neighbor-index", version = "=0.0.8", default-features = false }
+baux-portable = { path = "rust/crates/baux/portable", version = "=0.0.8", default-features = false }
+metalopt = { path = "rust/crates/baux/metalopt", version = "=0.0.8", default-features = false }
+baux-semantics = { path = "rust/crates/baux/semantics", version = "=0.0.8", default-features = false }
+baux-fbt = { path = "rust/crates/fbt", version = "=0.0.8", default-features = false }
+fbtcore = { path = "rust/crates/fbt/fbtcore", version = "=0.0.8", default-features = false }
+baux-tokamak = { path = "rust/crates/tokamak", version = "=0.0.8", default-features = false }
 ndarray = "0.17"
 numpy = "0.29"
 pyo3 = { version = "0.29", features = ["extension-module"] }
@@ -39,15 +121,16 @@ rand = "0.8"
 rand_distr = "0.4"
 sha2 = "0.10"
 deser = { version = "=0.9.1", features = ["derive"] }
+libloading = "=0.8.9"
 miniz_oxide = "=0.8.9"
-baux-tooling = { path = "rust/crates/tooling", version = "=0.0.6" }
+baux-tooling = { path = "rust/crates/tooling", version = "=0.0.8" }
 thiserror = "1.0"
 cuda-core = "0.3.1"
-cuda-device = { git = "https://github.com/NVlabs/cuda-oxide.git", rev = "6abfaa091e29a6275c1943895bfbc97efa306e98" }
-cuda-host = { git = "https://github.com/NVlabs/cuda-oxide.git", rev = "6abfaa091e29a6275c1943895bfbc97efa306e98" }
+cuda-device = { git = "https://github.com/NVlabs/cuda-oxide.git", rev = "55fa80345539beebb59a657c2c4498cb591bf224" }
+cuda-host = { git = "https://github.com/NVlabs/cuda-oxide.git", rev = "55fa80345539beebb59a657c2c4498cb591bf224" }
 
 [profile.dev]
-opt-level = 1
+opt-level = 0
 
 [profile.release]
 opt-level = 3
@@ -57,10 +140,10 @@ codegen-units = 16
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(kani)',
-  'cfg(cabi_parity)',
-  'cfg(feature, values("cuda-host", "cuda-device", "opencl"))',
+  'cfg(feature, values("cuda-host", "cuda-device"))',
 ] }
 unused_must_use = "deny"
+unsafe_op_in_unsafe_fn = "warn"
 elided_lifetimes_in_paths = "allow"
 
 [workspace.lints.clippy]
@@ -70,3 +153,4 @@ perf = { level = "warn", priority = -1 }
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"

@@ -14,8 +14,8 @@ from pathlib import Path
 import baux
 import numpy as np
 from baux import ENNState
-from baux.enn.enn_params import ENNParams, PosteriorFlags
-from baux.turbo.config.surrogate import NeighborIndex
+from baux.enn.posterior_flags import ENNParams, PosteriorFlags
+from baux.surrogate import NeighborIndex
 
 INDEX_TYPE_CHOICES: tuple[str, ...] = ("flat", "bpann_disk")
 DISK_INDEX_TYPE_CHOICES: frozenset[str] = frozenset({"bpann_disk"})

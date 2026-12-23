@@ -10,9 +10,10 @@ mod coordinate;
 pub mod coordinate_flat;
 mod coordinate_scalar;
 pub mod error;
-pub mod metric_provider;
-pub mod obs_view;
+pub mod hash {
+    #[derive(Clone, Debug)]
+    pub struct Prng(pub rand::rngs::StdRng);
+}
 pub mod optimizer_dispatch;
 pub mod optimizer_mu;
-pub mod predictor;
 mod surrogate_api;

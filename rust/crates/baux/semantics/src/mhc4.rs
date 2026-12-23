@@ -5,7 +5,14 @@
 //! full-vocabulary log-sum-exp remain F32. Each block has 64 causal
 //! dependencies.
 //!
-//! mHC-4 is an external testbed architecture, not a baux contribution.
+//! The name "mHC-4" here refers to a composite BAUX testbed combining five
+//! distinct components: (1) 4-stream hyper-connections adapted from Xie et al.
+//! (2025) with two BAUX modifications (simplex-normalized `H_pre` and a
+//! learnable `control[3]` identity blend), (2) 7-visit selective-FBT recurrence
+//! over 5 physical layers, (3) sparse block attention (binary-tree PISA in
+//! `fbt`; static local window or Visit-0 Quest routing in `bomhc`), (4) 64
+//! routed + 1 shared SwiGLU MoE experts, and (5) a 262,144-entry tied vocab.
+//! Only the residual hyper-connection topology originates from `[XWC+25]`.
 //! References:
 //! - Zhenda Xie et al. (DeepSeek-AI), "mHC: Manifold-Constrained
 //!   Hyper-Connections", arXiv:2512.24880 (2025).
@@ -15,21 +22,21 @@
 //! - Richard Sinkhorn and Paul Knopp, "Concerning nonnegative matrices and
 //!   doubly stochastic matrices", Pacific J. Math. 21(2):343-348 (1967).
 
-use baux::semantics::abi::{metal_field, metal_kind, record};
+use baux::semantics::abi::record;
 #[path = "mhc4/objective.rs"]
 mod objective;
 pub use objective::{LossEstimate, ObjectiveStats, PairShape};
 #[path = "mhc4/causal.rs"]
 mod causal;
+#[path = "mhc4/exec.rs"]
+pub mod exec;
 #[path = "mhc4/initialization.rs"]
 mod initialization;
 #[path = "mhc4/layout.rs"]
 pub mod layout;
 #[path = "mhc4/probe.rs"]
 pub mod probe;
-pub use initialization::{
-    Initialization, ScaleShape, columns, expert_multiplier, family_multiplier,
-};
+pub use initialization::{Initialization, columns};
 pub use layout::{LAYOUT, LayerVisit, MHC4_VISITS, Mhc4Layout, Slot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +91,7 @@ record! {
 
 /// Preamble compiled with the consuming Metal kernel, including layout checks.
 pub fn metal_source(body: &str) -> String {
-    let mut source = String::from("#include <metal_stdlib>\nusing namespace metal;\n");
+    let mut source = include_str!("prelude.metal").to_string();
     source.push_str(&EncodeShape::metal_decl());
     source.push_str(&WaveShape::metal_decl());
     source.push_str(&ShardStats::metal_decl());
@@ -111,7 +118,7 @@ pub fn shape(
     score: bool,
 ) -> Result<WaveShape, String> {
     if prompt < PATCH
-        || prompt % PATCH != 0
+        || !prompt.is_multiple_of(PATCH)
         || generated == 0
         || !temperature.is_finite()
         || temperature < 0.0
@@ -166,5 +173,14 @@ mod tests {
         assert_eq!(wave.tokens, 65);
         assert_eq!(wave.proposal_start, 1);
         assert_eq!(wave.vocabulary, VOCABULARY as u32);
+    }
+
+    #[test]
+    fn test_familykeys() {
+        let keys = probe::initialized::FAMILIES
+            .iter()
+            .map(|family| crate::semantics::tensor::key(family.name))
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(keys.len(), probe::initialized::FAMILIES.len());
     }
 }

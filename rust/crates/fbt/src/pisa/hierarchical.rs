@@ -28,7 +28,7 @@ impl Pisa {
     ) {
         let encoder = command.new_compute_command_encoder();
         dispatch_on(
-            &encoder,
+            encoder,
             &self.pipelines.leaf_kv,
             &[qkv, coarse],
             MTLSize {
@@ -40,7 +40,7 @@ impl Pisa {
         );
         encoder.memory_barrier_with_resources(&[coarse]);
         dispatch_on(
-            &encoder,
+            encoder,
             &self.pipelines.upper_kv,
             &[coarse],
             thread_group(u64::from(BATCH)),
@@ -48,7 +48,7 @@ impl Pisa {
         );
         encoder.memory_barrier_with_resources(&[coarse]);
         dispatch_on(
-            &encoder,
+            encoder,
             &self.pipelines.hierarchical,
             &[qkv, coarse, &self.blocks, output],
             thread_group(u64::from(ROWS)),
@@ -94,7 +94,7 @@ fn reference_head(
     let top_level = (LEAVES.ilog2() as i32) - 4;
     for level in (0..=top_level).rev() {
         let shift = level as u32;
-        let offset = 2 * LEAVES - (2 * LEAVES >> shift);
+        let offset = 2 * LEAVES - ((2 * LEAVES) >> shift);
         let mass = (level as f32).mul_add(std::f32::consts::LN_2, LEAFMASS);
         let limit = if level == top_level {
             16

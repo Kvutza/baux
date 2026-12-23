@@ -1,6 +1,8 @@
+diff --git a/src/Translate.ml b/src/Translate.ml
+index 52e846ba..a0ccdea0 100644
 --- a/src/Translate.ml
 +++ b/src/Translate.ml
-@@ -1364,6 +1364,7 @@
+@@ -1371,6 +1371,7 @@ let extract_file (config : gen_config) (ctx : gen_ctx) (fi : extract_file_info)
          if !Config.use_lean_modules then "public import" else "import"
        in
        Printf.fprintf out "%s Aeneas\n" import_kw;
@@ -8,9 +10,11 @@
        (* Add the custom imports *)
        List.iter
          (fun m -> Printf.fprintf out "%s %s\n" import_kw m)
+diff --git a/src/extract/Extract.ml b/src/extract/Extract.ml
+index 018541a6..56c51904 100644
 --- a/src/extract/Extract.ml
 +++ b/src/extract/Extract.ml
-@@ -484,7 +484,19 @@
+@@ -484,7 +484,19 @@ let extract_cast_kind_gen (span : Meta.span)
                  boolean), it gets compiled to [b] (i.e., no cast
                  is introduced). *)
               [%craise] span "Unexpected cast: bool to bool"
@@ -31,7 +35,7 @@
         in
         (* Print the name of the function *)
         F.pp_print_string fmt cast_str;
-@@ -566,6 +578,12 @@
+@@ -566,6 +578,12 @@ let extract_unop (span : Meta.span)
      (extract_expr : inside:bool -> texpr -> unit) (fmt : F.formatter)
      ~(inside : bool) (unop : unop) (arg : texpr) : unit =
    match unop with
@@ -44,9 +48,11 @@
    | Not _ | Neg _ | ArrayToSlice ->
        let unop = unop_name unop in
        if inside then F.pp_print_string fmt "(";
+diff --git a/src/extract/ExtractBase.ml b/src/extract/ExtractBase.ml
+index fecf97ba..bcc0d497 100644
 --- a/src/extract/ExtractBase.ml
 +++ b/src/extract/ExtractBase.ml
-@@ -533,6 +533,12 @@
+@@ -533,6 +533,12 @@ let int_name (int_ty : integer_type) : string =
    | Unsigned U128 -> Printf.sprintf u_format 128
  
  let float_name (float_ty : float_type) : string =
@@ -59,7 +65,7 @@
    let format =
      match backend () with
      | FStar | Coq | HOL4 -> format_of_string "f%d"
-@@ -924,15 +930,18 @@
+@@ -924,6 +930,9 @@ let ctx_lookup_fun_decl_info (ctx : extraction_ctx) (id : A.FunDeclId.id) :
  (** Small helper to compute the name of a unary operation *)
  let unop_name (unop : unop) : string =
    match unop with
@@ -69,8 +75,7 @@
    | Not ty -> (
        match backend () with
        | FStar -> (
-           match ty with
-           | None -> "not"
+@@ -932,7 +941,7 @@ let unop_name (unop : unop) : string =
            | Some int_ty -> int_name int_ty ^ "_not")
        | Lean -> begin
            match ty with
@@ -79,7 +84,7 @@
            | Some _ -> "~~~"
          end
        | Coq -> if Option.is_none ty then "negb" else "scalar_not"
-@@ -960,6 +969,9 @@
+@@ -960,6 +969,9 @@ let named_binop_name (binop : binop) : string =
      | FStar | Coq | HOL4 -> int_name int_ty ^ "_"
    in
    match binop with
@@ -89,7 +94,7 @@
    | Div (_, ty) -> add_int_name ty ^ "div"
    | Rem (_, ty) -> add_int_name ty ^ "rem"
    | Add (_, ty) -> add_int_name ty ^ "add"
-@@ -2449,7 +2461,11 @@
+@@ -2449,7 +2461,11 @@ let ctx_compute_global_name_no_suffix (item_meta : T.item_meta)
      their names registered through {!ctx_add_fun_decl}. *)
  let ctx_add_global_decl (def : global_decl) (ctx : extraction_ctx) :
      extraction_ctx =
@@ -102,9 +107,11 @@
    ctx_add def.item_meta.span (GlobalId def.def_id) name ctx
  
  let ctx_compute_fun_name (def : fun_decl) (is_trait_decl_field : bool)
+diff --git a/src/extract/ExtractBuiltin.ml b/src/extract/ExtractBuiltin.ml
+index 8d959753..d20e1ae5 100644
 --- a/src/extract/ExtractBuiltin.ml
 +++ b/src/extract/ExtractBuiltin.ml
-@@ -43,6 +43,36 @@
+@@ -43,6 +43,36 @@ let builtin_globals () : Pure.builtin_global_info list =
           unit_metadata;
         ];
       ]
@@ -141,7 +148,7 @@
      @ mk_lean_only lean_builtin_consts)
  
  let mk_builtin_globals_map () : Pure.builtin_global_info NameMatcherMap.t =
-@@ -877,6 +907,48 @@
+@@ -877,6 +907,48 @@ let mk_builtin_funs () : (pattern * Pure.builtin_fun_info) list =
                     (false, "rotate_right");
                   ])
               all_int_names)
@@ -190,13 +197,14 @@
        @ lean_builtin_funs)
  
  let builtin_funs : unit -> (pattern * Pure.builtin_fun_info) list =
+diff --git a/src/extract/ExtractTypes.ml b/src/extract/ExtractTypes.ml
+index b4a90513..b738b32a 100644
 --- a/src/extract/ExtractTypes.ml
 +++ b/src/extract/ExtractTypes.ml
-@@ -25,6 +25,30 @@
-   F.pp_print_space fmt ();
+@@ -26,6 +26,30 @@ let extract_str (_span : Meta.span) (fmt : F.formatter) ~(inside : bool)
    extract_pure_string fmt s;
    if inside then F.pp_print_string fmt ")"
-+
+ 
 +(** Parse Charon's decimal representation exactly. Never route a literal through
 +    the host's floating-point arithmetic: the Lean runtime performs rounding. *)
 +let float_ratio (span : Meta.span) (value : string) : bool * Z.t * Z.t =
@@ -220,10 +228,11 @@
 +  let numerator = Z.of_string digits in
 +  if shift >= 0 then (negative, Z.mul numerator (Z.pow (Z.of_int 10) shift), Z.one)
 +  else (negative, numerator, Z.pow (Z.of_int 10) (-shift))
- 
++
  (** Format a constant value.
  
-@@ -100,6 +124,21 @@
+     Inputs:
+@@ -100,6 +124,21 @@ let extract_literal (span : Meta.span) (fmt : F.formatter) ~(is_pattern : bool)
            if inside then F.pp_print_string fmt ")")
    | VStr s -> extract_str span ~inside fmt s
    | VPureString s -> extract_pure_string fmt s
@@ -245,9 +254,11 @@
    | VChar _ | VFloat _ | VByteStr _ ->
        [%admit_raise] span
          "Float, string, non-ASCII chars and byte string literals are \
+diff --git a/src/interp/InterpExpressions.ml b/src/interp/InterpExpressions.ml
+index b7ef879f..ee97717b 100644
 --- a/src/interp/InterpExpressions.ml
 +++ b/src/interp/InterpExpressions.ml
-@@ -106,6 +106,8 @@
+@@ -106,6 +106,8 @@ let literal_to_tvalue (span : Meta.span) (ty : scalar_type) (cv : literal)
    (* Scalar, boolean... *)
    | TBool, VBool v -> { value = VLiteral (VBool v); ty = TScalar ty }
    | TChar, VChar v -> { value = VLiteral (VChar v); ty = TScalar ty }
@@ -256,15 +267,15 @@
    | TInteger (Signed int_ty), VScalar (SignedInteger (sv_ty, _) as sv) ->
        (* Check the type and the ranges *)
        [%sanity_check] span (int_ty = sv_ty);
-@@ -970,6 +972,7 @@
+@@ -983,6 +985,7 @@ let eval_unary_op_symbolic (config : config) (span : Meta.span) (unop : unop)
          | Not, (TScalar (TInteger (Unsigned _)) as lty) -> lty
          | Neg OPanic, (TScalar (TInteger (Signed _)) as lty) -> lty
          | Neg OPanic, (TScalar (TInteger (Unsigned _)) as lty) -> lty
 +        | Neg _, (TScalar (TFloat _) as lty) -> lty
          | Cast (CastScalar tgt_ty), _ -> TScalar tgt_ty
-         | Cast (CastUnsize (ty1, _)), ty0 ->
+         | Cast (CastUnsize (ty1, _, _)), ty0 ->
              (* If the following function succeeds, then it means the cast is well-formed
-@@ -1151,6 +1154,11 @@
+@@ -1164,6 +1167,11 @@ let eval_binary_op_symbolic (config : config) (span : Meta.span) (binop : binop)
         (booleans are ordered: [false < true]), or bitwise operators (&, |, ^).
         In the other cases, input types are integers *)
        match (v1.ty, v2.ty) with
@@ -276,9 +287,11 @@
        | TScalar TBool, TScalar TBool
          when binop = Lt || binop = Le || binop = Ge || binop = Gt
               || binop = BitAnd || binop = BitOr || binop = BitXor ->
+diff --git a/src/pure/PrintPure.ml b/src/pure/PrintPure.ml
+index e88224c6..c768a652 100644
 --- a/src/pure/PrintPure.ml
 +++ b/src/pure/PrintPure.ml
-@@ -905,6 +905,7 @@
+@@ -905,6 +905,7 @@ let cast_kind_to_string (env : fmt_env) (kind : cast_kind) : string =
  
  let unop_to_string (env : fmt_env) (unop : unop) : string =
    match unop with
@@ -286,7 +299,7 @@
    | Not _ -> "¬"
    | Neg _ -> "-"
    | Cast kind -> cast_kind_to_string env kind
-@@ -921,6 +922,7 @@
+@@ -921,6 +922,7 @@ let binop_to_string (env : fmt_env) (binop : binop) =
      ^ ">"
    in
    match binop with
@@ -294,9 +307,11 @@
    | BitXor int_ty -> "^" ^ int_ty_to_string int_ty
    | BitAnd int_ty -> "&" ^ int_ty_to_string int_ty
    | BitOr int_ty -> "|" ^ int_ty_to_string int_ty
+diff --git a/src/pure/Pure.ml b/src/pure/Pure.ml
+index 5f78d1e9..d2386206 100644
 --- a/src/pure/Pure.ml
 +++ b/src/pure/Pure.ml
-@@ -635,6 +635,7 @@
+@@ -635,6 +635,7 @@ and predicates = { trait_type_constraints : trait_type_constraint list }
  
  (** See the documentation of [E.binop] *)
  and binop =
@@ -304,7 +319,7 @@
    | BitXor of integer_type
    | BitAnd of integer_type
    | BitOr of integer_type
-@@ -1213,6 +1214,7 @@
+@@ -1210,6 +1211,7 @@ and tpat = { pat : pat; ty : ty }
      }]
  
  type unop =
@@ -312,9 +327,11 @@
    | Not of integer_type option
    | Neg of integer_type
    | Cast of cast_kind
+diff --git a/src/pure/PureMicroPassesAnnots.ml b/src/pure/PureMicroPassesAnnots.ml
+index d85cc0fc..8c63687e 100644
 --- a/src/pure/PureMicroPassesAnnots.ml
 +++ b/src/pure/PureMicroPassesAnnots.ml
-@@ -303,7 +303,7 @@
+@@ -303,7 +303,7 @@ let add_type_annotations_to_fun_decl (trans_ctx : trans_ctx)
                | Fun fid -> begin compute_known_tys_from_fun_id qualif fid end
                | Unop unop -> begin
                    match unop with
@@ -323,9 +340,11 @@
                        (known_f_ty, known_args_tys, false)
                  end
                | Binop _ -> (known_f_ty, known_args_tys, false)
+diff --git a/src/pure/PureMicroPassesGeneral.ml b/src/pure/PureMicroPassesGeneral.ml
+index 700129e1..4c532a69 100644
 --- a/src/pure/PureMicroPassesGeneral.ml
 +++ b/src/pure/PureMicroPassesGeneral.ml
-@@ -723,7 +723,7 @@
+@@ -723,7 +723,7 @@ let simplify_duplicate_calls =
  let lift_unop (unop : unop) : bool =
    match unop with
    | Not None -> false
@@ -334,7 +353,7 @@
  
  (** A helper predicate *)
  let inline_unop unop = not (lift_unop unop)
-@@ -731,6 +731,7 @@
+@@ -731,6 +731,7 @@ let inline_unop unop = not (lift_unop unop)
  (** A helper predicate *)
  let lift_binop (binop : binop) : bool =
    match binop with
@@ -342,9 +361,11 @@
    | Eq _ | Lt _ | Le _ | Ne _ | Ge _ | Gt _ | BoolAnd | BoolOr | BoolXor ->
        false
    | BitXor _
+diff --git a/src/pure/PureUtils.ml b/src/pure/PureUtils.ml
+index 437df96f..fa35fffd 100644
 --- a/src/pure/PureUtils.ml
 +++ b/src/pure/PureUtils.ml
-@@ -2844,6 +2844,7 @@
+@@ -2844,6 +2844,7 @@ let get_tuple_size (e : texpr) : int option =
    | _ -> None
  
  let binop_can_fail : binop -> bool = function
@@ -352,9 +373,11 @@
    | BitXor _ | BitAnd _ | BitOr _ | Eq _ | Lt _ | Le _ | Ne _ | Ge _ | Gt _
    | Add (OWrap, _)
    | Sub (OWrap, _)
+diff --git a/src/symbolic/SymbolicToPureExpressions.ml b/src/symbolic/SymbolicToPureExpressions.ml
+index e9c181a7..a8be4e48 100644
 --- a/src/symbolic/SymbolicToPureExpressions.ml
 +++ b/src/symbolic/SymbolicToPureExpressions.ml
-@@ -556,6 +556,13 @@
+@@ -556,6 +556,13 @@ and translate_function_call_aux (call : S.call) (e : S.expr) (ctx : bs_ctx) :
          | _ -> [%craise] ctx.span "Unreachable")
      | S.Unop (E.Neg overflow) -> (
          match args with
@@ -368,7 +391,7 @@
          | [ arg ] ->
              let int_ty = ty_as_integer ctx.span arg.ty in
              (* Note that negation can lead to an overflow and thus fail (it
-@@ -641,9 +648,12 @@
+@@ -641,9 +648,12 @@ and translate_function_call_aux (call : S.call) (e : S.expr) (ctx : bs_ctx) :
                args];
          match args with
          | [ arg0; arg1 ] ->
@@ -382,7 +405,7 @@
                  can_diverge = false;
                  is_rec = false;
                }
-@@ -664,7 +674,28 @@
+@@ -664,7 +674,28 @@ and translate_function_call_aux (call : S.call) (e : S.expr) (ctx : bs_ctx) :
                lit_ty0
              in
              let binop =

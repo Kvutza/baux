@@ -1,86 +1,9 @@
 use cuda_device::{DisjointSlice, SharedArray, thread};
 
 use super::fbt_gemm::turing;
-use super::fbt_math::{reduce_sum, silu};
+use super::fbt_math::silu;
+use super::fbt_turing::turing64;
 use super::fbt_types::{MatmulShape, MoeShape, RoutedTile, TILE};
-
-#[inline(always)]
-pub(crate) fn run_counts(
-    experts: &[u32],
-    counts: &mut DisjointSlice<u32>,
-    prefixes: &mut DisjointSlice<u32>,
-    assignments: u32,
-) {
-    static mut SUMS: SharedArray<f32, 256> = SharedArray::UNINIT;
-    let expert = thread::blockIdx_x();
-    let tid = thread::threadIdx_x();
-    let sums = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SUMS) };
-    let chunks = assignments.div_ceil(1024);
-    let mut total = 0;
-    for chunk in 0..chunks {
-        if tid == 0 {
-            unsafe {
-                *prefixes.get_unchecked_mut((expert * chunks + chunk) as usize) = total;
-            }
-        }
-        let mut count = 0.0;
-        for item in 0..4 {
-            let index = chunk * 1024 + tid + item * 256;
-            if index < assignments && experts[index as usize] == expert {
-                count += 1.0;
-            }
-        }
-        unsafe { sums.add(tid as usize).write(count) };
-        total += unsafe { reduce_sum(sums) } as u32;
-        thread::sync_threads();
-    }
-    if tid == 0 {
-        unsafe { *counts.get_unchecked_mut(expert as usize) = total };
-    }
-}
-
-#[inline(always)]
-pub(crate) fn run_pack(
-    input: &[f32],
-    experts: &[u32],
-    offsets: &[u32],
-    prefixes: &[u32],
-    mapping: &mut DisjointSlice<u32>,
-    packed: &mut DisjointSlice<f32>,
-    assignments: u32,
-) {
-    static mut SUMS: SharedArray<f32, 256> = SharedArray::UNINIT;
-    let assignment = thread::blockIdx_x();
-    if assignment >= assignments {
-        return;
-    }
-    let tid = thread::threadIdx_x();
-    let expert = experts[assignment as usize];
-    let chunk = assignment / 1024;
-    let mut index = chunk * 1024 + tid;
-    let mut rank = 0.0;
-    while index < assignment {
-        if experts[index as usize] == expert {
-            rank += 1.0;
-        }
-        index += 256;
-    }
-    let sums = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SUMS) };
-    unsafe { sums.add(tid as usize).write(rank) };
-    let target = offsets[expert as usize]
-        + prefixes[(expert * assignments.div_ceil(1024) + chunk) as usize]
-        + unsafe { reduce_sum(sums) } as u32;
-    if tid == 0 {
-        unsafe { *mapping.get_unchecked_mut(assignment as usize) = target };
-    }
-    for item in 0..2 {
-        let column = tid + item * 256;
-        unsafe {
-            *packed.get_unchecked_mut((target * 512 + column) as usize) =
-                input[(assignment / 3 * 512 + column) as usize];
-        }
-    }
-}
 
 #[inline(always)]
 pub(crate) fn routed<const THREADS: u32>(
@@ -117,7 +40,11 @@ pub(crate) fn routed<const THREADS: u32>(
         weight_offset: u64::from(expert) * u64::from(inner) * u64::from(columns),
         output_offset: u64::from(route.first_row) * u64::from(columns),
     };
-    turing::<THREADS>(input, weights, output, shape, first);
+    if THREADS == 256 {
+        turing64(input, weights, output, shape, first);
+    } else {
+        turing::<THREADS>(input, weights, output, shape, first);
+    }
 }
 
 #[inline(always)]

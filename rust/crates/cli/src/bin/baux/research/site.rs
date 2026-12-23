@@ -126,14 +126,74 @@ pub fn verify_fresh(root: &Path) -> Result<(), String> {
         );
     }
 
+    let n_mods = manifest_val["lean_module_count"].as_u64().unwrap_or(0);
+    let n_funcs = manifest_val["registry_function_count"]
+        .as_u64()
+        .unwrap_or(0);
     println!(
-        "o|research [site]: OK -- 189 Lean modules, 835 Registry functions, 4366 Charon LLBC \
-         bodies, 108 constructions verified up to date"
+        "o|research [site]: OK -- {n_mods} Lean modules, {n_funcs} upstream functions verified up \
+         to date"
     );
     Ok(())
 }
 
+const TREE_BINDINGS: [(&str, &str); 3] = [
+    ("local_baux_src_tree_sha256", "rust/crates/baux/src"),
+    (
+        "local_semantics_src_tree_sha256",
+        "rust/crates/baux/semantics/src",
+    ),
+    (
+        "local_neighbor_index_src_tree_sha256",
+        "rust/crates/baux/neighbor-index/src",
+    ),
+];
+
+fn replace_binding(text: &str, key: &str, value: &str) -> Result<String, String> {
+    let prefix = format!("{key} = \"");
+    let mut found = false;
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if line.starts_with(&prefix) {
+            let ending = if line.ends_with("\r\n") {
+                "\r\n"
+            } else if line.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            out.push_str(&format!("{key} = \"{value}\"{ending}"));
+            found = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    if !found {
+        return Err(format!(
+            "missing `{key}` in research/extraction/artifact_manifest.toml"
+        ));
+    }
+    Ok(out)
+}
+
+fn reseal_manifest(root: &Path) -> Result<(), String> {
+    let path = root.join("research/extraction/artifact_manifest.toml");
+    let original =
+        fs::read_to_string(&path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let mut updated = original.clone();
+    for (key, rel_dir) in TREE_BINDINGS {
+        let digest = crate::ext_ops::extract_slice::tree_digest(&root.join(rel_dir))?;
+        updated = replace_binding(&updated, key, &digest)?;
+    }
+    if updated != original {
+        fs::write(&path, updated.as_bytes())
+            .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
 pub fn build_site(root: &Path) -> Result<(), String> {
+    reseal_manifest(root)?;
     baux::artifact::attestation::verify_notices(root)?;
     let stmt = baux::artifact::attestation::build_statement(root)?;
     let stmt_str = format!(
@@ -195,16 +255,16 @@ fn shared_root(root: &Path) -> PathBuf {
         } else {
             root.join(".jj").join(p)
         };
-        if let Some(main_root) = resolved.parent().and_then(|d| d.parent()) {
-            if main_root.exists() {
-                return main_root.to_path_buf();
-            }
+        if let Some(main_root) = resolved.parent().and_then(|d| d.parent())
+            && main_root.exists()
+        {
+            return main_root.to_path_buf();
         }
     }
-    if let Some(candidate) = root.parent().map(|p| p.join("baux")) {
-        if candidate.exists() {
-            return candidate;
-        }
+    if let Some(candidate) = root.parent().map(|p| p.join("baux"))
+        && candidate.exists()
+    {
+        return candidate;
     }
     root.to_path_buf()
 }

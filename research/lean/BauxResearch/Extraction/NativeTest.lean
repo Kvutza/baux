@@ -185,7 +185,7 @@ to FloatLib's mathematical models without intermediate translation artifacts.
 -/
 theorem wrapperBindings (x y z : F64) (i : I32) (a b c : F32) :
     F64.isNan x = Result.ok (Model.isNaN x) ∧
-    F64.isInfinite x = Result.ok (Model.isInf x) ∧
+    F64.isInfinite x = Result.ok (Model.isInfinite x) ∧
     F64.isFinite x = Result.ok (Model.isFinite x) ∧
     F64.abs x = Result.ok (Model.abs x) ∧
     F64.min x y = Result.ok (Model.minimumNumber x y) ∧
@@ -195,11 +195,11 @@ theorem wrapperBindings (x y z : F64) (i : I32) (a b c : F32) :
     F64.exp x = Result.ok (Model.exp x) ∧
     F64.ln x = Result.ok (Model.log x) ∧
     F64.cos x = Result.ok (Model.cos x) ∧
-    F64.powi x i = Result.ok (Model.powInt x i.val) ∧
+    F64.powi x i = Result.ok (Model.pown x i.val) ∧
     F64.powf x y = Result.ok (Model.pow x y) ∧
     F64.pi = Result.ok (Model.pi _) ∧
     F32.isNan a = Result.ok (Model.isNaN a) ∧
-    F32.isInfinite a = Result.ok (Model.isInf a) ∧
+    F32.isInfinite a = Result.ok (Model.isInfinite a) ∧
     F32.isFinite a = Result.ok (Model.isFinite a) ∧
     F32.abs a = Result.ok (Model.abs a) ∧
     F32.min a b = Result.ok (Model.minimumNumber a b) ∧
@@ -209,7 +209,7 @@ theorem wrapperBindings (x y z : F64) (i : I32) (a b c : F32) :
     F32.exp a = Result.ok (Model.exp a) ∧
     F32.ln a = Result.ok (Model.log a) ∧
     F32.cos a = Result.ok (Model.cos a) ∧
-    F32.powi a i = Result.ok (Model.powInt a i.val) ∧
+    F32.powi a i = Result.ok (Model.pown a i.val) ∧
     F32.powf a b = Result.ok (Model.pow a b) ∧
     F32.pi = Result.ok (Model.pi _) := by
   refine ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,

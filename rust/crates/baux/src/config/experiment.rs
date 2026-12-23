@@ -4,12 +4,33 @@ use deser::{Deserialize, Serialize};
 #[deser(rename_all = "kebab-case")]
 pub enum TrainingOptimizer {
     #[default]
-    ResidentEnnV1,
+    Enn,
     /// Acquisition-free single-candidate (`K = 1`) ENN Bayesian optimization.
-    #[deser(alias = "operator-bo")]
-    SingleStateBo,
-    MuonV1,
-    AdamwV1,
+    #[deser(alias = "single-state-bo", alias = "operator-bo")]
+    SingleBo,
+    #[deser(alias = "muon-v1")]
+    Muon,
+    /// Variance-Adaptive Matrix-Equilibrated Muon (`Muon-VS`, arXiv:2601.14603
+    /// + `MeqMuon` adaptive equilibration, arXiv:2609.35701).
+    MuonVs,
+    #[deser(alias = "adamw-v1")]
+    Adamw,
+}
+
+impl TrainingOptimizer {
+    pub const fn is_matrix(self) -> bool {
+        matches!(self, Self::Muon | Self::MuonVs | Self::Adamw)
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Enn => "enn",
+            Self::SingleBo => "single-bo",
+            Self::Muon => "muon",
+            Self::MuonVs => "muon-vs",
+            Self::Adamw => "adamw",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -49,22 +70,6 @@ impl Dissimilarity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[deser(rename_all = "kebab-case")]
-pub enum TrustRegionShape {
-    Scalar,
-    TensorFamilyStatic,
-}
-
-impl TrustRegionShape {
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Scalar => "scalar",
-            Self::TensorFamilyStatic => "tensor-family-static",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[deser(rename_all = "kebab-case")]
 pub enum ObjectiveReference {
@@ -79,19 +84,5 @@ impl ObjectiveReference {
             Self::MovingIncumbent => "moving-incumbent",
             Self::FrozenInitial => "frozen-initial",
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shape_names() {
-        assert_eq!(TrustRegionShape::Scalar.name(), "scalar");
-        assert_eq!(
-            TrustRegionShape::TensorFamilyStatic.name(),
-            "tensor-family-static"
-        );
     }
 }

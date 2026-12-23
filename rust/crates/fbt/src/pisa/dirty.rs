@@ -206,7 +206,7 @@ impl Pisa {
 
     fn encode_attention(&self, command: &CommandBufferRef, qkv: &BufferRef) {
         let encoder = command.new_compute_command_encoder();
-        self.attention_range(&encoder, qkv, 0, ROWS);
+        self.attention_range(encoder, qkv, 0, ROWS);
         encoder.end_encoding();
     }
 
@@ -237,15 +237,6 @@ impl Pisa {
         } else {
             self.pyramid_output(encoder, qkv, &self.pyramid, rows);
         }
-    }
-
-    pub(crate) fn attention_rows(
-        &self,
-        encoder: &ComputeCommandEncoderRef,
-        qkv: &BufferRef,
-        rows: u32,
-    ) {
-        self.attention_range(encoder, qkv, 0, rows);
     }
 
     pub(crate) fn attention_range(

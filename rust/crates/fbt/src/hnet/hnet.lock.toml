@@ -1,0 +1,31 @@
+# Immutable source identity for the hnet reference implementation.
+# (Hwang, Wang, and Gu, arXiv:2507.07955, 2025)
+
+[repository]
+url = "https://github.com/goombalab/hnet.git"
+revision = "3673fe1217ebeb0d1438c7c71d58d32bdd190ec2"
+tree = "4ae2beb5f8086c69c8a565a872c7419883b2a166"
+subject = "Merge pull request #21 from bkangs/mha-window-fix"
+committed_at = "2025-09-30T19:45:00-04:00"
+
+[archive]
+archive_blake3 = "0784198d84067f8410049af48dacf0056410b69fcd6203bc4bec4d44a0fbb14e"
+archive_bytes = 39874560
+
+[merkle]
+cache_relpath = ".cache/baux/upstream/hnet"
+merkle_root_blake3 = "53c06b9c34fd88ff7ea9c0aeef987634aec79c202107dba9ec539d77fabc3854"
+file_count = 32
+total_bytes = 39838559
+
+[input_paths]
+dc = "hnet/modules/dc.py"
+hnet = "hnet/models/hnet.py"
+tokenizers = "hnet/utils/tokenizers.py"
+train = "hnet/utils/train.py"
+
+[inputs]
+dc = "991b06317fde0741c21d6d1de88666322c1377e929b6c75674f8e569c82b1213"
+hnet = "eab05c14b410205dc42fe27df67858b2977dd4914593f0e288967a0a30c914bb"
+tokenizers = "456a49be4956ad3f554477795fa61b33cce4c69c12bc8d0a5a51a86bcbb173b3"
+train = "e1bc206472bf8d1ea12f1c0fc25d9d3652a8a11a3ab61b7ac4be3dccd928b147"

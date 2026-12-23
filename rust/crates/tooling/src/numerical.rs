@@ -14,7 +14,7 @@ pub fn verify(root: &Path, engine: BuildSystem) -> Result<(), String> {
             let mut command = Command::new(root.join("admin/tools/buck2w"));
             command.args([
                 "test",
-                "//rust/crates/baux:baux-unit",
+                "//rust/crates/baux/artifact:artifact-unit",
                 "--console",
                 "simple",
                 "-v",
@@ -23,6 +23,8 @@ pub fn verify(root: &Path, engine: BuildSystem) -> Result<(), String> {
                 "--env",
                 &assignment,
                 "--test-arg=--ignored",
+                "--test-arg=--exact",
+                "--test-arg=--nocapture",
                 "--test-arg=artifact::numerical::tests::native_evidence",
             ]);
             command

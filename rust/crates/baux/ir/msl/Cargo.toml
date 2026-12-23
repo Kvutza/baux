@@ -1,0 +1,25 @@
+[package]
+name = "msl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Metal Shading Language rendering for tile graphs"
+readme = false
+
+[lints]
+workspace = true
+
+[dependencies]
+egraph.workspace = true
+layout.workspace = true
+baux-semantics.workspace = true
+tiles.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+ops.workspace = true

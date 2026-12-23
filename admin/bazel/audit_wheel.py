@@ -15,7 +15,7 @@ def wheel_paths(root: str) -> tuple[str, str]:
     extensions = [
         name
         for name in os.listdir(os.path.join(root, "baux"))
-        if name.startswith("baux_rust") and name.endswith(".so")
+        if name.startswith("bx") and name.endswith(".so")
     ]
     assert len(dist_infos) == 1, f"Expected one dist-info directory, got {dist_infos}"
     assert len(extensions) == 1, f"Expected one Rust extension, got {extensions}"
@@ -49,7 +49,7 @@ def audit_wheel(wheel_path: str):
         audit_macos(extension)
 
         sys.path.insert(0, tmpdir)
-        importlib.import_module("baux.baux_rust")
+        importlib.import_module("baux.bx")
 
         print("Successfully imported baux from the audited wheel.")
 

@@ -135,7 +135,6 @@ type cap_info = {
   mutable native_cuda : bool;
   mutable native_torch : bool;
   mutable native_jax : bool;
-  mutable native_flame : bool;
   mutable native_tune : bool;
   mutable native_python : string;
   mutable native_reason : string;
@@ -159,7 +158,6 @@ let cap_ref : cap_info =
     native_cuda = false;
     native_torch = false;
     native_jax = false;
-    native_flame = false;
     native_tune = false;
     native_python = "python3";
     native_reason = "Probing local kernel server...";
@@ -419,7 +417,6 @@ let probe_local_native ?on_done:(on_done : (bool -> unit) option) () =
                 cap_ref.native_cuda <- opt_bool caps "cuda";
                 cap_ref.native_torch <- opt_bool caps "torch";
                 cap_ref.native_jax <- opt_bool caps "jax";
-                cap_ref.native_flame <- opt_bool caps "flame";
                 cap_ref.native_tune <- opt_bool caps "baux_tune");
               notify_caps ();
               (match on_done with Some fn -> fn true | None -> ())
@@ -1343,13 +1340,13 @@ let render_tokamak_card (fig : Js.Unsafe.any) =
      let arr_of field = Array.of_list (json_num_list (Js.Unsafe.get fg (js field))) in
      let psi_init = arr_of "psi_init" in
      let psi_opt = arr_of "psi_opt" in
-     (match (opt_float fg "psi_init_target", Array.length psi_init = nr * nz) with
+     (match (opt_float fg "psi_init_target", nr > 0 && nz > 0 && Array.length psi_init = nr * nz) with
      | Some lvl, true ->
          let d = marching_squares_path ~nr ~nz ~r0 ~r1 ~z0 ~z1 ~x_px ~y_px psi_init lvl in
          if d <> "" then
            Dom.appendChild svg (svg_el "path" [ ("d", d); ("class", "py-svg-sep-init") ])
      | _ -> ());
-     (match (opt_float fg "psi_opt_target", Array.length psi_opt = nr * nz) with
+     (match (opt_float fg "psi_opt_target", nr > 0 && nz > 0 && Array.length psi_opt = nr * nz) with
      | Some lvl, true ->
          let lo_v = Array.fold_left min psi_opt.(0) psi_opt in
          let hi_v = Array.fold_left max psi_opt.(0) psi_opt in
@@ -3880,8 +3877,13 @@ let mount_playground (root : element Js.t) =
           repl_input##.selectionEnd := len;
           Js._false)
         else if key = "Tab" then (
-          let cur = to_s repl_input##.value in
-          let cursor = repl_input##.selectionStart in
+          let cur_js = repl_input##.value in
+          let cur = to_s cur_js in
+          let raw_u16 = repl_input##.selectionStart in
+          let cursor =
+            min (String.length cur)
+              (String.length (to_s (cur_js##slice 0 raw_u16)))
+          in
           let rec scan i =
             if i <= 0 then 0
             else
@@ -3911,7 +3913,7 @@ let mount_playground (root : element Js.t) =
                     let left = String.sub cur 0 start in
                     let right = String.sub cur cursor (String.length cur - cursor) in
                     repl_input##.value := js (left ^ single ^ right);
-                    let new_c = start + String.length single in
+                    let new_c = (js (left ^ single))##.length in
                     repl_input##.selectionStart := new_c;
                     repl_input##.selectionEnd := new_c;
                     compl_bar##setAttribute (js "hidden") (js "hidden");
@@ -3924,7 +3926,7 @@ let mount_playground (root : element Js.t) =
                       let left = String.sub cur 0 start in
                       let right = String.sub cur cursor (String.length cur - cursor) in
                       repl_input##.value := js (left ^ lcp ^ right);
-                      let nc = start + String.length lcp in
+                      let nc = (js (left ^ lcp))##.length in
                       repl_input##.selectionStart := nc;
                       repl_input##.selectionEnd := nc;
                       auto_size_repl_input ());
@@ -3938,20 +3940,21 @@ let mount_playground (root : element Js.t) =
                         chip##.onclick :=
                           Dom.handler (fun _ ->
                               let now_val = to_s repl_input##.value in
-                              let left = String.sub now_val 0 start in
+                              let safe_start = min start (String.length now_val) in
+                              let left = String.sub now_val 0 safe_start in
                               let prefix_len =
                                 if String.length lcp > String.length prefix then
                                   String.length lcp
                                 else String.length prefix
                               in
                               let right =
-                                if String.length now_val >= start + prefix_len then
-                                  String.sub now_val (start + prefix_len)
-                                    (String.length now_val - (start + prefix_len))
+                                if String.length now_val >= safe_start + prefix_len then
+                                  String.sub now_val (safe_start + prefix_len)
+                                    (String.length now_val - (safe_start + prefix_len))
                                 else ""
                               in
                               repl_input##.value := js (left ^ item ^ right);
-                              let new_pos = start + String.length item in
+                              let new_pos = (js (left ^ item))##.length in
                               repl_input##.selectionStart := new_pos;
                               repl_input##.selectionEnd := new_pos;
                               compl_bar##setAttribute (js "hidden") (js "hidden");

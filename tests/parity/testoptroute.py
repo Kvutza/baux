@@ -3,15 +3,15 @@ from __future__ import annotations
 import baux
 import numpy as np
 import pytest
-from baux.state import OptimizerState
-from baux.turbo.config import (
+from baux.config import (
     ENNSurrogate,
     lhd_only,
     turbo_enn,
     turbo_one,
     turbo_zero,
 )
-from baux.turbo.config.encode import ENN_K, enn_k, supports
+from baux.config.encode import ENN_K, enn_k, supports
+from baux.state import OptimizerState
 
 pytest.importorskip("baux._rust")
 

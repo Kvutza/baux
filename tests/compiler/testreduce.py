@@ -17,7 +17,8 @@ def source(shape, axes, element, names):
     types = ", ".join([tensor(shape)] * count + [scalar] * count)
     arguments = ", ".join(f"%a{i}: {scalar}" for i in range(2 * count))
     body = "\n".join(
-        f'%r{i} = "stablehlo.{name}"(%a{i}, %a{i + count}) : ({scalar}, {scalar}) -> {scalar}'
+        f'%r{i} = "stablehlo.{name}"(%a{i}, %a{i + count}) '
+        f": ({scalar}, {scalar}) -> {scalar}"
         for i, name in enumerate(names)
     )
     returns = ", ".join(f"%r{i}" for i in range(count))
@@ -37,11 +38,22 @@ def source(shape, axes, element, names):
 
 
 @pytest.mark.parametrize(
-    "shape,axes",
-    [((2, 3, 4), (2, 0)), ((2, 3), ()), ((2, 0, 3), (1,)), ((0, 3), (1,)), ((), ())],
-)
-@pytest.mark.parametrize(
-    "kind,element", [("float32", "f32"), ("int32", "i32"), ("uint64", "ui64")]
+    ("shape", "axes", "kind", "element"),
+    [
+        (shape, axes, kind, element)
+        for shape, axes in (
+            ((2, 3, 4), (2, 0)),
+            ((2, 3), ()),
+            ((2, 0, 3), (1,)),
+            ((0, 3), (1,)),
+            ((), ()),
+        )
+        for kind, element in (
+            ("float32", "f32"),
+            ("int32", "i32"),
+            ("uint64", "ui64"),
+        )
+    ],
 )
 def test_reduce(shape, axes, kind, element):
     names = ["add", "multiply", "minimum", "maximum"]

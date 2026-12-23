@@ -2,13 +2,14 @@ use std::time::Duration;
 
 use ndarray::{Array2, Array3, ArrayView1, ArrayView2};
 
-use super::{CudaParam, KnnBatch, KnnPosterior, KnnProfile, flatten_f32, pad_k};
+use super::driver::{CudaParam, KnnBatch, KnnPosterior, KnnProfile};
+use super::exact::{flatten_f32, pad_k};
 use crate::draw::DrawInternals;
 use crate::error::IndexError;
 
 #[derive(Clone)]
 pub(crate) struct CudaIndex {
-    pub(crate) inner: baux_cuda::CudaIndex,
+    pub(crate) inner: cuda::CudaIndex,
     dims: usize,
 }
 
@@ -16,7 +17,7 @@ impl CudaIndex {
     pub(crate) fn new(dims: usize, train: &ArrayView2<f64>) -> Result<Self, IndexError> {
         check_shape(dims, train)?;
         Ok(Self {
-            inner: baux_cuda::CudaIndex::new(dims, &flatten_f32(train)).map_err(index_error)?,
+            inner: cuda::CudaIndex::new(dims, &flatten_f32(train)).map_err(index_error)?,
             dims,
         })
     }
@@ -24,11 +25,11 @@ impl CudaIndex {
     pub(crate) fn new_mode(
         dims: usize,
         train: &ArrayView2<f64>,
-        mode: baux_cuda::CudaKnnMode,
+        mode: cuda::CudaKnnMode,
     ) -> Result<Self, IndexError> {
         check_shape(dims, train)?;
         Ok(Self {
-            inner: baux_cuda::CudaIndex::with_mode(dims, &flatten_f32(train), mode)
+            inner: cuda::CudaIndex::with_mode(dims, &flatten_f32(train), mode)
                 .map_err(index_error)?,
             dims,
         })
@@ -144,7 +145,7 @@ impl CudaIndex {
                 queries.nrows(),
                 &flatten_f32(outcomes),
                 &scales.iter().map(|&value| value as f32).collect::<Vec<_>>(),
-                baux_cuda::PosteriorSpec {
+                cuda::PosteriorSpec {
                     metrics: outcomes.ncols(),
                     input_k,
                     used_k,
@@ -206,7 +207,7 @@ impl CudaIndex {
                 &outcomes_f32,
                 variances_f32.as_deref(),
                 &scales_f32,
-                baux_cuda::WeightedSpec {
+                cuda::WeightedSpec {
                     metrics: outcomes.ncols(),
                     input_k,
                     used_k,
@@ -247,9 +248,9 @@ impl CudaIndex {
         let outcomes_f32 = flatten_f32(outcomes);
         let variances_f32 = variances.map(flatten_f32);
         let scales_f32: Vec<f32> = scales.iter().map(|&value| value as f32).collect();
-        let cuda_values: Vec<baux_cuda::BatchValue> = values
+        let cuda_values: Vec<cuda::BatchValue> = values
             .iter()
-            .map(|value| baux_cuda::BatchValue {
+            .map(|value| cuda::BatchValue {
                 used_k: value.used_k as u32,
                 skip: skip as u32,
                 epistemic_scale: value.epistemic_scale as f32,
@@ -267,7 +268,7 @@ impl CudaIndex {
                 variances_f32.as_deref(),
                 &scales_f32,
                 &cuda_values,
-                baux_cuda::BatchSpec {
+                cuda::BatchSpec {
                     metrics: outcomes.ncols(),
                     input_k,
                     epsilon: crate::error::EPS_VAR as f32,
@@ -329,7 +330,7 @@ impl CudaIndex {
                 variances_f32.as_deref(),
                 &scales_f32,
                 &seeds_u64,
-                baux_cuda::WeightedSpec {
+                cuda::WeightedSpec {
                     metrics: outcomes.ncols(),
                     input_k,
                     used_k,
@@ -395,7 +396,7 @@ impl CudaIndex {
                 &outcomes_f32,
                 variances_f32.as_deref(),
                 &scales_f32,
-                baux_cuda::WeightedSpec {
+                cuda::WeightedSpec {
                     metrics: outcomes.ncols(),
                     input_k,
                     used_k,
@@ -458,7 +459,7 @@ impl CudaIndex {
                 variances_f32.as_deref(),
                 &scales_f32,
                 &seeds_u64,
-                baux_cuda::WeightedSpec {
+                cuda::WeightedSpec {
                     metrics: outcomes.ncols(),
                     input_k,
                     used_k,
@@ -493,8 +494,8 @@ impl CudaIndex {
         variances: Option<&[f32]>,
         metrics: usize,
         incumbent: usize,
-        mods: Option<&baux_cuda::PoolModifiers>,
-    ) -> Result<baux_cuda::FencedProposal, IndexError> {
+        mods: Option<&cuda::PoolModifiers>,
+    ) -> Result<cuda::FencedProposal, IndexError> {
         let mut scratch = self.inner.new_scratch().map_err(index_error)?;
         self.inner
             .propose_fenced(
@@ -519,8 +520,8 @@ impl CudaIndex {
         variances: Option<&[f32]>,
         metrics: usize,
         incumbent: usize,
-        mods: Option<&baux_cuda::PoolModifiers>,
-    ) -> Result<baux_cuda::ProposalHost, IndexError> {
+        mods: Option<&cuda::PoolModifiers>,
+    ) -> Result<cuda::ProposalHost, IndexError> {
         let fenced =
             self.propose_fenced(plan, center, outcomes, variances, metrics, incumbent, mods)?;
         fenced.materialize(mods).map_err(index_error)
@@ -565,7 +566,7 @@ fn duration_ms(milliseconds: f32) -> Duration {
 }
 
 fn weighted_output(
-    output: baux_cuda::WeightedOutput,
+    output: cuda::WeightedOutput,
     queries: usize,
     metrics: usize,
     neighbors: usize,
@@ -597,7 +598,7 @@ fn weighted_output(
 }
 
 fn draw_output(
-    output: baux_cuda::DrawOutput,
+    output: cuda::DrawOutput,
     seeds: usize,
     queries: usize,
     metrics: usize,

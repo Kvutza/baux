@@ -1,0 +1,17 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    deps = [
+        "//rust/crates/baux/ir/plan:plan",
+        "//rust/crates/baux/semantics:semantics",
+        "//rust/crates/baux/ir/uop:uop",
+    ],
+    name = "bo",
+    test_deps = [
+        "//rust/crates/baux/ir/cpu:cpu",
+        "//rust/crates/baux/ir/executor:executor",
+        "//rust/crates/baux/ir/hlo:hlo",
+        "//rust/crates/baux/ir/tileir:tileir",
+        "//rust/crates/baux/ir/msl:msl",
+    ],
+)

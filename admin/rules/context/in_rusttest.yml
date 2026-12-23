@@ -1,0 +1,12 @@
+id: in-rust-test
+language: Rust
+rule:
+  inside:
+    kind: function_item
+    stopBy: end
+    follows:
+      kind: attribute_item
+      regex: '#\[(?:[a-zA-Z0-9_]+::)*test\b'
+      stopBy:
+        not:
+          kind: attribute_item

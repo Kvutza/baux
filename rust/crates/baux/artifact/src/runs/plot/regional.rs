@@ -13,7 +13,7 @@ pub(super) fn render(source: &Path, output: &Path) -> Result<Vec<Value>, String>
     if !file.is_empty() {
         let bytes = fs::read(path).map_err(|e| e.to_string())?;
         let report: Value = if file.ends_with(".cbor") {
-            baux::artifact::cbor::from_slice(&bytes).map_err(|e| e.to_string())?
+            crate::artifact::cbor::from_slice(&bytes).map_err(|e| e.to_string())?
         } else {
             json::from_slice(&bytes).map_err(|e| e.to_string())?
         };
@@ -55,7 +55,7 @@ fn trace_results(
     };
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     let report: Value = if file.ends_with(".cbor") {
-        baux::artifact::cbor::from_slice(&bytes).map_err(|e| e.to_string())?
+        crate::artifact::cbor::from_slice(&bytes).map_err(|e| e.to_string())?
     } else {
         json::from_slice(&bytes).map_err(|e| e.to_string())?
     };

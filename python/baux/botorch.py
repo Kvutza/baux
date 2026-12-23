@@ -7,9 +7,12 @@ CPU queries use the original host-array interface. Explicit compatibility mode
 
 from __future__ import annotations
 
-from typing import Any, override
+from typing import TYPE_CHECKING, override
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from numpy.typing import ArrayLike
 
 try:
     import torch
@@ -19,12 +22,13 @@ try:
     from botorch.sampling.get_sampler import GetSampler
 except ModuleNotFoundError as exc:
     raise ModuleNotFoundError(
-        'BoTorch adapter requires optional extra; install with `pip install "baux[botorch]"`',
+        "BoTorch adapter requires optional extra; "
+        'install with `pip install "baux[botorch]"`',
         name=exc.name,
     ) from exc
 
-from .enn.enn_params import ENNParams, PosteriorFlags
 from .enn.enn_state import ENNState, enn_init
+from .enn.posterior_flags import ENNParams, PosteriorFlags
 
 
 class Model(BaseModel):
@@ -37,14 +41,23 @@ class Model(BaseModel):
 
     def __init__(
         self,
-        enn: ENNState | tuple[Any, ...],
+        enn: (
+            ENNState
+            | tuple[ArrayLike, ArrayLike]
+            | tuple[ArrayLike, ArrayLike, ArrayLike | None]
+        ),
         params: ENNParams,
         *,
         allow_host_transfer: bool = False,
     ) -> None:
         super().__init__()
         if isinstance(enn, tuple):
-            enn_obj = enn_init(*enn)
+            if len(enn) == 2:
+                enn_obj = enn_init(enn[0], enn[1])
+            elif len(enn) == 3:
+                enn_obj = enn_init(enn[0], enn[1], enn[2])
+            else:
+                raise TypeError("expected (train_x, train_y[, train_yvar]) tuple")
         elif isinstance(enn, ENNState):
             enn_obj = enn
         else:
@@ -113,8 +126,9 @@ class Model(BaseModel):
             self.params,
             X,
             indices,
-            observation_noise,
+            PosteriorFlags(observation_noise=observation_noise),
             allow_host_transfer=self.allow_host_transfer,
+            owner=self,
         )
 
 
@@ -127,14 +141,16 @@ class Posterior(BasePosterior):
         params: ENNParams,
         queries: torch.Tensor,
         indices: list[int],
-        noise: bool,
+        flags: PosteriorFlags,
         *,
         allow_host_transfer: bool,
+        owner: Model | None = None,
     ) -> None:
         self._enn = enn
+        self._owner = owner
         self._params = params
         self._indices = indices
-        self._flags = PosteriorFlags(observation_noise=noise)
+        self._flags = flags
         self._rows = len(enn)
         self._dtype = queries.dtype
         self._device = queries.device
@@ -142,35 +158,41 @@ class Posterior(BasePosterior):
         self._shape = queries.shape[:-1] + torch.Size([len(indices)])
         self._native = None
         if queries.device.type != "cpu" and not allow_host_transfer:
-            device_queries = (
-                queries.detach()
-                .to(dtype=torch.float32)
-                .reshape(-1, queries.shape[-1])
-                .contiguous()
-            )
-            if not torch.isfinite(device_queries).all():
-                raise ValueError("device queries must be representable as finite FP32")
-            self._native = enn._rust.device_posterior(
-                device_queries,
-                k_neighbors=int(params.k_neighbors),
-                epistemic_scale=float(params.epistemic_scale),
-                aleatoric_scale=float(params.aleatoric_scale),
-                exclude_nearest=bool(self._flags.exclude_nearest),
-                observation_noise=bool(self._flags.observation_noise),
-                tie_mode=int(bool(self._flags.tie_neighbors)),
-            )
-            self._mean = (
-                torch.from_dlpack(self._native.mean)
-                .to(dtype=self.dtype)[..., indices]
-                .reshape(self._shape)
-            )
-            self._variance = (
-                torch.from_dlpack(self._native.se)
-                .to(dtype=self.dtype)
-                .square()[..., indices]
-                .reshape(self._shape)
-            )
+            self._initdevice(queries)
             return
+        self._inithost(queries)
+
+    def _initdevice(self, queries: torch.Tensor) -> None:
+        device_queries = (
+            queries.detach()
+            .to(dtype=torch.float32)
+            .reshape(-1, queries.shape[-1])
+            .contiguous()
+        )
+        if not torch.isfinite(device_queries).all():
+            raise ValueError("device queries must be representable as finite FP32")
+        self._native = self._enn._rust.device_posterior(
+            device_queries,
+            k_neighbors=int(self._params.k_neighbors),
+            epistemic_scale=float(self._params.epistemic_scale),
+            aleatoric_scale=float(self._params.aleatoric_scale),
+            exclude_nearest=bool(self._flags.exclude_nearest),
+            observation_noise=bool(self._flags.observation_noise),
+            tie_mode=int(bool(self._flags.tie_neighbors)),
+        )
+        self._mean = (
+            torch.from_dlpack(self._native.mean)
+            .to(dtype=self.dtype)[..., self._indices]
+            .reshape(self._shape)
+        )
+        self._variance = (
+            torch.from_dlpack(self._native.se)
+            .to(dtype=self.dtype)
+            .square()[..., self._indices]
+            .reshape(self._shape)
+        )
+
+    def _inithost(self, queries: torch.Tensor) -> None:
         self._queries = (
             queries.detach()
             # Transfer before widening: combined MPS -> CPU float64 conversion
@@ -181,12 +203,14 @@ class Posterior(BasePosterior):
             .reshape(-1, queries.shape[-1])
             .copy()
         )
-        marginal = enn.posterior(self._queries, params, flags=self._flags)
-        self._mean = self._tensor(marginal.mu[:, indices])
-        self._variance = self._tensor(marginal.se[:, indices] ** 2)
+        marginal = self._enn.posterior(self._queries, self._params, flags=self._flags)
+        self._mean = self._tensor(marginal.mu[:, self._indices])
+        self._variance = self._tensor(marginal.se[:, self._indices] ** 2)
 
     def _check(self) -> None:
-        if len(self._enn) != self._rows:
+        if (self._owner is not None and self._owner.enn is not self._enn) or (
+            len(self._enn) != self._rows
+        ):
             raise RuntimeError("baux changed; request a fresh posterior")
 
     def _tensor(self, values: np.ndarray) -> torch.Tensor:

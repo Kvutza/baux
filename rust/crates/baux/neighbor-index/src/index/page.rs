@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 
-use baux::neighbor_index::distance::l2_f32;
+use crate::neighbor_index::distance::l2_f32;
 
 pub const PAGE_MAGIC: u32 = 0x4250_414E; // "BPAN"
 
@@ -189,13 +189,25 @@ impl Page {
         if data.len() < 13 {
             return Err("page too short".to_string());
         }
-        let magic = u32::from_le_bytes(data[0..4].try_into().unwrap());
+        let magic = u32::from_le_bytes(
+            data[0..4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        );
         if magic != PAGE_MAGIC {
             return Err("bad page magic".to_string());
         }
         let kind = data[4];
-        let page_id = u32::from_le_bytes(data[5..9].try_into().unwrap());
-        let num_dim = u32::from_le_bytes(data[9..13].try_into().unwrap()) as usize;
+        let page_id = u32::from_le_bytes(
+            data[5..9]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        );
+        let num_dim = u32::from_le_bytes(
+            data[9..13]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        ) as usize;
         Ok((kind, page_id, num_dim, 13))
     }
 
@@ -203,7 +215,11 @@ impl Page {
         if *off + 4 > data.len() {
             return Err("truncated u32".to_string());
         }
-        let value = u32::from_le_bytes(data[*off..*off + 4].try_into().unwrap());
+        let value = u32::from_le_bytes(
+            data[*off..*off + 4]
+                .try_into()
+                .expect("fixed-width slice converts infallibly"),
+        );
         *off += 4;
         Ok(value)
     }
@@ -214,7 +230,11 @@ impl Page {
             if *off + 4 > data.len() {
                 return Err("truncated f32".to_string());
             }
-            values.push(f32::from_le_bytes(data[*off..*off + 4].try_into().unwrap()));
+            values.push(f32::from_le_bytes(
+                data[*off..*off + 4]
+                    .try_into()
+                    .expect("fixed-width slice converts infallibly"),
+            ));
             *off += 4;
         }
         Ok(values)

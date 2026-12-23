@@ -6,6 +6,7 @@ use crate::error::{ENNError, EPS_VAR};
 use crate::model::ENN;
 use crate::params::{ENNParams, PosteriorFlags};
 
+use super::weighted::law_components;
 use super::{empty_internals, index_search};
 
 pub(crate) type PosteriorLightOut = (
@@ -46,6 +47,88 @@ pub(super) fn search_k(
     })
 }
 
+struct RowOutputs<'a> {
+    mu: &'a mut [f64],
+    se: &'a mut [f64],
+    epi: &'a mut [f64],
+    ale: &'a mut [f64],
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fuse_row(
+    model: &ENN,
+    dist_row: ndarray::ArrayView1<'_, f64>,
+    idx_row: ndarray::ArrayView1<'_, i64>,
+    params: &ENNParams,
+    adapt_neighbors: bool,
+    valid_k: usize,
+    w: &mut [f64],
+    out: &mut RowOutputs<'_>,
+) {
+    let epistemic_scale = params.epistemic_scale;
+    let aleatoric_scale = params.aleatoric_scale;
+    let k_used = if adapt_neighbors {
+        let mut prefix = crate::semantics::neighbor::Prefix::default();
+        for j in 0..valid_k {
+            prefix = prefix.push(
+                (j + 1) as u32,
+                dist_row[j],
+                epistemic_scale,
+                aleatoric_scale,
+            );
+        }
+        (prefix.count as usize).clamp(1, valid_k)
+    } else {
+        valid_k
+    };
+
+    let mut norm = 0.0;
+    for j in 0..k_used {
+        let var_total = EPS_VAR + epistemic_scale * dist_row[j] + aleatoric_scale;
+        w[j] = 1.0 / var_total;
+        norm += w[j];
+    }
+    let inv_norm = 1.0 / norm;
+    let mut dist_var = 0.0;
+    let mut sq_noise = 0.0;
+    for j in 0..k_used {
+        let w_norm = w[j] * inv_norm;
+        dist_var += w_norm * dist_row[j];
+        sq_noise += w_norm * w_norm * aleatoric_scale;
+    }
+    let law = model.uncertainty_law();
+    let y_scale = model.output_scale();
+    let y_opt = model.y_opt();
+
+    for m in 0..model.num_metrics() {
+        let mut mu_val = 0.0;
+        if let Some(y_view) = y_opt {
+            for j in 0..k_used {
+                mu_val += (w[j] * inv_norm) * y_view[[idx_row[j] as usize, m]];
+            }
+        } else {
+            for j in 0..k_used {
+                let y_row = model.rows().row_y(idx_row[j] as usize).expect("row_y");
+                mu_val += (w[j] * inv_norm) * y_row[m];
+            }
+        }
+        out.mu[m] = mu_val;
+        let (se_val, epi_val, ale_val) = law_components(
+            law,
+            inv_norm,
+            dist_var,
+            aleatoric_scale,
+            sq_noise,
+            epistemic_scale,
+            false,
+            y_scale[m],
+        );
+        out.se[m] = se_val;
+        out.epi[m] = epi_val;
+        out.ale[m] = ale_val;
+    }
+}
+
 fn fuse_se(
     model: &ENN,
     dist2s: &ArrayView2<f64>,
@@ -56,9 +139,6 @@ fn fuse_se(
     let n_query = dist2s.nrows();
     let k = dist2s.ncols();
     let num_metrics = model.num_metrics();
-    let y_scale = model.output_scale();
-    let epistemic_scale = params.epistemic_scale;
-    let aleatoric_scale = params.aleatoric_scale;
 
     let mut mu = Array2::zeros((n_query, num_metrics));
     let mut se = Array2::zeros((n_query, num_metrics));
@@ -83,51 +163,22 @@ fn fuse_se(
             }
             continue;
         }
-        let k_used = if adapt_neighbors {
-            let mut prefix = crate::semantics::neighbor::Prefix::default();
-            for j in 0..valid_k {
-                prefix.push(
-                    (j + 1) as u32,
-                    dist_row[j],
-                    epistemic_scale,
-                    aleatoric_scale,
-                );
-            }
-            (prefix.count as usize).clamp(1, valid_k)
-        } else {
-            valid_k
+        let mut out = RowOutputs {
+            mu: mu.row_mut(i).into_slice().expect("contiguous mu"),
+            se: se.row_mut(i).into_slice().expect("contiguous se"),
+            epi: se_epi.row_mut(i).into_slice().expect("contiguous se_epi"),
+            ale: se_ale.row_mut(i).into_slice().expect("contiguous se_ale"),
         };
-
-        let mut norm = 0.0;
-        for j in 0..k_used {
-            let var_total = EPS_VAR + epistemic_scale * dist_row[j] + aleatoric_scale;
-            w[j] = 1.0 / var_total;
-            norm += w[j];
-        }
-        let inv_norm = 1.0 / norm;
-        let se_base = inv_norm.max(EPS_VAR).sqrt();
-
-        for m in 0..num_metrics {
-            let mut mu_val = 0.0;
-            let y_scale_m = y_scale[m];
-            if let Some(y_view) = model.y_opt() {
-                for j in 0..k_used {
-                    let w_norm = w[j] * inv_norm;
-                    mu_val += w_norm * y_view[[idx_row[j] as usize, m]];
-                }
-            } else {
-                for j in 0..k_used {
-                    let w_norm = w[j] * inv_norm;
-                    let y_row = model.rows().row_y(idx_row[j] as usize).expect("row_y");
-                    mu_val += w_norm * y_row[m];
-                }
-            }
-            mu[[i, m]] = mu_val;
-            let se_val = se_base * y_scale_m;
-            se[[i, m]] = se_val;
-            se_epi[[i, m]] = se_val;
-            se_ale[[i, m]] = 0.0;
-        }
+        fuse_row(
+            model,
+            dist_row,
+            idx_row,
+            params,
+            adapt_neighbors,
+            valid_k,
+            &mut w,
+            &mut out,
+        );
     }
 
     (mu, se, se_epi, se_ale, idx_out)
@@ -190,9 +241,15 @@ pub(crate) fn compute_light(
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "cuda"))]
-    if model.backend_driver().is_cuda() && !x.is_empty() {
-        model.index_access().ensure_sync()?;
-        if let (Some(index), Some(train_y)) = (model.backend.memory_index(), model.y_opt()) {
+    if model.backend_driver().is_cuda()
+        && model.uncertainty_law() == baux::semantics::neighbor::UncertaintyLaw::InversePrecision
+        && model.geometry() == baux::semantics::neighbor::DistanceMetric::Euclidean
+        && !flags.adaptive_neighbors
+        && !flags.tie_neighbors
+        && !x.is_empty()
+    {
+        let synced = model.synced_backend()?;
+        if let (Some(index), Some(train_y)) = (synced.memory_index(), model.y_opt()) {
             return index
                 .cuda_posterior(
                     x,
@@ -232,10 +289,10 @@ pub(crate) fn compute_light(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures::test_model as create_test_model;
     use crate::index::IndexDriver;
     use crate::model::ENN;
     use crate::posterior::compute_internals;
-    use crate::test_helpers::test_model as create_test_model;
     use ndarray::array;
 
     #[test]
@@ -430,5 +487,107 @@ mod tests {
         for (reference, actual) in cpu.1.iter().zip(metal.1.iter()) {
             assert!((reference - actual).abs() <= 2.0e-5 * (1.0 + reference.abs()));
         }
+    }
+
+    #[test]
+    fn bias_variance() {
+        use crate::posterior::{PullPool, predict_model};
+        use baux::semantics::neighbor::UncertaintyLaw;
+        use baux::semantics::neighbor::query::posterior_topk;
+
+        struct SlicePool<'a>(&'a Array2<f64>);
+        impl PullPool for SlicePool<'_> {
+            fn num_candidates(&self) -> usize {
+                self.0.nrows()
+            }
+            fn num_dim(&self) -> usize {
+                self.0.ncols()
+            }
+            fn write_row(&self, idx: usize, dst: &mut [f64]) {
+                dst.copy_from_slice(self.0.row(idx).as_slice().unwrap());
+            }
+        }
+
+        let base_x = array![[0.0, 0.0], [1.0, 1.0]];
+        let base_y = array![[1.0], [3.0]];
+        let mut dup_x = Array2::zeros((9, 2));
+        let mut dup_y = Array2::zeros((9, 1));
+        for i in 0..8 {
+            dup_y[[i, 0]] = 1.0;
+        }
+        dup_x[[8, 0]] = 1.0;
+        dup_x[[8, 1]] = 1.0;
+        dup_y[[8, 0]] = 3.0;
+
+        let q = array![[0.3, 0.0]];
+        let params = ENNParams::new(8, 2.0, 0.0).unwrap();
+        let flags = PosteriorFlags::new();
+
+        // InversePrecision shrinks epistemic SE under duplicate copies.
+        let inv1 = ENN::new(
+            base_x.clone(),
+            base_y.clone(),
+            None,
+            false,
+            IndexDriver::Exact,
+        )
+        .unwrap();
+        let inv8 = ENN::new(dup_x, dup_y, None, false, IndexDriver::Exact).unwrap();
+        let p_inv1 = compute_light(&inv1, &q.view(), &params, &flags).unwrap();
+        let p_inv8 = compute_light(&inv8, &q.view(), &params, &flags).unwrap();
+        assert!(p_inv8.2[[0, 0]] < p_inv1.2[[0, 0]]);
+
+        // BiasVariance keeps epistemic SE invariant across 1 vs 8 duplicate
+        // anchors.
+        let pure1 = ENN::new(
+            array![[0.0, 0.0]],
+            array![[1.0]],
+            None,
+            false,
+            IndexDriver::Exact,
+        )
+        .unwrap()
+        .with_law(UncertaintyLaw::BiasVariance);
+        let pure8 = ENN::new(
+            Array2::zeros((8, 2)),
+            Array2::from_elem((8, 1), 1.0),
+            None,
+            false,
+            IndexDriver::Exact,
+        )
+        .unwrap()
+        .with_law(UncertaintyLaw::BiasVariance);
+        let b1 = compute_light(&pure1, &q.view(), &params, &flags).unwrap();
+        let b8 = compute_light(&pure8, &q.view(), &params, &flags).unwrap();
+        assert!((b1.2[[0, 0]] - b8.2[[0, 0]]).abs() < 1e-12);
+
+        // Exact parity across light, compute_internals, streaming, and
+        // semantics.
+        let m_bv = ENN::new(base_x, base_y, None, false, IndexDriver::Exact)
+            .unwrap()
+            .with_law(UncertaintyLaw::BiasVariance);
+        let p_noisy = ENNParams::new(2, 1.5, 0.25).unwrap();
+        let light = compute_light(&m_bv, &q.view(), &p_noisy, &flags).unwrap();
+        let full = compute_internals(&m_bv, &q.view(), &p_noisy, &flags).unwrap();
+        let stream = predict_model(&m_bv, &p_noisy, false, None, &SlicePool(&q)).unwrap();
+        assert!((light.1[[0, 0]] - full.se[[0, 0]]).abs() < 1e-12);
+        assert!((light.2[[0, 0]] - full.se_epi[[0, 0]]).abs() < 1e-12);
+        assert!((light.3[[0, 0]] - full.se_ale[[0, 0]]).abs() < 1e-12);
+        assert!((stream.se[[0, 0]] - full.se[[0, 0]]).abs() < 1e-12);
+
+        let topk = [(0.09_f64, 0u32), (1.49_f64, 1u32)];
+        let sem = posterior_topk::<{ UncertaintyLaw::BiasVariance.tag() }, f64>(
+            &topk,
+            &[1.0, 3.0],
+            None,
+            1.5,
+            0.25,
+            m_bv.output_scale()[0],
+            false,
+        );
+        assert!((light.0[[0, 0]] - sem.mu).abs() < 1e-12);
+        assert!((light.1[[0, 0]] - sem.se_total).abs() < 1e-12);
+        assert!((light.2[[0, 0]] - sem.se_epi).abs() < 1e-12);
+        assert!((light.3[[0, 0]] - sem.se_ale).abs() < 1e-12);
     }
 }

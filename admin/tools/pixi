@@ -4,28 +4,40 @@
   "name": "pixi",
   "platforms": {
     "macos-aarch64": {
-      "size": 27252411,
+      "size": 30124358,
       "hash": "sha256",
-      "digest": "3b48bd27de4db31381dc1d5b3d069c98852c0e923aefa30dae0452a088c0810e",
+      "digest": "ea7b162dc8be92d8d7aa104cf8e4a8f53864535dc4c06f9c00d8ae302012414f",
       "format": "tar.gz",
       "path": "pixi",
-      "providers": [{"url": "https://github.com/prefix-dev/pixi/releases/download/v0.82.0/pixi-aarch64-apple-darwin.tar.gz"}]
+      "providers": [
+        {
+          "url": "https://github.com/prefix-dev/pixi/releases/download/v0.86.0/pixi-aarch64-apple-darwin.tar.gz"
+        }
+      ]
     },
     "linux-aarch64": {
-      "size": 33377992,
+      "size": 36408694,
       "hash": "sha256",
-      "digest": "b18dadba196c0c77781533184ec3e7757422c0ae9bed0047ff7ca1c688c0f62b",
+      "digest": "48e8d872a91128a0340cab0a3daa0318fc725196a243b1405ce1c3be77b49325",
       "format": "tar.gz",
       "path": "pixi",
-      "providers": [{"url": "https://github.com/prefix-dev/pixi/releases/download/v0.82.0/pixi-aarch64-unknown-linux-musl.tar.gz"}]
+      "providers": [
+        {
+          "url": "https://github.com/prefix-dev/pixi/releases/download/v0.86.0/pixi-aarch64-unknown-linux-musl.tar.gz"
+        }
+      ]
     },
     "linux-x86_64": {
-      "size": 30376906,
+      "size": 33425744,
       "hash": "sha256",
-      "digest": "d305406a7630aab6484419833f9204b2fe9ea40632da8bb536496f123ca86e7f",
+      "digest": "2cc953162d7e5d2023d2063743c7c7a1a1f3230d603e25203943246309803479",
       "format": "tar.gz",
       "path": "pixi",
-      "providers": [{"url": "https://github.com/prefix-dev/pixi/releases/download/v0.82.0/pixi-x86_64-unknown-linux-musl.tar.gz"}]
+      "providers": [
+        {
+          "url": "https://github.com/prefix-dev/pixi/releases/download/v0.86.0/pixi-x86_64-unknown-linux-musl.tar.gz"
+        }
+      ]
     }
   }
 }

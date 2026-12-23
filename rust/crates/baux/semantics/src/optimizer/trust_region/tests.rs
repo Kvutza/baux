@@ -60,7 +60,7 @@ fn neighbor_query() {
     assert!(estimator.predict(&[]).is_err());
 
     let counts = ParamTree::<usize>::mhc4_counts(1);
-    assert_eq!(ParamTree::<usize>::total_parameters(1), 265_623_320);
+    // Lean Optimizer.totalMatch checks the literal. Keep the Rust API comparison.
     assert_eq!(
         ParamTree::<usize>::total_parameters(1) as u64,
         baux::semantics::optimizer::param_tree::total_count()
@@ -164,15 +164,17 @@ fn inclusive_incumbent() {
         adaptive: false,
         ..Default::default()
     };
-    let mut est = NeighborValueEstimator::with_spec(-15.0, 0.0028, 7, spec)
+    let est = NeighborValueEstimator::with_spec(-15.0, 0.0028, 7, spec)
         .unwrap()
         .with_geometry(baux::semantics::neighbor::DistanceMetric::Conformal { local_k: 2 });
     // Append two older worse points and one accepted better incumbent at tiny
     // raw distances (1.6e-5).
-    est.append(&[1.6e-5_f64], -15.2, 0.0028, false).unwrap();
-    est.append(&[3.2e-5_f64, 1.6e-5_f64], -15.3, 0.0028, false)
+    let (est, _) = est.append(&[1.6e-5_f64], -15.2, 0.0028, false).unwrap();
+    let (est, _) = est
+        .append(&[3.2e-5_f64, 1.6e-5_f64], -15.3, 0.0028, false)
         .unwrap();
-    est.append(&[4.8e-5_f64, 3.2e-5_f64, 1.6e-5_f64], -14.6, 0.0028, true)
+    let (est, _) = est
+        .append(&[4.8e-5_f64, 3.2e-5_f64, 1.6e-5_f64], -14.6, 0.0028, true)
         .unwrap();
 
     // Both incumbent_prediction and incumbent_baseline use inclusive in-sample
@@ -220,7 +222,7 @@ fn inclusive_incumbent() {
         let row: Vec<f64> = (0..step)
             .map(|prev| ((step - prev) as f64).powi(2) * 1.6e-5)
             .collect();
-        adaptive_est
+        (adaptive_est, _) = adaptive_est
             .append(&row, -15.0 + step as f32 * 0.02, 0.0028, step % 4 == 0)
             .unwrap();
     }
@@ -232,23 +234,23 @@ fn inclusive_incumbent() {
 
 #[test]
 fn turbo_selection() {
-    let mut tr = TrustRegionController::with_turbo(0.004, 0.001, 0.008, 4).unwrap();
+    let tr = TrustRegionController::with_turbo(0.004, 0.001, 0.008, 4).unwrap();
     let spec = baux::semantics::SurrogateSpec {
         neighbors: 2,
         ..Default::default()
     };
-    let mut sur = NeighborValueEstimator::with_spec(-15.0, 0.0028, 7, spec).unwrap();
+    let sur = NeighborValueEstimator::with_spec(-15.0, 0.0028, 7, spec).unwrap();
     let rule = baux::semantics::optimizer::surrogate::AcquisitionRule::Ucb { beta: 0.0 };
     let warm_sel = sur.select_pool(&[vec![1.6e-5_f64]], 0, rule, None).unwrap();
     assert!(warm_sel.initializing);
     // Warmup always uses threshold 0.0 (upstream enn parity) without advancing
     // radius.
-    let same_var_dec = tr
+    let (tr, same_var_dec) = tr
         .evaluate_selection(-14.99, 0.0028, 0.004, &warm_sel)
         .unwrap();
     assert_eq!(same_var_dec.threshold, 0.0);
     assert!(same_var_dec.accepted);
-    let warm_dec = tr
+    let (mut tr, warm_dec) = tr
         .evaluate_selection(-14.88, 0.0025, 0.004, &warm_sel)
         .unwrap();
     assert_eq!(warm_dec.threshold, 0.0);
@@ -258,7 +260,7 @@ fn turbo_selection() {
     // Advance surrogate past warmup with a rejected point strictly below the
     // incumbent so the convex-combination KNN prediction satisfies
     // candidate.mean < incumbent.mean.
-    sur.append(&[1.6e-5_f64], -15.2, 0.0028, false).unwrap();
+    let (sur, _) = sur.append(&[1.6e-5_f64], -15.2, 0.0028, false).unwrap();
     let post_sel = sur
         .select_pool(&[vec![3.2e-5_f64, 1.6e-5_f64]], 1, rule, None)
         .unwrap();
@@ -268,9 +270,10 @@ fn turbo_selection() {
     // Post-warmup TuRBO uses positive-improvement (threshold == 0.0) and
     // expands after 3 accepts.
     for idx in 0..3 {
-        let dec = tr
+        let (next_tr, dec) = tr
             .evaluate_selection(-14.99, 0.0025, 0.004, &post_sel)
             .unwrap();
+        tr = next_tr;
         assert_eq!(dec.threshold, 0.0);
         assert!(dec.accepted);
         if idx < 2 {
@@ -284,9 +287,10 @@ fn turbo_selection() {
 
     // 4 consecutive rejections shrink the radius by 0.5x.
     for idx in 0..4 {
-        let dec = tr
+        let (next_tr, dec) = tr
             .evaluate_selection(-15.01, 0.0025, 0.008, &post_sel)
             .unwrap();
+        tr = next_tr;
         assert!(!dec.accepted);
         if idx < 3 {
             assert_eq!(dec.action, RadiusAction::Hold);

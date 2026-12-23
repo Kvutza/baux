@@ -3,6 +3,8 @@
 //! The extracted length calculation supplies the bounds used by the Lean lane
 //! coverage proofs. It does not verify shader compilation or device execution.
 
+use alloc::vec::Vec;
+
 pub const TILE_ELEMENTS: u32 = 65_536;
 
 /// Start of the indexed tile, rejecting multiplication overflow and tiles
@@ -31,9 +33,9 @@ pub fn tile_len(leaf: u32, start: u32) -> Option<u32> {
     }
 }
 
-/// Enumerate the complete finite tile geometry of one leaf.
-/// This setup-only allocation makes the production iteration extractable as a
-/// whole; callers attach their leaf identity to each returned pair.
+/// Enumerate the complete finite tile geometry of one leaf for whole-loop
+/// extraction; callers attach their leaf identity to each returned pair.
+#[allow(clippy::question_mark)]
 pub fn tiles(leaf: u32) -> Option<Vec<(u32, u32)>> {
     let mut tiles = Vec::new();
     let mut ordinal = 0;
@@ -48,59 +50,6 @@ pub fn tiles(leaf: u32) -> Option<Vec<(u32, u32)>> {
     Some(tiles)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn partition() {
-        for leaf in [
-            0,
-            1,
-            255,
-            256,
-            257,
-            511,
-            512,
-            513,
-            65_535,
-            65_536,
-            65_537,
-            131_073,
-            u32::MAX,
-        ] {
-            let mut end = 0;
-            let geometry = tiles(leaf).expect("every u32 leaf has a finite tile layout");
-            for (ordinal, &(start, length)) in geometry.iter().enumerate() {
-                assert_eq!(tile_start(leaf, ordinal as u32), Some(start));
-                assert_eq!(start, end);
-                assert_eq!(start % 2, 0);
-                assert!(length > 0 && length <= TILE_ELEMENTS);
-                end = start.checked_add(length).expect("tile end fits u32");
-                assert!(end <= leaf);
-            }
-            assert_eq!(tile_start(leaf, geometry.len() as u32), None);
-            assert_eq!(end, leaf);
-        }
-    }
-
-    #[test]
-    fn machine_edges() {
-        assert_eq!(tile_start(0, 0), None);
-        assert_eq!(tile_start(1, 0), Some(0));
-        assert_eq!(tile_start(1, 1), None);
-        assert_eq!(tile_start(u32::MAX, 65535), Some(4294901760));
-        assert_eq!(tile_start(u32::MAX, 65536), None);
-        assert_eq!(tile_start(u32::MAX, u32::MAX), None);
-        assert_eq!(tile_len(0, 0), None);
-        assert_eq!(tile_len(1, 1), None);
-        assert_eq!(tile_len(1, u32::MAX), None);
-        assert_eq!(tile_len(u32::MAX, 0), Some(TILE_ELEMENTS));
-        assert_eq!(tile_len(u32::MAX, u32::MAX - 1), Some(1));
-        assert_eq!(
-            tile_len(u32::MAX, u32::MAX - TILE_ELEMENTS),
-            Some(TILE_ELEMENTS)
-        );
-        assert_eq!(tile_len(u32::MAX, u32::MAX), None);
-    }
-}
+// The former finite `partition`/`machine_edges` tests are instances of the
+// forall characterizations of the extracted functions in Lean
+// `Semantics.Enumeration`/`Geometry`/`Tile`, so they are not duplicated here.

@@ -3,6 +3,25 @@ load("@prelude//toolchains:cxx.bzl", "CxxToolsInfo", "cxx_tools_info_toolchain")
 load(":native_archives.bzl", "native_archives")
 
 def _tools_impl(ctx):
+    if ctx.attrs.system_cxx:
+        compiler = cmd_args("/usr/bin/clang-21")
+        cxx_compiler = cmd_args("/usr/bin/clang++-21")
+        linker = cmd_args("/usr/bin/clang++-21", "--ld-path=/usr/bin/ld.lld-21")
+        archiver = cmd_args("/usr/bin/llvm-ar-21")
+        return [
+            DefaultInfo(),
+            CxxToolsInfo(
+                compiler = compiler,
+                compiler_type = "clang",
+                cxx_compiler = cxx_compiler,
+                asm_compiler = compiler,
+                asm_compiler_type = "clang",
+                linker = linker,
+                linker_type = LinkerType("gnu"),
+                archiver = archiver,
+                archiver_type = "gnu",
+            ),
+        ]
     llvm = ctx.attrs.llvm[DefaultInfo].default_outputs[0]
     clang = llvm.project("bin/clang")
     clangxx = llvm.project("bin/clang++")
@@ -45,25 +64,30 @@ def _tools_impl(ctx):
 _tools = rule(
     impl = _tools_impl,
     attrs = {
-        "llvm": attrs.dep(),
+        "llvm": attrs.option(attrs.dep(), default = None),
         "sdk": attrs.option(attrs.dep(), default = None),
         "os": attrs.string(),
         "arch": attrs.string(),
         "macos_wrapper": attrs.source(),
+        "system_cxx": attrs.bool(default = False),
     },
+    is_toolchain_rule = False,
 )
 
 def baux_cxx_toolchain(name):
-    native_archives()
+    use_system = read_config("baux", "system_cxx", "") == "1"
+    if not use_system:
+        native_archives()
     arch = select({"prelude//cpu:arm64": "aarch64", "prelude//cpu:x86_64": "x86_64"})
     _tools(
         name = name + "-tools",
         macos_wrapper = "clang-macos",
-        llvm = select({
+        system_cxx = use_system,
+        llvm = None if use_system else select({
             "prelude//os:macos": ":llvm-macos-arm64",
             "prelude//os:linux": select_map(arch, lambda value: ":llvm-linux-" + value),
         }),
-        sdk = select({
+        sdk = None if use_system else select({
             "prelude//os:macos": None,
             "prelude//os:linux": select_map(arch, lambda value: ":sdk-linux-" + value),
         }),

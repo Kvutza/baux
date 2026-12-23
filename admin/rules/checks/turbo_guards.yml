@@ -1,0 +1,132 @@
+id: no-metal-tid0
+language: Cpp
+severity: error
+files:
+  - rust/crates/baux/metalopt/src/search.metal
+  - rust/crates/baux/metalopt/src/objectives.metal
+message: Do not serialize Metal candidate/objective kernels to thread 0 (`if (tid != 0) return;`); keep full parallel threadgroup execution.
+rule:
+  any:
+    - pattern:
+        context: 'void _() { if (tid != 0) return; }'
+        selector: if_statement
+    - pattern:
+        context: 'void _() { if (tid > 0) return; }'
+        selector: if_statement
+    - pattern:
+        context: 'void _() { if (0 != tid) return; }'
+        selector: if_statement
+---
+id: no-metal-cap4
+language: Cpp
+severity: error
+files:
+  - rust/crates/baux/metalopt/src/search.metal
+  - rust/crates/baux/metalopt/src/objectives.metal
+message: Do not reintroduce hardcoded 4-candidate Metal limits (`PROCEDURAL_COUNT`, `axis_candidates[4]`, `priorities[4]`).
+rule:
+  any:
+    - kind: identifier
+      regex: '^PROCEDURAL_COUNT$'
+    - kind: array_declarator
+      all:
+        - has:
+            kind: identifier
+            regex: '^(axis_candidates|priorities)$'
+        - has:
+            kind: number_literal
+            regex: '^4$'
+---
+id: no-turbo-cap4
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/src/procedural_pool.rs
+  - rust/crates/baux/semantics/src/optimizer/trust_region/mod.rs
+  - rust/crates/cli/src/bin/baux/experiment/tokamak/metal.rs
+  - rust/crates/cli/src/bin/baux/experiment/julia/mode.rs
+message: Do not reintroduce legacy 4-candidate ceilings (`1..=4`, `count > 4`, `candidates > 4`, `CANDIDATES = 4`) in TuRBO-ENN pools or runners.
+rule:
+  any:
+    - pattern:
+        context: 'fn _() { let _ = 1..=4; }'
+        selector: range_expression
+    - pattern:
+        context: 'fn _() { let _ = count > 4; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { let _ = 4 < count; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { let _ = candidates > 4; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { let _ = *candidates > 4; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { let _ = 4 < candidates; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { let _ = 4 < *candidates; }'
+        selector: binary_expression
+    - kind: const_item
+      all:
+        - has:
+            kind: identifier
+            regex: '^CANDIDATES$'
+        - has:
+            kind: integer_literal
+            regex: '^4$'
+---
+id: no-turbo-region8
+language: Rust
+severity: error
+files:
+  - rust/crates/cli/src/bin/baux/experiment/julia/mode.rs
+  - rust/crates/baux/src/config/objectives.rs
+message: Do not reintroduce the legacy 2..=8 trust-region count ceiling.
+rule:
+  pattern:
+    context: 'fn _() { (2..=8).contains($$$); }'
+    selector: call_expression
+---
+id: no-metal-reject
+language: Rust
+severity: error
+files:
+  - rust/crates/cli/src/bin/baux/experiment/tokamak/metal.rs
+  - rust/crates/cli/src/bin/baux/experiment/julia/mode.rs
+message: Do not reject supported arms, perturbation, manifold, or rescalarize configurations on Metal runners.
+rule:
+  any:
+    - pattern:
+        context: 'fn _() { let _ = arms != 1; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { let _ = *arms != 1; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { $X.perturbation.is_some(); }'
+        selector: call_expression
+    - pattern:
+        context: 'fn _() { perturbation.is_some(); }'
+        selector: call_expression
+    - pattern:
+        context: 'fn _() { cfg.manifold.is_some(); }'
+        selector: call_expression
+    - pattern:
+        context: 'fn _() { let _ = $X != baux::Rescalarize::OnRestart; }'
+        selector: binary_expression
+    - pattern:
+        context: 'fn _() { let _ = $X != Rescalarize::OnRestart; }'
+        selector: binary_expression
+---
+id: no-cuda-gate
+language: Rust
+severity: error
+files:
+  - rust/crates/baux/semantics/src/optimizer/mod.rs
+message: Do not hide shared optimizer semantics behind `not(feature = "cuda-device")`; keep semantics portable across Host, Metal, and CUDA.
+rule:
+  kind: attribute_item
+  regex: 'not\(feature\s*=\s*"cuda-device"\)'

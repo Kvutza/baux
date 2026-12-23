@@ -2,7 +2,6 @@
 -- [baux_semantics]: function definitions
 module
 public import Aeneas
-public import BauxResearch.Extraction.Native
 public import BauxResearch.Generated.Optimizer.Types
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
@@ -23,12 +22,12 @@ set_option maxRecDepth 2048
 namespace BauxResearch.Generated.Optimizer
 
 /-- [baux_semantics::dispatch::TILE_ELEMENTS]
-    Source: 'src/dispatch.rs', lines 6:0-6:38
+    Source: 'src/dispatch.rs', lines 8:0-8:38
     Visibility: public -/
 @[global_simps, irreducible] def dispatch.TILE_ELEMENTS : Std.U32 := 65536#u32
 
 /-- [baux_semantics::dispatch::tile_start]:
-    Source: 'src/dispatch.rs', lines 10:0-16:1
+    Source: 'src/dispatch.rs', lines 12:0-18:1
     Visibility: public -/
 def dispatch.tile_start
   (leaf : Std.U32) (ordinal : Std.U32) : Result (Option Std.U32) := do
@@ -41,7 +40,7 @@ def dispatch.tile_start
     else ok none
 
 /-- [baux_semantics::dispatch::tile_len]:
-    Source: 'src/dispatch.rs', lines 21:0-32:1
+    Source: 'src/dispatch.rs', lines 23:0-34:1
     Visibility: public -/
 def dispatch.tile_len
   (leaf : Std.U32) (start : Std.U32) : Result (Option Std.U32) := do
@@ -53,30 +52,8 @@ def dispatch.tile_len
     then ok (some dispatch.TILE_ELEMENTS)
     else ok (some remaining)
 
-/-- [baux_semantics::dispatch::tiles]: loop body 0:
-    Source: 'src/dispatch.rs', lines 40:4-49:1
-    Visibility: public -/
-@[rust_loop_body]
-def dispatch.tiles_loop.body
-  (leaf : Std.U32) (ordinal : Std.U32)
-  (tiles : alloc.vec.Vec (Std.U32 × Std.U32)) :
-  Result (ControlFlow (Std.U32 × (alloc.vec.Vec (Std.U32 × Std.U32))) (Option
-    (alloc.vec.Vec (Std.U32 × Std.U32))))
-  := do
-  let o ← dispatch.tile_start leaf ordinal
-  match o with
-  | none => ok (done (some tiles))
-  | some start =>
-    let o1 ← dispatch.tile_len leaf start
-    match o1 with
-    | none => ok (done none)
-    | some length =>
-      let tiles1 ← alloc.vec.Vec.push tiles (start, length)
-      let ordinal1 ← ordinal + 1#u32
-      ok (cont (ordinal1, tiles1))
-
 /-- [baux_semantics::dispatch::tiles]: loop 0:
-    Source: 'src/dispatch.rs', lines 40:4-49:1
+    Source: 'src/dispatch.rs', lines 42:4-51:1
     Visibility: public -/
 @[rust_loop]
 def dispatch.tiles_loop
@@ -84,12 +61,21 @@ def dispatch.tiles_loop
   (tiles : alloc.vec.Vec (Std.U32 × Std.U32)) :
   Result (Option (alloc.vec.Vec (Std.U32 × Std.U32)))
   := do
-  loop
-    (fun (ordinal1, tiles1) => dispatch.tiles_loop.body leaf ordinal1 tiles1)
-    (ordinal, tiles)
+  let o ← dispatch.tile_start leaf ordinal
+  match o with
+  | none => ok (some tiles)
+  | some start =>
+    let o1 ← dispatch.tile_len leaf start
+    match o1 with
+    | none => ok none
+    | some length =>
+      let tiles1 ← alloc.vec.Vec.push tiles (start, length)
+      let ordinal1 ← ordinal + 1#u32
+      dispatch.tiles_loop ordinal1 leaf tiles1
+partial_fixpoint
 
 /-- [baux_semantics::dispatch::tiles]:
-    Source: 'src/dispatch.rs', lines 37:0-49:1
+    Source: 'src/dispatch.rs', lines 39:0-51:1
     Visibility: public -/
 @[reducible]
 def dispatch.tiles
@@ -330,25 +316,6 @@ def hazard.conflict
       else ok false
   else ok false
 
-/-- [baux_semantics::hazard::against]: loop body 0:
-    Source: 'src/hazard.rs', lines 24:4-31:1 -/
-@[rust_loop_body]
-def hazard.against_loop.body
-  (active : Slice hazard.Access) (pending : hazard.Access) (prior : Std.Usize)
-  :
-  Result (ControlFlow Std.Usize Bool)
-  := do
-  let i := Slice.len active
-  if prior < i
-  then
-    let a ← Slice.index_usize active prior
-    let b ← hazard.conflict a pending
-    if b
-    then ok (done true)
-    else let prior1 ← prior + 1#usize
-         ok (cont prior1)
-  else ok (done false)
-
 /-- [baux_semantics::hazard::against]: loop 0:
     Source: 'src/hazard.rs', lines 24:4-31:1 -/
 @[rust_loop]
@@ -357,9 +324,18 @@ def hazard.against_loop
   :
   Result Bool
   := do
-  loop
-    (fun prior1 => hazard.against_loop.body active pending prior1)
-    prior
+  let i := Slice.len active
+  if prior < i
+  then
+    let a ← Slice.index_usize active prior
+    let b ← hazard.conflict a pending
+    if b
+    then ok true
+    else
+      let prior1 ← prior + 1#usize
+      hazard.against_loop active pending prior1
+  else ok false
+partial_fixpoint
 
 /-- [baux_semantics::hazard::against]:
     Source: 'src/hazard.rs', lines 22:0-31:1 -/
@@ -367,26 +343,6 @@ def hazard.against_loop
 def hazard.against
   (active : Slice hazard.Access) (pending : hazard.Access) : Result Bool := do
   hazard.against_loop active pending 0#usize
-
-/-- [baux_semantics::hazard::flush]: loop body 0:
-    Source: 'src/hazard.rs', lines 38:4-45:1
-    Visibility: public -/
-@[rust_loop_body]
-def hazard.flush_loop.body
-  (active : Slice hazard.Access) (pending : Slice hazard.Access)
-  (next : Std.Usize) :
-  Result (ControlFlow Std.Usize Bool)
-  := do
-  let i := Slice.len pending
-  if next < i
-  then
-    let a ← Slice.index_usize pending next
-    let b ← hazard.against active a
-    if b
-    then ok (done true)
-    else let next1 ← next + 1#usize
-         ok (cont next1)
-  else ok (done false)
 
 /-- [baux_semantics::hazard::flush]: loop 0:
     Source: 'src/hazard.rs', lines 38:4-45:1
@@ -397,9 +353,17 @@ def hazard.flush_loop
   (next : Std.Usize) :
   Result Bool
   := do
-  loop
-    (fun next1 => hazard.flush_loop.body active pending next1)
-    next
+  let i := Slice.len pending
+  if next < i
+  then
+    let a ← Slice.index_usize pending next
+    let b ← hazard.against active a
+    if b
+    then ok true
+    else let next1 ← next + 1#usize
+         hazard.flush_loop active pending next1
+  else ok false
+partial_fixpoint
 
 /-- [baux_semantics::hazard::flush]:
     Source: 'src/hazard.rs', lines 36:0-45:1
@@ -460,13 +424,13 @@ def memory.span_end
          ok (some i)
 
 /-- [baux_semantics::optimizer::param_tree::routed_count]:
-    Source: 'src/optimizer/param_tree.rs', lines 137:0-139:1
+    Source: 'src/optimizer/param_tree.rs', lines 134:0-136:1
     Visibility: public -/
 def optimizer.param_tree.routed_count : Result Std.U64 := do
   ok 125829120#u64
 
 /-- [baux_semantics::optimizer::param_tree::total_count]:
-    Source: 'src/optimizer/param_tree.rs', lines 143:0-145:1
+    Source: 'src/optimizer/param_tree.rs', lines 140:0-142:1
     Visibility: public -/
 def optimizer.param_tree.total_count : Result Std.U64 := do
   ok 265623320#u64
@@ -533,7 +497,7 @@ def optimizer.trust_region.controller.FRAC_MASK : Std.U64 :=
   4503599627370495#u64
 
 /-- [baux_semantics::optimizer::trust_region::controller::nan_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 26:0-28:1 -/
+    Source: 'src/optimizer/trust_region/controller.rs', lines 25:0-27:1 -/
 def optimizer.trust_region.controller.nan_bits
   (bits : Std.U64) : Result Bool := do
   let i ← lift (bits &&& optimizer.trust_region.controller.EXP_MASK)
@@ -544,7 +508,7 @@ def optimizer.trust_region.controller.nan_bits
   else ok false
 
 /-- [baux_semantics::optimizer::trust_region::controller::zero_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 30:0-32:1 -/
+    Source: 'src/optimizer/trust_region/controller.rs', lines 29:0-31:1 -/
 def optimizer.trust_region.controller.zero_bits
   (bits : Std.U64) : Result Bool := do
   let i ← lift (~~~ optimizer.trust_region.controller.SIGN_MASK)
@@ -552,7 +516,7 @@ def optimizer.trust_region.controller.zero_bits
   ok (i1 = 0#u64)
 
 /-- [baux_semantics::optimizer::trust_region::controller::order_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 34:0-40:1 -/
+    Source: 'src/optimizer/trust_region/controller.rs', lines 33:0-39:1 -/
 def optimizer.trust_region.controller.order_bits
   (bits : Std.U64) : Result Std.U64 := do
   let i ← lift (bits &&& optimizer.trust_region.controller.SIGN_MASK)
@@ -561,14 +525,14 @@ def optimizer.trust_region.controller.order_bits
   else ok (~~~ bits)
 
 /-- [baux_semantics::optimizer::trust_region::controller::accept_decision]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 61:0-63:1
+    Source: 'src/optimizer/trust_region/controller.rs', lines 60:0-62:1
     Visibility: public -/
 def optimizer.trust_region.controller.accept_decision
   (clears_margin : Bool) : Result Bool := do
   ok clears_margin
 
 /-- [baux_semantics::optimizer::trust_region::controller::accept_bits]:
-    Source: 'src/optimizer/trust_region/controller.rs', lines 48:0-56:1
+    Source: 'src/optimizer/trust_region/controller.rs', lines 47:0-55:1
     Visibility: public -/
 def optimizer.trust_region.controller.accept_bits
   (improvement : Std.U64) (margin : Std.U64) : Result Bool := do
@@ -594,48 +558,5 @@ def optimizer.trust_region.controller.accept_bits
         let i ← optimizer.trust_region.controller.order_bits improvement
         let i1 ← optimizer.trust_region.controller.order_bits margin
         optimizer.trust_region.controller.accept_decision (i > i1)
-
-/-- [baux_semantics::random::SOBOL_MOD]
-    Source: 'src/random.rs', lines 63:0-63:38
-    Visibility: public -/
-@[global_simps, irreducible]
-def random.SOBOL_MOD : Result Std.U64 := 1#u64 <<< 31#i32
-
-/-- [baux_semantics::random::sobol_base]:
-    Source: 'src/random.rs', lines 67:0-69:1
-    Visibility: public -/
-def random.sobol_base (seed_bytes : Std.U64) : Result Std.U64 := do
-  let i ← random.SOBOL_MOD
-  seed_bytes % i
-
-/-- [baux_semantics::random::sobol_seed]:
-    Source: 'src/random.rs', lines 73:0-88:1
-    Visibility: public -/
-def random.sobol_seed
-  (base : Std.U64) (restart : Std.Usize) (obs : Std.Usize) (arms : Std.Usize) :
-  Result Std.U64
-  := do
-  let i ← lift (core.num.Usize.wrapping_add restart 1#usize)
-  let i1 ← lift (UScalar.cast .U64 i)
-  let i2 ← lift (core.num.U64.wrapping_mul i1 15074714826142052245#u64)
-  let x ← lift (base ^^^ i2)
-  let i3 ← lift (UScalar.cast .U64 obs)
-  let i4 ← lift (core.num.U64.wrapping_add i3 1#u64)
-  let i5 ← lift (core.num.U64.wrapping_mul i4 11400714819323198485#u64)
-  let x1 ← lift (x ^^^ i5)
-  let i6 ← lift (UScalar.cast .U64 arms)
-  let i7 ← lift (core.num.U64.wrapping_add i6 1#u64)
-  let i8 ← lift (core.num.U64.wrapping_mul i7 13787848793156543929#u64)
-  let x2 ← lift (x1 ^^^ i8)
-  let x3 ← lift (core.num.U64.wrapping_add x2 11400714819323198485#u64)
-  let i9 ← x3 >>> 30#i32
-  let i10 ← lift (x3 ^^^ i9)
-  let z ← lift (core.num.U64.wrapping_mul i10 13787848793156543929#u64)
-  let i11 ← z >>> 27#i32
-  let i12 ← lift (z ^^^ i11)
-  let z1 ← lift (core.num.U64.wrapping_mul i12 10723151780598845931#u64)
-  let i13 ← z1 >>> 31#i32
-  let z2 ← lift (z1 ^^^ i13)
-  ok (z2 &&& 4294967295#u64)
 
 end BauxResearch.Generated.Optimizer

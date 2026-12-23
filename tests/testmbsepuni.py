@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import baux
 import numpy as np
-from baux.turbo.config import (
+from baux.config import (
     AcquisitionKind,
     CandidateConfig,
     ENNSurrogate,

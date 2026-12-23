@@ -1,6 +1,6 @@
 use cuda_device::{DisjointSlice, SharedArray, thread, warp};
 
-use super::fbt_math::{reduce_sum, sigmoid};
+use super::fbt_math::sigmoid;
 
 #[inline(always)]
 fn predict_cat(output: u32) -> usize {
@@ -14,68 +14,69 @@ fn predict_cat(output: u32) -> usize {
 }
 
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 unsafe fn predict_dots(
     streams: &[f32],
     predictor: &[f32],
     bias: &[f32],
     control: &[f32],
-    raw: *mut f32,
-    scale: *mut f32,
+    pred: *mut f32,
+    srow: *mut f32,
     row: u32,
-) {
-    let tid = thread::threadIdx_x();
-    let lane = tid % 32;
-    let group = tid / 32;
+    rows: u32,
+    tid: u32,
+    warp: u32,
+    lane: u32,
+) -> f32 {
     let active = control[0].to_bits() & 0x7fff_ffff != 0
         || control[1].to_bits() & 0x7fff_ffff != 0
         || control[2].to_bits() & 0x7fff_ffff != 0;
-    let mut squared = 0.0_f32;
-    let mut dots = [0.0_f32; 3];
-    if active {
-        let out0 = group * 3;
-        let a0 = control[predict_cat(out0)].to_bits() & 0x7fff_ffff != 0;
-        let a1 = control[predict_cat(out0 + 1)].to_bits() & 0x7fff_ffff != 0;
-        let a2 = control[predict_cat(out0 + 2)].to_bits() & 0x7fff_ffff != 0;
-        let mut input = lane;
-        while input < 2048 {
-            let value = streams[(row * 2048 + input) as usize];
-            if group == 0 {
-                squared = value.mul_add(value, squared);
-            }
-            let pred_base = input * 24 + out0;
-            if a0 {
-                dots[0] = value.mul_add(predictor[pred_base as usize], dots[0]);
-            }
-            if a1 {
-                dots[1] = value.mul_add(predictor[(pred_base + 1) as usize], dots[1]);
-            }
-            if a2 {
-                dots[2] = value.mul_add(predictor[(pred_base + 2) as usize], dots[2]);
-            }
-            input += 32;
-        }
+    if !active {
+        return if lane < 24 { bias[lane as usize] } else { 0.0 };
     }
-    let squared = warp::reduce_sum_f32(squared);
-    if tid == 0 {
-        unsafe {
-            scale.write(if active {
-                (squared / 2048.0 + 1.0e-5).sqrt().recip()
-            } else {
-                1.0
-            });
+    let col_active = lane < 24 && (control[predict_cat(lane)].to_bits() & 0x7fff_ffff != 0);
+    let (mut dot, mut sq) = (0.0_f32, 0.0_f32);
+    let row_base = (row as usize) * 2048;
+    let sbase = (warp as usize) * 64;
+    let mut k0 = 0usize;
+    while k0 < 2048 {
+        let pbase = k0 * 24;
+        let mut idx = tid as usize;
+        while idx < 1536 {
+            pred.add(idx).write(*predictor.get_unchecked(pbase + idx));
+            idx += 256;
         }
-    }
-    thread::sync_threads();
-    for (item, &dot) in dots.iter().enumerate() {
-        let sum = warp::reduce_sum_f32(dot);
-        let output = group * 3 + item as u32;
-        if lane == 0 {
-            unsafe {
-                raw.add(output as usize).write(
-                    bias[output as usize] + control[predict_cat(output)] * sum * scale.read(),
-                );
+        if row < rows {
+            let v0 = *streams.get_unchecked(row_base + k0 + lane as usize);
+            let v1 = *streams.get_unchecked(row_base + k0 + lane as usize + 32);
+            srow.add(sbase + lane as usize).write(v0);
+            srow.add(sbase + lane as usize + 32).write(v1);
+            sq = v0.mul_add(v0, v1.mul_add(v1, sq));
+        }
+        thread::sync_threads();
+        if row < rows && col_active {
+            let mut j = 0usize;
+            while j < 64 {
+                dot = srow
+                    .add(sbase + j)
+                    .read()
+                    .mul_add(pred.add(j * 24 + lane as usize).read(), dot);
+                j += 1;
             }
         }
+        thread::sync_threads();
+        k0 += 64;
+    }
+    if row >= rows {
+        return 0.0;
+    }
+    let scale = (warp::reduce_sum_f32(sq) * (1.0 / 2048.0) + 1.0e-5)
+        .sqrt()
+        .recip();
+    if lane < 24 {
+        bias[lane as usize] + control[predict_cat(lane)] * dot * scale
+    } else {
+        0.0
     }
 }
 
@@ -83,39 +84,31 @@ unsafe fn predict_dots(
 unsafe fn predict_parallel(
     control: &[f32],
     coefficients: &mut DisjointSlice<f32>,
-    raw: *const f32,
+    raw_val: f32,
     row: u32,
+    lane: u32,
 ) {
-    let tid = thread::threadIdx_x();
-    if tid >= 32 {
-        return;
-    }
     let base = row as usize * 24;
-    if tid == 0 {
-        let mut total = 0.0;
-        for index in 0..4 {
-            let v = sigmoid(unsafe { raw.add(index).read() });
-            unsafe { *coefficients.get_unchecked_mut(base + index) = v };
-            total += v;
-        }
-        for index in 0..4 {
-            unsafe {
-                *coefficients.get_unchecked_mut(base + index) /= total.max(1.0e-20);
-                *coefficients.get_unchecked_mut(base + 20 + index) =
-                    2.0 * sigmoid(raw.add(20 + index).read());
-            }
-        }
+    let h_pre = if lane < 4 { sigmoid(raw_val) } else { 0.0 };
+    let total = warp::shuffle_f32_sync(u32::MAX, h_pre, 0)
+        + warp::shuffle_f32_sync(u32::MAX, h_pre, 1)
+        + warp::shuffle_f32_sync(u32::MAX, h_pre, 2)
+        + warp::shuffle_f32_sync(u32::MAX, h_pre, 3);
+    if lane < 4 {
+        *coefficients.get_unchecked_mut(base + lane as usize) = h_pre / total.max(1.0e-20);
+    } else if lane >= 20 && lane < 24 {
+        *coefficients.get_unchecked_mut(base + lane as usize) = 2.0 * sigmoid(raw_val);
     }
-    let entry = (tid % 16) as usize;
-    let r = entry / 4;
-    let c = entry % 4;
-    let mut maximum = f32::NEG_INFINITY;
-    for index in 0..16 {
-        maximum = maximum.max(unsafe { raw.add(4 + index).read() });
+    let entry = (lane & 15) as usize;
+    let (r, c) = (entry >> 2, entry & 3);
+    let mut value = warp::shuffle_f32_sync(u32::MAX, raw_val, 4 + (lane & 15));
+    let mut maximum = value;
+    let mut mask = 8u32;
+    while mask > 0 {
+        maximum = maximum.max(warp::shuffle_xor_f32(maximum, mask));
+        mask >>= 1;
     }
-    let mut value = (unsafe { raw.add(4 + entry).read() } - maximum)
-        .max(-80.0)
-        .exp();
+    value = (value - maximum).max(-80.0).exp();
     for _ in 0..20 {
         let mut sum = 0.0;
         for column in 0..4 {
@@ -128,12 +121,10 @@ unsafe fn predict_parallel(
         }
         value /= sum.max(1.0e-20);
     }
-    if tid < 16 {
+    if lane < 16 {
         let lambda = control[3].clamp(0.0, 1.0);
-        unsafe {
-            *coefficients.get_unchecked_mut(base + 4 + entry) =
-                (1.0 - lambda) * if r == c { 1.0 } else { 0.0 } + lambda * value;
-        }
+        *coefficients.get_unchecked_mut(base + 4 + entry) =
+            (1.0 - lambda) * if r == c { 1.0 } else { 0.0 } + lambda * value;
     }
 }
 
@@ -186,9 +177,6 @@ unsafe fn predict_serial(
     raw: *mut f32,
     row: u32,
 ) {
-    if thread::threadIdx_x() != 0 {
-        return;
-    }
     let base = row as usize * 24;
     let mut total = 0.0;
     for index in 0..4 {
@@ -229,21 +217,31 @@ pub(crate) fn run_predict(
     rows: u32,
     parallel: u32,
 ) {
-    static mut RAW: SharedArray<f32, 24> = SharedArray::UNINIT;
-    static mut SCALE: SharedArray<f32, 1> = SharedArray::UNINIT;
-    let row = thread::blockIdx_x();
-    if row >= rows {
-        return;
-    }
-    let raw = unsafe { SharedArray::as_raw_mut_ptr(&raw mut RAW) };
-    let scale = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SCALE) };
-    unsafe {
-        predict_dots(streams, predictor, bias, control, raw, scale, row);
+    static mut PRED: SharedArray<f32, 1536, 16> = SharedArray::UNINIT;
+    static mut SROW: SharedArray<f32, 512, 16> = SharedArray::UNINIT;
+    let tid = thread::threadIdx_x();
+    let (warp, lane) = (tid >> 5, tid & 31);
+    let row = thread::blockIdx_x() * 8 + warp;
+    let pred = unsafe { SharedArray::as_raw_mut_ptr(&raw mut PRED) };
+    let srow = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SROW) };
+    let raw_val = unsafe {
+        predict_dots(
+            streams, predictor, bias, control, pred, srow, row, rows, tid, warp, lane,
+        )
+    };
+    if parallel != 0 {
+        if row < rows {
+            unsafe { predict_parallel(control, coefficients, raw_val, row, lane) };
+        }
+    } else {
+        if row < rows && lane < 24 {
+            unsafe { srow.add((warp * 64 + lane) as usize).write(raw_val) };
+        }
         thread::sync_threads();
-        if parallel != 0 {
-            predict_parallel(control, coefficients, raw, row);
-        } else {
-            predict_serial(control, coefficients, raw, row);
+        if row < rows && lane == 0 {
+            unsafe {
+                predict_serial(control, coefficients, srow.add((warp * 64) as usize), row);
+            }
         }
     }
 }
@@ -257,7 +255,7 @@ pub(crate) fn run_mix(
     rows: u32,
     mean: u32,
 ) {
-    static mut SUMS: SharedArray<f32, 256> = SharedArray::UNINIT;
+    static mut WSUMS: SharedArray<f32, 8> = SharedArray::UNINIT;
     let row = thread::blockIdx_x();
     if row >= rows {
         return;
@@ -292,11 +290,24 @@ pub(crate) fn run_mix(
         values[item as usize] = value;
         squared = values[item as usize].mul_add(values[item as usize], squared);
     }
-    let sums = unsafe { SharedArray::as_raw_mut_ptr(&raw mut SUMS) };
-    unsafe { sums.add(tid as usize).write(squared) };
-    let scale = (unsafe { reduce_sum(sums) } * (1.0 / 512.0) + 1.0e-5)
-        .sqrt()
-        .recip();
+    let (warp, lane) = (tid >> 5, tid & 31);
+    let wsum = warp::reduce_sum_f32(squared);
+    let wsums = unsafe { SharedArray::as_raw_mut_ptr(&raw mut WSUMS) };
+    if lane == 0 {
+        unsafe { wsums.add(warp as usize).write(wsum) };
+    }
+    thread::sync_threads();
+    let total = unsafe {
+        wsums.read()
+            + wsums.add(1).read()
+            + wsums.add(2).read()
+            + wsums.add(3).read()
+            + wsums.add(4).read()
+            + wsums.add(5).read()
+            + wsums.add(6).read()
+            + wsums.add(7).read()
+    };
+    let scale = (total * (1.0 / 512.0) + 1.0e-5).sqrt().recip();
     let out_base = row << 9;
     for item in 0..2 {
         let column = tid + (item << 8);

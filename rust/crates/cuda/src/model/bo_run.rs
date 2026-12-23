@@ -1,29 +1,23 @@
 use super::FbtModel;
-use super::bo_report::{finish_bo, record_stage, validate_tasks};
-use super::bo_task::{BoConfig, Mhc4Task, condition_seed, learning_checkpoint, validate_task};
+use super::bo_geom::{SKETCH_DIM, SeedGeometry};
+use super::bo_report::{self, BoLoop, configure_task};
+use super::bo_task::{self, BoConfig, Mhc4Task};
 use super::readout::Mhc4Evaluation;
 use super::weights::WeightBackup;
 use crate::capture::CudaResult;
 use baux::artifact::json::{Value, json};
 use baux::semantics::optimizer::surrogate::{AcquisitionRule, PoolSelection};
 use baux::semantics::optimizer::{NeighborValueEstimator, RadiusController, splitmix64};
-use baux_cuda_device::ScoreStats;
+use cudadev::ScoreStats;
 use std::fs;
 use std::io::{BufWriter, Write};
-
-pub(super) fn configure_task(task: &Mhc4Task, model: &mut FbtModel) -> CudaResult<()> {
-    if let Some(corpus) = &task.corpus {
-        model.configure_causal(&corpus.batch)
-    } else {
-        model.configure_mhc4(&task.prompt, task.targets.len(), Some(&task.targets))
-    }
-}
 
 struct RoundProposal {
     round_radius: f32,
     root: u64,
     proposal_seed: u64,
     selected: usize,
+    coord: [f64; SKETCH_DIM],
     geometry_row: Vec<f64>,
     selection: PoolSelection,
     acquisition_score: f32,
@@ -33,29 +27,6 @@ struct RoundProposal {
     incumbent_se: f32,
     initializing: bool,
     proposal_ms: f32,
-}
-
-pub(super) struct BoLoop {
-    pub(super) controller: RadiusController,
-    pub(super) history: NeighborValueEstimator,
-    current_stats: ScoreStats,
-    current_nlls: Vec<f32>,
-    pub(super) best_reward: f32,
-    pub(super) accepted_rounds: usize,
-    pub(super) round_wall: f64,
-    pub(super) proposal_ms: f32,
-    pub(super) eval_ms: f32,
-    pub(super) incumbent_ms: f32,
-    pub(super) restore_ms: f32,
-    pub(super) candidate_tokens: usize,
-    pub(super) incumbent_tokens: usize,
-    pub(super) committed_tokens: usize,
-    pub(super) total_observations: usize,
-    pub(super) observations: Vec<Value>,
-    pub(super) stage_profiles: Vec<Value>,
-    pub(super) validation_records: Vec<Value>,
-    pub(super) candidate: Option<Mhc4Evaluation>,
-    pub(super) stats: Option<ScoreStats>,
 }
 
 fn pair_response(
@@ -110,14 +81,16 @@ impl BoLoop {
     fn new(cfg: &BoConfig, base_stats: ScoreStats, base_nlls: Vec<f32>) -> CudaResult<Self> {
         Ok(Self {
             controller: RadiusController::new(cfg.radius, cfg.radius_min, cfg.radius_max)?,
-            // Paired Metal search is relative: the measured initial incumbent is the
-            // zero origin, and accepted response means/variances accumulate from it.
+            // Paired Metal search is relative: the measured initial incumbent
+            // is the zero origin, and accepted response means/variances
+            // accumulate from it.
             history: NeighborValueEstimator::with_spec(
                 0.0,
                 0.0,
                 cfg.acquisition_seed,
                 cfg.surrogate,
             )?,
+            geometry: SeedGeometry::new(),
             current_stats: base_stats,
             current_nlls: base_nlls,
             best_reward: base_stats.reward,
@@ -188,17 +161,18 @@ impl BoLoop {
         let seeds = (0..cfg.pool_shape.count())
             .map(|c| cfg.pool_shape.seed(root, c))
             .collect::<Vec<_>>();
-        let r2 = f64::from(round_radius).powi(2);
         let base_slot = self.history.base_slot();
-        let base_row = self.history.distance_row(base_slot).unwrap_or(&[]);
-        let geometry_f64 = (0..seeds.len())
-            .map(|_| {
-                (0..self.history.len())
-                    .map(|j| {
-                        let d_base = base_row.get(j).copied().unwrap_or(0.0);
-                        if j == base_slot { r2 } else { d_base + r2 }
-                    })
-                    .collect::<Vec<_>>()
+        let history_len = self.history.len();
+        let coords = seeds
+            .iter()
+            .map(|&seed| self.geometry.candidate(base_slot, round_radius, seed))
+            .collect::<Vec<_>>();
+        let geometry_f64 = seeds
+            .iter()
+            .zip(&coords)
+            .map(|(&seed, coord)| {
+                self.geometry
+                    .distance_row(history_len, base_slot, round_radius, seed, coord)
             })
             .collect::<Vec<_>>();
         let incumbent_pred = self.history.incumbent_prediction()?;
@@ -235,6 +209,7 @@ impl BoLoop {
             root,
             proposal_seed: seeds[selected],
             selected,
+            coord: coords[selected],
             geometry_row: geometry_f64[selected].clone(),
             selection,
             acquisition_score: if initializing { 0.0 } else { cand_pred.score },
@@ -287,15 +262,30 @@ impl BoLoop {
                 0.0,
             )?
         } else {
-            self.controller.evaluate_selection(
+            let (controller, decision) = self.controller.evaluate_selection(
                 opt_cand,
                 paired_var,
                 prop.round_radius,
                 &prop.selection,
-            )?
+            )?;
+            self.controller = controller;
+            decision
         };
-        self.history
-            .append(&prop.geometry_row, opt_cand, opt_var, decision.accepted)?;
+        let base_slot = self.history.base_slot();
+        let (history, slot) = self.history.clone().append(
+            &prop.geometry_row,
+            opt_cand,
+            opt_var,
+            decision.accepted,
+        )?;
+        self.history = history;
+        self.geometry.record(
+            slot,
+            base_slot,
+            prop.round_radius,
+            prop.proposal_seed,
+            prop.coord,
+        );
         let restore_round = if decision.accepted {
             self.accepted_rounds += 1;
             self.best_reward = evaluated_stats.reward;
@@ -340,8 +330,8 @@ impl BoLoop {
     ) -> CudaResult<()> {
         let iter_wall = std::time::Instant::now();
         let task = cfg.training.task(round)?;
-        validate_task(&task, cfg.generated)?;
-        let seed_cond = condition_seed(cfg.evaluation_seed, round)?;
+        bo_task::validate_task(&task, cfg.generated)?;
+        let seed_cond = bo_task::condition_seed(cfg.evaluation_seed, round)?;
         let round_seed = task.sample_seed(if cfg.training.fixed() {
             cfg.evaluation_seed
         } else {
@@ -371,7 +361,7 @@ impl BoLoop {
             rewarming,
         )?;
         let timed_wall = iter_wall.elapsed().as_secs_f64() * 1000.0;
-        record_stage(
+        bo_report::record_stage(
             cfg,
             model,
             round,
@@ -410,12 +400,12 @@ impl BoLoop {
         let scheduled = cfg
             .validation_interval
             .is_some_and(|interval| completed % interval == 0)
-            || (cfg.window_tokens.is_none() && learning_checkpoint(completed));
+            || (cfg.window_tokens.is_none() && bo_task::learning_checkpoint(completed));
         if completed < cfg.bo_rounds
             && scheduled
             && let Some(vp) = val_progress.as_mut()
         {
-            self.validation_records.push(validate_tasks(
+            self.validation_records.push(bo_report::validate_tasks(
                 model,
                 &cfg.validation,
                 cfg,
@@ -531,7 +521,6 @@ pub fn mhc4_bo(args: &[String]) -> CudaResult<()> {
         ))
     };
     let mut model = FbtModel::initialize_mhc4(cfg.model_seed, cfg.core_rows, cfg.core_context)?;
-    model.weights.set_shape(cfg.trust_shape, &model.stream)?;
     let mut backup = model.weights.backup(&model.stream)?;
     let physical = model.weights.physical_elements();
     let logical = physical - model.weights.embedding.len() as u64;
@@ -550,7 +539,7 @@ pub fn mhc4_bo(args: &[String]) -> CudaResult<()> {
         .clone();
     let mut state = BoLoop::new(&cfg, base_stats, base_nlls)?;
     if let Some(vp) = val_progress.as_mut() {
-        state.validation_records.push(validate_tasks(
+        state.validation_records.push(bo_report::validate_tasks(
             &mut model,
             &cfg.validation,
             &cfg,
@@ -572,7 +561,7 @@ pub fn mhc4_bo(args: &[String]) -> CudaResult<()> {
         )?;
     }
     if let Some(vp) = val_progress.as_mut() {
-        state.validation_records.push(validate_tasks(
+        state.validation_records.push(bo_report::validate_tasks(
             &mut model,
             &cfg.validation,
             &cfg,
@@ -581,7 +570,7 @@ pub fn mhc4_bo(args: &[String]) -> CudaResult<()> {
             vp,
         )?);
     }
-    finish_bo(
+    bo_report::finish_bo(
         &cfg,
         &mut model,
         &state,

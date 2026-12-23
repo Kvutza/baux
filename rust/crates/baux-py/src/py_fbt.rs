@@ -1,13 +1,13 @@
 //! Full FBT/PISA model entry point over the shared resident tensor runtime.
-use crate::py_native::PyNativePending;
-use baux_fbt::moe::program::{Backend, Resident};
+use crate::py_portable::PyNativePending;
+use fbt::moe::program::{Backend, Resident};
 use numpy::PyReadonlyArray1;
 use pyo3::{exceptions::PyValueError, prelude::*};
 use std::sync::{Arc, Mutex};
 
 fn architecture(value: &str) -> PyResult<baux::config::ModelArchitecture> {
     match value {
-        "pisa-mhc4-v1" | "fbt-pisa1-mhc4-v1" => Ok(baux::config::ModelArchitecture::PisaMhc4V1),
+        "mhc4" | "pisa-mhc4-v1" | "fbt-pisa1-mhc4-v1" => Ok(baux::config::ModelArchitecture::Mhc4),
         _ => Err(PyValueError::new_err(format!(
             "unsupported resident model {value:?}"
         ))),
@@ -16,7 +16,7 @@ fn architecture(value: &str) -> PyResult<baux::config::ModelArchitecture> {
 
 fn initialization_kind(value: &str) -> PyResult<baux::config::ModelInitialization> {
     match value {
-        "pisa-mhc4" | "fbt-pisa1-mhc4" => Ok(baux::config::ModelInitialization::PisaMhc4),
+        "mhc4" | "pisa-mhc4" | "fbt-pisa1-mhc4" => Ok(baux::config::ModelInitialization::Mhc4),
         _ => Err(PyValueError::new_err(format!(
             "unsupported model initialization {value:?}"
         ))),
@@ -33,12 +33,12 @@ fn contiguous<'a, T: numpy::Element>(
 }
 
 #[pyclass(name = "ResidentModel", frozen)]
-pub struct PyResidentModel {
+pub struct PyMetalModel {
     inner: Arc<Mutex<Resident>>,
 }
 
 #[pymethods]
-impl PyResidentModel {
+impl PyMetalModel {
     fn inspect<'py>(
         &self,
         py: Python<'py>,
@@ -62,7 +62,7 @@ impl PyResidentModel {
 
     #[staticmethod]
     fn layout() -> Vec<(&'static str, usize, Vec<usize>)> {
-        baux_fbt::moe::program::layout()
+        fbt::moe::program::layout()
     }
 
     #[staticmethod]
@@ -86,14 +86,15 @@ impl PyResidentModel {
     }
 
     #[new]
-    #[pyo3(signature = (*, model="pisa-mhc4-v1", initialization="pisa-mhc4", seed=42, backend="native"))]
+    #[pyo3(signature = (*, model="mhc4", initialization="mhc4", seed=None, backend="native"))]
     fn new(
         py: Python<'_>,
         model: &str,
         initialization: &str,
-        seed: u64,
+        seed: Option<u64>,
         backend: &str,
     ) -> PyResult<Self> {
+        let seed = baux::resolve_seed(seed);
         let model = architecture(model)?;
         let initialization = initialization_kind(initialization)?;
         let backend = match backend {

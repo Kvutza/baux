@@ -1,0 +1,20 @@
+load("//admin/buck2:component.bzl", "component")
+
+component(
+    deps = [
+        "//rust/crates/baux/bayesop/bodense:bodense",
+        "//rust/crates/baux/bayesop/boexec:boexec",
+        "//rust/crates/baux/bayesop/bolow:bolow",
+        "//rust/crates/baux/ir/belief:belief",
+        "//rust/crates/baux/ir/executor:executor",
+        "//rust/crates/baux/ir/ops:ops",
+        "//rust/crates/baux/ir/plan:plan",
+        "//rust/crates/baux/ir/uop:uop",
+        "//rust/crates/baux/semantics:semantics",
+    ],
+    name = "bostream",
+    test_deps = [
+        "//rust/crates/baux/ir/tileir:tileir",
+        "//rust/crates/baux/ir/msl:msl",
+    ],
+)

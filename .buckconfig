@@ -21,15 +21,16 @@ target_platform_detector_spec = target:root//...->prelude//platforms:default \
   target:toolchains//...->prelude//platforms:default
 
 [build]
-execution_platforms = prelude//platforms:default
+execution_platforms = toolchains//:cached-platform
 
 [project]
-# Cargo and developer tools create transient directories that are never Buck2 inputs.
-ignore = target, .cache, .git, .jj, .kiss, .pixi, .ruff_cache, .venv, dist, .beads
+# Cargo, Python, OCaml, Lean, and developer tools create transient directories that are never Buck2 inputs.
+ignore = target,.cache,.git,.jj,.kiss,.pixi,.ruff_cache,.pytest_cache,.buck2-tools,.venv,dist,.beads,docs,admin/ui/_build,lean/.lake,forest/output,__pycache__,archive,experiments,notebooks,performance,research,results
 
 [buck2]
 # Keep one persistent materializer record so stale artifacts can be reclaimed
 # without discarding every reusable output on each cleanup.
+file_watcher = notify
 sqlite_materializer_state = true
 defer_write_actions = true
 clean_stale_enabled = true
@@ -39,20 +40,46 @@ clean_stale_start_offset_hours = 12
 clean_stale_low_disk_threshold = 10.0
 clean_stale_low_disk_adaptive_enabled = true
 clean_stale_low_disk_adaptive_min_ttl_hours = 12
+daemon_idle_timeout_s = 7200
+digest_algorithms = SHA256
+default_allow_cache_upload = true
+
+[buck2_re_client]
+action_cache_address = grpc://127.0.0.1:9092
+cas_address = grpc://127.0.0.1:9092
+engine_address = grpc://127.0.0.1:9092
+tls = false
+instance_name = baux
 
 [rust]
 default_edition = 2024
 remap_src_paths = yes
 
 [baux]
-release_version = 0.0.6
+release_version = 0.0.8
 
-[baux.daemon]
-auto_parity = true
-auto_reindeer = true
-auto_format_and_check = true
-auto_test = true
-auto_radar_scip = true
-auto_beads_heartbeat = true
-radar_idle_seconds = 15
-heartbeat_seconds = 120
+[alias]
+    all = root//admin/buck2/tests:all
+    api = root//admin/buck2/tests:python-api
+    artifact-unit = root//rust/crates/baux/artifact:artifact-unit
+    baux = root//rust/crates/cli:baux
+    baux-test = root//rust/crates/cli:baux-test
+    compiler = root//admin/buck2/tests:compiler-python
+    compiler-fbt = root//admin/buck2/tests:compiler-fbt
+    compiler-model = root//admin/buck2/tests:compiler-model
+    core = root//admin/buck2/tests:python-core
+    corpus-test = root//rust/crates/corpus:corpus-test
+    fbt-unit = root//rust/crates/fbt:fbt-unit
+    interop = root//admin/buck2/tests:python-interop
+    neighbor-index-unit = root//rust/crates/baux/neighbor-index:neighbor-index-unit
+    ops = root//admin/buck2/tests:python-ops
+    parity = root//admin/buck2/tests:python-parity
+    pretrain = root//admin/buck2/tests:python-pretrain
+    properties-unit = root//rust/crates/properties:properties-unit
+    resident = root//admin/buck2/tests:resident-python
+    semantics-unit = root//rust/crates/baux/semantics:semantics-unit
+    tokagym = root//admin/buck2/tests:python-tokagym
+    tokamak-unit = root//rust/crates/tokamak:tokamak-unit
+    tooling-unit = root//rust/crates/tooling:tooling-unit
+    torax = root//admin/buck2/tests:python-torax
+    wheel = root//:wheel

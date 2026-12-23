@@ -1,0 +1,25 @@
+[package]
+name = "bostream"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+belief.workspace = true
+bodense.workspace = true
+boexec.workspace = true
+bolow.workspace = true
+executor.workspace = true
+ops.workspace = true
+plan.workspace = true
+baux-semantics.workspace = true
+uop.workspace = true
+
+[dev-dependencies]
+tileir.workspace = true
+msl.workspace = true
